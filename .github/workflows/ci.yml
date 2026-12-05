@@ -192,11 +192,13 @@ jobs:
     permissions:
       contents: read
     env:
-      # renovate: datasource=github-releases depName=rhysd/actionlint
-      ACTIONLINT_VERSION: 1.7.12
-      # The SHA-256 of actionlint_<version>_linux_amd64.tar.gz, from the
-      # release's checksums file. Update it together with the version.
+      # ACTIONLINT_SHA256 is the SHA-256 of actionlint_<version>_linux_amd64.tar.gz,
+      # from the release's checksums file. Renovate updates the hash and the
+      # release tag together; keep the comment, then the hash, then the tag,
+      # in this order (see renovate.json).
+      # renovate: datasource=github-release-attachments depName=rhysd/actionlint
       ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+      ACTIONLINT_VERSION: v1.7.12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -204,9 +206,9 @@ jobs:
 
       - name: Install actionlint
         run: |
-          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          archive="actionlint_${ACTIONLINT_VERSION#v}_linux_amd64.tar.gz"
           curl --fail --silent --show-error --location --output "$RUNNER_TEMP/$archive" \
-            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$archive"
+            "https://github.com/rhysd/actionlint/releases/download/${ACTIONLINT_VERSION}/$archive"
           echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict
           tar --extract --gzip --file "$RUNNER_TEMP/$archive" --directory "$RUNNER_TEMP" actionlint
 
