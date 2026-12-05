@@ -27,11 +27,6 @@ concurrency:
 # No job gets a permission it does not ask for below.
 permissions: {}
 
-env:
-  # The bun version the project is developed with.
-  # renovate: datasource=npm depName=bun
-  BUN_VERSION: 1.4.5
-
 jobs:
   # Typecheck, lint, format check, unit tests and jscpd: the hook's first
   # steps, in the same order.
@@ -49,8 +44,6 @@ jobs:
       # `./`, not GitHub's newer `$/` form that zizmor asks for: actionlint
       # 1.7.12 cannot read `$/` yet. Switch once it can.
       - uses: ./.github/actions/install # zizmor: ignore[self-repository]
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
 
       - run: bun run typecheck
       - run: bun run lint
@@ -77,8 +70,6 @@ jobs:
       # `./`, not GitHub's newer `$/` form that zizmor asks for: actionlint
       # 1.7.12 cannot read `$/` yet. Switch once it can.
       - uses: ./.github/actions/install # zizmor: ignore[self-repository]
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
 
       # A pull request run checks out the merge of the pull request into its
       # base, so comparing with the base commit gives exactly what the pull
@@ -113,8 +104,6 @@ jobs:
       # `./`, not GitHub's newer `$/` form that zizmor asks for: actionlint
       # 1.7.12 cannot read `$/` yet. Switch once it can.
       - uses: ./.github/actions/install # zizmor: ignore[self-repository]
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
 
       - run: bun run fallow --fail-on-issues
 

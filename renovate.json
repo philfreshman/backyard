@@ -6,6 +6,7 @@
 		"Branches start with update/ and commits are Conventional Commits (chore(deps): or fix(deps):), so Renovate's PRs pass the branch-name and commit-message checks in .github/workflows/ci.yml. branchNameStrict turns every other special character into a dash, so the PRs that leave the group (security fixes, replacements) also get names like update/npm-lodash-merge-vulnerability that the check allows.",
 		"Versions must be public for 14 days before they are proposed, the same delay bunfig.toml applies to bun install. Security fixes skip both the weekday schedule and the delay (vulnerabilityAlerts defaults).",
 		"Pinned tool versions that no built-in manager sees get a `# renovate: datasource=… depName=…` comment above a `*_VERSION:` key (workflows) or `ENV/ARG *_VERSION=` (Dockerfiles, such as the job image in images/runner).",
+		"CI installs the bun version in package.json's packageManager. constraints.bun must hold the same version: Renovate rebuilds bun.lock with it (it does not read packageManager for that), so the lockfile is written by the bun CI runs. Renovate updates both in the same grouped PR (constraints.bun through its built-in renovate-config manager); change both together by hand.",
 		"A tool downloaded from a GitHub release and checked against a SHA-256 gets `# renovate: datasource=github-release-attachments depName=<owner>/<repo>`, then its `*_SHA256:` key, then its `*_VERSION:` key holding the release tag (with its v). The custom manager below updates both together."
 	],
 	"extends": [
@@ -30,6 +31,9 @@
 	"platformAutomerge": false,
 	"separateMajorMinor": false,
 	"separateMultipleMajor": false,
+	"constraints": {
+		"bun": "1.4.5"
+	},
 	"lockFileMaintenance": {
 		"enabled": false
 	},
