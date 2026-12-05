@@ -62,6 +62,12 @@
 			"matchManagers": ["github-actions"],
 			"matchDepNames": ["ghcr.io/renovatebot/renovate"],
 			"enabled": false
+		},
+		{
+			"description": "The job image's FROM in images/runner/Dockerfile reads its tag from RUNNER_VERSION; that ARG is updated through GitHub releases of actions/runner instead, because GHCR has no release dates for the 14-day delay",
+			"matchManagers": ["dockerfile"],
+			"matchDepNames": ["ghcr.io/actions/actions-runner"],
+			"enabled": false
 		}
 	],
 	"vulnerabilityAlerts": {
