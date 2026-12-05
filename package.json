@@ -8,6 +8,7 @@
 	],
 	"type": "module",
 	"scripts": {
+		"prepare": "husky",
 		"test": "vp test run",
 		"lint": "vp lint --deny-warnings --report-unused-disable-directives",
 		"lint:fix": "vp lint --fix",
@@ -21,6 +22,7 @@
 	"devDependencies": {
 		"@types/node": "catalog:",
 		"fallow": "3.45.0",
+		"husky": "9.1.7",
 		"jscpd": "5.4.3",
 		"typescript": "7.0.2",
 		"vite": "npm:@voidzero-dev/vite-plus-core@8.4.0",
