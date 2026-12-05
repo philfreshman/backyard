@@ -8,15 +8,22 @@
 	],
 	"type": "module",
 	"scripts": {
+		"prepare": "husky",
 		"test": "vp test run",
 		"lint": "vp lint --deny-warnings --report-unused-disable-directives",
 		"lint:fix": "vp lint --fix",
 		"format": "vp fmt",
 		"format:check": "vp fmt --check",
+		"fallow": "fallow",
+		"fallow:audit": "fallow audit",
+		"jscpd": "jscpd",
 		"typecheck": "tsc --build"
 	},
 	"devDependencies": {
 		"@types/node": "catalog:",
+		"fallow": "3.45.0",
+		"husky": "9.1.7",
+		"jscpd": "5.4.3",
 		"typescript": "7.0.2",
 		"vite": "npm:@voidzero-dev/vite-plus-core@8.4.0",
 		"vite-plus": "catalog:"

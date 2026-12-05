@@ -153,6 +153,10 @@ Three zones, like diffpack's `routes → components → lib`, enforced with fall
 | adapters | GitHub (Octokit), Docker (dockerode), runner processes, storage | rules |
 | app | Electron main process, CLI socket server | rules, adapters |
 
+fallow also keeps rules pure: code in rules may not call the file system, child processes, the network, `process`, timers, the clock or randomness; time and other outside values come in as arguments. It sees calls only, not a property read such as `process.env`.
+
+`apps/desktop` and `apps/cli` import only core's public entry (`packages/core/src/index.ts`), never a file inside a zone. Every source file belongs to a zone, so a new folder cannot slip past the rules.
+
 Adapters are passed in, never reached globally (like diffpack's injected `Fetcher`), so tests use fakes. The GitHub adapter sits behind one interface, so a GitHub App can replace the personal token later.
 
 ### Window stack
@@ -247,7 +251,7 @@ SQLite is reached through `better-sqlite3`, or Node's built-in `node:sqlite` if 
 Same setup as my other repos:
 
 - bun workspaces, Vite+ (`vp` for test, lint, format, check), TypeScript 7.
-- fallow (dead code, duplication, boundaries) in a husky pre-commit hook and in CI; jscpd.
+- fallow (dead code, duplication, boundaries) and jscpd (copied code), both in a husky pre-commit hook and in CI. The hook's `fallow audit` compares with the commit where the branch left `development`, like a pull request.
 - actionlint (checks workflow and action files) and zizmor (security checks for GitHub Actions), since Backyard ships an action.
 - Branch-name check, and one "All checks passed" job as the required check on `development`.
 - Self-hosted Renovate: one weekly PR into `development` on Saturdays (shared with nightbar), 14-day minimum release age.

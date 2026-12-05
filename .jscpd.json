@@ -1,0 +1,9 @@
+{
+	"format": ["typescript", "tsx"],
+	"path": ["packages", "apps"],
+	"minTokens": 50,
+	"minLines": 5,
+	"threshold": 0,
+	"reporters": ["console"],
+	"noTips": true
+}

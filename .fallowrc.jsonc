@@ -1,0 +1,89 @@
+{
+	"$schema": "./node_modules/fallow/schema.json",
+
+	// A file the parser rejects drops out of every analysis without more than a
+	// warning. With this on, the run fails and names the file instead.
+	"failOnParseError": true,
+
+	// The zones of core, see "Zones inside core" in docs/overview.md. A file
+	// belongs to the first zone whose pattern matches it.
+	"boundaries": {
+		"zones": [
+			// core's public entry: the one file `apps/*` may import. It does not
+			// exist yet; it arrives with the first app that uses core.
+			{ "name": "core-entry", "patterns": ["packages/core/src/index.ts"] },
+			{ "name": "rules", "patterns": ["packages/core/src/rules/**"] },
+			{ "name": "adapters", "patterns": ["packages/core/src/adapters/**"] },
+			{ "name": "app", "patterns": ["packages/core/src/app/**"] },
+			// One zone per app, so the window and the CLI cannot import each other.
+			{ "name": "desktop", "patterns": ["apps/desktop/src/**"] },
+			{ "name": "cli", "patterns": ["apps/cli/src/**"] },
+			// Vite+ config, at the root and in any package. A zone rather than an
+			// `allowUnmatched` exception, so it may not import app code either.
+			{ "name": "tooling", "patterns": ["**/vite.config.ts"] },
+		],
+		"rules": [
+			// Pure logic: no I/O, so its tests need no fakes.
+			{ "from": "rules", "allow": [] },
+			{ "from": "adapters", "allow": ["rules"] },
+			{ "from": "app", "allow": ["rules", "adapters"] },
+			// The entry re-exports what the apps may use, from any zone.
+			{ "from": "core-entry", "allow": ["rules", "adapters", "app"] },
+			// The apps see core only through its public entry, never its zones.
+			{ "from": "desktop", "allow": ["core-entry"] },
+			{ "from": "cli", "allow": ["core-entry"] },
+			{ "from": "tooling", "allow": [] },
+		],
+		// Without this, a new folder in core or a new app belongs to no zone,
+		// and files in no zone may import anything.
+		"coverage": {
+			"requireAllFiles": true,
+		},
+		// rules is pure logic: it may not call the file system, child processes,
+		// the network, `process`, timers, the clock or randomness. Time and
+		// other outside values come in as arguments. This catches calls,
+		// including named imports from `node:` modules; it does not catch a
+		// property read such as `process.env.HOME` or a function passed on as a
+		// value without being called.
+		"calls": {
+			"forbidden": [
+				{
+					"from": "rules",
+					"callee": [
+						"fs.*",
+						"fs/promises.*",
+						"child_process.*",
+						"net.*",
+						"http.*",
+						"https.*",
+						"fetch",
+						"process.*",
+						"setTimeout",
+						"setInterval",
+						"Date.now",
+						"Math.random",
+						"crypto.*",
+					],
+				},
+			],
+		},
+	},
+
+	"rules": {
+		// Promoted from `warn` while they report nothing, so they stay at zero.
+		"unused-dev-dependencies": "error",
+		"type-only-dependencies": "error",
+		"test-only-dependencies": "error",
+		"dev-dependencies-in-production": "error",
+		"duplicate-exports": "error",
+		"stale-suppressions": "error",
+		"require-suppression-reason": "error",
+	},
+
+	// Fail only on findings a change introduces, not on findings the touched
+	// files already had. Stated here although it is the default, so the
+	// pre-commit hook and CI read the same choice.
+	"audit": {
+		"gate": "new-only",
+	},
+}
