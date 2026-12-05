@@ -1,0 +1,8 @@
+{
+	// Config files at the repo root, such as vite.config.ts.
+	"extends": "./tsconfig.base.json",
+	"compilerOptions": {
+		"types": ["node"]
+	},
+	"include": ["*.ts"]
+}
