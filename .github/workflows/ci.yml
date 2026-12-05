@@ -117,3 +117,67 @@ jobs:
           bun-version: ${{ env.BUN_VERSION }}
 
       - run: bun run fallow --fail-on-issues
+
+  # The release on main picks its version and writes its notes from commit
+  # messages, so every commit a pull request brings must be a Conventional
+  # Commit. Merge commits and GitHub's `Revert "…"` are allowed.
+  commits:
+    name: Conventional commits
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check commit messages
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          pattern='((build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([^)]+\))?!?: .+|Revert ".+")'
+          bad=$(git log --no-merges --format='%h %s' "$BASE_SHA..$HEAD_SHA" | grep -vE "^[0-9a-f]+ $pattern$" || true)
+          if [ -n "$bad" ]; then
+            echo "::error::These commits are not Conventional Commits (type(scope): description):"
+            echo "$bad"
+            exit 1
+          fi
+          echo "Every commit is a Conventional Commit."
+
+  # Same rule as nightbar, plus `ci/`: work branches are <type>/<kebab-case>,
+  # and main only takes pull requests from development. Renovate's branches
+  # need the `update/` prefix.
+  branch-name:
+    name: Branch name
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check branch name
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          echo "Pull request: $HEAD_REF -> $BASE_REF"
+
+          if [ "$BASE_REF" = "main" ]; then
+            if [ "$HEAD_REF" != "development" ]; then
+              echo "::error::Pull requests into main must come from development, not '$HEAD_REF'."
+              exit 1
+            fi
+            echo "development -> main: fine."
+            exit 0
+          fi
+
+          pattern='^(feat|fix|chore|update|docs|refactor|build|test|ci)/[a-z0-9]+(-[a-z0-9]+)*$'
+          if ! printf '%s' "$HEAD_REF" | grep -Eq "$pattern"; then
+            echo "::error::Branch '$HEAD_REF' does not follow the naming rule <type>/<short-description>, for example feat/pick-runner."
+            echo "Allowed types: feat, fix, chore, update, docs, refactor, build, test, ci. Use lowercase letters, digits and single hyphens."
+            exit 1
+          fi
+          echo "Branch name is fine."
