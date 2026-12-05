@@ -34,6 +34,7 @@ backyard/
   images/
     runner/             # Dockerfile for the job container image
   .github/workflows/    # Backyard's own CI, release, image publishing, Renovate
+  .github/actions/      # local actions those workflows share
   docs/
 ```
 
@@ -254,6 +255,7 @@ Same setup as my other repos:
 - fallow (dead code, duplication, boundaries) and jscpd (copied code), both in a husky pre-commit hook and in CI. The hook's `fallow audit` compares with the commit where the branch left `development`, like a pull request.
 - actionlint (checks workflow and action files) and zizmor (security checks for GitHub Actions), since Backyard ships an action.
 - Branch-name check, and one "All checks passed" job as the required check on `development`.
+- CI (`.github/workflows/ci.yml`) runs on pull requests into `development` and `main` and on pushes to them, always on `ubuntu-latest`. It repeats the hook's checks, runs `fallow audit` as the pull request gate and the full fallow run on pushes, checks commit messages, branch names (`<type>/<kebab-case>`; `main` only takes `development`), and runs actionlint and zizmor. "All checks passed" fails unless every job succeeded or was skipped only because it belongs to the other event.
 - Self-hosted Renovate: one weekly PR into `development` on Saturdays (shared with nightbar), 14-day minimum release age.
 - AGENTS.md / CLAUDE.md with commands and conventions.
 
