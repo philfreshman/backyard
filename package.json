@@ -1,0 +1,31 @@
+{
+	"name": "backyard",
+	"version": "0.0.0",
+	"private": true,
+	"workspaces": [
+		"packages/*",
+		"apps/*"
+	],
+	"type": "module",
+	"scripts": {
+		"test": "vp test run",
+		"lint": "vp lint --deny-warnings --report-unused-disable-directives",
+		"lint:fix": "vp lint --fix",
+		"format": "vp fmt",
+		"format:check": "vp fmt --check",
+		"typecheck": "tsc --build"
+	},
+	"devDependencies": {
+		"@types/node": "catalog:",
+		"typescript": "7.0.2",
+		"vite": "npm:@voidzero-dev/vite-plus-core@8.4.0",
+		"vite-plus": "catalog:"
+	},
+	"overrides": {
+		"vite": "npm:@voidzero-dev/vite-plus-core@8.4.0"
+	},
+	"catalog": {
+		"@types/node": "24.19.2",
+		"vite-plus": "1.9.0"
+	}
+}

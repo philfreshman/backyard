@@ -63,4 +63,14 @@ It has three parts:
 
 ## Commands
 
-None yet. Milestone 1 (issue #2) adds the bun workspace and its scripts; list them here when it lands.
+Run from the repo root; each covers every workspace package.
+
+| Command | What it does |
+|:--|:--|
+| `bun install` | Install dependencies (exact pins and a 14-day minimum release age; see `bunfig.toml`) |
+| `bun run typecheck` | `tsc --build` over every package and the root config files |
+| `bun run lint` / `lint:fix` | Type-aware oxlint through `vp lint` |
+| `bun run format` / `format:check` | oxfmt through `vp fmt` |
+| `bun run test` | Vitest through `vp test`, one project per package |
+
+A new package must be added to the `references` in the root `tsconfig.json`, or typecheck skips it. Package tsconfigs include only `src`, so config files at a package root must be added to its `include`.
