@@ -234,3 +234,47 @@ jobs:
           version: ${{ env.ZIZMOR_VERSION }}
           advanced-security: false
           annotations: true
+
+  # The one required check on development. It always runs and fails unless
+  # every other job succeeded, so a failed, cancelled or wrongly skipped job
+  # cannot slip through. Some jobs only run for one event; on the other event
+  # they are skipped by design, and only those skips count as passed. A job
+  # skipped for any other reason, for example because a job it needs failed,
+  # fails this check.
+  all-checks-passed:
+    name: All checks passed
+    if: always()
+    needs: [checks, fallow-audit, fallow-full, commits, branch-name, actionlint, zizmor]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Fail unless every job passed or was skipped by design
+        env:
+          EVENT: ${{ github.event_name }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          # Keep in step with the `if:` of each job above.
+          case "$EVENT" in
+            pull_request) skipped_by_design=" fallow-full " ;;
+            push) skipped_by_design=" fallow-audit commits branch-name " ;;
+            *) skipped_by_design=" " ;;
+          esac
+
+          failed=0
+          while read -r job result; do
+            echo "$job: $result"
+            if [ "$result" = "success" ]; then
+              continue
+            fi
+            if [ "$result" = "skipped" ] && [[ "$skipped_by_design" == *" $job "* ]]; then
+              continue
+            fi
+            echo "::error::$job ended with '$result'."
+            failed=1
+          done < <(jq -r 'to_entries[] | "\(.key) \(.value.result)"' <<< "$NEEDS")
+
+          if [ "$failed" -ne 0 ]; then
+            exit 1
+          fi
+          echo "Every check that had to run passed."
