@@ -14,7 +14,7 @@ It has three parts:
 - **`pick-runner` action**: a composite GitHub Action other repos use to send their jobs to the Mac or to GitHub (`philfreshman/backyard/actions/pick-runner@v1`).
 - **Job image**: the Docker image each job runs in, published to `ghcr.io/philfreshman/backyard-runner`.
 
-**Status:** design done and the repo tooling in place; the app, the action and the job image are not built yet. Work follows the milestones on GitHub.
+**Status:** design done and the repo tooling in place; the job image has a first Dockerfile (not published yet); the app and the action are not built yet. Work follows the milestones on GitHub.
 
 ## Where to look first
 

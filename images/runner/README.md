@@ -1,5 +1,23 @@
 # Job image
 
-The Docker image each job runs in, published to `ghcr.io/philfreshman/backyard-runner`.
+The Docker image each job runs in, published to `ghcr.io/philfreshman/backyard-runner` (publishing comes in milestone 3). See "The job image" in [docs/overview.md](../../docs/overview.md).
 
-Nothing here yet: the first image is built in milestone 2. See "The job image" in [docs/overview.md](../../docs/overview.md).
+## What is in it
+
+- GitHub's runner image, `ghcr.io/actions/actions-runner` (Ubuntu 24.04, runs as the `runner` user with passwordless `sudo`).
+- Node, from nodejs.org, checked against the release's SHA-256 list.
+- bun (and `bunx`), from its GitHub release, checked the same way.
+- The system libraries Chromium needs for Playwright, installed by `playwright install-deps chromium`. The browser itself is not in the image: jobs download it into the shared cache volume. A job that needs Firefox or WebKit can add their libraries with `sudo npx playwright install-deps <browser>`.
+
+Every version is an `ARG *_VERSION=` line in the [Dockerfile](Dockerfile) with a `# renovate:` comment directly above it, so Renovate updates it. Nothing may stand between the comment and its `ARG`.
+
+The Dockerfile picks Node's and bun's downloads by the machine's architecture, so it builds for arm64 (the Mac) and x64 (GitHub's Ubuntu runners).
+
+## Build it locally
+
+```bash
+docker build -t backyard-runner:spike images/runner
+docker run --rm backyard-runner:spike bash -c 'bun --version && node --version'
+```
+
+How big the image is and how fast a container from it starts: "To verify before building" in the overview.

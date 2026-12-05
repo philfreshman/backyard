@@ -33,6 +33,7 @@ backyard/
     cli/                # `backyard` command line tool
   images/
     runner/             # Dockerfile for the job container image
+  spikes/               # throwaway scripts from the milestone 2 spike, not built into core
   .github/workflows/    # Backyard's own CI, release, image publishing, Renovate
   .github/actions/      # local actions those workflows share
   docs/
@@ -128,7 +129,9 @@ sequenceDiagram
 
 ### The job image
 
-- Based on GitHub's official runner image (`ghcr.io/actions/actions-runner`, arm64), with bun, Node and Playwright's Linux dependencies pre-installed, so jobs do not download them every time.
+- Based on GitHub's official runner image (`ghcr.io/actions/actions-runner`; arm64 on the Mac, x64 in CI), with bun, Node and Playwright's Linux dependencies pre-installed, so jobs do not download them every time.
+- Node and bun come from their official releases, checked against each release's SHA-256 list. Playwright's Linux dependencies are only Chromium's (what fundo uses); the browser itself is not in the image but downloaded into the cache volume. A job that needs Firefox or WebKit installs their libraries itself with `sudo`.
+- The Dockerfile picks the Node and bun downloads by architecture, so the same file builds for arm64 (the Mac) and x64 (GitHub's Ubuntu runners, where the Docker integration tests run).
 - Built from `images/runner/` by Backyard's CI and published as a public image, `ghcr.io/philfreshman/backyard-runner`. The app pulls a pinned version; Renovate proposes updates.
 - A cache volume is shared between containers (bun and Playwright caches) to keep installs fast.
 
@@ -295,6 +298,7 @@ Same setup as my other repos:
 | Build | electron-vite + electron-builder | Well-known Electron setup, fewer surprises | Vite+ with electron-builder; Electron Forge |
 | GitHub sign-in | Fine-grained personal token; GitHub App later | Quick to set up; adapter allows the switch | GitHub App from the start |
 | Job image | Built in CI, published to GHCR, pinned by the app | Repeatable and versioned | Built on the Mac |
+| Job image contents | Node (current LTS line) and bun from their official releases; only Chromium's libraries for Playwright | A leaner image, and Chromium is what fundo tests with | NodeSource's apt repository; the libraries for all three Playwright browsers |
 | Releases | Tags for the action only; app built from source | Other repos depend only on the action | Also release the app |
 | Window tests | Playwright in a browser against a fake core | Fast, stable, runs on GitHub's Ubuntu runners | Real Electron app; both |
 | Accept signal | Per-repo gate runner | Needs nothing outside GitHub; GitHub takes it offline if the Mac disappears | Reservation endpoint through a tunnel (see Future) |
@@ -318,7 +322,15 @@ Same setup as my other repos:
 ## To verify before building
 
 1. Memory use of an idle gate runner.
-2. Start time of a job container from the job image.
+2. **Answered (#8): a job container's runner is ready to connect to GitHub in about 0.2 s, cold or warm, so the container start adds nothing that matters.** Connecting and receiving the job are point 3. Measured on the M3 Pro (12 cores, 16 GB), macOS 27.2.1, OrbStack 2.2.5 (Docker Engine 29.8.2), with the first job image: actions/runner 2.338.2 (Ubuntu 24.04), Node 26.13.1, bun 1.4.5, Chromium's libraries for Playwright 1.65.1. The image is 674 MB to download (compressed) and 2.04 GB of files once unpacked (`docker image ls` shows 2.72 GB because Docker's containerd image store also keeps the compressed download). The base image alone is 440 MB to download and 1.38 GB unpacked; on top of it the Playwright libraries add 317 MB, Node 234 MB and bun 107 MB. Medians of 5 runs of `spikes/job-image/measure-start.sh backyard-runner:spike 5`, each timing `docker run --rm` from its start:
+
+   | | Cold | Warm |
+   |:--|--:|--:|
+   | Container started (`echo ready` prints) | 146 ms | 134 ms |
+   | Runner's listener started (its first log line) | 193 ms | 159 ms |
+   | **Runner ready** (listener has loaded its settings and would now connect to GitHub) | **209 ms** | **175 ms** |
+
+   "Ready" is the listener logging `Is configured`: without a registration it stops there with "Not configured"; with a one-time registration it would connect to GitHub next. Connecting and receiving the job are network time, measured with real jobs in point 3. Cold means the image was just removed and loaded again from a `docker save` copy (as after a pull) and the Docker VM's page cache was dropped; macOS may still hold the VM's disk in its own cache, so the first job after a reboot of the Mac can be slower. Warm means the runs after one unmeasured warm-up. Five unrelated containers were running at the time. Pulling a new image version (674 MB) is the one slow step; the app should pull it ahead of time, not when a job is waiting.
 3. fundo's test suite time: container (with and without cache) vs GitHub-hosted.
 4. Live logs: where the runner writes the output of a running job, and how the app reads it.
 5. `services:` support with Docker access enabled.
