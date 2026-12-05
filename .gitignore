@@ -1,0 +1,45 @@
+# Dependencies
+node_modules/
+
+# Build output: Vite, electron-vite (out/), electron-builder and the compiled CLI (dist/)
+dist/
+out/
+.vite/
+*.tsbuildinfo
+
+# Test output
+coverage/
+test-results/
+playwright-report/
+blob-report/
+
+# Environment files. Backyard is public and holds no secrets; keep them out of git anyway.
+.env
+.env.*
+!.env.example
+
+# Logs
+logs/
+*.log
+
+# fallow's cache and the reports its CI steps write
+.fallow/
+type-aware.json
+fallow-results.sarif
+fallow-results.json
+
+# Local code index and agent state
+.codegraph/
+.claude/worktrees/
+.claude/settings.local.json
+
+# OS files
+.DS_Store
+._*
+
+# Editors
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+*.swp
