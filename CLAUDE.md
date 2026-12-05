@@ -25,7 +25,6 @@ It has three parts:
 | `fundo` | Prior art: its `.github/workflows/test.yml` pick job, `scripts/setup-ci-runner.sh`, the `fundo-mac` runner and the `RUNNER_STATUS_TOKEN` secret. First real user of Backyard and the canary for new action versions |
 | `diff/diffpack` | The model for repo tooling (`package.json` scripts, `.husky/pre-commit`, `ci.yml`, `renovate.json`, `.releaserc.json`, `AGENTS.md`) and for how issues are written (parent issue + lettered sub-issues) |
 | `nightbar` | Plain-CSS styling approach; shares the Saturday Renovate slot with Backyard |
-| `factory` | Separate future project: a library of reusable workflows that will use `pick-runner`. Nothing from it belongs here |
 
 ## Rules that are easy to break
 
