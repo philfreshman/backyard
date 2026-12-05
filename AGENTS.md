@@ -42,6 +42,9 @@ Run from the repo root; each covers every workspace package.
 | `bun run jscpd` | Copied code in `packages/` and `apps/` (config: `.jscpd.json`); fails on any copied block |
 | `bun run fallow` | Full fallow run: dead code, duplication, complexity and the zone boundaries (config: `.fallowrc.jsonc`) |
 | `bun run fallow:audit --base <ref>` | fallow on the changes since `<ref>`; fails only on findings the change introduces. The hook uses `--base "$(git merge-base origin/development HEAD)"`. Without `--base`, a pushed branch is compared with its own upstream, and the audit checks nothing |
+| `bun run test <file>` | One test file, for example `packages/core/src/rules/has-free-slot.test.ts` |
+| `bunx fallow guard <file>` | The zone a file belongs to, what it may import and which calls it may not make. Run it before editing a file in core |
+| `bunx fallow list --boundaries` | Every zone, its import rule and how many files it holds |
 
 Check workflow and action changes locally before pushing. These tools are not npm packages: install actionlint and shellcheck yourself (for example with Homebrew, which installs the latest actionlint; when a finding differs from CI, match `ACTIONLINT_VERSION` in `ci.yml`), and [uv](https://docs.astral.sh/uv/) for `uvx`. The `sed` part reads the version CI uses, so the command never goes stale.
 
