@@ -1,0 +1,329 @@
+# Backyard — project overview
+
+Status: draft for review (2026-12-05). Nothing is built yet.
+
+## Goal
+
+Backyard runs the GitHub Actions jobs of my repositories on my Mac (M3 Pro) when it is free, and lets them fall back to GitHub-hosted runners when it is not. GitHub-hosted runners are slow, and the Mac is idle while I wait for them.
+
+It consists of a small macOS desktop app that manages the jobs, a job container image, and one GitHub Action that other repos use to decide "Mac or GitHub".
+
+**Not part of Backyard:** a shared library of test and deploy workflows. That idea stays a separate project, factory (see "Future considerations").
+
+## Parts
+
+| Part | What it is |
+|---|---|
+| Backyard app | Standard Electron desktop app in TypeScript and React: a window with jobs, live logs, history, repos and settings, plus the logic that runs jobs in Docker containers. Optional menu bar icon |
+| `pick-runner` action | A composite GitHub Action other repos use to send their jobs to the Mac or to GitHub |
+| Job image | The Docker image each job runs in, published to GitHub's container registry |
+
+### Repo layout
+
+A bun workspace (monorepo), like fundo:
+
+```
+backyard/
+  actions/
+    pick-runner/        # composite action used by other repos
+  packages/
+    core/               # TypeScript: rules, GitHub, Docker, runners, storage
+  apps/
+    desktop/            # Electron app: main window (React), optional menu bar icon
+    cli/                # `backyard` command line tool
+  images/
+    runner/             # Dockerfile for the job container image
+  .github/workflows/    # Backyard's own CI, release, image publishing, Renovate
+  docs/
+```
+
+### Why the repo is public
+
+Public repos can only use actions from a public repo. My repos are a mix of public and private, so Backyard has to be public. That gives two rules:
+
+- **No secrets in Backyard.** Secrets stay in the repos that use it.
+- **Backyard's own CI never runs on the Mac.**
+
+## How a job reaches the Mac
+
+### Pick-runner
+
+Every workflow that wants to use the Mac starts with a short job on a GitHub-hosted runner that uses the `pick-runner` action:
+
+```yaml
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        uses: philfreshman/backyard/actions/pick-runner@v1
+        with:
+          token: ${{ secrets.RUNNER_STATUS_TOKEN }}
+
+  test:
+    needs: pick
+    runs-on: ${{ needs.pick.outputs.runner }}
+```
+
+The action routes the real jobs to the Mac only when **both** are true:
+
+1. The event is trusted: a push, or a pull request from a branch of the same repo. Fork pull requests and Dependabot always go to GitHub, so strangers can never run code on my Mac.
+2. The repo's **gate** is online (see below).
+
+Otherwise the jobs run on `ubuntu-latest`. Checking runner status needs a token with "Administration: read" (`RUNNER_STATUS_TOKEN` secret, as in fundo). Without the secret the jobs go to GitHub.
+
+Repos point to a version tag (`@v1`), not `main`, so a change in Backyard cannot break every repo at once.
+
+### Gate runners: the "Mac accepts work" signal
+
+Each repo has one **gate**: a GitHub runner program on the Mac registered with only the label `backyard-gate` (no default labels). No job ever targets that label, so it never runs code. Its only purpose is its status, which GitHub tracks:
+
+- **Online** = the Mac accepts work for this repo.
+- **Offline** = send it to GitHub.
+
+All gates share one copy of GitHub's runner program, with one config folder per repo. The app downloads and updates it.
+
+The gates run as child processes of the Backyard app and stop when the app stops, also when it crashes. The app also takes them offline when Docker is not running. GitHub marks a runner offline by itself when it stops checking in. So if the Mac sleeps, crashes or loses its network, the gates go offline and new jobs fall back to GitHub automatically.
+
+### One fresh container per job
+
+Jobs routed to the Mac target the label `backyard`. At first, no runner exists for them, so they wait in GitHub's own queue. The app then:
+
+1. **Asks GitHub every few seconds** whether jobs labelled `backyard` are waiting in any of my repos. It uses conditional requests: when nothing changed, GitHub answers "not modified", which does not count against the API limit.
+2. When a slot is free, it asks GitHub for a **one-time (JIT) runner** registration for that repo.
+3. It starts a **fresh Docker container** from the job image, with that registration.
+4. The runner takes one job, runs it, and exits. The app deletes the container.
+
+Waiting jobs start oldest first, across all repos.
+
+All connections go from the Mac to GitHub. GitHub never connects to the Mac, so no ports are opened and the Mac needs no public address.
+
+```mermaid
+sequenceDiagram
+    participant W as Workflow (GitHub)
+    participant P as pick job (GitHub-hosted)
+    participant A as Backyard app (Mac)
+    participant C as Container (Mac)
+    W->>P: start
+    P->>P: trusted event? gate online?
+    alt Mac accepts
+        P-->>W: runs-on: backyard
+        Note over W: job waits in GitHub's queue
+        A->>W: (every few seconds) any waiting backyard jobs?
+        A->>C: start fresh container with one-time runner
+        C->>W: take job, run it, report result
+        A->>C: delete container
+    else Mac full, offline or untrusted event
+        P-->>W: runs-on: ubuntu-latest
+    end
+```
+
+### Docker
+
+- The app talks to the Docker API (with the `dockerode` library), so it works with any Docker-compatible tool on the Mac: OrbStack (installed today), Docker Desktop or Colima.
+- On macOS, all containers run inside one Linux VM that the Docker tool manages. Containers are separated from each other and from my Mac, but less strongly than separate VMs. This is fine because only trusted events reach the Mac.
+
+### The job image
+
+- Based on GitHub's official runner image (`ghcr.io/actions/actions-runner`, arm64), with bun, Node and Playwright's Linux dependencies pre-installed, so jobs do not download them every time.
+- Built from `images/runner/` by Backyard's CI and published as a public image, `ghcr.io/philfreshman/backyard-runner`. The app pulls a pinned version; Renovate proposes updates.
+- A cache volume is shared between containers (bun and Playwright caches) to keep installs fast.
+
+## Backyard app
+
+### Structure
+
+- **core** (package): the logic. It runs inside Electron, which uses Node, so core uses **Node APIs only** (no `Bun.*`). Bun stays the package manager and script runner.
+- **desktop** (Electron app): a standard desktop app with a Dock icon and a main window (React). The core runs in Electron's main process, so closing the window keeps Backyard running. It can start at login (setting).
+- **cli**: for example `backyard add-repo owner/name`, `backyard status`, `backyard pause`. It talks to the running app over a local socket and replaces fundo's `setup-ci-runner.sh`. It is a thin client, so it can be compiled into a single file with `bun build --compile`.
+
+The window talks to the core through Electron's built-in messaging (IPC), the CLI through the socket. Both use the same messages, defined once as Zod schemas in core.
+
+"App running" means "Backyard available". If the app is not running, all gates are offline and everything runs on GitHub.
+
+### Zones inside core
+
+Three zones, like diffpack's `routes → components → lib`, enforced with fallow boundaries:
+
+| Zone | Contains | May import |
+|---|---|---|
+| rules | Pure logic: capacity, queue order, when gates go on and off | nothing outside rules |
+| adapters | GitHub (Octokit), Docker (dockerode), runner processes, storage | rules |
+| app | Electron main process, CLI socket server | rules, adapters |
+
+Adapters are passed in, never reached globally (like diffpack's injected `Fetcher`), so tests use fakes. The GitHub adapter sits behind one interface, so a GitHub App can replace the personal token later.
+
+### Window stack
+
+- React 19, TanStack Router (hash history, because Electron loads local files), TanStack Query fed by IPC events, TanStack Virtual for long logs, Base UI components.
+- Plain CSS with CSS variables for the terminal colours, one file per area (like nightbar and diffpack).
+- JetBrains Mono from `@fontsource`.
+
+### Build and install
+
+- electron-vite builds the main process, preload and window; electron-builder makes `Backyard.app` and rebuilds native modules (`better-sqlite3`) for Electron.
+- `bun run app:install` builds the app and copies it to /Applications.
+- No Apple signing or notarization (built and used on my own Mac only), no auto-update, no published app releases. The app shows the commit it was built from.
+
+### Capacity settings
+
+| Setting | Example | Meaning |
+|---|---|---|
+| Max parallel jobs | 3 | At most this many job containers run at once |
+| When full | Offline / Queue | What happens when all slots are busy |
+| Max total jobs (Queue mode only) | 6 | Running + waiting. Here: 3 running, 3 waiting |
+
+Rule: the Mac accepts new work while `running + waiting < limit`. The limit is "max parallel jobs" in Offline mode and "max total jobs" in Queue mode. When the limit is reached, the app takes all gates offline. When a job finishes, the gates come back online.
+
+### Quitting, sleep and draining
+
+- **Drain on quit.** Before quitting, the app cancels jobs that are still waiting for the Mac and re-runs their workflow runs. The re-run's pick job sees the Mac offline and uses GitHub.
+- **Keep awake.** While the app has accepted jobs, it keeps the Mac from sleeping (Electron's `powerSaveBlocker`).
+- A hard crash cannot drain. Waiting jobs continue when the Mac is back, or I re-run them by hand. GitHub cancels a job that waits more than 24 hours.
+
+### Look
+
+Terminal style: dark background, JetBrains Mono everywhere, prompt-style headings (`$ backyard status`), text glyphs for states (`▶ running`, `◷ waiting`, `✓ passed`, `✕ failed`). Mockups: [Backyard app mockups](https://claude.ai/artifact/UByJPUBme4QdUCdj7PCkin) (private to me).
+
+### Main window
+
+Sidebar with four screens:
+
+- **Jobs:** running and waiting jobs (repo, workflow, branch or PR, current step, duration), capacity at a glance, recent results, and an event log (gates online/offline, containers started). A job opens its **job detail**: steps with durations and the live log (follow, search, wrap, copy), plus "open on GitHub" and "cancel".
+- **History:** past jobs with result, where they ran (Mac, or GitHub and why: Mac full, fork PR, drained on quit), duration, and links to logs or the GitHub run. Filters by repo, result and place.
+- **Repos:** add a repo (registers its gate and sets `RUNNER_STATUS_TOKEN`), gate status, token status, Docker access per repo, pause or resume a repo.
+- **Settings:** capacity (max parallel jobs, Offline/Queue, max total jobs), app (start at login, menu bar icon, keep awake, drain on quit), GitHub (token, how often to check), Docker (engine, job image, cache volume).
+
+### Menu bar icon (optional)
+
+Off by default; turned on in Settings. It is a small summary, not the main UI: an icon that shows the state (idle, number of running jobs, paused, offline or error), and a menu with running and waiting jobs plus "open backyard", "pause" and "quit (drains queue)". Settings choose what the icon shows (icon only, running count, or running/waiting).
+
+### Where the data comes from
+
+- The runner's job hooks (`ACTIONS_RUNNER_HOOK_JOB_STARTED` / `_COMPLETED`) report repo, run and workflow to the app.
+- The container's output and the runner's log files for the running job (to verify: `_diag/pages/`, made readable by mounting a folder per job).
+- The GitHub API for run links and final results.
+
+### Storage
+
+Everything lives in the app's data folder (`~/Library/Application Support/backyard/`). There is no database server.
+
+| Data | Where | Why |
+|---|---|---|
+| Settings (capacity, menu bar, polling…) | JSON file | Small, rarely changes |
+| Repo list | JSON file | Small |
+| GitHub token | macOS keychain, through Electron's `safeStorage` | Secret |
+| Running and waiting jobs, gate status | Memory only | Live state. GitHub is the source of truth, so after a restart the app asks again |
+| Job history | SQLite (one file) | Grows every day; the History screen filters and pages through it |
+| Job logs | Plain text files, one per job | Can be large. History stores only the file path. Logs older than N days are deleted (setting) |
+
+Backyard keeps its own history because GitHub does not know the Backyard-specific parts: whether a job ran on the Mac or on GitHub, why it went to GitHub (Mac full, fork PR, drained on quit), and how long it waited in the queue.
+
+SQLite is reached through `better-sqlite3`, or Node's built-in `node:sqlite` if it is stable in the Electron version we use. Drizzle (typed queries in TypeScript) is optional; history is only one or two tables.
+
+## GitHub access
+
+- **The app** uses one fine-grained personal access token, stored in the keychain. It needs to register runners, read, cancel and re-run jobs, and set repo secrets (exact permissions: see "To verify").
+- **`RUNNER_STATUS_TOKEN`** in each repo is a separate token that can only read runner status ("Administration: read"). A leaked repo secret can then do nothing else.
+
+## Versions and releases
+
+- semantic-release (like diffpack) tags releases `v1.2.3` from Conventional Commits, and moves a `v1` tag along, for the `pick-runner` action that other repos use. A breaking change to the action becomes `v2`.
+- The job image is published by CI with a version tag; the app pins one.
+- The app has no releases: it is built from source on my Mac.
+- Branches follow my usual flow: work branches into `development`, release pull requests from `development` into `main`.
+
+## Testing
+
+- **Core:** Vitest through `vp test`, with fakes for GitHub and Docker. The rules zone is pure logic, so most tests need no fakes at all.
+- **Docker integration:** tests against real Docker run in CI on GitHub's Ubuntu runners (they have Docker).
+- **Window:** Playwright opens the React window in a normal browser, with a fake core behind the messages. It does not cover Electron itself.
+- **`pick-runner` action:** a test workflow in Backyard's CI, then fundo as the canary: a new version is tried there before the `v1` tag moves.
+
+## Repo tooling
+
+Same setup as my other repos:
+
+- bun workspaces, Vite+ (`vp` for test, lint, format, check), TypeScript 7.
+- fallow (dead code, duplication, boundaries) in a husky pre-commit hook and in CI; jscpd.
+- actionlint (checks workflow and action files) and zizmor (security checks for GitHub Actions), since Backyard ships an action.
+- Branch-name check, and one "All checks passed" job as the required check on `development`.
+- Self-hosted Renovate: one weekly PR into `development` on Saturdays (shared with nightbar), 14-day minimum release age.
+- AGENTS.md / CLAUDE.md with commands and conventions.
+
+## Security
+
+- Untrusted events (fork pull requests, Dependabot) never run on the Mac (pick-runner rule).
+- Every job runs in its own fresh container, deleted afterwards. It cannot see my home folder, SSH keys or keychain, because nothing from the Mac is mounted except the cache volume.
+- **Docker access is off by default.** Jobs that use `services:` or `container:` need access to Docker itself, which gives them control over Docker on the Mac. This is a per-repo setting, only for my own repos.
+- Backyard holds no secrets. The app keeps its GitHub token encrypted with Electron's `safeStorage` (backed by the macOS keychain).
+
+## Known limitations
+
+- **Personal GitHub account.** Runners can only be registered per repo (account-wide runners need an organization). The app handles this: one gate per repo, one-time runners per job. `RUNNER_STATUS_TOKEN` must be set in every repo (the app can do it).
+- **arm64 vs x64.** The containers are arm64 Linux, `ubuntu-latest` is x64. Most JS tooling does not care. Option: fall back to `ubuntu-24.04-arm` so both paths use the same CPU type.
+- **Shared Docker VM.** Job containers are less separated from each other than separate VMs. Acceptable because only trusted events run on the Mac.
+- **Electron size.** The app uses roughly 150–300 MB of RAM. Irrelevant on this Mac.
+- **Small overshoot.** Two workflows can check the gate in the same second, and one workflow run can contain several jobs. So the queue can briefly hold one or two jobs more than the limit. They just wait a bit longer.
+- **Polling delay.** A waiting job can take a few seconds until the app notices it.
+
+## Decisions
+
+| Topic | Decision | Why | Alternatives considered |
+|---|---|---|---|
+| Scope | Runner only; the workflow library is a separate project (factory) | Focus on one idea first | Workflow library and runner in one repo |
+| Pick-runner | Composite action in Backyard, `@v1` | One shared file, each repo keeps control of its own jobs | Reusable workflow in Backyard; copying the logic into every repo |
+| Repo visibility | Public | Public repos cannot use actions from a private repo | Private with "Accessible from repositories owned by the user" (private repos only) |
+| Where jobs run | Fresh Linux container per job | Clean state every job, matches the Ubuntu fallback, isolated from my files, no port clashes between parallel jobs | Native macOS with a separate user; one long-running Ubuntu VM; one VM per repo |
+| Container technology | Docker API (OrbStack, Docker Desktop or Colima) | Familiar, mature, official runner image, path to `services:` support | Apple `container` (stronger separation, but young and Swift-centric); Tart (Tartelet is unmaintained) |
+| App technology | Standard Electron desktop app + TypeScript + React, menu bar icon optional | My own stack, so I can read and maintain it | Swift + SwiftUI (I don't know Swift); Tauri (Rust backend) |
+| Where core runs | Electron main process; window via IPC, CLI via local socket, shared Zod messages | One thing to install; "app running" = "Backyard available" | Separate background service (launchd); no CLI |
+| Core structure | Zones (rules, adapters, app) enforced by fallow; adapters passed in | Testable rules, no tangles, same approach as diffpack | Feature folders without import rules |
+| Styling | Plain CSS with CSS variables | Small custom look, same as nightbar and diffpack | Tailwind 4 |
+| Font | JetBrains Mono | Readable in logs, as in the mockups | Geist Mono |
+| Build | electron-vite + electron-builder | Well-known Electron setup, fewer surprises | Vite+ with electron-builder; Electron Forge |
+| GitHub sign-in | Fine-grained personal token; GitHub App later | Quick to set up; adapter allows the switch | GitHub App from the start |
+| Job image | Built in CI, published to GHCR, pinned by the app | Repeatable and versioned | Built on the Mac |
+| Releases | Tags for the action only; app built from source | Other repos depend only on the action | Also release the app |
+| Window tests | Playwright in a browser against a fake core | Fast, stable, runs on GitHub's Ubuntu runners | Real Electron app; both |
+| Accept signal | Per-repo gate runner | Needs nothing outside GitHub; GitHub takes it offline if the Mac disappears | Reservation endpoint through a tunnel (see Future) |
+| Noticing waiting jobs | Ask GitHub every few seconds | Simple, free, no public address needed | Webhooks (see Future) |
+| GitHub account | Stay personal for now | No migration of repos and integrations | Free GitHub organization |
+| Renovate | Weekly on Saturdays, shared with nightbar | Every weekday is already taken | Another day; no Renovate yet |
+| Terraform | Not now | Extra state, tooling and secrets for little gain today | OpenTofu later |
+
+## Future considerations
+
+- **Workflow library (separate project: factory).** Reusable test and deploy workflows (bun tests, Cloudflare, Vercel, All-Inkl FTP) that my repos point to, so I stop repeating CI setup. Its workflows would use Backyard's `pick-runner` action.
+- **Webhooks instead of asking.** GitHub sends a `workflow_job` event the moment a job is queued. The app would react instantly instead of after a few seconds, and make fewer API calls. It needs a public address for the Mac, for example a Cloudflare Tunnel, and a check of GitHub's webhook signature. A GitHub App would make this easier (one webhook for all repos).
+- **Reservation endpoint.** Instead of checking the gate, the pick job asks the app directly through the tunnel ("can you take this?") and the app reserves a place in one step. This removes the overshoot. GitHub's OIDC tokens prove the request comes from my repos.
+- **GitHub App instead of a personal token.** Short-lived tokens, installed per repo, and the natural base for webhooks.
+- **GitHub organization.** One runner pool, organization secrets (one `RUNNER_STATUS_TOKEN`), rules for all repos at once.
+- **Apple `container` as a second engine.** One VM per job for stronger separation. The app keeps the container code behind one interface (start, stop, logs) so another engine can be added.
+- **Native macOS mode.** For repos that need macOS (Swift/Xcode builds), with a separate label such as `backyard-macos`.
+- **More app settings.** Pause on battery, priority per repo, CPU and memory per container.
+- **Infrastructure as code.** OpenTofu for GitHub repo settings, Cloudflare and Vercel.
+
+## To verify before building
+
+1. Memory use of an idle gate runner.
+2. Start time of a job container from the job image.
+3. fundo's test suite time: container (with and without cache) vs GitHub-hosted.
+4. Live logs: where the runner writes the output of a running job, and how the app reads it.
+5. `services:` support with Docker access enabled.
+6. Exact token permissions the app needs (create one-time runners, read jobs, cancel and re-run, set secrets).
+7. Licenses: OrbStack is free for personal use only, Docker Desktop is free for personal use and small companies, Colima is free.
+8. Current state of GitHub's announced fee for self-hosted runners in private repos.
+9. Whether `node:sqlite` is stable in the Electron version we use (else `better-sqlite3`).
+
+## Roadmap
+
+1. **Repo setup:** bun workspace, tooling (Vite+, fallow, husky, actionlint, zizmor), CI with "All checks passed", branch-name check, Renovate, AGENTS.md.
+2. **Spike:** answer "To verify" points 1–5, build the first job image.
+3. **`pick-runner` action and job image publishing:** action with tests, first `v1` release, image published to GHCR.
+4. **Core and CLI:** add repos, gate runners, polling, container per job, capacity rules, history. Then switch fundo to the action and retire its old `fundo-mac` runner (the old runner keeps working until then, because the action only sees Backyard's gates).
+5. **Electron app:** main window with jobs, live logs, history, repos and settings; drain on quit, keep awake.
+6. **Menu bar icon (optional):** status summary and quick actions.
+7. **Later:** items from "Future considerations".
