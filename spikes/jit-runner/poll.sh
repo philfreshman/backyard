@@ -260,7 +260,10 @@ idle_runners() {
   docker ps --filter "label=$SPIKE_LABEL" --filter "label=backyard.repo=$repo" \
     --format '{{.Label "backyard.started"}} {{.Names}}' | sort -n |
     while read -r _ name; do
-      docker logs "$name" 2>&1 | grep -qF 'Running job' || echo "$name"
+      # Not `grep -q`: it stops reading at the first match, a long log then
+      # fails `docker logs` with SIGPIPE, and pipefail made a busy runner
+      # look idle.
+      docker logs "$name" 2>&1 | grep -F 'Running job' >/dev/null || echo "$name"
     done
 }
 
