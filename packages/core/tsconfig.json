@@ -1,0 +1,8 @@
+{
+	"extends": "../../tsconfig.base.json",
+	"compilerOptions": {
+		// Node only, never Bun: core runs in Electron's main process.
+		"types": ["node"]
+	},
+	"include": ["src"]
+}
