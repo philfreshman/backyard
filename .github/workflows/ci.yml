@@ -1,0 +1,313 @@
+name: CI
+
+# Repeats the pre-commit checks, so nothing gets in by skipping the hook, and
+# checks the workflow and action files, since Backyard ships an action. Every
+# job runs on a GitHub-hosted runner: Backyard's own CI never runs on the Mac.
+#
+# Pull requests run on every commit. Pushes run only on development and main,
+# so a work branch is not checked twice (once for the push, once for its pull
+# request). `edited` re-runs the checks when the base of a pull request is
+# changed, for example to main. The cost: editing a pull request's title or
+# body re-runs every check too.
+on:
+  pull_request:
+    branches: [development, main]
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [development, main]
+
+# A new commit on a pull request cancels the pull request's older run. Every
+# push run gets a group of its own (its run ID), so pushes to development or
+# main never cancel or replace each other: a shared group keeps only one
+# pending run, so quick merges in a row would drop the runs in between.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# No job gets a permission it does not ask for below.
+permissions: {}
+
+env:
+  # The bun version the project is developed with.
+  # renovate: datasource=npm depName=bun
+  BUN_VERSION: 1.4.5
+
+jobs:
+  # Typecheck, lint, format check, unit tests and jscpd: the hook's first
+  # steps, in the same order.
+  checks:
+    name: Typecheck, lint, format, tests, jscpd
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # `./`, not GitHub's newer `$/` form that zizmor asks for: actionlint
+      # 1.7.12 cannot read `$/` yet. Switch once it can.
+      - uses: ./.github/actions/install # zizmor: ignore[self-repository]
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - run: bun run typecheck
+      - run: bun run lint
+      - run: bun run format:check
+      - run: bun run test
+      - run: bun run jscpd
+
+  # The hook's last step for the whole pull request: only findings the pull
+  # request brings fail it, and a warning fails it as well as an error.
+  fallow-audit:
+    name: fallow audit (PR gate)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The audit compares with the base commit, so it needs the history.
+          fetch-depth: 0
+
+      # `./`, not GitHub's newer `$/` form that zizmor asks for: actionlint
+      # 1.7.12 cannot read `$/` yet. Switch once it can.
+      - uses: ./.github/actions/install # zizmor: ignore[self-repository]
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      # A pull request run checks out the merge of the pull request into its
+      # base, so comparing with the base commit gives exactly what the pull
+      # request changes.
+      - name: fallow audit
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          verdict="$(bunx fallow audit --base "$BASE_SHA" --quiet --format json | jq -r .verdict)" || true
+          if [ "$verdict" != "pass" ]; then
+            bunx fallow audit --base "$BASE_SHA" --quiet || true
+            echo "::error::fallow audit verdict: ${verdict:-none}. Fix the findings above."
+            exit 1
+          fi
+          echo "fallow audit verdict: pass"
+
+  # The audit above never looks at files a pull request does not touch, so
+  # this catches drift that lands any other way: a direct push, or a config
+  # change that makes code elsewhere unused.
+  fallow-full:
+    name: fallow (full repo)
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # `./`, not GitHub's newer `$/` form that zizmor asks for: actionlint
+      # 1.7.12 cannot read `$/` yet. Switch once it can.
+      - uses: ./.github/actions/install # zizmor: ignore[self-repository]
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - run: bun run fallow --fail-on-issues
+
+  # The release on main picks its version and writes its notes from commit
+  # messages, so every commit a pull request brings must be a Conventional
+  # Commit. Merge commits and GitHub's `Revert "…"` are allowed.
+  commits:
+    name: Conventional commits
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check commit messages
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          pattern='((build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([^)]+\))?!?: .+|Revert ".+")'
+          bad=$(git log --no-merges --format='%h %s' "$BASE_SHA..$HEAD_SHA" | grep -vE "^[0-9a-f]+ $pattern$" || true)
+          if [ -n "$bad" ]; then
+            echo "::error::These commits are not Conventional Commits (type(scope): description):"
+            echo "$bad"
+            exit 1
+          fi
+          echo "Every commit is a Conventional Commit."
+
+  # Same rule as nightbar, plus `ci/`: work branches are <type>/<kebab-case>,
+  # and main only takes pull requests from development. Renovate's branches
+  # need the `update/` prefix.
+  branch-name:
+    name: Branch name
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check branch name
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          echo "Pull request: $HEAD_REF -> $BASE_REF"
+
+          if [ "$BASE_REF" = "main" ]; then
+            if [ "$HEAD_REF" != "development" ]; then
+              echo "::error::Pull requests into main must come from development, not '$HEAD_REF'."
+              exit 1
+            fi
+            echo "development -> main: fine."
+            exit 0
+          fi
+
+          pattern='^(feat|fix|chore|update|docs|refactor|build|test|ci)/[a-z0-9]+(-[a-z0-9]+)*$'
+          if ! printf '%s' "$HEAD_REF" | grep -Eq "$pattern"; then
+            echo "::error::Branch '$HEAD_REF' does not follow the naming rule <type>/<short-description>, for example feat/pick-runner."
+            echo "Allowed types: feat, fix, chore, update, docs, refactor, build, test, ci. Use lowercase letters, digits and single hyphens."
+            exit 1
+          fi
+          echo "Branch name is fine."
+
+  # Checks every workflow for mistakes: wrong keys, bad expressions, and
+  # shellcheck over every `run:` script. It does not look inside action.yml
+  # files; zizmor and the shellcheck job below cover those.
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      # renovate: datasource=github-releases depName=rhysd/actionlint
+      ACTIONLINT_VERSION: 1.7.12
+      # The SHA-256 of actionlint_<version>_linux_amd64.tar.gz, from the
+      # release's checksums file. Update it together with the version.
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install actionlint
+        run: |
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/$archive" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$archive"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          tar --extract --gzip --file "$RUNNER_TEMP/$archive" --directory "$RUNNER_TEMP" actionlint
+
+      # shellcheck comes with the ubuntu-latest image.
+      - name: Run actionlint
+        run: '"$RUNNER_TEMP/actionlint" -color'
+
+  # actionlint never sees the steps of a composite action, so actions keep
+  # their shell logic in .sh files and their `run:` steps stay one-line calls.
+  # This checks every tracked .sh file, and passes when there is none.
+  shellcheck:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # shellcheck comes with the ubuntu-latest image.
+      - name: Run shellcheck
+        run: |
+          shellcheck --version
+          git ls-files -z -- '*.sh' | xargs -0 --no-run-if-empty shellcheck
+
+  # Security checks for workflows and actions: template injection, excessive
+  # permissions, unpinned actions, leaked credentials and more. Findings fail
+  # the job and show as annotations; nothing is uploaded to code scanning.
+  zizmor:
+    name: zizmor
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      # renovate: datasource=pypi depName=zizmor
+      ZIZMOR_VERSION: 1.32.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
+        with:
+          version: ${{ env.ZIZMOR_VERSION }}
+          advanced-security: false
+          annotations: true
+
+  # The one required check on development. It always runs and fails unless
+  # every other job succeeded, so a failed, cancelled or wrongly skipped job
+  # cannot slip through. Some jobs only run for one event; on the other event
+  # they are skipped by design, and only those skips count as passed. A job
+  # skipped for any other reason, for example because a job it needs failed,
+  # fails this check.
+  all-checks-passed:
+    name: All checks passed
+    if: always()
+    needs: [checks, fallow-audit, fallow-full, commits, branch-name, actionlint, shellcheck, zizmor]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Fail unless every job passed or was skipped by design
+        env:
+          EVENT: ${{ github.event_name }}
+          NEEDS: ${{ toJSON(needs) }}
+          # The number of jobs in `needs` above. Keep the two in step.
+          NEEDED_JOBS: 8
+        run: |
+          # Keep in step with the `if:` of each job above.
+          case "$EVENT" in
+            pull_request) skipped_by_design=" fallow-full " ;;
+            push) skipped_by_design=" fallow-audit commits branch-name " ;;
+            *) skipped_by_design=" " ;;
+          esac
+
+          # Read every result first, so a jq error stops the step here, and
+          # a missing result fails it instead of leaving fewer jobs to check.
+          results="$(jq -r 'to_entries[] | "\(.key) \(.value.result)"' <<< "$NEEDS")"
+          count=$(grep -c . <<< "$results" || true)
+          if [ "$count" -ne "$NEEDED_JOBS" ]; then
+            echo "::error::Expected $NEEDED_JOBS job results, got $count."
+            exit 1
+          fi
+
+          failed=0
+          while read -r job result; do
+            echo "$job: $result"
+            if [ "$result" = "success" ]; then
+              continue
+            fi
+            if [ "$result" = "skipped" ] && [[ "$skipped_by_design" == *" $job "* ]]; then
+              continue
+            fi
+            echo "::error::$job ended with '$result'."
+            failed=1
+          done <<< "$results"
+
+          if [ "$failed" -ne 0 ]; then
+            exit 1
+          fi
+          echo "Every check that had to run passed."
