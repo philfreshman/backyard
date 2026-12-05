@@ -1,0 +1,67 @@
+# CLAUDE.md
+
+## What Backyard is
+
+Backyard runs the GitHub Actions jobs of my repositories on my Mac (M3 Pro) when it is free, and lets them fall back to GitHub-hosted runners when it is not. GitHub-hosted runners are slow, and the Mac is idle while I wait for them.
+
+It has three parts:
+
+- **Backyard app**: an Electron desktop app (TypeScript, React) that runs each job in a fresh Docker container, plus a `backyard` CLI.
+- **`pick-runner` action**: a composite GitHub Action other repos use to send their jobs to the Mac or to GitHub (`philfreshman/backyard/actions/pick-runner@v1`).
+- **Job image**: the Docker image each job runs in, published to `ghcr.io/philfreshman/backyard-runner`.
+
+**Status:** design done, nothing built yet. Work follows the milestones on GitHub.
+
+## Where to look first
+
+- **[docs/overview.md](docs/overview.md)** is the source of truth: how a job reaches the Mac, the app's structure, storage, security, every decision with its alternatives, and the "To verify" list. Read the sections an issue names before starting it. When a decision changes, update this file in the same PR.
+- **GitHub milestones 1–6** follow the roadmap at the end of the overview. Each milestone has a parent issue with the order of its sub-issues and the rules that apply to all of them. Read the parent before a sub-issue.
+- **Mockups** of the app: linked in the overview under "Look" (private to me; ask for screenshots if you cannot open them).
+
+## Related repos (all in `~/Projects`)
+
+| Repo | Why it matters here |
+|:--|:--|
+| `fundo` | Prior art: its `.github/workflows/test.yml` pick job, `scripts/setup-ci-runner.sh`, the `fundo-mac` runner and the `RUNNER_STATUS_TOKEN` secret. First real user of Backyard and the canary for new action versions |
+| `diff/diffpack` | The model for repo tooling (`package.json` scripts, `.husky/pre-commit`, `ci.yml`, `renovate.json`, `.releaserc.json`, `AGENTS.md`) and for how issues are written (parent issue + lettered sub-issues) |
+| `nightbar` | Plain-CSS styling approach; shares the Saturday Renovate slot with Backyard |
+| `factory` | Separate future project: a library of reusable workflows that will use `pick-runner`. Nothing from it belongs here |
+
+## Rules that are easy to break
+
+- **The repo is public.** No secrets in any file, workflow, issue or example. Secrets live in the repos that use Backyard.
+- **Backyard's own CI never runs on the Mac.** Every job in `.github/workflows/` uses a GitHub-hosted runner.
+- **Untrusted events never reach the Mac.** Fork pull requests and Dependabot always go to GitHub. Any change to `pick-runner`'s trust rule needs a test for each event type.
+- **`pick-runner` never fails the calling workflow.** On a missing token, an API error or a timeout it answers `ubuntu-latest`.
+- **Zones in `packages/core/src`**, enforced by fallow: `rules` imports nothing outside `rules`; `adapters` may import `rules`; `app` may import both.
+- **Adapters are passed in, never reached globally**, so tests use fakes (like diffpack's injected `Fetcher`).
+- **core uses Node APIs only**, no `Bun.*`. It runs in Electron's main process. Bun stays the package manager and script runner.
+- **Pin exact versions**: dependencies, and actions by commit SHA with a `# vX.Y.Z` comment.
+- **Run test jobs on the Mac only from a private test repo or fundo**, never from a public repo.
+
+## Git and GitHub workflow
+
+- `development` is the default branch. Branch off the latest `development` (`feat/…`, `fix/…`, `docs/…`, `ci/…`) and open the PR into `development`. `main` is for releases only: release PRs go from `development` into `main`, and semantic-release tags from there.
+- Conventional Commits. No `Co-Authored-By: Claude` trailer and no "Generated with Claude Code" line in commits or PR bodies.
+- Stage files by explicit path, never `git add -A` or `git add .`. Other sessions may have untracked files in the same working tree. Check with `git diff --cached --stat` before committing.
+- Before every commit and push, check `git branch --show-current`. Push with an explicit refspec (`git push origin HEAD:<branch>`), never a bare `git push`: the checkout has been switched to `development` mid-session in other repos, and bare pushes then landed on it.
+- Each commit is final for the lines it touches. A later commit on the same branch must not rework what an earlier one added; rebuild the commits with `git reset --soft <base>` instead.
+- Never use `git stash` to set changes aside for a check. Copy the files to the scratchpad and restore them with `git show HEAD:<path>`.
+- **Issue progress goes in the issue body** (tick the boxes, add PR links), not in status comments.
+
+## Working with me
+
+- I am a web developer (TypeScript, React, bun, Vite). I don't know Swift. Prefer stacks I can read and maintain.
+- Plain, direct language. Explain a technical term briefly when you need one.
+- When several decisions need my input, ask them one at a time as clickable choices, recommended option first. Then write the results into `docs/overview.md` once.
+- Docker on the Mac is OrbStack.
+
+## Things learned in my other repos
+
+- **fallow counts a renamed function or type as new.** A rename commit can fail the audit gate for complexity or dead code that was already there. Run `fallow audit` before a rename and fix real findings in a separate commit before it.
+- **"Flaky" Playwright tests are usually the wrong server.** A preview server without `--strictPort` moves to the next free port, and Playwright then tests whatever else answers (often another worktree's build). Always use `--strictPort`, and check the port with `lsof -ti:<port> -sTCP:LISTEN` before believing a strange failure.
+- **The Claude desktop app's Browser pane pauses animation when hidden** (`document.hidden` is true, `requestAnimationFrame` stops). Screenshots then show only the first frame. Don't judge live updates (like a following log) from a screenshot of a hidden pane.
+
+## Commands
+
+None yet. Milestone 1 (issue #2) adds the bun workspace and its scripts; list them here when it lands.
