@@ -1,0 +1,119 @@
+name: CI
+
+# Repeats the pre-commit checks, so nothing gets in by skipping the hook, and
+# checks the workflow and action files, since Backyard ships an action. Every
+# job runs on a GitHub-hosted runner: Backyard's own CI never runs on the Mac.
+#
+# Pull requests run on every commit. Pushes run only on development and main,
+# so a work branch is not checked twice (once for the push, once for its pull
+# request). `edited` re-runs the checks when the base of a pull request is
+# changed, for example to main. The cost: editing a pull request's title or
+# body re-runs every check too.
+on:
+  pull_request:
+    branches: [development, main]
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [development, main]
+
+# A new commit on a pull request cancels the pull request's older run. Every
+# push run gets a group of its own (its run ID), so pushes to development or
+# main never cancel or replace each other: a shared group keeps only one
+# pending run, so quick merges in a row would drop the runs in between.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# No job gets a permission it does not ask for below.
+permissions: {}
+
+env:
+  # The bun version the project is developed with.
+  # renovate: datasource=npm depName=bun
+  BUN_VERSION: 1.4.5
+
+jobs:
+  # Typecheck, lint, format check, unit tests and jscpd: the hook's first
+  # steps, in the same order.
+  checks:
+    name: Typecheck, lint, format, tests, jscpd
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # `./`, not GitHub's newer `$/` form that zizmor asks for: actionlint
+      # 1.7.12 cannot read `$/` yet. Switch once it can.
+      - uses: ./.github/actions/install # zizmor: ignore[self-repository]
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - run: bun run typecheck
+      - run: bun run lint
+      - run: bun run format:check
+      - run: bun run test
+      - run: bun run jscpd
+
+  # The hook's last step for the whole pull request: only findings the pull
+  # request brings fail it, and a warning fails it as well as an error.
+  fallow-audit:
+    name: fallow audit (PR gate)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The audit compares with the base commit, so it needs the history.
+          fetch-depth: 0
+
+      # `./`, not GitHub's newer `$/` form that zizmor asks for: actionlint
+      # 1.7.12 cannot read `$/` yet. Switch once it can.
+      - uses: ./.github/actions/install # zizmor: ignore[self-repository]
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      # A pull request run checks out the merge of the pull request into its
+      # base, so comparing with the base commit gives exactly what the pull
+      # request changes.
+      - name: fallow audit
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          verdict="$(bunx fallow audit --base "$BASE_SHA" --quiet --format json | jq -r .verdict)" || true
+          if [ "$verdict" != "pass" ]; then
+            bunx fallow audit --base "$BASE_SHA" --quiet || true
+            echo "::error::fallow audit verdict: ${verdict:-none}. Fix the findings above."
+            exit 1
+          fi
+          echo "fallow audit verdict: pass"
+
+  # The audit above never looks at files a pull request does not touch, so
+  # this catches drift that lands any other way: a direct push, or a config
+  # change that makes code elsewhere unused.
+  fallow-full:
+    name: fallow (full repo)
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # `./`, not GitHub's newer `$/` form that zizmor asks for: actionlint
+      # 1.7.12 cannot read `$/` yet. Switch once it can.
+      - uses: ./.github/actions/install # zizmor: ignore[self-repository]
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - run: bun run fallow --fail-on-issues
