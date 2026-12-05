@@ -1,5 +1,7 @@
 # AGENTS.md
 
+The guide for every coding agent working in this repo: the commands, the gates, the rules that are easy to break and the git workflow. [docs/overview.md](docs/overview.md) holds the design and the reasons behind it.
+
 ## What Backyard is
 
 Backyard runs the GitHub Actions jobs of my repositories on my Mac (M3 Pro) when it is free, and lets them fall back to GitHub-hosted runners when it is not. GitHub-hosted runners are slow, and the Mac is idle while I wait for them.
@@ -26,6 +28,47 @@ It has three parts:
 | `diff/diffpack` | The model for repo tooling (`package.json` scripts, `.husky/pre-commit`, `ci.yml`, `renovate.json`, `.releaserc.json`, `AGENTS.md`) and for how issues are written (parent issue + lettered sub-issues) |
 | `nightbar` | Plain-CSS styling approach; shares the Saturday Renovate slot with Backyard |
 
+## Commands
+
+Run from the repo root; each covers every workspace package.
+
+| Command | What it does |
+|:--|:--|
+| `bun install` | Install dependencies (exact pins and a 14-day minimum release age; see `bunfig.toml`) |
+| `bun run typecheck` | `tsc --build` over every package and the root config files |
+| `bun run lint` / `lint:fix` | Type-aware oxlint through `vp lint` |
+| `bun run format` / `format:check` | oxfmt through `vp fmt` |
+| `bun run test` | Vitest through `vp test`, one project per package |
+| `bun run jscpd` | Copied code in `packages/` and `apps/` (config: `.jscpd.json`); fails on any copied block |
+| `bun run fallow` | Full fallow run: dead code, duplication, complexity and the zone boundaries (config: `.fallowrc.jsonc`) |
+| `bun run fallow:audit --base <ref>` | fallow on the changes since `<ref>`; fails only on findings the change introduces. The hook uses `--base "$(git merge-base origin/development HEAD)"`. Without `--base`, a pushed branch is compared with its own upstream, and the audit checks nothing |
+
+Check workflow and action changes locally before pushing. These tools are not npm packages: install actionlint and shellcheck yourself (for example with Homebrew, which installs the latest actionlint; when a finding differs from CI, match `ACTIONLINT_VERSION` in `ci.yml`), and [uv](https://docs.astral.sh/uv/) for `uvx`. The `sed` part reads the version CI uses, so the command never goes stale.
+
+```bash
+# Every workflow, with shellcheck over their `run:` scripts
+actionlint
+
+# Every tracked .sh file, as CI runs it
+git ls-files -z -- '*.sh' | xargs -0 -r shellcheck
+
+# zizmor at ZIZMOR_VERSION from ci.yml; the token turns on its online checks
+GH_TOKEN=$(gh auth token) uvx zizmor@"$(sed -n 's/^ *ZIZMOR_VERSION: //p' .github/workflows/ci.yml)" .
+
+# After changing renovate.json: validate it with RENOVATE_VERSION from renovate.yml
+bunx --package renovate@"$(sed -n 's/^ *RENOVATE_VERSION: //p' .github/workflows/renovate.yml)" renovate-config-validator --strict
+```
+
+## Gates
+
+`bun install` sets up a husky pre-commit hook (`.husky/pre-commit`). It runs typecheck, lint, format check, tests and jscpd, then `fallow audit` against the commit where the branch left `development`, and stops the commit when any step fails or the audit verdict is not `pass`. It checks the working tree, not only the staged files, so CI is the backstop. Fix the finding; don't skip the hook with `--no-verify`.
+
+CI (`.github/workflows/ci.yml`) runs on every pull request into `development` or `main` and every push to them. Both run the hook's typecheck, lint, format check, tests and jscpd. A pull request also gets the fallow audit of its changes, the commit-message check and the branch-name check (`<type>/<kebab-case>` with type feat, fix, chore, update, docs, refactor, build, test or ci; `main` only takes `development`); a push gets the full fallow run instead. Both also run actionlint, shellcheck over every tracked `.sh` file, and zizmor. Its "All checks passed" job is meant to be the only required check on `development`; branch protection is not set up yet.
+
+actionlint does not look inside `action.yml`: composite actions (notably `actions/pick-runner`) keep their shell logic in `.sh` files so shellcheck covers it, and their `run:` steps stay one-line calls. A zizmor or actionlint finding is fixed, or ignored on its line with a comment saying why; never ignored for a whole file or rule.
+
+**fallow counts a renamed function or type as new.** A rename commit can fail the audit gate for complexity or dead code that was already there. Run `bun run fallow:audit --base "$(git merge-base origin/development HEAD)"` before a rename and fix real findings in a separate commit before it.
+
 ## Rules that are easy to break
 
 - **The repo is public.** No secrets in any file, workflow, issue or example. Secrets live in the repos that use Backyard.
@@ -41,36 +84,17 @@ It has three parts:
 ## Git and GitHub workflow
 
 - `development` is the default branch. Branch off the latest `development` (`feat/…`, `fix/…`, `docs/…`, `ci/…`) and open the PR into `development`. `main` is for releases only: release PRs go from `development` into `main`, and semantic-release will tag releases from there (issue #17).
-- Conventional Commits. No `Co-Authored-By: Claude` trailer and no "Generated with Claude Code" line in commits or PR bodies.
+- Conventional Commits. No agent attribution, such as a `Co-Authored-By:` trailer for an agent or a "Generated with …" line, in commits or PR bodies.
 - Stage files by explicit path, never `git add -A` or `git add .`. Other sessions may have untracked files in the same working tree. Check with `git diff --cached --stat` before committing.
 - Before every commit and push, check `git branch --show-current`. Push with an explicit refspec (`git push origin HEAD:<branch>`), never a bare `git push`: the checkout has been switched to `development` mid-session in other repos, and bare pushes then landed on it.
 - Each commit is final for the lines it touches. A later commit on the same branch must not rework what an earlier one added; rebuild the commits with `git reset --soft <base>` instead.
 - Never use `git stash` to set changes aside for a check. Copy the files to the scratchpad and restore them with `git show HEAD:<path>`.
 - **Issue progress goes in the issue body** (tick the boxes, add PR links), not in status comments.
 
-## Things learned in my other repos
+## Renovate and pinned tool versions
 
-- **fallow counts a renamed function or type as new.** A rename commit can fail the audit gate for complexity or dead code that was already there. Run `fallow audit` before a rename and fix real findings in a separate commit before it.
+Renovate (`renovate.json`, run daily by `.github/workflows/renovate.yml`) opens one grouped PR into `development` on Saturdays and merges it itself once every check is green. A tool version pinned in a workflow or Dockerfile needs a `# renovate: datasource=… depName=…` comment right above its `*_VERSION` key, or Renovate never updates it. In workflows and actions only, a release download checked against a SHA-256 puts its `*_SHA256` key between the comment and the `*_VERSION` key (see actionlint in `ci.yml`); the manager for that does not read Dockerfiles, and a key between the comment and the `ARG` there stops Renovate from seeing the version at all. A GHCR image gets no release dates, so its version comes from GitHub releases (`docs/overview.md`, "Repo tooling"). The bun version is `packageManager` in `package.json` and `constraints.bun` in `renovate.json`; change both together.
 
-## Commands
-
-Run from the repo root; each covers every workspace package.
-
-| Command | What it does |
-|:--|:--|
-| `bun install` | Install dependencies (exact pins and a 14-day minimum release age; see `bunfig.toml`) |
-| `bun run typecheck` | `tsc --build` over every package and the root config files |
-| `bun run lint` / `lint:fix` | Type-aware oxlint through `vp lint` |
-| `bun run format` / `format:check` | oxfmt through `vp fmt` |
-| `bun run test` | Vitest through `vp test`, one project per package |
-| `bun run jscpd` | Copied code in `packages/` and `apps/` (config: `.jscpd.json`); fails on any copied block |
-| `bun run fallow` | Full fallow run: dead code, duplication, complexity and the zone boundaries (config: `.fallowrc.jsonc`) |
-| `bun run fallow:audit --base <ref>` | fallow on the changes since `<ref>`; fails only on findings the change introduces |
-
-`bun install` sets up a husky pre-commit hook (`.husky/pre-commit`). It runs typecheck, lint, format check, tests and jscpd, then `fallow audit` against the commit where the branch left `development`, and stops the commit when any step fails or the audit verdict is not `pass`. It checks the working tree, not only the staged files, so CI is the backstop. Fix the finding; don't skip the hook with `--no-verify`.
-
-CI (`.github/workflows/ci.yml`) repeats the hook on every pull request into `development` or `main` and every push to them, and adds the commit-message check, the branch-name check (`<type>/<kebab-case>` with type feat, fix, chore, update, docs, refactor, build, test or ci; `main` only takes `development`), actionlint, shellcheck over every tracked `.sh` file, and zizmor. Its "All checks passed" job is meant to be the only required check on `development`; branch protection is not set up yet. actionlint does not look inside `action.yml`: composite actions (notably `actions/pick-runner`) keep their shell logic in `.sh` files so shellcheck covers it, and their `run:` steps stay one-line calls. Check workflow and action changes locally before pushing: `actionlint`, `shellcheck` on changed `.sh` files, and `uvx zizmor@<version> .` (the version is `ZIZMOR_VERSION` in `ci.yml`; set `GH_TOKEN=$(gh auth token)` for its online checks). A zizmor or actionlint finding is fixed, or ignored on its line with a comment saying why; never ignored for a whole file or rule.
-
-Renovate (`renovate.json`, run daily by `.github/workflows/renovate.yml`) opens one grouped PR into `development` on Saturdays and merges it itself once every check is green. A tool version pinned in a workflow or Dockerfile needs a `# renovate: datasource=… depName=…` comment right above its `*_VERSION` key, or Renovate never updates it. In workflows and actions only, a release download checked against a SHA-256 puts its `*_SHA256` key between the comment and the `*_VERSION` key (see actionlint in `ci.yml`); the manager for that does not read Dockerfiles, and a key between the comment and the `ARG` there stops Renovate from seeing the version at all. A GHCR image gets no release dates, so its version comes from GitHub releases (`docs/overview.md`, "Repo tooling"). The bun version is `packageManager` in `package.json` and `constraints.bun` in `renovate.json`; change both together. After changing `renovate.json`, run `bunx --package renovate@<version> renovate-config-validator --strict` (the version is `RENOVATE_VERSION` in `renovate.yml`).
+## Adding a package
 
 A new package must be added to the `references` in the root `tsconfig.json`, or typecheck skips it. Package tsconfigs include only `src`, so config files at a package root must be added to its `include`.
