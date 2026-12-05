@@ -69,4 +69,27 @@ RUN case "$(dpkg --print-architecture)" in \
 RUN NPM_CONFIG_UPDATE_NOTIFIER=false npx --yes "playwright@${PLAYWRIGHT_VERSION}" install-deps chromium \
     && rm -rf /root/.npm /var/lib/apt/lists/* /tmp/node-compile-cache
 
+# oven-sh/setup-bun uses ~/.bun/bin/bun when it is the version the job asks
+# for, and only downloads bun otherwise (2 to 5 minutes from GitHub's release
+# servers on the Mac). ~/.cache belongs to the runner user, so a new cache
+# volume mounted there does too.
+RUN install -d -o runner -g runner /home/runner/.bun /home/runner/.bun/bin /home/runner/.cache \
+    && ln -s /usr/local/bin/bun /home/runner/.bun/bin/bun \
+    && chown -h runner:runner /home/runner/.bun/bin/bun
+
+# Where jobs keep what they download, all under ~/.cache so one volume holds
+# it: bun's package cache, Playwright's browsers (its default on Linux), the
+# runner's tool cache (where actions/setup-node and others keep the versions
+# they download) and action archives. The runner looks for an action in
+# <owner>_<repo>/<commit SHA>.tar.gz there before it downloads it, but never
+# writes there, so the app fills it.
+ENV BUN_INSTALL_CACHE_DIR=/home/runner/.cache/bun \
+    RUNNER_TOOL_CACHE=/home/runner/.cache/tool-cache \
+    ACTIONS_RUNNER_ACTION_ARCHIVE_CACHE=/home/runner/.cache/actions
+
+# Keep apt's package lists (58 MB). `playwright install --with-deps` runs
+# `apt-get update` even though the libraries are already here; with the lists
+# in place it takes about a second instead of 5 to 40 seconds on the Mac.
+RUN apt-get update
+
 USER runner

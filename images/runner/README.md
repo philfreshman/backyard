@@ -8,6 +8,9 @@ The Docker image each job runs in, published to `ghcr.io/philfreshman/backyard-r
 - Node, from nodejs.org, checked against the release's SHA-256 list.
 - bun (and `bunx`), from its GitHub release, checked the same way.
 - The system libraries Chromium needs for Playwright, installed by `playwright install-deps chromium`. The browser itself is not in the image: jobs download it into the shared cache volume. A job that needs Firefox or WebKit can add their libraries with `sudo npx playwright install-deps <browser>`.
+- `~/.bun/bin/bun`, a link to the image's bun, so `oven-sh/setup-bun` finds the version it was asked for and downloads nothing.
+- apt's package lists, so the `apt-get update` that `playwright install --with-deps` runs takes about a second.
+- Every cache a job fills lives under `~/.cache` (owned by `runner`), so one Docker volume mounted there keeps them between jobs: bun's package cache (`BUN_INSTALL_CACHE_DIR`), Playwright's browsers, the runner's tool cache (`RUNNER_TOOL_CACHE`, where `actions/setup-node` and similar actions keep what they download) and action archives (`ACTIONS_RUNNER_ACTION_ARCHIVE_CACHE`, which the runner only reads; the app fills it).
 
 Every version is an `ARG *_VERSION=` line in the [Dockerfile](Dockerfile) with a `# renovate:` comment directly above it, so Renovate updates it. Nothing may stand between the comment and its `ARG`.
 
