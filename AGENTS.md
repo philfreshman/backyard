@@ -2,6 +2,8 @@
 
 The guide for every coding agent working in this repo: the commands, the gates, the rules that are easy to break and the git workflow. [docs/overview.md](docs/overview.md) holds the design and the reasons behind it.
 
+[CONTRIBUTING.md](CONTRIBUTING.md) is the short start for people.
+
 ## What Backyard is
 
 Backyard runs the GitHub Actions jobs of my repositories on my Mac (M3 Pro) when it is free, and lets them fall back to GitHub-hosted runners when it is not. GitHub-hosted runners are slow, and the Mac is idle while I wait for them.
