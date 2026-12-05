@@ -43,6 +43,10 @@
 #                 docs/overview.md mounts the action archives read-only and
 #                 keeps the other caches per repo.
 #   LOG_DIR       default ~/Library/Caches/backyard-spike/jit-runner
+#   DIAG_DIR      a folder on the Mac. Default: none. When set, each container
+#                 gets its own folder $DIAG_DIR/<container name>, mounted at
+#                 the runner's _diag folder, where the runner writes the
+#                 running job's log (see spikes/live-log/).
 #
 # Output: one line per event on stdout and in $LOG_DIR/events.tsv (epoch
 # seconds, event, repo, job, detail); each container's log in
@@ -61,6 +65,7 @@ readonly MAX_JOBS="${MAX_JOBS:-3}"
 readonly IDLE_GRACE="${IDLE_GRACE:-60}"
 readonly CACHE_VOLUME="${CACHE_VOLUME:-}"
 readonly LOG_DIR="${LOG_DIR:-$HOME/Library/Caches/backyard-spike/jit-runner}"
+readonly DIAG_DIR="${DIAG_DIR:-}"
 readonly LABEL="backyard"
 readonly SPIKE_LABEL="backyard.spike=jit-runner"
 readonly API="https://api.github.com"
@@ -178,9 +183,18 @@ cache_options() {
     --env BUN_INSTALL_CACHE_DIR=/home/runner/.cache/bun
 }
 
+# A fresh host folder per container, mounted where the runner writes its
+# _diag folder.
+diag_options() {
+  local name="$1"
+  [[ -n "$DIAG_DIR" ]] || return 0
+  mkdir -p "$DIAG_DIR/$name"
+  printf '%s\n' --volume "$DIAG_DIR/$name:/home/runner/_diag"
+}
+
 start_runner() {
   local repo="$1" job_id="$2" job_name="$3" name response runner_id
-  local -a cache=()
+  local -a cache=() diag=()
   name="backyard-jit-$job_id"
   response="$(github --fail-with-body --request POST \
     "$API/repos/$repo/actions/runners/generate-jitconfig" \
@@ -193,12 +207,13 @@ start_runner() {
   runner_id="$(jq -r '.runner.id' <<<"$response")"
   log_event jitconfig "$repo" "$job_id" "runner $runner_id"
   mapfile -t cache < <(cache_options)
+  mapfile -t diag < <(diag_options "$name")
   ACTIONS_RUNNER_INPUT_JITCONFIG="$(jq -r '.encoded_jit_config' <<<"$response")" \
     docker run --detach --name "$name" \
     --label "$SPIKE_LABEL" --label "backyard.repo=$repo" \
     --label "backyard.job=$job_id" --label "backyard.runner=$runner_id" \
     --label "backyard.started=$(date +%s)" \
-    --env ACTIONS_RUNNER_INPUT_JITCONFIG "${cache[@]}" \
+    --env ACTIONS_RUNNER_INPUT_JITCONFIG "${cache[@]}" "${diag[@]}" \
     "$IMAGE" ./run.sh >/dev/null
   started_for_job[$job_id]="$name"
   log_event container-started "$repo" "$job_id" "$name $job_name"
