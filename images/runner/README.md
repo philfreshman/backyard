@@ -23,4 +23,4 @@ docker build -t backyard-runner:spike images/runner
 docker run --rm backyard-runner:spike bash -c 'bun --version && node --version'
 ```
 
-How big the image is and how fast a container from it starts: "To verify before building" in the overview.
+How big the image is and how fast a container from it starts: [point 2 in docs/spikes.md](../../docs/spikes.md#point-2-job-container-start-8).
