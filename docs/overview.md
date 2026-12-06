@@ -198,7 +198,7 @@ Adapters are passed in, never reached globally (like diffpack's injected `Fetche
 
 ### Build and install
 
-- electron-vite builds the main process, preload and window; electron-builder makes `Backyard.app` and rebuilds native modules (`better-sqlite3`) for Electron.
+- electron-vite builds the main process, preload and window; electron-builder makes `Backyard.app`. The app needs no native module: SQLite comes with Electron's Node as `node:sqlite`.
 - `bun run app:install` builds the app and copies it to /Applications.
 - No Apple signing or notarization (built and used on my own Mac only), no auto-update, no published app releases. The app shows the commit it was built from.
 
@@ -260,7 +260,7 @@ Everything lives in the app's data folder (`~/Library/Application Support/backya
 
 Backyard keeps its own history because GitHub does not know the Backyard-specific parts: whether a job ran on the Mac or on GitHub, why it went to GitHub (Mac full, fork PR, drained on quit), and how long it waited in the queue.
 
-SQLite is reached through `better-sqlite3`, or Node's built-in `node:sqlite` if it is stable in the Electron version we use. Drizzle (typed queries in TypeScript) is optional; history is only one or two tables.
+SQLite is reached through Node's built-in `node:sqlite` (`DatabaseSync`), which Electron ships (see "To verify", point 9). Drizzle (typed queries in TypeScript) is optional, if it supports `node:sqlite` by then; history is only one or two tables.
 
 ## GitHub access
 
@@ -427,6 +427,7 @@ Same setup as my other repos:
 | Token permissions | App token: Actions, Administration and Secrets read and write, Metadata read-only. `RUNNER_STATUS_TOKEN`: Administration and Metadata read-only. Both on "Only select repositories", the repos Backyard serves | The least that covers every call (see "GitHub access"); every endpoint works with fine-grained tokens | "All repositories" (no step per new repo, but reaches every repo); a classic token (`repo` scope: everything in every repo) |
 | `RUNNER_STATUS_TOKEN` | One token for all repos, made by me, set as each repo's secret by the app | Fine-grained tokens cannot be made through the API, so every token is a manual step and a renewal. The price: it can only read, but a copy leaked from any one repo reads the administration data and metadata of every repo Backyard serves, private ones included | One token per repo (a leaked secret reads only its own repo, but one more token to make and renew per repo) |
 | Job image | Built in CI, published to GHCR, pinned by the app | Repeatable and versioned | Built on the Mac |
+| Job history database | SQLite through Node's built-in `node:sqlite` | Comes with Electron's Node, without a flag, as a release candidate (tested in Electron 45.6.1); no native module to rebuild for each Electron version | `better-sqlite3` (a native module electron-builder rebuilds for each Electron; nearly the same API, so it stays the fallback) |
 | Job image contents | Node (current LTS line) and bun from their official releases; only Chromium's libraries for Playwright | A leaner image, and Chromium is what fundo tests with | NodeSource's apt repository; the libraries for all three Playwright browsers |
 | Releases | Tags for the action only; app built from source | Other repos depend only on the action | Also release the app |
 | Window tests | Playwright in a browser against a fake core | Fast, stable, runs on GitHub's Ubuntu runners | Real Electron app; both |
@@ -528,12 +529,12 @@ Same setup as my other repos:
    - **Method.** GitHub's billing API for my account answered 404 with gh's login (it needs a permission gh's login does not have, and none was added), so the estimate comes from the Actions history: every job of every run created since 2026-11-06 (30 days) in my private repos, each job's time from `started_at` to `completed_at` rounded up to a whole minute as GitHub bills it. Besides the spike's `backyard-test`, four private repos had runs: fundo and three others, 735 billed job minutes in all; fundo had 186 of them, 153 on its own Mac runner (`fundo-mac`) and the Backyard spike. `backyard-test` had another 164.
    - **The fee if it came back.** If every job except the pick jobs ran on the Mac: 732 minutes × 0.002 USD = 1.46 USD a month (1.79 USD with `backyard-test`), against 12 USD of included usage. Each run's pick job stays on GitHub at one billed minute. At ten times today's usage the fee would be about 15 USD, against about 44 USD for the same minutes on GitHub's x64 runners, so even then the Mac costs less than it saves.
    - **The exact figure: needs Philip, tracked in #54.** github.com > Settings > Billing and licensing > Usage (`https://github.com/settings/billing/usage`), filtered to Actions and grouped by repository, shows this month's minutes and cost per repo, and whether a self-hosted line has a price.
-9. Whether `node:sqlite` is stable in the Electron version we use (else `better-sqlite3`).
+9. **Answered (#13): use `node:sqlite`. The current Electron, 45.6.1 (2026-12-03), ships Node 24.23.0, where `node:sqlite` needs no flag and is at "Stability: 1.2 - Release candidate" since Node 24.15.0 ([Node 24 docs](https://nodejs.org/docs/latest-v24.x/api/sqlite.html)). Electron 46, stable on 2027-01-05 by its schedule, ships Node 26.14.0, where it is a release candidate since 25.7.0 ([Node 26 docs](https://nodejs.org/docs/latest-v26.x/api/sqlite.html); versions from [Electron's release list](https://releases.electronjs.org/)). All read 2026-12-06. A short script ran in Electron 45.6.1, as plain Node (`ELECTRON_RUN_AS_NODE=1`) and in the main process after `app.whenReady()`: it created a table with `DatabaseSync`, inserted two rows with a prepared statement and read them back, with SQLite 3.54.1 and no warning.** A release candidate is not yet "Stable" (2), but breaking changes are unlikely. History is one or two tables with plain queries, so the small API (`DatabaseSync`, prepared statements, `BEGIN`/`COMMIT` for transactions) is enough, and like `better-sqlite3` it runs synchronously. `better-sqlite3` would add the only native module, which electron-builder must rebuild for every Electron update. If a later Electron broke `node:sqlite`, `better-sqlite3` has nearly the same API (`prepare`, `run`, `all`, `get`) and can replace it inside the storage adapter. The check ran with npm's `electron@45.6.1` in a scratch folder outside the repo, on macOS 27.2.1.
 
 ## Roadmap
 
 1. **Repo setup:** bun workspace, tooling (Vite+, fallow, husky, actionlint, zizmor), CI with "All checks passed", branch-name check, Renovate, AGENTS.md.
-2. **Spike:** answer "To verify" points 1–5, build the first job image.
+2. **Spike:** answer "To verify" points 1–9, build the first job image.
 3. **`pick-runner` action and job image publishing:** action with tests, first `v1` release, image published to GHCR, and the rootless Docker-in-Docker image for Docker access next to it (#52).
 4. **Core and CLI:** add repos, gate runners, polling with the trust check of waiting jobs (a test for each event type, see "Security"), container per job, stopping extra waiting runners, capacity rules, history. Then switch fundo to the action and retire its old `fundo-mac` runner (the old runner keeps working until then, because the action only sees Backyard's gates).
 5. **Electron app:** main window with jobs, live logs, history, repos and settings; drain on quit, keep awake.
