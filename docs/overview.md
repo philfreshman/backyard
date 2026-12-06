@@ -76,7 +76,7 @@ The action routes the real jobs to the Mac only when **both** are true:
 1. The event is trusted: a push, or a pull request from a branch of the same repo. Fork pull requests and Dependabot always go to GitHub, so strangers can never run code on my Mac.
 2. The repo's **gate** is online (see below).
 
-Otherwise the jobs run on `ubuntu-latest`. Checking runner status needs a token with "Administration: read" (`RUNNER_STATUS_TOKEN` secret, as in fundo). Without the secret the jobs go to GitHub.
+Otherwise the jobs run on `ubuntu-latest`. Checking runner status needs a token with "Administration: read" (`RUNNER_STATUS_TOKEN` secret, as in fundo; see "GitHub access"). Without the secret, or once the token has expired, the jobs go to GitHub.
 
 Repos point to a version tag (`@v1`), not `main`, so a change in Backyard cannot break every repo at once.
 
@@ -251,7 +251,7 @@ Everything lives in the app's data folder (`~/Library/Application Support/backya
 |---|---|---|
 | Settings (capacity, menu bar, polling…) | JSON file | Small, rarely changes |
 | Repo list | JSON file | Small |
-| GitHub token | macOS keychain, through Electron's `safeStorage` | Secret |
+| GitHub tokens: the app's and `RUNNER_STATUS_TOKEN` | macOS keychain, through Electron's `safeStorage` | Secret. The app needs `RUNNER_STATUS_TOKEN`'s value to set it in each repo it adds |
 | Runner program for the gates, and one folder per gate | `runner/<version>/` and `gates/<owner>/<repo>/` | A gate folder holds the gate's registration, including its private key, so it stays on the Mac and out of any repo. The app deletes it when it removes the gate |
 | Running and waiting jobs, gate status | Memory only | Live state. GitHub is the source of truth, so after a restart the app asks again |
 | Job history | SQLite (one file) | Grows every day; the History screen filters and pages through it |
@@ -264,8 +264,71 @@ SQLite is reached through `better-sqlite3`, or Node's built-in `node:sqlite` if 
 
 ## GitHub access
 
-- **The app** uses one fine-grained personal access token, stored in the keychain. It needs to register runners, read, cancel and re-run jobs, and set repo secrets (exact permissions: see "To verify").
-- **`RUNNER_STATUS_TOKEN`** in each repo is a separate token that can only read runner status ("Administration: read"). A leaked repo secret can then do nothing else.
+- **The app** uses one fine-grained personal access token, stored in the keychain. A fine-grained token reaches only the repos chosen when it is made, with only the permissions chosen there. It needs Actions, Administration and Secrets (each read and write) and Metadata (read-only) on every repo Backyard serves.
+- **`RUNNER_STATUS_TOKEN`** in each repo is a separate token with only "Administration: read" (and Metadata). It can read but change nothing: no settings, no runners, no code. It is one token for all repos Backyard serves, so a copy leaked from any one repo, public or private, reads the runner lists, the other read-only administration data (such as settings) and the metadata of every one of them, the private ones included.
+
+### Calls the app makes
+
+Every call and the permission it needs, from [GitHub's list of permissions per endpoint](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens) (read 2026-12-06). All of them work with fine-grained tokens. The app's GitHub adapter makes no other call.
+
+| What for | Endpoint | Permission |
+|:--|:--|:--|
+| Polling: waiting runs | `GET /repos/{owner}/{repo}/actions/runs?status=queued` and `?status=in_progress` | Actions: read |
+| Polling: their jobs (status, labels, the runner that took a job) | `GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs` | Actions: read |
+| Trust check (event, head repository, actor), run links | `GET /repos/{owner}/{repo}/actions/runs/{run_id}` (also in the runs list) | Actions: read |
+| A job's details and result | `GET /repos/{owner}/{repo}/actions/jobs/{job_id}` | Actions: read |
+| A job's log after it ended, if the copy failed | `GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs` | Actions: read |
+| Cancel an untrusted run; cancel waiting runs on quit | `POST /repos/{owner}/{repo}/actions/runs/{run_id}/cancel` | Actions: write |
+| Re-run the drained runs on quit | `POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun` | Actions: write |
+| Gate status, one-time runners that never got a job | `GET /repos/{owner}/{repo}/actions/runners` | Administration: read |
+| One-time runner per job | `POST /repos/{owner}/{repo}/actions/runners/generate-jitconfig` | Administration: write |
+| Register a gate (`config.sh --token`) | `POST /repos/{owner}/{repo}/actions/runners/registration-token` | Administration: write |
+| Remove a gate (`config.sh remove --token`) | `POST /repos/{owner}/{repo}/actions/runners/remove-token` | Administration: write |
+| Delete a registration (a one-time runner without a job, a gate whose folder is gone) | `DELETE /repos/{owner}/{repo}/actions/runners/{runner_id}` | Administration: write |
+| "Require approval for all outside collaborators" (optional, public repos only; a private repo answers 422) | `PUT /repos/{owner}/{repo}/actions/permissions/fork-pr-contributor-approval` | Administration: write |
+| Set `RUNNER_STATUS_TOKEN`: the repo's key to encrypt it with | `GET /repos/{owner}/{repo}/actions/secrets/public-key` | Secrets: read |
+| Token status on the Repos screen: is the secret set | `GET /repos/{owner}/{repo}/actions/secrets/RUNNER_STATUS_TOKEN` | Secrets: read |
+| Set `RUNNER_STATUS_TOKEN` | `PUT /repos/{owner}/{repo}/actions/secrets/RUNNER_STATUS_TOKEN` | Secrets: write |
+| Add a repo: does it exist, is it public | `GET /repos/{owner}/{repo}` | Metadata: read |
+| API budget | `GET /rate_limit` (and the `x-ratelimit-*` headers of every answer) | none |
+| Action archives for the cache (see "The job image") | `GET /repos/{owner}/{repo}/tarball/{ref}` of the action's repo | none for public actions: a fine-grained token can read every public repo ([GitHub docs](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens), read 2026-12-06) |
+
+`pick-runner`, with `RUNNER_STATUS_TOKEN`, makes one call: `GET /repos/{owner}/{repo}/actions/runners` (Administration: read).
+
+### Token setup
+
+Both tokens are made by hand in GitHub: fine-grained tokens cannot be created through the API. On github.com: profile picture > Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token ([GitHub docs](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)).
+
+**Backyard app token**
+
+- Token name: `backyard`. Resource owner: my account. Expiration: a date (at most 366 days); the app warns before it ends.
+- Repository access: "Only select repositories", every repo Backyard serves. A repo added to Backyard later must be added to the token too (edit the token; it keeps its value).
+- Repository permissions:
+
+  | Permission | Access | Why |
+  |:--|:--|:--|
+  | Actions | Read and write | Read: find the jobs waiting for the Mac (each repo's queued and in-progress runs and their jobs), check that their runs are trusted, and read a job's result and, if the copy failed, its log. Write: cancel an untrusted run; on quit, cancel the runs still waiting for the Mac and re-run them |
+  | Administration | Read and write | Read: list the repo's runners (gate status, one-time runners that never got a job). Write: create one-time runners, get the tokens that register and remove a gate, delete runner registrations, and turn on "Require approval for all outside collaborators" for a public repo |
+  | Secrets | Read and write | Read: the repo's public key, which encrypts a secret before it is sent, and whether `RUNNER_STATUS_TOKEN` is set. Write: set `RUNNER_STATUS_TOKEN` |
+  | Metadata | Read-only | Every fine-grained token has it; GitHub selects it by itself. Read the repo itself (whether it exists, whether it is public) |
+
+- Account permissions: none.
+- Pre-filled form (the repositories are still chosen by hand; [URL parameters](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)): `https://github.com/settings/personal-access-tokens/new?name=backyard&description=Backyard+app&expires_in=366&actions=write&administration=write&secrets=write&metadata=read`
+
+**`RUNNER_STATUS_TOKEN`**
+
+- Token name: `backyard-runner-status`. Resource owner: my account. Expiration: a date (at most 366 days); the app warns before it ends, because an expired one sends every job to GitHub without an error.
+- Repository access: "Only select repositories", the same repos as the app token.
+- Repository permissions:
+
+  | Permission | Access | Why |
+  |:--|:--|:--|
+  | Administration | Read-only | `pick-runner` lists the repo's runners to see whether its gate is online |
+  | Metadata | Read-only | Every fine-grained token has it; GitHub selects it by itself |
+
+- Account permissions: none.
+- Pre-filled form: `https://github.com/settings/personal-access-tokens/new?name=backyard-runner-status&description=Backyard+pick-runner&expires_in=366&administration=read&metadata=read`
+- I give it to the app once. The app keeps it encrypted like its own token and writes it into the `RUNNER_STATUS_TOKEN` secret of each repo it adds, and of every repo again when I give it a new one. One token serves all repos: a secret leaked from one repo can read the runner lists and other read-only administration data of the others, but change nothing and read no code.
 
 ## Versions and releases
 
@@ -319,11 +382,13 @@ Same setup as my other repos:
   - **Its own Docker-in-Docker** (rootful, not used). The job sees only its own Docker, but that Docker is root in a privileged container, so a privileged container the job starts there can still mount the Docker VM's disks (with every volume of the Mac's Docker) and the Mac's file system, and wrote a file into a Mac folder in the test.
   - **Its own rootless Docker-in-Docker** (the design, see "Docker"). The job sees only its own containers, images and volumes, and the Mac's folders do not exist for it. Its Docker runs as an unprivileged user in a user namespace, so a privileged container there is privileged only inside it: reading the Docker VM's disk, raw or by mounting it, and mounting the Mac's file system were refused. What stays: the job runs any image and any code with its secrets and reaches the network like every job, and the dind container itself must run `--privileged` (rootless Docker needs it), so a kernel bug in user namespaces would be a way out. This is weaker than a VM per job.
   - The rules above stay as they are with the design: the repo's cache volume, the action archives and the job's `_diag` folder are mounted in the job container only, the dind container gets no Mac folder and only one other volume of the Mac's Docker: the runner's `externals`, shared by the jobs of all repos and mounted read-only. Rootless Docker cannot make a read-only mount writable again (a privileged container in it could not write to it, remount it or bind-mount it writable, tested), so a job cannot change what other repos' jobs run. The trust check of queued runs matters even more. With the Mac's socket every one of them would break: a job could write into another repo's cache volume, into the action archives (by mounting their Mac folder writable) and into other jobs' `_diag` folders, and read the app's data.
-- Backyard holds no secrets. The app keeps its GitHub token encrypted with Electron's `safeStorage` (backed by the macOS keychain).
+- **The app's token can do much more than Backyard needs.** Runners need "Administration: write", and GitHub has no narrower permission for them: the same permission can change a repo's settings, add collaborators and delete the repo. Actions and Secrets write can cancel any run and overwrite any Actions secret. So the token reaches only the repos Backyard serves, has an end date, lives encrypted in the keychain, never goes into a file, a log or a container (a one-time runner gets only its own registration), and the GitHub adapter makes only the calls in "GitHub access". `RUNNER_STATUS_TOKEN` is the one that sits in the repos, and it can only read.
+- Backyard's repo holds no secrets. The app keeps its GitHub token and `RUNNER_STATUS_TOKEN` encrypted with Electron's `safeStorage` (backed by the macOS keychain).
 
 ## Known limitations
 
 - **Personal GitHub account.** Runners can only be registered per repo (account-wide runners need an organization). The app handles this: one gate per repo, one-time runners per job. `RUNNER_STATUS_TOKEN` must be set in every repo (the app can do it).
+- **Adding a repo starts in GitHub's settings.** Both tokens list their repos, and a fine-grained token cannot be made or changed through the API, so before the app can add a repo I add it to both tokens by hand. When a call for a repo answers 403 or 404, the app says which token lacks the repo. Both tokens also expire. The app reads each token's end date from GitHub's answers (the `github-authentication-token-expiration` header; for the status token from one call of its own, such as listing a repo's runners; not checked yet) and warns before it.
 - **arm64 vs x64.** The containers are arm64 Linux, `ubuntu-latest` is x64. Most JS tooling does not care. Option: fall back to `ubuntu-24.04-arm` so both paths use the same CPU type.
 - **Shared Docker VM.** Job containers are less separated from each other than separate VMs. Acceptable because only trusted events run on the Mac.
 - **Electron size.** The app uses roughly 150–300 MB of RAM. Irrelevant on this Mac.
@@ -356,6 +421,8 @@ Same setup as my other repos:
 | Font | JetBrains Mono | Readable in logs, as in the mockups | Geist Mono |
 | Build | electron-vite + electron-builder | Well-known Electron setup, fewer surprises | Vite+ with electron-builder; Electron Forge |
 | GitHub sign-in | Fine-grained personal token; GitHub App later | Quick to set up; adapter allows the switch | GitHub App from the start |
+| Token permissions | App token: Actions, Administration and Secrets read and write, Metadata read-only. `RUNNER_STATUS_TOKEN`: Administration and Metadata read-only. Both on "Only select repositories", the repos Backyard serves | The least that covers every call (see "GitHub access"); every endpoint works with fine-grained tokens | "All repositories" (no step per new repo, but reaches every repo); a classic token (`repo` scope: everything in every repo) |
+| `RUNNER_STATUS_TOKEN` | One token for all repos, made by me, set as each repo's secret by the app | Fine-grained tokens cannot be made through the API, so every token is a manual step and a renewal. The price: it can only read, but a copy leaked from any one repo reads the administration data and metadata of every repo Backyard serves, private ones included | One token per repo (a leaked secret reads only its own repo, but one more token to make and renew per repo) |
 | Job image | Built in CI, published to GHCR, pinned by the app | Repeatable and versioned | Built on the Mac |
 | Job image contents | Node (current LTS line) and bun from their official releases; only Chromium's libraries for Playwright | A leaner image, and Chromium is what fundo tests with | NodeSource's apt repository; the libraries for all three Playwright browsers |
 | Releases | Tags for the action only; app built from source | Other repos depend only on the action | Also release the app |
@@ -399,7 +466,7 @@ Same setup as my other repos:
 
      The watchdog adds about 9 MB RSS per gate (bash and `cat`).
    - **Offline after an unclean end** (`measure-offline.sh <name> 3 KILL`, status read through the REST API every 2 s). After `kill -9`: offline after 41, 43 and 43 s (median 43 s). After SIGTERM: offline after 1 s each time. A started gate is online after about 3 s, but one started right after a `kill -9` took 129 and 131 s, retrying "A session for this runner already exists" until GitHub dropped the old session. SIGINT is no use for stopping: a program started in the background by a script inherits it ignored.
-   - **Mac sleep and network loss: needs Philip** (not measured, because they need someone at the Mac). Steps: `spikes/gate-runner/gate.sh add spike-gate-1`, then `gate.sh start spike-gate-1` and wait until `gate.sh status spike-gate-1` prints `online`. (a) Sleep: note the time, choose Apple menu > Sleep, and from a phone or another computer reload `https://github.com/philfreshman/backyard-test/settings/actions/runners` until the gate shows Offline; note the time. Wake the Mac and time until `gate.sh status spike-gate-1` prints `online` again. (b) Network loss: note the time, turn Wi-Fi off (and unplug any cable), and reload the same page from the phone until the gate shows Offline; note the time. Turn Wi-Fi back on and time until `gate.sh status spike-gate-1` prints `online`. Finish with `gate.sh remove spike-gate-1`. Expected: offline after about 43 s, as after `kill -9`.
+   - **Mac sleep and network loss: needs Philip, tracked in #54** (not measured, because they need someone at the Mac). Steps: `spikes/gate-runner/gate.sh add spike-gate-1`, then `gate.sh start spike-gate-1` and wait until `gate.sh status spike-gate-1` prints `online`. (a) Sleep: note the time, choose Apple menu > Sleep, and from a phone or another computer reload `https://github.com/philfreshman/backyard-test/settings/actions/runners` until the gate shows Offline; note the time. Wake the Mac and time until `gate.sh status spike-gate-1` prints `online` again. (b) Network loss: note the time, turn Wi-Fi off (and unplug any cable), and reload the same page from the phone until the gate shows Offline; note the time. Turn Wi-Fi back on and time until `gate.sh status spike-gate-1` prints `online`. Finish with `gate.sh remove spike-gate-1`. Expected: offline after about 43 s, as after `kill -9`.
    - **Parent death** (`parent-death.sh <name>`, twice). A Node process stands in for the app and is killed with SIGKILL. If Node spawns `Runner.Listener` directly, the listener keeps running (its parent becomes `launchd`, PID 1) and the gate stays online. A process group does not help, because a crash or `kill -9` hits only the app, not its group. If Node spawns `watchdog.sh` with a pipe as its stdin, the listener ended 0.7 s after the kill and GitHub showed the gate offline after 1.3 and 1.4 s. Sending the watchdog SIGTERM or SIGINT, as the app does to stop a gate on purpose, stops the gate too; this was checked with a stand-in listener after review showed that a watchdog without a `trap` dies on SIGTERM and leaves the gate running.
 2. **Answered (#8): a job container's runner is ready to connect to GitHub in about 0.2 s, cold or warm, so the container start adds nothing that matters.** Connecting and receiving the job are point 3. Measured on the M3 Pro (12 cores, 36 GB), macOS 27.2.1, OrbStack 2.2.5 (Docker Engine 29.8.2; its Linux VM has 16 GB), with the first job image: actions/runner 2.338.2 (Ubuntu 24.04), Node 26.13.1, bun 1.4.5, Chromium's libraries for Playwright 1.65.1. The image is 674 MB to download (compressed) and 2.04 GB of files once unpacked (`docker image ls` shows 2.72 GB because Docker's containerd image store also keeps the compressed download). The base image alone is 440 MB to download and 1.38 GB unpacked; on top of it the Playwright libraries add 317 MB, Node 234 MB and bun 107 MB. Medians of 5 runs of `spikes/job-image/measure-start.sh backyard-runner:spike 5`, each timing `docker run --rm` from its start:
 
@@ -450,7 +517,9 @@ Same setup as my other repos:
    - **Docker-in-Docker per job** (`dind`, run 47581649257, and 47629219716 after the review fixes to `poll.sh`): all three green, jobs 21–23 s. The dind container answered 0.5–0.6 s after `docker run`; creating its volumes and starting it added about 1–2 s per job in the spike, which creates them one after the other. The job container joins its network, mounts its socket from a shared volume (`DOCKER_HOST`), and shares the work folder volume at `/home/runner/_work`; the runner's `externals` come from a volume mounted read-only in the dind container. `docker ps` in the job showed 1 container, 1 image and 1 volume, its own. Each job pulled `postgres:17-bookworm` itself (7–8 s with three jobs at once), so "Initialize containers" took 10–18 s (10–14 s on `ubuntu-latest`). After the job, deleting the dind container and its volumes left nothing behind. The dind image declares `/var/lib/docker` as a volume, so the app must delete the container with its volumes (or name that volume itself).
    - **Rootless Docker-in-Docker** (`dind-rootless`). With Docker's image as it is (Docker runs as uid 1000), `services` passed and both `container:` jobs failed at "Initialize containers" with "mkdir /home/runner/_work/_actions: permission denied" and "mkdir /home/runner/.cache: permission denied" (run 47582017607): Docker may not create folders in the runner's (uid 1001) work folder. With the image changed to run Docker as uid 1001, all three passed (runs 47582153194 and 47582448456, and 47629107844 after the review fixes), with the same times as rootful dind. All green rootless runs used that build: `spikes/docker-access/build-dind-rootless.sh` builds it as `backyard-spike-dind-rootless`, which is `poll.sh`'s default image for `dind-rootless`, and `poll.sh` reads Docker's uid from the image to give the shared volumes that owner. Rootless Docker still needs its container to run `--privileged`. If the dind container does not start or its Docker does not answer within 30 s, `poll.sh` starts no job container and deletes the registration (tested with an image that exits at once).
    - **What a job can reach** (`reach.sh socket|dind|dind-rootless`, every check read-only and printing only names or counts). With the Mac's socket: every container, image and volume of the Mac's Docker, another repo's cache volume, the whole home folder through a bind mount, and a privileged container that sees the Docker VM's disks, reads the disk that holds every Docker volume raw (`head -c 4096 /dev/vdb1`), and mounts both that disk and, through OrbStack's file sharing (`mount -t virtiofs mac`), the Mac's whole file system, without any volume option. With rootful dind: only its own Docker, and no Mac folders through bind mounts, but a privileged container inside it read the same disk raw and mounted it and the Mac's file system. A separate command, not part of `reach.sh`, showed that this is not only reading: a privileged `busybox` container in the rootful dind's Docker mounted `virtiofs mac` writable and wrote a file into a scratch folder on the Mac. With rootless dind: only its own Docker, bind mounts of Mac paths failed, the raw read was refused ("Permission denied") and both mounts were refused ("permission denied"). What this means is in "Security" and the Repos screen's warning text.
-6. Exact token permissions the app needs (create one-time runners, read jobs, cancel and re-run, set secrets).
+6. **Answered (#13): the app needs a fine-grained token with Actions, Administration and Secrets (each read and write) and Metadata (read-only) on the repos it serves; `RUNNER_STATUS_TOKEN` needs Administration (read-only) and Metadata only. Every endpoint the design uses works with fine-grained tokens, so no classic token is needed. Not yet tried with a token that has only these permissions (needs Philip, below).** The calls, their permissions and the setup steps are in "GitHub access", from [GitHub's list of permissions per endpoint](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens) (read 2026-12-06). The catch is "Administration: write": runners need it, and it also lets the token change settings and delete the repo (see "Security").
+   - **Every call tried** against `philfreshman/backyard-test` with gh's own login, which has full `repo` access, so this shows that the calls work, not that the permissions suffice: the queued and in-progress runs, a run, its jobs and a job; the runners; a registration and a removal token (values not printed); `generate-jitconfig` with an unused label, the new runner (offline) read and deleted; the public key, a placeholder secret set with `gh secret set`, read and deleted; and on a run of `gate-control.yml`, whose job waits for a `backyard-gate` runner that was not running and so never starts or costs anything: cancel (202; the run was `cancelled` within seconds), re-run (201; attempt 2 queued) and cancel again. "Require approval for all outside collaborators" answered 422 on the private repo: it exists for public repos only. With gh's login GitHub sends no `x-accepted-github-permissions` header, which names the permissions a call needs; it sends it for fine-grained tokens. `spikes/token-permissions/check.sh` makes all these calls, prints each status and that header, cleans up after itself, and checks two calls the token must not be able to make (the repo's files and its Actions variables).
+   - **Confirm with a token that has only these permissions: needs Philip, tracked in #54** (an agent may not create tokens). (1) Open `https://github.com/settings/personal-access-tokens/new?name=backyard-permission-check&expires_in=1&actions=write&administration=write&secrets=write&metadata=read`, choose "Only select repositories" > `backyard-test`, check that the form shows Actions, Administration and Secrets "Read and write", Metadata "Read-only" and nothing else, and generate the token. (2) In the Backyard checkout: `read -rs GH_TOKEN && export GH_TOKEN` (paste the token, Enter; it stays out of the shell history), then `spikes/token-permissions/check.sh philfreshman/backyard-test gate-control.yml`. Expected: every line `ok`, the "needs" column naming only `actions`, `administration`, `secrets` or `metadata`, the last two calls refused, and "All checks passed.". (3) The same for the status token: generate one from `https://github.com/settings/personal-access-tokens/new?name=backyard-status-check&expires_in=1&administration=read&metadata=read` for `backyard-test`, put it in `GH_TOKEN` the same way, then `gh api repos/philfreshman/backyard-test/actions/runners --jq .total_count` must print a number and `gh api -X POST repos/philfreshman/backyard-test/actions/runners/registration-token --jq .expires_at` must be refused (403). (4) `unset GH_TOKEN` and delete both tokens under Settings > Developer settings > Fine-grained tokens. Write the outcome here.
 7. Licenses: OrbStack is free for personal use only, Docker Desktop is free for personal use and small companies, Colima is free.
 8. Current state of GitHub's announced fee for self-hosted runners in private repos.
 9. Whether `node:sqlite` is stable in the Electron version we use (else `better-sqlite3`).
