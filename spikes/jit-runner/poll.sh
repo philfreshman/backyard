@@ -48,8 +48,8 @@
 #                 the runner's _diag folder, where the runner writes the
 #                 running job's log (see spikes/live-log/).
 #   DOCKER_ACCESS how jobs reach Docker, for `services:`, `container:` and
-#                 Docker actions (see spikes/docker-access/ and point 5 of
-#                 "To verify" in docs/overview.md). Default: none.
+#                 Docker actions (see spikes/docker-access/ and point 5 in
+#                 docs/spikes.md). Default: none.
 #                 socket         the Mac's Docker socket, nothing else.
 #                 socket-host    the Mac's socket, plus the Docker VM's
 #                                network (published ports are then on
