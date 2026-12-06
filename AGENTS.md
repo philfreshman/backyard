@@ -84,7 +84,7 @@ actionlint does not look inside `action.yml`: composite actions (notably `action
 - **Adapters are passed in, never reached globally**, so tests use fakes (like diffpack's injected `Fetcher`).
 - **core uses Node APIs only**, no `Bun.*`. It runs in Electron's main process. Bun stays the package manager and script runner.
 - **Pin exact versions**: dependencies, and actions by commit SHA with a `# vX.Y.Z` comment.
-- **Run test jobs on the Mac only from a private test repo or fundo**, never from a public repo.
+- **Run test jobs on the Mac only from the private test repo `philfreshman/backyard-test` or fundo**, never from a public repo. gh's login lacks the `workflow` scope, so it cannot push workflow files: push them to `backyard-test` over SSH (`git@github.com:philfreshman/backyard-test.git`).
 
 ## Git and GitHub workflow
 
@@ -92,7 +92,7 @@ actionlint does not look inside `action.yml`: composite actions (notably `action
 - Conventional Commits. No agent attribution, such as a `Co-Authored-By:` trailer for an agent or a "Generated with …" line, in commits or PR bodies.
 - Stage files by explicit path, never `git add -A` or `git add .`. Other sessions may have untracked files in the same working tree. Check with `git diff --cached --stat` before committing.
 - Before every commit and push, check `git branch --show-current`. Push with an explicit refspec (`git push origin HEAD:<branch>`), never a bare `git push`: the checkout has been switched to `development` mid-session in other repos, and bare pushes then landed on it.
-- Each commit is final for the lines it touches. A later commit on the same branch must not rework what an earlier one added; rebuild the commits with `git reset --soft <base>` instead.
+- Each commit is final for the lines it touches. A later commit on the same branch must not rework what an earlier one added. To fold a fix into the commit it belongs to, commit it with `git commit --fixup=<sha>`, run `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash "$(git merge-base origin/development HEAD)"` (the `:` accepts the plan without opening an editor), then push with `git push --force-with-lease origin HEAD:<branch>`. To rebuild the commits from scratch instead, use `git reset --soft <base>`.
 - Never use `git stash` to set changes aside for a check. Copy the files to the scratchpad and restore them with `git show HEAD:<path>`.
 - **Issue progress goes in the issue body** (tick the boxes, add PR links), not in status comments.
 
