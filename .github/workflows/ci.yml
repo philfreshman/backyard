@@ -7,8 +7,11 @@ name: CI
 # Pull requests run on every commit. Pushes run only on development and main,
 # so a work branch is not checked twice (once for the push, once for its pull
 # request). `edited` re-runs the checks when the base of a pull request is
-# changed, for example to main. The cost: editing a pull request's title or
-# body re-runs every check too.
+# changed, for example to main. GitHub sends `edited` for a title or body
+# change too, and that run must neither re-run the checks nor cancel the run
+# in progress: every job skips it (the `github.event.changes.base` condition
+# below), and its "All checks passed" job takes another name, so it never
+# stands in for the real result of the commit.
 on:
   pull_request:
     branches: [development, main]
@@ -20,8 +23,11 @@ on:
 # push run gets a group of its own (its run ID), so pushes to development or
 # main never cancel or replace each other: a shared group keeps only one
 # pending run, so quick merges in a row would drop the runs in between.
+#
+# An `edited` run without a base change runs nothing, so it gets a group of its
+# own too and never cancels the pull request's real run.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  group: ci-${{ (github.event.action != 'edited' || github.event.changes.base) && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # No job gets a permission it does not ask for below.
@@ -32,6 +38,7 @@ jobs:
   # steps, in the same order.
   checks:
     name: Typecheck, lint, format, tests, jscpd
+    if: github.event.action != 'edited' || github.event.changes.base
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -55,7 +62,7 @@ jobs:
   # request brings fail it, and a warning fails it as well as an error.
   fallow-audit:
     name: fallow audit (PR gate)
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -112,7 +119,7 @@ jobs:
   # Commit. Merge commits and GitHub's `Revert "…"` are allowed.
   commits:
     name: Conventional commits
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -142,7 +149,7 @@ jobs:
   # need the `update/` prefix.
   branch-name:
     name: Branch name
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -176,6 +183,7 @@ jobs:
   # files; zizmor and the shellcheck job below cover those.
   actionlint:
     name: actionlint
+    if: github.event.action != 'edited' || github.event.changes.base
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -210,6 +218,7 @@ jobs:
   # This checks every tracked .sh file, and passes when there is none.
   shellcheck:
     name: shellcheck
+    if: github.event.action != 'edited' || github.event.changes.base
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -230,6 +239,7 @@ jobs:
   # the job and show as annotations; nothing is uploaded to code scanning.
   zizmor:
     name: zizmor
+    if: github.event.action != 'edited' || github.event.changes.base
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -254,15 +264,26 @@ jobs:
   # they are skipped by design, and only those skips count as passed. A job
   # skipped for any other reason, for example because a job it needs failed,
   # fails this check.
+  #
+  # In an `edited` run without a base change every other job is skipped, and
+  # this job only takes another name: GitHub keeps every run's checks on the
+  # commit, so an "All checks passed" from that run would stand in for the
+  # real result. It still runs, because GitHub names a skipped job by the raw
+  # text of its `name:` expression.
   all-checks-passed:
-    name: All checks passed
+    name: ${{ (github.event.action != 'edited' || github.event.changes.base) && 'All checks passed' || 'Not re-run (only the title or body changed)' }}
     if: always()
     needs: [checks, fallow-audit, fallow-full, commits, branch-name, actionlint, shellcheck, zizmor]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
+      - name: Note that nothing was checked
+        if: github.event.action == 'edited' && !github.event.changes.base
+        run: echo "Only the title or body changed, so nothing was checked again. The commit's earlier run holds the result."
+
       - name: Fail unless every job passed or was skipped by design
+        if: github.event.action != 'edited' || github.event.changes.base
         env:
           EVENT: ${{ github.event_name }}
           NEEDS: ${{ toJSON(needs) }}
