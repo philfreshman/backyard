@@ -1,0 +1,79 @@
+name: Docker access
+# Spike for philfreshman/backyard#12: jobs that need Docker itself. A job with
+# `services:`, a job with `container:`, and one with both. Run it on the Mac
+# (runner `backyard`) or on GitHub (`ubuntu-latest`) to compare.
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        type: choice
+        options: [backyard, ubuntu-latest]
+        default: backyard
+permissions:
+  contents: read
+jobs:
+  # Steps run in the runner's own environment; the service is reached through
+  # its published port on localhost, as GitHub's docs describe.
+  services:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - name: Install psql if missing
+        run: command -v psql || sudo apt-get install -y --no-install-recommends postgresql-client
+      - name: Query the service on localhost
+        env:
+          PGPORT: ${{ job.services.postgres.ports['5432'] }}
+        run: psql -h localhost -U postgres -c 'select version()'
+      - name: What Docker shows the job
+        run: |
+          echo "containers running: $(docker ps --quiet | wc -l)"
+          echo "volumes: $(docker volume ls --quiet | wc -l)"
+          echo "images: $(docker image ls --quiet | wc -l)"
+
+  # Every step runs in the given container; the runner mounts its work folder
+  # and its own Node (for JavaScript actions) into it.
+  container:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    container:
+      image: postgres:17-bookworm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The checkout is in the workspace
+        run: |
+          head -2 /etc/os-release
+          pwd
+          ls -la
+          test -f README.md
+      - name: Write into the workspace
+        run: |
+          echo "written in the job container" > from-the-container.txt
+          ls -ln from-the-container.txt
+
+  # The job container joins the job's network, so services are reached by name.
+  container-services:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    container:
+      image: postgres:17-bookworm
+    services:
+      db:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - name: Query the service by its name
+        run: psql -h db -U postgres -c 'select version()'

@@ -47,6 +47,39 @@
 #                 gets its own folder $DIAG_DIR/<container name>, mounted at
 #                 the runner's _diag folder, where the runner writes the
 #                 running job's log (see spikes/live-log/).
+#   DOCKER_ACCESS how jobs reach Docker, for `services:`, `container:` and
+#                 Docker actions (see spikes/docker-access/ and point 5 of
+#                 "To verify" in docs/overview.md). Default: none.
+#                 socket         the Mac's Docker socket, nothing else.
+#                 socket-host    the Mac's socket, plus the Docker VM's
+#                                network (published ports are then on
+#                                localhost), a work folder at the same path
+#                                on the Mac and in the container (under
+#                                WORK_DIR), and the runner's externals copied
+#                                to /home/runner/externals in the Docker VM,
+#                                so the paths the runner hands Docker exist
+#                                there.
+#                 dind           a Docker-in-Docker container per job. The
+#                                job container joins its network and gets its
+#                                socket and the work folder through volumes;
+#                                a volume with the runner's externals is
+#                                mounted read-only in it. Deleted with the
+#                                job, named volumes included.
+#                 dind-rootless  the same with rootless Docker-in-Docker, so
+#                                even a privileged container inside it is not
+#                                root in the Docker VM.
+#                 WARNING: with socket or socket-host, every job of every repo
+#                 on the command line controls all of Docker on the Mac, and
+#                 in effect runs as my Mac user. Use them only with the
+#                 private test repo.
+#   DIND_IMAGE    dind: default docker:29.10.1-dind. dind-rootless: default
+#                 backyard-spike-dind-rootless, built by
+#                 spikes/docker-access/build-dind-rootless.sh; Docker's own
+#                 rootless image runs Docker as uid 1000, and `container:`
+#                 jobs then fail. The uid is read from the image.
+#   DIND_TIMEOUT  seconds to wait for a dind container's Docker, default 30
+#   WORK_DIR      socket-host: a folder on the Mac, default $LOG_DIR/work.
+#                 Each container gets $WORK_DIR/<name>.
 #
 # Output: one line per event on stdout and in $LOG_DIR/events.tsv (epoch
 # seconds, event, repo, job, detail); each container's log in
@@ -66,6 +99,24 @@ readonly IDLE_GRACE="${IDLE_GRACE:-60}"
 readonly CACHE_VOLUME="${CACHE_VOLUME:-}"
 readonly LOG_DIR="${LOG_DIR:-$HOME/Library/Caches/backyard-spike/jit-runner}"
 readonly DIAG_DIR="${DIAG_DIR:-}"
+readonly DOCKER_ACCESS="${DOCKER_ACCESS:-none}"
+if [[ "$DOCKER_ACCESS" == dind-rootless ]]; then
+  readonly DIND_IMAGE="${DIND_IMAGE:-backyard-spike-dind-rootless}"
+else
+  readonly DIND_IMAGE="${DIND_IMAGE:-docker:29.10.1-dind}"
+fi
+readonly DIND_TIMEOUT="${DIND_TIMEOUT:-30}"
+readonly WORK_DIR="${WORK_DIR:-$LOG_DIR/work}"
+# A folder of the dind container that holds only its Docker socket, shared
+# with the job container through a volume.
+readonly DIND_SOCKET_DIR="/backyard-docker"
+# Rootless Docker keeps its runtime state (rootlesskit's API socket,
+# containerd's socket) here, private to the dind container.
+readonly ROOTLESS_RUNTIME_DIR="/tmp/backyard-runtime"
+# The job image's `docker` group; the rootful dind socket gets it.
+readonly DOCKER_GID=123
+# The uid rootless Docker runs as, read from DIND_IMAGE.
+rootless_uid=""
 readonly LABEL="backyard"
 readonly SPIKE_LABEL="backyard.spike=jit-runner"
 readonly API="https://api.github.com"
@@ -192,28 +243,202 @@ diag_options() {
   printf '%s\n' --volume "$DIAG_DIR/$name:/home/runner/_diag"
 }
 
+# The runner's work folder. socket-host needs a path that is the same on the
+# Mac and in the container: the runner hands its own paths to Docker, and the
+# Docker VM finds a Mac folder at its Mac path.
+work_folder() {
+  local name="$1"
+  if [[ "$DOCKER_ACCESS" == socket-host ]]; then
+    echo "$WORK_DIR/$name"
+  else
+    echo "_work"
+  fi
+}
+
+# The group that owns the Docker socket, as a container sees it (root on
+# OrbStack), so the runner user can use it.
+socket_group() {
+  docker run --rm --user root --volume /var/run/docker.sock:/var/run/docker.sock \
+    --entrypoint stat "$IMAGE" -c %g /var/run/docker.sock
+}
+
+# A volume owned by the given user (default: the runner user). A new volume
+# is owned by root.
+create_owned_volume() {
+  local volume="$1" owner="${2:-runner:runner}"
+  docker volume create --label "$SPIKE_LABEL" "$volume" >/dev/null
+  docker run --rm --user root --volume "$volume:/volume" --entrypoint chown "$IMAGE" \
+    "$owner" /volume
+}
+
+# The runner's externals (the Node it runs JavaScript actions with), where
+# Docker resolves the path the runner mounts into job containers.
+prepare_docker_access() {
+  case "$DOCKER_ACCESS" in
+    none | socket) ;;
+    socket-host)
+      # Written into the Docker VM's own file system, outside any volume.
+      docker run --rm --user root --volume /home/runner/externals:/externals \
+        --entrypoint cp "$IMAGE" -a /home/runner/externals/. /externals
+      ;;
+    dind | dind-rootless)
+      docker image inspect "$DIND_IMAGE" >/dev/null 2>&1 ||
+        fail "Image $DIND_IMAGE not found. Pull it, or build it with spikes/docker-access/build-dind-rootless.sh."
+      docker volume create --label "$SPIKE_LABEL" backyard-spike-externals >/dev/null
+      docker run --rm --user root --volume backyard-spike-externals:/externals \
+        --entrypoint cp "$IMAGE" -a /home/runner/externals/. /externals
+      ;;
+    *) fail "Unknown DOCKER_ACCESS: $DOCKER_ACCESS" ;;
+  esac
+  if [[ "$DOCKER_ACCESS" == dind-rootless ]]; then
+    rootless_uid="$(docker run --rm --entrypoint id "$DIND_IMAGE" -u)"
+  fi
+}
+
+# Waits until the dind container's Docker answers. Fails when the container
+# has exited or DIND_TIMEOUT has passed.
+wait_for_dind() {
+  local name="$1" deadline=$((SECONDS + DIND_TIMEOUT))
+  until docker exec "$name-dind" docker --host "unix://$DIND_SOCKET_DIR/docker.sock" info \
+    >/dev/null 2>&1; do
+    if [[ "$(docker inspect --format '{{.State.Running}}' "$name-dind" 2>/dev/null)" != true ]]; then
+      echo "$name-dind has exited" >&2
+      return 1
+    fi
+    if ((SECONDS >= deadline)); then
+      echo "$name-dind did not answer within ${DIND_TIMEOUT}s" >&2
+      return 1
+    fi
+    sleep 0.1
+  done
+}
+
+# Starts the per-job dind container. It listens on /var/run/docker.sock,
+# where the runner's `container:` jobs look for it, and on a socket in the
+# shared folder for the job container.
+start_dind() {
+  local name="$1"
+  create_owned_volume "$name-work" || return 1
+  docker volume create --label "$SPIKE_LABEL" "$name-socket" >/dev/null || return 1
+  docker volume create --label "$SPIKE_LABEL" "$name-docker" >/dev/null || return 1
+  docker run --detach --privileged --name "$name-dind" --label "$SPIKE_LABEL-dind" \
+    --volume "$name-socket:$DIND_SOCKET_DIR" \
+    --volume "$name-docker:/var/lib/docker" \
+    --volume "$name-work:/home/runner/_work" \
+    --volume backyard-spike-externals:/home/runner/externals:ro \
+    "$DIND_IMAGE" dockerd --host=unix:///var/run/docker.sock \
+    --host="unix://$DIND_SOCKET_DIR/docker.sock" --group="$DOCKER_GID" >/dev/null || return 1
+  wait_for_dind "$name"
+}
+
+# The same for rootless dind. Its runtime folder stays private to the dind
+# container; only the socket is in the shared folder. /run/docker.sock is in
+# rootlesskit's own namespace, where Docker resolves the runner's mount of
+# /var/run/docker.sock.
+start_rootless_dind() {
+  local name="$1"
+  create_owned_volume "$name-work" || return 1
+  create_owned_volume "$name-socket" "$rootless_uid:$rootless_uid" || return 1
+  create_owned_volume "$name-docker" "$rootless_uid:$rootless_uid" || return 1
+  docker run --detach --privileged --name "$name-dind" --label "$SPIKE_LABEL-dind" \
+    --env "XDG_RUNTIME_DIR=$ROOTLESS_RUNTIME_DIR" \
+    --volume "$name-socket:$DIND_SOCKET_DIR" \
+    --volume "$name-docker:/home/rootless/.local/share/docker" \
+    --volume "$name-work:/home/runner/_work" \
+    --volume backyard-spike-externals:/home/runner/externals:ro \
+    "$DIND_IMAGE" dockerd-entrypoint.sh dockerd \
+    --host="unix://$DIND_SOCKET_DIR/docker.sock" --host=unix:///run/docker.sock >/dev/null ||
+    return 1
+  wait_for_dind "$name"
+}
+
+# Starts what the job container needs before it can start. Runs in the
+# loop's own shell, not in a command substitution, so a failure is seen.
+start_docker_access() {
+  local name="$1"
+  case "$DOCKER_ACCESS" in
+    socket-host) mkdir -p "$WORK_DIR/$name" ;;
+    dind) start_dind "$name" ;;
+    dind-rootless) start_rootless_dind "$name" ;;
+  esac
+}
+
+# Options for the job container's `docker run`.
+docker_access_options() {
+  local name="$1"
+  case "$DOCKER_ACCESS" in
+    none) ;;
+    socket)
+      printf '%s\n' --volume /var/run/docker.sock:/var/run/docker.sock \
+        --group-add "$(socket_group)"
+      ;;
+    socket-host)
+      printf '%s\n' --volume /var/run/docker.sock:/var/run/docker.sock \
+        --group-add "$(socket_group)" --network host \
+        --volume "$WORK_DIR/$name:$WORK_DIR/$name"
+      ;;
+    dind)
+      printf '%s\n' --network "container:$name-dind" \
+        --volume "$name-socket:$DIND_SOCKET_DIR" \
+        --env "DOCKER_HOST=unix://$DIND_SOCKET_DIR/docker.sock" \
+        --volume "$name-work:/home/runner/_work"
+      ;;
+    dind-rootless)
+      printf '%s\n' --network "container:$name-dind" \
+        --volume "$name-socket:$DIND_SOCKET_DIR" \
+        --env "DOCKER_HOST=unix://$DIND_SOCKET_DIR/docker.sock" \
+        --group-add "$(rootless_socket_group "$name")" \
+        --volume "$name-work:/home/runner/_work"
+      ;;
+  esac
+}
+
+# The group of rootless dind's socket, so the runner user can use it.
+rootless_socket_group() {
+  local name="$1"
+  docker exec "$name-dind" stat -c %g "$DIND_SOCKET_DIR/docker.sock"
+}
+
+remove_docker_access() {
+  local name="$1"
+  case "$DOCKER_ACCESS" in
+    socket-host) rm -rf "${WORK_DIR:?}/$name" ;;
+    dind | dind-rootless)
+      docker rm --force --volumes "$name-dind" >/dev/null 2>&1 || true
+      docker volume rm "$name-work" "$name-socket" "$name-docker" >/dev/null 2>&1 || true
+      ;;
+  esac
+}
+
 start_runner() {
   local repo="$1" job_id="$2" job_name="$3" name response runner_id
-  local -a cache=() diag=()
+  local -a cache=() diag=() docker_access=()
   name="backyard-jit-$job_id"
   response="$(github --fail-with-body --request POST \
     "$API/repos/$repo/actions/runners/generate-jitconfig" \
-    --data "$(jq -n --arg name "$name" --arg label "$LABEL" \
-      '{name: $name, runner_group_id: 1, labels: [$label], work_folder: "_work"}')")" ||
+    --data "$(jq -n --arg name "$name" --arg label "$LABEL" --arg work "$(work_folder "$name")" \
+      '{name: $name, runner_group_id: 1, labels: [$label], work_folder: $work}')")" ||
     {
       log_event jitconfig-failed "$repo" "$job_id" "$response"
       return 0
     }
   runner_id="$(jq -r '.runner.id' <<<"$response")"
   log_event jitconfig "$repo" "$job_id" "runner $runner_id"
+  if ! start_docker_access "$name"; then
+    log_event docker-access-failed "$repo" "$job_id" "$name: no Docker for the job, not started"
+    remove_docker_access "$name"
+    remove_registration_if_unused "$repo" "$runner_id"
+    return 0
+  fi
   mapfile -t cache < <(cache_options)
   mapfile -t diag < <(diag_options "$name")
+  mapfile -t docker_access < <(docker_access_options "$name")
   ACTIONS_RUNNER_INPUT_JITCONFIG="$(jq -r '.encoded_jit_config' <<<"$response")" \
     docker run --detach --name "$name" \
     --label "$SPIKE_LABEL" --label "backyard.repo=$repo" \
     --label "backyard.job=$job_id" --label "backyard.runner=$runner_id" \
     --label "backyard.started=$(date +%s)" \
-    --env ACTIONS_RUNNER_INPUT_JITCONFIG "${cache[@]}" "${diag[@]}" \
+    --env ACTIONS_RUNNER_INPUT_JITCONFIG "${cache[@]}" "${diag[@]}" "${docker_access[@]}" \
     "$IMAGE" ./run.sh >/dev/null
   started_for_job[$job_id]="$name"
   log_event container-started "$repo" "$job_id" "$name $job_name"
@@ -246,6 +471,7 @@ remove_container() {
   log_file="$CONTAINER_LOG_DIR/$name.log"
   docker logs --timestamps "$name" >"$log_file" 2>&1
   docker rm --force "$name" >/dev/null
+  remove_docker_access "$name"
   unset "started_for_job[$job_id]"
   log_event container-removed "$repo" "$job_id" \
     "exit $exit_code; first line $(log_line_time '' "$log_file"), connected $(log_line_time 'Listening for Jobs' "$log_file"), job started $(log_line_time 'Running job' "$log_file"), job done $(log_line_time 'completed with result' "$log_file")"
@@ -329,8 +555,9 @@ main() {
   docker image inspect "$IMAGE" >/dev/null 2>&1 || fail "Image $IMAGE not found. Build it from images/runner first."
   mkdir -p "$ETAG_DIR" "$CONTAINER_LOG_DIR"
   prepare_cache_volume
+  prepare_docker_access
   trap stop_all INT TERM
-  log_event start "$*" "-" "image $IMAGE, cache volume ${CACHE_VOLUME:-none}, every ${INTERVAL}s"
+  log_event start "$*" "-" "image $IMAGE, cache volume ${CACHE_VOLUME:-none}, Docker access $DOCKER_ACCESS, every ${INTERVAL}s"
   while :; do
     remove_finished_containers
     poll_round "$@"
