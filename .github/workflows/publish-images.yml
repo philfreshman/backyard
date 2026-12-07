@@ -30,7 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         # Keep in step with the `images` job in ci.yml.
-        image: [runner]
+        image: [runner, dind-rootless]
     permissions:
       contents: read
       # Pushes the image to GHCR with the workflow's own token.

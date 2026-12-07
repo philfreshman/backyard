@@ -8,13 +8,14 @@ The guide for Claude Code in this repo: the commands, the gates, the rules that 
 
 Backyard runs the GitHub Actions jobs of my repositories on my Mac (M3 Pro) when it is free, and lets them fall back to GitHub-hosted runners when it is not. GitHub-hosted runners are slow, and the Mac is idle while I wait for them.
 
-It has three parts:
+It has four parts:
 
 - **Backyard app**: an Electron desktop app (TypeScript, React) that runs each job in a fresh Docker container, plus a `backyard` CLI.
 - **`pick-runner` action**: a composite GitHub Action other repos use to send their jobs to the Mac or to GitHub (`philfreshman/backyard/actions/pick-runner@v1`).
 - **Job image**: the Docker image each job runs in, published to `ghcr.io/philfreshman/backyard-runner`.
+- **Docker-in-Docker image**: rootless Docker that the app starts next to each job of a repo with Docker access, published to `ghcr.io/philfreshman/backyard-dind-rootless`.
 
-**Status:** design done and the repo tooling in place; the job image has a first Dockerfile (not published yet); the app and the action are not built yet. Work follows the milestones on GitHub.
+**Status:** design done and the repo tooling in place; the job image is published, and CI builds the Docker-in-Docker image too; the app and the action are not built yet. Work follows the milestones on GitHub.
 
 ## Working with me
 
@@ -106,7 +107,7 @@ actionlint does not look inside `action.yml`: composite actions (notably `action
 
 ## Renovate and pinned tool versions
 
-Renovate (`renovate.json`, run daily by `.github/workflows/renovate.yml`) opens one grouped PR into `development` on Saturdays and merges it itself once every check is green. A tool version pinned in a workflow or Dockerfile needs a `# renovate: datasource=… depName=…` comment right above its `*_VERSION` key, or Renovate never updates it. In workflows and actions only, a release download checked against a SHA-256 puts its `*_SHA256` key between the comment and the `*_VERSION` key (see actionlint in `ci.yml`); the manager for that does not read Dockerfiles, and a key between the comment and the `ARG` there stops Renovate from seeing the version at all. A GHCR image gets no release dates, so its version comes from GitHub releases (`docs/overview.md`, "Repo tooling"). The bun version is `packageManager` in `package.json` and `constraints.bun` in `renovate.json`; change both together.
+Renovate (`renovate.json`, run daily by `.github/workflows/renovate.yml`) opens one grouped PR into `development` on Saturdays and merges it itself once every check is green. A tool version pinned in a workflow or Dockerfile needs a `# renovate: datasource=… depName=…` comment right above its `*_VERSION` key, or Renovate never updates it. In workflows and actions only, a release download checked against a SHA-256 puts its `*_SHA256` key between the comment and the `*_VERSION` key (see actionlint in `ci.yml`); the manager for that does not read Dockerfiles, and a key between the comment and the `ARG` there stops Renovate from seeing the version at all. A GHCR image gets no release dates, so its version comes from GitHub releases (`docs/overview.md`, "Repo tooling"). The same goes for Docker Hub's `docker` image: it has too many tags for a signed-out Renovate to read their dates, so the Docker-in-Docker image takes its Docker version from `moby/moby`'s releases. The bun version is `packageManager` in `package.json` and `constraints.bun` in `renovate.json`; change both together.
 
 ## Adding a package
 

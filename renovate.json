@@ -69,6 +69,13 @@
 			"matchManagers": ["dockerfile"],
 			"matchDepNames": ["ghcr.io/actions/actions-runner"],
 			"enabled": false
+		},
+		{
+			"description": "The Docker-in-Docker image's FROM in images/dind-rootless/Dockerfile reads its tag from DOCKER_VERSION; that ARG is updated through GitHub releases of moby/moby instead, because Docker Hub gives a signed-out Renovate no release dates for the docker image (too many tags) and the 14-day delay would hold every update back. The dockerfile manager would also write the whole tag, -dind-rootless included, into the ARG",
+			"matchManagers": ["dockerfile"],
+			"matchFileNames": ["images/dind-rootless/Dockerfile"],
+			"matchDepNames": ["docker"],
+			"enabled": false
 		}
 	],
 	"vulnerabilityAlerts": {
