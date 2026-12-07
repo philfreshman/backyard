@@ -21,6 +21,8 @@
 			// The tests of the composite actions. An action is shell and ships on
 			// its own, so its tests may not import app code.
 			{ "name": "actions", "patterns": ["actions/**"] },
+			// The tests of the release scripts, which are shell like the actions.
+			{ "name": "scripts", "patterns": ["scripts/**"] },
 			// Vite+ config, at the root and in any package. A zone rather than an
 			// `allowUnmatched` exception, so it may not import app code either.
 			{ "name": "tooling", "patterns": ["**/vite.config.ts"] },
@@ -36,6 +38,7 @@
 			{ "from": "desktop", "allow": ["core-entry"] },
 			{ "from": "cli", "allow": ["core-entry"] },
 			{ "from": "actions", "allow": [] },
+			{ "from": "scripts", "allow": [] },
 			{ "from": "tooling", "allow": [] },
 		],
 		// Without this, a new folder in core or a new app belongs to no zone,

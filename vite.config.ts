@@ -33,8 +33,8 @@ export default defineConfig({
 		],
 	},
 	// `vp test` at the root runs every workspace package as its own project,
-	// and each action's tests as one more.
+	// and each action's and each script folder's tests as one more.
 	test: {
-		projects: ["packages/*", "apps/*", "actions/*"],
+		projects: ["packages/*", "apps/*", "actions/*", "scripts/*"],
 	},
 });

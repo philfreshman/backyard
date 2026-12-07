@@ -1,0 +1,66 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+# Two merges in quick succession must not race for the same version number.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: tag and publish a GitHub release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # Pushes the tags and creates the release.
+      contents: write
+      # Opens an issue when a release fails.
+      issues: write
+    env:
+      # Held on 25 and 9 by rules in renovate.json, which say why.
+      # renovate: datasource=npm depName=semantic-release
+      SEMANTIC_RELEASE_VERSION: 25.0.9
+      # renovate: datasource=npm depName=conventional-changelog-conventionalcommits
+      CONVENTIONALCOMMITS_VERSION: 9.3.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # semantic-release reads every commit since the last tag.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Reads the Conventional Commits since the last `v*` tag, picks the next
+      # version from them (fix, perf or a revert → patch, feat → minor, `!` or
+      # BREAKING CHANGE → major; the full table is in CONTRIBUTING.md,
+      # "Releases"), then pushes the tag and writes the release notes. Nothing
+      # is committed back: `main` only takes pull requests from `development`.
+      # A merge holding only other types (docs, ci, chore, …) releases nothing.
+      # Configuration: `.releaserc.json`.
+      - id: release
+        uses: cycjimmy/semantic-release-action@ad51787758d9654d5a75150a89a6fa9b3ccef95e # v8.1.4
+        with:
+          semantic_version: ${{ env.SEMANTIC_RELEASE_VERSION }}
+          extra_plugins: conventional-changelog-conventionalcommits@${{ env.CONVENTIONALCOMMITS_VERSION }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Other repos use the action as `@v1`: point v1 at the new release, or
+      # create v2 at the first breaking one and leave v1 where it was.
+      # GITHUB_TOKEN cannot get the `workflows` permission. A test in
+      # backyard-test showed that GitHub then refuses it a tag on a commit with
+      # other workflow files than this run's commit, but lets it move a tag to
+      # this run's commit across changes to `.github/workflows/`. The release
+      # is this run's commit, so keep RELEASE_SHA on it.
+      - name: Move the major tag
+        if: steps.release.outputs.new_release_published == 'true'
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.new_release_git_tag }}
+          RELEASE_SHA: ${{ steps.release.outputs.new_release_git_head }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/release/move-major-tag.sh

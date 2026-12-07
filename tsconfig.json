@@ -5,6 +5,7 @@
 		{ "path": "./packages/core" },
 		{ "path": "./apps/desktop" },
 		{ "path": "./apps/cli" },
-		{ "path": "./actions/pick-runner" }
+		{ "path": "./actions/pick-runner" },
+		{ "path": "./scripts/release" }
 	]
 }
