@@ -1,0 +1,43 @@
+name: Publish images
+
+# After a merge into development, builds each image whose tag is not on GHCR
+# yet, checks it with its smoke test and pushes it (build-image.yml). Only
+# development publishes, never main: the tag counts development's merges, and
+# the app pins an image by its tag, so an image is ready as soon as the change
+# that makes it is merged. See "Versions and releases" in docs/overview.md.
+on:
+  push:
+    branches: [development]
+    paths:
+      - images/**
+      - scripts/images/**
+      - .github/workflows/build-image.yml
+      - .github/workflows/publish-images.yml
+
+# One run at a time, so two runs never push the same tag. GitHub keeps only
+# the newest waiting run; that is enough, because it holds every change
+# merged before it, and its tag counts them all.
+concurrency:
+  group: publish-images
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  publish:
+    name: Publish ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Keep in step with the `images` job in ci.yml.
+        image: [runner]
+    permissions:
+      contents: read
+      # Pushes the image to GHCR with the workflow's own token.
+      packages: write
+    # `./`, not GitHub's newer `$/` form that zizmor asks for: actionlint
+    # 1.7.12 cannot read `$/` yet. Switch once it can.
+    uses: ./.github/workflows/build-image.yml # zizmor: ignore[self-repository]
+    with:
+      image: ${{ matrix.image }}
+      publish: true

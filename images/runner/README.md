@@ -1,6 +1,6 @@
 # Job image
 
-The Docker image each job runs in, published to `ghcr.io/philfreshman/backyard-runner` (publishing comes in milestone 3). See "The job image" in [docs/overview.md](../../docs/overview.md).
+The Docker image each job runs in, published to `ghcr.io/philfreshman/backyard-runner` for `linux/arm64`. See "The job image" in [docs/overview.md](../../docs/overview.md).
 
 ## What is in it
 
@@ -19,8 +19,14 @@ The Dockerfile picks Node's and bun's downloads by the machine's architecture, s
 ## Build it locally
 
 ```bash
-docker build -t backyard-runner:spike images/runner
-docker run --rm backyard-runner:spike bash -c 'bun --version && node --version'
+docker build -t backyard-runner:local images/runner
+images/runner/smoke-test.sh backyard-runner:local
 ```
 
+`smoke-test.sh` checks that bun, Node and the runner start, at the versions the Dockerfile pins, as the `runner` user. CI runs it on every pull request that changes this folder.
+
 How big the image is and how fast a container from it starts: [point 2 in docs/spikes.md](../../docs/spikes.md#point-2-job-container-start-8).
+
+## Tags and publishing
+
+`.github/workflows/publish-images.yml` publishes the image after a merge into `development` that changes this folder. Its tag is the runner version, then a build number that counts those merges, such as `2.338.2-5`; a published tag is never pushed again. The scheme and the reasons: "Versions and releases" in [docs/overview.md](../../docs/overview.md).

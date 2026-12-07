@@ -1,0 +1,110 @@
+name: Build image
+
+# Builds one image from images/<image>/ for linux/arm64, the Mac's platform,
+# on GitHub's arm64 runner, checks it with the folder's smoke-test.sh, and
+# with `publish` pushes it to ghcr.io/philfreshman/backyard-<image>. ci.yml
+# calls it on pull requests (nothing is pushed), publish-images.yml after a
+# merge into development. An image joins by adding its folder to the matrix
+# in both. Tag scheme: "Versions and releases" in docs/overview.md.
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: The image's folder under images/, which holds its Dockerfile and smoke-test.sh.
+        type: string
+        required: true
+      publish:
+        description: Push the image when its tag is not published yet. Without it, build only when the pull request changes the image.
+        type: boolean
+        required: true
+
+# No `permissions:` here: the job gets its caller's, and may not ask for more.
+# Building needs contents: read; publishing adds packages: write.
+
+jobs:
+  build:
+    name: build and smoke-test
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      IMAGE: ${{ inputs.image }}
+      REPOSITORY: philfreshman/backyard-${{ inputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The tag counts commits, so it needs the whole history.
+          fetch-depth: 0
+
+      # On a pull request into development, the tag its merge will publish
+      # if no other change to the image is merged first.
+      - name: Work out the tag
+        env:
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          tag="$(scripts/images/image-tag.sh "$IMAGE")"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          if [ "$PUBLISH" = true ] || [ "$GITHUB_BASE_REF" = development ]; then
+            echo "Tag: \`ghcr.io/$REPOSITORY:$tag\`" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Only development publishes images, so this run's tag, \`$tag\`, is counted on $GITHUB_BASE_REF and names only the local build." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # A pull request checks the image only when it changes something the
+      # image is built from.
+      - name: Check whether the pull request changes the image
+        if: ${{ !inputs.publish }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git diff --quiet "${BASE_SHA:?not a pull request}" HEAD -- \
+            "images/$IMAGE/" scripts/images/ .github/workflows/build-image.yml; then
+            echo "The pull request does not change the image, so it is not built." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "BUILD=true" >> "$GITHUB_ENV"
+          fi
+
+      # A tag that is published already is never pushed again, so what the
+      # app pins never changes. It is there when the merge changed only the
+      # workflows, or when a run is re-run.
+      - name: Check whether the tag is published
+        if: inputs.publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          # Assigned first, so an unclear answer from GHCR fails the step.
+          published="$(scripts/images/is-published.sh "$REPOSITORY" "$TAG")"
+          if [ "$published" = true ]; then
+            echo "ghcr.io/$REPOSITORY:$TAG is published already, so nothing is built." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "BUILD=true" >> "$GITHUB_ENV"
+          fi
+
+      # The source label links the package to this repo on GHCR.
+      - name: Build
+        if: env.BUILD == 'true'
+        env:
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          docker build --pull --platform linux/arm64 \
+            --label "org.opencontainers.image.source=$SOURCE" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$TAG" \
+            --tag "ghcr.io/$REPOSITORY:$TAG" \
+            "images/$IMAGE"
+
+      - name: Smoke test
+        if: env.BUILD == 'true'
+        run: '"images/$IMAGE/smoke-test.sh" "ghcr.io/$REPOSITORY:$TAG"'
+
+      # Pushes the image the smoke test checked, with the workflow's own
+      # token and nothing else.
+      - name: Push
+        if: inputs.publish && env.BUILD == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          trap 'docker logout ghcr.io' EXIT
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GITHUB_TOKEN"
+          docker push "ghcr.io/$REPOSITORY:$TAG"
+          echo "Published \`ghcr.io/$REPOSITORY:$TAG\`." >> "$GITHUB_STEP_SUMMARY"

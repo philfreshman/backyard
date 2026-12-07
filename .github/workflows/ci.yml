@@ -315,6 +315,26 @@ jobs:
           fi
           echo "Running on $RUNNER_OS, GitHub-hosted, as pick-runner answered."
 
+  # Builds each image the pull request changes and runs its smoke test, so a
+  # broken image cannot be merged; nothing is pushed. publish-images.yml
+  # publishes after the merge.
+  images:
+    name: Image ${{ matrix.image }}
+    if: github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base)
+    strategy:
+      fail-fast: false
+      matrix:
+        # Keep in step with the matrix in publish-images.yml.
+        image: [runner]
+    permissions:
+      contents: read
+    # `./`, not GitHub's newer `$/` form that zizmor asks for: actionlint
+    # 1.7.12 cannot read `$/` yet. Switch once it can.
+    uses: ./.github/workflows/build-image.yml # zizmor: ignore[self-repository]
+    with:
+      image: ${{ matrix.image }}
+      publish: false
+
   # The one required check on development. It always runs and fails unless
   # every other job succeeded, so a failed, cancelled or wrongly skipped job
   # cannot slip through. Some jobs only run for one event; on the other event
@@ -330,7 +350,7 @@ jobs:
   all-checks-passed:
     name: ${{ (github.event.action != 'edited' || github.event.changes.base) && 'All checks passed' || 'Not re-run (only the title or body changed)' }}
     if: always()
-    needs: [checks, fallow-audit, fallow-full, commits, branch-name, actionlint, shellcheck, zizmor, pick-runner, pick-runner-runs-on]
+    needs: [checks, fallow-audit, fallow-full, commits, branch-name, actionlint, shellcheck, zizmor, pick-runner, pick-runner-runs-on, images]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -345,12 +365,12 @@ jobs:
           EVENT: ${{ github.event_name }}
           NEEDS: ${{ toJSON(needs) }}
           # The number of jobs in `needs` above. Keep the two in step.
-          NEEDED_JOBS: 10
+          NEEDED_JOBS: 11
         run: |
           # Keep in step with the `if:` of each job above.
           case "$EVENT" in
             pull_request) skipped_by_design=" fallow-full " ;;
-            push) skipped_by_design=" fallow-audit commits branch-name " ;;
+            push) skipped_by_design=" fallow-audit commits branch-name images " ;;
             *) skipped_by_design=" " ;;
           esac
 

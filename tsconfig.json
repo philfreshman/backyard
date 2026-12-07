@@ -6,6 +6,7 @@
 		{ "path": "./apps/desktop" },
 		{ "path": "./apps/cli" },
 		{ "path": "./actions/pick-runner" },
-		{ "path": "./scripts/release" }
+		{ "path": "./scripts/release" },
+		{ "path": "./scripts/images" }
 	]
 }

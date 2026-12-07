@@ -32,7 +32,7 @@ The full list, with fallow, jscpd and the workflow checks, is in ["Commands"](CL
 Two gates check every change:
 
 1. **The pre-commit hook**, on your machine. It runs the same code checks as CI and stops the commit when one fails.
-2. **CI**, on every pull request. It runs those checks again and adds checks for commit messages, branch names and the workflow files, and a run of the `pick-runner` action. Its "All checks passed" job must be green before a pull request is merged.
+2. **CI**, on every pull request. It runs those checks again and adds checks for commit messages, branch names and the workflow files, a run of the `pick-runner` action, and a build and smoke test of each image the pull request changes. Its "All checks passed" job must be green before a pull request is merged.
 
 If the hook stops your commit, fix the finding rather than skipping the hook. ["Gates"](CLAUDE.md#gates) says what each step checks.
 
