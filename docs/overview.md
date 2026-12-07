@@ -342,7 +342,7 @@ Both tokens are made by hand in GitHub: fine-grained tokens cannot be created th
 - **Core:** Vitest through `vp test`, with fakes for GitHub and Docker. The rules zone is pure logic, so most tests need no fakes at all.
 - **Docker integration:** tests against real Docker run in CI on GitHub's Ubuntu runners (they have Docker).
 - **Window:** Playwright opens the React window in a normal browser, with a fake core behind the messages. It does not cover Electron itself.
-- **`pick-runner` action:** a test workflow in Backyard's CI, then fundo as the canary: a new version is tried there before the `v1` tag moves.
+- **`pick-runner` action:** unit tests of its rule and its shell glue (Vitest runs the scripts, with a fake `curl` in place of GitHub), a test workflow in Backyard's CI, then fundo as the canary: a new version is tried there before the `v1` tag moves.
 
 ## Repo tooling
 
