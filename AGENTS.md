@@ -79,7 +79,7 @@ actionlint does not look inside `action.yml`: composite actions (notably `action
 
 - **The repo is public.** No secrets in any file, workflow, issue or example. Secrets live in the repos that use Backyard.
 - **Backyard's own CI never runs on the Mac.** Every job in `.github/workflows/` uses a GitHub-hosted runner.
-- **Untrusted events never reach the Mac.** Fork pull requests and Dependabot always go to GitHub. Any change to `pick-runner`'s trust rule needs a test for each event type.
+- **Untrusted events never reach the Mac.** Fork pull requests always go to GitHub. Any change to `pick-runner`'s trust rule needs a test for each event type.
 - **`pick-runner` never fails the calling workflow.** On a missing token, an API error or a timeout it answers `ubuntu-latest`.
 - **Zones in `packages/core/src`**, enforced by fallow (`.fallowrc.jsonc`): `rules` imports nothing outside `rules`; `adapters` may import `rules`; `app` may import both. `rules` may not call the file system, child processes, the network, `process`, timers, the clock or randomness (fallow sees calls, not property reads like `process.env`). `apps/desktop` and `apps/cli` import only core's public entry, `packages/core/src/index.ts`. The tests in `actions/` form their own zone and import nothing from the rest of the repo. Every source file must belong to a zone, so a new folder in core or a new app needs one.
 - **Adapters are passed in, never reached globally**, so tests use fakes (like diffpack's injected `Fetcher`).
