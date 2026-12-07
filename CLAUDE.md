@@ -52,7 +52,7 @@ Run from the repo root; each covers every workspace package.
 | `bun run test` | Vitest through `vp test`, one project per folder in `projects` in `vite.config.ts` |
 | `bun run fallow` | Full fallow run: dead code, duplication, complexity and the zone boundaries (config: `.fallowrc.jsonc`) |
 | `bun run fallow:audit --base <ref>` | fallow on the changes since `<ref>`; fails only on findings the change introduces. The hook uses `--base "$(git merge-base origin/development HEAD)"`. Without `--base`, a pushed branch is compared with its own upstream, and the audit checks nothing |
-| `bun run test <file>` | One test file, for example `packages/core/src/rules/has-free-slot.test.ts` |
+| `bun run test <path>` | One test file, or one project's folder such as `actions/pick-runner`. A folder that holds several projects, like `actions/`, matches nothing and exits 1 |
 | `bunx fallow guard <file>` | The zone a file belongs to, what it may import and which calls it may not make. Run it before editing a file in core |
 | `bunx fallow list --boundaries` | Every zone, its import rule and how many files it holds |
 
