@@ -41,8 +41,8 @@ Run from the repo root; each covers every workspace package.
 | `bun run typecheck` | `tsc --build` over every package and the root config files |
 | `bun run lint` / `lint:fix` | Type-aware oxlint through `vp lint` |
 | `bun run format` / `format:check` | oxfmt through `vp fmt` |
-| `bun run test` | Vitest through `vp test`, one project per package |
-| `bun run jscpd` | Copied code in `packages/` and `apps/` (config: `.jscpd.json`); fails on any copied block |
+| `bun run test` | Vitest through `vp test`, one project per package and per action in `actions/` |
+| `bun run jscpd` | Copied code in `packages/`, `apps/` and `actions/` (config: `.jscpd.json`); fails on any copied block |
 | `bun run fallow` | Full fallow run: dead code, duplication, complexity and the zone boundaries (config: `.fallowrc.jsonc`) |
 | `bun run fallow:audit --base <ref>` | fallow on the changes since `<ref>`; fails only on findings the change introduces. The hook uses `--base "$(git merge-base origin/development HEAD)"`. Without `--base`, a pushed branch is compared with its own upstream, and the audit checks nothing |
 | `bun run test <file>` | One test file, for example `packages/core/src/rules/has-free-slot.test.ts` |
@@ -79,9 +79,9 @@ actionlint does not look inside `action.yml`: composite actions (notably `action
 
 - **The repo is public.** No secrets in any file, workflow, issue or example. Secrets live in the repos that use Backyard.
 - **Backyard's own CI never runs on the Mac.** Every job in `.github/workflows/` uses a GitHub-hosted runner.
-- **Untrusted events never reach the Mac.** Fork pull requests and Dependabot always go to GitHub. Any change to `pick-runner`'s trust rule needs a test for each event type.
+- **Untrusted events never reach the Mac.** Fork pull requests always go to GitHub. Any change to `pick-runner`'s trust rule needs a test for each event type.
 - **`pick-runner` never fails the calling workflow.** On a missing token, an API error or a timeout it answers `ubuntu-latest`.
-- **Zones in `packages/core/src`**, enforced by fallow (`.fallowrc.jsonc`): `rules` imports nothing outside `rules`; `adapters` may import `rules`; `app` may import both. `rules` may not call the file system, child processes, the network, `process`, timers, the clock or randomness (fallow sees calls, not property reads like `process.env`). `apps/desktop` and `apps/cli` import only core's public entry, `packages/core/src/index.ts`. Every source file must belong to a zone, so a new folder in core or a new app needs one.
+- **Zones in `packages/core/src`**, enforced by fallow (`.fallowrc.jsonc`): `rules` imports nothing outside `rules`; `adapters` may import `rules`; `app` may import both. `rules` may not call the file system, child processes, the network, `process`, timers, the clock or randomness (fallow sees calls, not property reads like `process.env`). `apps/desktop` and `apps/cli` import only core's public entry, `packages/core/src/index.ts`. The tests in `actions/` form their own zone and import nothing from the rest of the repo. Every source file must belong to a zone, so a new folder in core or a new app needs one.
 - **Adapters are passed in, never reached globally**, so tests use fakes (like diffpack's injected `Fetcher`).
 - **core uses Node APIs only**, no `Bun.*`. It runs in Electron's main process. Bun stays the package manager and script runner.
 - **Pin exact versions**: dependencies, and actions by commit SHA with a `# vX.Y.Z` comment.
