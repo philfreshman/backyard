@@ -15,7 +15,7 @@ It has four parts:
 - **Job image**: the Docker image each job runs in, published to `ghcr.io/philfreshman/backyard-runner`.
 - **Docker-in-Docker image**: rootless Docker that the app starts next to each job of a repo with Docker access, published to `ghcr.io/philfreshman/backyard-dind-rootless`.
 
-**Status:** design done and the repo tooling in place; the job image is published, and CI builds the Docker-in-Docker image too; the app and the action are not built yet. Work follows the milestones on GitHub.
+**Status:** the repo tooling, the `pick-runner` action (first release still to come) and both images are done; the app is not built yet. Work follows the milestones on GitHub.
 
 ## Working with me
 
@@ -49,11 +49,10 @@ Run from the repo root; each covers every workspace package.
 | `bun run typecheck` | `tsc --build` over every package and the root config files |
 | `bun run lint` / `lint:fix` | Type-aware oxlint through `vp lint` |
 | `bun run format` / `format:check` | oxfmt through `vp fmt` |
-| `bun run test` | Vitest through `vp test`, one project per package and per action in `actions/` |
-| `bun run jscpd` | Copied code in `packages/`, `apps/`, `actions/` and `scripts/` (config: `.jscpd.json`); fails on any copied block |
+| `bun run test` | Vitest through `vp test`, one project per folder in `projects` in `vite.config.ts` |
 | `bun run fallow` | Full fallow run: dead code, duplication, complexity and the zone boundaries (config: `.fallowrc.jsonc`) |
 | `bun run fallow:audit --base <ref>` | fallow on the changes since `<ref>`; fails only on findings the change introduces. The hook uses `--base "$(git merge-base origin/development HEAD)"`. Without `--base`, a pushed branch is compared with its own upstream, and the audit checks nothing |
-| `bun run test <file>` | One test file, for example `packages/core/src/rules/has-free-slot.test.ts` |
+| `bun run test <path>` | One test file, or one project's folder such as `actions/pick-runner`. A folder that holds several projects, like `actions/`, matches nothing and exits 1 |
 | `bunx fallow guard <file>` | The zone a file belongs to, what it may import and which calls it may not make. Run it before editing a file in core |
 | `bunx fallow list --boundaries` | Every zone, its import rule and how many files it holds |
 
@@ -75,9 +74,9 @@ bunx --package renovate@"$(sed -n 's/^ *RENOVATE_VERSION: //p' .github/workflows
 
 ## Gates
 
-`bun install` sets up a husky pre-commit hook (`.husky/pre-commit`). It runs typecheck, lint, format check, tests and jscpd, then `fallow audit` against the commit where the branch left `development`, and stops the commit when any step fails or the audit verdict is not `pass`. It checks the working tree, not only the staged files, so CI is the backstop. Fix the finding; don't skip the hook with `--no-verify`.
+`bun install` sets up a husky pre-commit hook (`.husky/pre-commit`). It runs typecheck, lint, format check and tests, then `fallow audit` against the commit where the branch left `development`, and stops the commit when any step fails or the audit verdict is not `pass`. It checks the working tree, not only the staged files, so CI is the backstop. Fix the finding; don't skip the hook with `--no-verify`.
 
-CI (`.github/workflows/ci.yml`) runs on every pull request into `development` or `main` and every push to them. Both run the hook's typecheck, lint, format check, tests and jscpd. A pull request also gets the fallow audit of its changes, the commit-message check and the branch-name check (`<type>/<kebab-case>` with type feat, fix, chore, update, docs, refactor, build, test or ci; `main` only takes `development`); a push gets the full fallow run instead, and a pull request that changes an image builds it for arm64 and runs its `images/<name>/smoke-test.sh` (`build-image.yml`; `publish-images.yml` pushes it after the merge, see "Versions and releases" in the overview). Both also run actionlint, shellcheck over every tracked `.sh` file and zizmor, and run `actions/pick-runner` the way other repos call it: without a token it must answer `ubuntu-latest`, and a second job puts that answer in `runs-on`. CI's "All checks passed" job is the only required check. Two rulesets in the repo settings protect the branches: `development` and `main` take changes only through a pull request whose "All checks passed" is green, and cannot be force-pushed or deleted; `main` also takes only merge commits, so it shares its history with `development`. Nobody can bypass them, including the repo admin.
+CI (`.github/workflows/ci.yml`) runs on every pull request into `development` or `main` and every push to them. Both run the hook's typecheck, lint, format check and tests. A pull request also gets the fallow audit of its changes, the commit-message check and the branch-name check (`<type>/<kebab-case>` with type feat, fix, chore, update, docs, refactor, build, test or ci; `main` only takes `development`); a push gets the full fallow run instead, and a pull request that changes an image builds it for arm64 and runs its `images/<name>/smoke-test.sh` (`build-image.yml`; `publish-images.yml` pushes it after the merge, see "Versions and releases" in the overview). Both also run actionlint, shellcheck over every tracked `.sh` file and zizmor, and run `actions/pick-runner` the way other repos call it: without a token it must answer `ubuntu-latest`, and a second job puts that answer in `runs-on`. CI's "All checks passed" job is the only required check. Two rulesets in the repo settings protect the branches: `development` and `main` take changes only through a pull request whose "All checks passed" is green, and cannot be force-pushed or deleted; `main` also takes only merge commits, so it shares its history with `development`. Nobody can bypass them, including the repo admin.
 
 actionlint does not look inside `action.yml`: composite actions (notably `actions/pick-runner`) keep their shell logic in `.sh` files so shellcheck covers it, and their `run:` steps stay one-line calls. A zizmor or actionlint finding is fixed, or ignored on its line with a comment saying why; never ignored for a whole file or rule.
 
@@ -93,7 +92,7 @@ actionlint does not look inside `action.yml`: composite actions (notably `action
 - **Adapters are passed in, never reached globally**, so tests use fakes (like diffpack's injected `Fetcher`).
 - **core uses Node APIs only**, no `Bun.*`. It runs in Electron's main process. Bun stays the package manager and script runner.
 - **Pin exact versions**: dependencies, and actions by commit SHA with a `# vX.Y.Z` comment.
-- **Run test jobs on the Mac only from the private test repo `philfreshman/backyard-test` or fundo**, never from a public repo. gh's login lacks the `workflow` scope, so it cannot push workflow files: push them to `backyard-test` over SSH (`git@github.com:philfreshman/backyard-test.git`).
+- **Run test jobs on the Mac only from the private test repo `philfreshman/backyard-test` or fundo**, never from a public repo. `backyard-test` is at `git@github.com:philfreshman/backyard-test.git`.
 
 ## Git and GitHub workflow
 

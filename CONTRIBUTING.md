@@ -25,7 +25,7 @@ bun run lint           # lint; `bun run lint:fix` applies the safe fixes
 bun run format         # rewrites files in place; `bun run format:check` only checks
 ```
 
-The full list, with fallow, jscpd and the workflow checks, is in ["Commands"](CLAUDE.md#commands).
+The full list, with fallow and the workflow checks, is in ["Commands"](CLAUDE.md#commands).
 
 ## The checks your change goes through
 

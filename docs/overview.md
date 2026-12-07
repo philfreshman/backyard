@@ -1,6 +1,6 @@
 # Backyard — project overview
 
-Status: draft for review (2026-12-05). Nothing is built yet.
+Status (2026-12-07): the `pick-runner` action is built, with its first release (`v1.0.0`) still to come, and both images are published; the app is not built yet.
 
 ## Goal
 
@@ -345,7 +345,7 @@ Both tokens are made by hand in GitHub: fine-grained tokens cannot be created th
   - Alternatives: the image's own semver from the Conventional Commits that touch its folder (a second semantic-release, whose tags would look like the action's); the base version plus the workflow's run number (unknown on the pull request, and it jumps with unrelated runs); dates or commit SHAs (they say nothing about what is inside).
   - Published from `development`, not `main`. Only the app uses the images, through a pinned tag, so a new image changes nothing until a pull request moves the pin, and it is ready as soon as the change that makes it is merged. Publishing from `main` would tie the images to the action's releases, and `main`'s own merges would count differently.
   - A published tag never changes. `.github/workflows/publish-images.yml` runs after every merge into `development` that touches `images/`, `scripts/images/` or the image workflows, and builds and pushes only an image whose tag GHCR does not have yet (`scripts/images/is-published.sh`). So a merge that changes only the workflows, or a re-run, pushes nothing. Runs wait for each other, so two never push the same tag; of several waiting runs GitHub keeps only the newest, so a number in between can stay unpublished, but the newest tag holds every change. There is no `latest` tag. The push uses the workflow's own `GITHUB_TOKEN` with `packages: write` and no other secret.
-  - **A new package on GHCR starts private** (needs Philip, #18). After the first push of each image, Philip opens the package's settings (`https://github.com/users/philfreshman/packages/container/backyard-runner/settings` for the job image, `…/backyard-dind-rootless/settings` for the Docker-in-Docker image), sets "Change visibility" under "Danger Zone" to public, and checks that it pulls without a login: `docker logout ghcr.io`, then `docker pull ghcr.io/philfreshman/<package>:<tag>`. Only the package's owner can do this; a workflow cannot.
+  - **The packages are public.** Both images came out public on their first push from this public repo's workflow and pull without a login (#18, #52). If a package ever shows as private, only Philip can change that, in the package's settings under "Danger Zone"; a workflow cannot.
   - When the app pins a tag and Renovate is to update the pin: Renovate's Docker versioning reads `-5` as a variant, like `-alpine`, and would never propose `-6`, so the pin needs a regex versioning with a build part. GHCR has no release dates, so the 14-day delay must be off for Backyard's own images.
 - The app has no releases: it is built from source on my Mac.
 - Branches follow my usual flow: work branches into `development`, release pull requests from `development` into `main`.
@@ -364,7 +364,7 @@ Both tokens are made by hand in GitHub: fine-grained tokens cannot be created th
 Same setup as my other repos:
 
 - bun workspaces, Vite+ (`vp` for test, lint, format, check), TypeScript 7.
-- fallow (dead code, duplication, boundaries) and jscpd (copied code), both in a husky pre-commit hook and in CI. The hook's `fallow audit` compares with the commit where the branch left `development`, like a pull request.
+- fallow (dead code, duplication, complexity, boundaries), in a husky pre-commit hook and in CI. The hook's `fallow audit` compares with the commit where the branch left `development`, like a pull request.
 - actionlint (checks workflow files, with shellcheck over their `run:` scripts), zizmor (security checks for workflows and actions) and shellcheck over every `.sh` file, since Backyard ships an action.
 - actionlint does not look inside `action.yml`, so composite actions (notably `actions/pick-runner`) keep their shell logic in `.sh` files, where shellcheck covers it, and their `run:` steps stay one-line calls.
 - Branch-name check, and one "All checks passed" job as the only required check. Rulesets (repo settings, no file in the repo) protect `development` and `main`: changes only through a pull request with that check green, no force-push, no deletion, no bypass. `main` takes only merge commits, so release PRs keep it on the same history as `development`.
