@@ -3,6 +3,12 @@ set -e
 # GUI git clients may start the hook without bun on PATH.
 export PATH="$HOME/.bun/bin:$PATH"
 
+# fallow logs a warning on every run for each zone in .fallowrc.jsonc that has
+# no files yet, which buries the output that matters. Its findings are not
+# logs, and a mistyped zone still fails the zone coverage check, so only the
+# log's errors are shown.
+export RUST_LOG="${RUST_LOG:-error}"
+
 # Every step below checks the working tree, not only the staged files, so an
 # unstaged edit or an untracked file can change the result. CI checks the
 # pushed commits and is the backstop.
