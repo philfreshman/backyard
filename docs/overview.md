@@ -357,7 +357,7 @@ Same setup as my other repos:
 - Self-hosted Renovate (`renovate.json`, run by `.github/workflows/renovate.yml` on `ubuntu-latest` with the `RENOVATE_TOKEN` secret): one grouped weekly PR into `development` on Saturdays (shared with nightbar), on an `update/` branch with Conventional Commit messages so it passes CI's checks. 14-day minimum release age, the same as `bunfig.toml`; security fixes skip the weekday and the delay. Renovate merges the PR itself on a later daily run, only when every check is green. It covers the bun workspace (the root `catalog` only from Renovate 45.14 on, the first version that reads bun catalogs), actions (pinned by SHA), and tool versions pinned in workflows or the job image's Dockerfile with a `# renovate:` comment. actionlint's download is checked against a SHA-256, and Renovate updates that hash together with the version, from the release's checksums file.
 - The bun version is set once, in `packageManager` in the root `package.json`; CI's setup-bun reads it. `renovate.json` repeats it as `constraints.bun`, so Renovate rebuilds `bun.lock` with the same bun, and Renovate updates both in the same PR.
 - The job image's base image needs its version from GitHub releases. Renovate holds back an update that has no release date, and it gets release dates for Docker Hub images but not for GHCR, so a plain `FROM ghcr.io/actions/actions-runner:<tag>` would never be updated. So the Dockerfile puts `# renovate: datasource=github-releases depName=actions/runner extractVersion=^v(?<version>.+)$` right above `ARG RUNNER_VERSION=…` (the image tags have no `v`, the release tags do), then `FROM ghcr.io/actions/actions-runner:${RUNNER_VERSION}`. GitHub releases have dates, so the 14-day delay works. Renovate's Dockerfile manager still reads that `FROM` through the `ARG` and lists it as waiting forever, so `renovate.json` turns it off for that image with a package rule, like the one for `ghcr.io/renovatebot/renovate`.
-- `AGENTS.md` holds the commands, the gates and the rules for every agent; `CLAUDE.md` imports it and adds only the notes for Claude; `CONTRIBUTING.md` is the short start for people.
+- Claude Code is the only coding agent in this repo. `CLAUDE.md` holds the commands, the gates, the rules and the notes for Claude; `CONTRIBUTING.md` is the short start for people.
 
 ## Security
 
@@ -470,7 +470,7 @@ Same setup as my other repos:
 
 ## Roadmap
 
-1. **Repo setup:** bun workspace, tooling (Vite+, fallow, husky, actionlint, zizmor), CI with "All checks passed", branch-name check, Renovate, AGENTS.md.
+1. **Repo setup:** bun workspace, tooling (Vite+, fallow, husky, actionlint, zizmor), CI with "All checks passed", branch-name check, Renovate, CLAUDE.md.
 2. **Spike:** answer "To verify" points 1–9, build the first job image.
 3. **`pick-runner` action and job image publishing:** action with tests, first `v1` release, image published to GHCR, and the rootless Docker-in-Docker image for Docker access next to it (#52).
 4. **Core and CLI:** add repos, gate runners, polling with the trust check of waiting jobs (a test for each event type, see "Security"), container per job, stopping extra waiting runners, capacity rules, history. Then switch fundo to the action and retire its old `fundo-mac` runner (the old runner keeps working until then, because the action only sees Backyard's gates).

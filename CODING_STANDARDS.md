@@ -1,6 +1,6 @@
 # Coding standards
 
-Rules for reviewing a pull request in this repo. They come from the findings that came up again and again in the milestone 2 reviews. [AGENTS.md](AGENTS.md) holds the commands, the gates and the other rules; this file holds only what a reviewer checks on top of them.
+Rules for reviewing a pull request in this repo. They come from the findings that came up again and again in the milestone 2 reviews. [CLAUDE.md](CLAUDE.md) holds the commands, the gates and the other rules; this file holds only what a reviewer checks on top of them.
 
 ## Doc consistency
 
