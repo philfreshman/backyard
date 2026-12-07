@@ -1,6 +1,6 @@
 {
 	"format": ["typescript", "tsx"],
-	"path": ["packages", "apps"],
+	"path": ["packages", "apps", "actions"],
 	"minTokens": 50,
 	"minLines": 5,
 	"threshold": 0,

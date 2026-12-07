@@ -4,6 +4,7 @@
 		{ "path": "./tsconfig.tools.json" },
 		{ "path": "./packages/core" },
 		{ "path": "./apps/desktop" },
-		{ "path": "./apps/cli" }
+		{ "path": "./apps/cli" },
+		{ "path": "./actions/pick-runner" }
 	]
 }

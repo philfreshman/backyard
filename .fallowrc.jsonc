@@ -18,6 +18,9 @@
 			// One zone per app, so the window and the CLI cannot import each other.
 			{ "name": "desktop", "patterns": ["apps/desktop/src/**"] },
 			{ "name": "cli", "patterns": ["apps/cli/src/**"] },
+			// The tests of the composite actions. An action is shell and ships on
+			// its own, so its tests may not import app code.
+			{ "name": "actions", "patterns": ["actions/**"] },
 			// Vite+ config, at the root and in any package. A zone rather than an
 			// `allowUnmatched` exception, so it may not import app code either.
 			{ "name": "tooling", "patterns": ["**/vite.config.ts"] },
@@ -32,6 +35,7 @@
 			// The apps see core only through its public entry, never its zones.
 			{ "from": "desktop", "allow": ["core-entry"] },
 			{ "from": "cli", "allow": ["core-entry"] },
+			{ "from": "actions", "allow": [] },
 			{ "from": "tooling", "allow": [] },
 		],
 		// Without this, a new folder in core or a new app belongs to no zone,
