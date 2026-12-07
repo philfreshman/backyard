@@ -1,6 +1,6 @@
-# AGENTS.md
+# CLAUDE.md
 
-The guide for every coding agent working in this repo: the commands, the gates, the rules that are easy to break and the git workflow. [docs/overview.md](docs/overview.md) holds the design and the reasons behind it.
+The guide for Claude Code in this repo: the commands, the gates, the rules that are easy to break and the git workflow. [docs/overview.md](docs/overview.md) holds the design and the reasons behind it.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) is the short start for people.
 
@@ -35,7 +35,7 @@ It has three parts:
 | Repo | Why it matters here |
 |:--|:--|
 | `fundo` | Prior art: its `.github/workflows/test.yml` pick job, `scripts/setup-ci-runner.sh`, the `fundo-mac` runner and the `RUNNER_STATUS_TOKEN` secret. First real user of Backyard and the canary for new action versions |
-| `diff/diffpack` | The model for repo tooling (`package.json` scripts, `.husky/pre-commit`, `ci.yml`, `renovate.json`, `.releaserc.json`, `AGENTS.md`) and for how issues are written (parent issue + lettered sub-issues) |
+| `diff/diffpack` | The model for repo tooling (`package.json` scripts, `.husky/pre-commit`, `ci.yml`, `renovate.json`, `.releaserc.json`) and for how issues are written (parent issue + lettered sub-issues) |
 | `nightbar` | Plain-CSS styling approach; shares the Saturday Renovate slot with Backyard |
 
 ## Commands
@@ -97,7 +97,7 @@ actionlint does not look inside `action.yml`: composite actions (notably `action
 ## Git and GitHub workflow
 
 - `development` is the default branch. Branch off the latest `development` (`feat/…`, `fix/…`, `docs/…`, `ci/…`) and open the PR into `development`. `main` is for releases only: release PRs go from `development` into `main`, and semantic-release will tag releases from there (issue #17).
-- Conventional Commits. No agent attribution, such as a `Co-Authored-By:` trailer for an agent or a "Generated with …" line, in commits or PR bodies.
+- Conventional Commits. No Claude attribution, such as a `Co-Authored-By:` trailer for Claude or a "Generated with …" line, in commits or PR bodies.
 - Stage files by explicit path, never `git add -A` or `git add .`. Other sessions may have untracked files in the same working tree. Check with `git diff --cached --stat` before committing.
 - Before every commit and push, check `git branch --show-current`. Push with an explicit refspec (`git push origin HEAD:<branch>`), never a bare `git push`: the checkout has been switched to `development` mid-session in other repos, and bare pushes then landed on it.
 - Each commit is final for the lines it touches. A later commit on the same branch must not rework what an earlier one added. To fold a fix into the commit it belongs to, commit it with `git commit --fixup=<sha>`, run `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash "$(git merge-base origin/development HEAD)"` (the `:` accepts the plan without opening an editor), then push with `git push --force-with-lease origin HEAD:<branch>`. To rebuild the commits from scratch instead, use `git reset --soft <base>`.

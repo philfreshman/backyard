@@ -1,6 +1,6 @@
 # Contributing to Backyard
 
-This page takes you from a fresh clone to an open pull request. The full reference is [CLAUDE.md](CLAUDE.md): it is written for coding agents, but every command and rule in it applies to people too. The design, and the reasons behind it, are in [docs/overview.md](docs/overview.md).
+This page takes you from a fresh clone to an open pull request. The full reference is [CLAUDE.md](CLAUDE.md): it is written for Claude Code, but every command and rule in it applies to people too. The design, and the reasons behind it, are in [docs/overview.md](docs/overview.md).
 
 Read ["Rules that are easy to break"](CLAUDE.md#rules-that-are-easy-to-break) before your first change. The repo is public, and Backyard runs jobs on a real Mac, so some mistakes leak secrets or let untrusted code onto that Mac.
 
