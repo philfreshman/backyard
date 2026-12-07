@@ -16,6 +16,13 @@ It has three parts:
 
 **Status:** design done and the repo tooling in place; the job image has a first Dockerfile (not published yet); the app and the action are not built yet. Work follows the milestones on GitHub.
 
+## Working with me
+
+- I am a web developer (TypeScript, React, bun, Vite). I don't know Swift. Prefer stacks I can read and maintain.
+- Plain, direct language. Explain a technical term briefly when you need one.
+- When several decisions need my input, ask them one at a time as clickable choices, recommended option first. Then write the results into `docs/overview.md` once.
+- Docker on the Mac is OrbStack.
+
 ## Where to look first
 
 - **[docs/overview.md](docs/overview.md)** is the source of truth: how a job reaches the Mac, the app's structure, storage, security, every decision with its alternatives, and the "To verify" list. Read the sections an issue names before starting it. When a decision changes, update this file in the same PR.
@@ -104,3 +111,8 @@ Renovate (`renovate.json`, run daily by `.github/workflows/renovate.yml`) opens 
 ## Adding a package
 
 A new package must be added to the `references` in the root `tsconfig.json`, or typecheck skips it. Package tsconfigs include only `src`, so config files at a package root must be added to its `include`.
+
+## Things learned in my other repos
+
+- **"Flaky" Playwright tests are usually the wrong server.** A preview server without `--strictPort` moves to the next free port, and Playwright then tests whatever else answers (often another worktree's build). Always use `--strictPort`, and check the port with `lsof -ti:<port> -sTCP:LISTEN` before believing a strange failure.
+- **The Claude desktop app's Browser pane pauses animation when hidden** (`document.hidden` is true, `requestAnimationFrame` stops). Screenshots then show only the first frame. Don't judge live updates (like a following log) from a screenshot of a hidden pane.
