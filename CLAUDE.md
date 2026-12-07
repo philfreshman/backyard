@@ -49,7 +49,7 @@ Run from the repo root; each covers every workspace package.
 | `bun run lint` / `lint:fix` | Type-aware oxlint through `vp lint` |
 | `bun run format` / `format:check` | oxfmt through `vp fmt` |
 | `bun run test` | Vitest through `vp test`, one project per package and per action in `actions/` |
-| `bun run jscpd` | Copied code in `packages/`, `apps/` and `actions/` (config: `.jscpd.json`); fails on any copied block |
+| `bun run jscpd` | Copied code in `packages/`, `apps/`, `actions/` and `scripts/` (config: `.jscpd.json`); fails on any copied block |
 | `bun run fallow` | Full fallow run: dead code, duplication, complexity and the zone boundaries (config: `.fallowrc.jsonc`) |
 | `bun run fallow:audit --base <ref>` | fallow on the changes since `<ref>`; fails only on findings the change introduces. The hook uses `--base "$(git merge-base origin/development HEAD)"`. Without `--base`, a pushed branch is compared with its own upstream, and the audit checks nothing |
 | `bun run test <file>` | One test file, for example `packages/core/src/rules/has-free-slot.test.ts` |
