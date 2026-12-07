@@ -55,6 +55,16 @@
 			"enabled": false
 		},
 		{
+			"description": "semantic-release in release.yml stays on 25: version 26 needs Node 26.13 or newer, and cycjimmy/semantic-release-action runs on the node24 runtime, so a release would stop at semantic-release's Node check and tag nothing. Lift this when the action runs a newer Node",
+			"matchDepNames": ["semantic-release"],
+			"allowedVersions": "<26"
+		},
+		{
+			"description": "conventional-changelog-conventionalcommits in release.yml stays on 9: preset 10 needs conventional-changelog-writer 9, and semantic-release 25 ships writer 8. Lift this together with the rule above",
+			"matchDepNames": ["conventional-changelog-conventionalcommits"],
+			"allowedVersions": "<10"
+		},
+		{
 			"description": "The job image's FROM in images/runner/Dockerfile reads its tag from RUNNER_VERSION; that ARG is updated through GitHub releases of actions/runner instead, because GHCR has no release dates for the 14-day delay",
 			"matchManagers": ["dockerfile"],
 			"matchDepNames": ["ghcr.io/actions/actions-runner"],
