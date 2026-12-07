@@ -2,7 +2,7 @@
 
 The composite GitHub Action other repos use to send a job to the Mac or to a GitHub-hosted runner (`philfreshman/backyard/actions/pick-runner@v1`). The design is in "Pick-runner" in [docs/overview.md](../../docs/overview.md).
 
-The `v1` tag does not exist yet: the first release comes with issue #17.
+Use it as `@v1`: that tag moves to every new `v1.x.y` release, and a breaking change becomes `v2` without touching it. Until the first release, `v1.0.0`, the tag does not exist yet. How releases are made: "Releases" in [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
 ## Usage
 

@@ -35,6 +35,8 @@ backyard/
   images/
     runner/             # Dockerfile for the job container image
     dind-rootless/      # Dockerfile for the rootless Docker-in-Docker image
+  scripts/
+    release/            # shell scripts release.yml runs, with their tests
   spikes/               # throwaway scripts from the milestone 2 spike, not built into core
   .github/workflows/    # Backyard's own CI, release, image publishing, Renovate
   .github/actions/      # local actions those workflows share
@@ -333,6 +335,10 @@ Both tokens are made by hand in GitHub: fine-grained tokens cannot be created th
 ## Versions and releases
 
 - semantic-release (like diffpack) tags releases `v1.2.3` from Conventional Commits, and moves a `v1` tag along, for the `pick-runner` action that other repos use. A breaking change to the action becomes `v2`.
+- `.github/workflows/release.yml` runs on every push to `main`, that is on every merged release pull request. semantic-release (configured in `.releaserc.json`) reads the commits since the last `v*` tag: `fix`, `perf` or a revert made by git or GitHub makes a patch release, `feat` a minor one, `!` or a `BREAKING CHANGE:` footer a major one, and a merge with only other types releases nothing. It pushes the `vX.Y.Z` tag and writes a GitHub release with the notes; nothing is committed back. Then `scripts/release/move-major-tag.sh` points the major tag at the new release: `v1.2.3` moves `v1`, and `v2.0.0` creates `v2` and leaves `v1` on the last `v1` release.
+- The version covers the whole repo, but only the action is released, so a commit is marked breaking only when it breaks the action for the repos that use it.
+- semantic-release stays on version 25 and its `conventionalcommits` preset on 9, held there by rules in `renovate.json`: semantic-release 26 needs a newer Node than the release action runs on.
+- Before a release pull request is merged, fundo tries the exact commit it will release (see "Testing"), so `v1` only moves to versions fundo has used. The steps are in `CONTRIBUTING.md`, "Releases".
 - The job image and the Docker-in-Docker image are published by CI with version tags; the app pins one version of each.
 - The app has no releases: it is built from source on my Mac.
 - Branches follow my usual flow: work branches into `development`, release pull requests from `development` into `main`.
@@ -342,7 +348,7 @@ Both tokens are made by hand in GitHub: fine-grained tokens cannot be created th
 - **Core:** Vitest through `vp test`, with fakes for GitHub and Docker. The rules zone is pure logic, so most tests need no fakes at all.
 - **Docker integration:** tests against real Docker run in CI on GitHub's Ubuntu runners (they have Docker).
 - **Window:** Playwright opens the React window in a normal browser, with a fake core behind the messages. It does not cover Electron itself.
-- **`pick-runner` action:** unit tests of its rule and its shell glue (Vitest runs the scripts, with a fake `curl` in place of GitHub), test jobs in Backyard's CI (`ci.yml`) that run the action without a token and put its answer in `runs-on`, then fundo as the canary: a new version is tried there before the `v1` tag moves.
+- **`pick-runner` action:** unit tests of its rule and its shell glue (Vitest runs the scripts, with a fake `curl` in place of GitHub), test jobs in Backyard's CI (`ci.yml`) that run the action without a token and put its answer in `runs-on`, then fundo as the canary: before a release pull request is merged, fundo runs the action from the commit at the head of `development`, pinned by its full SHA, because the new `vX.Y.Z` tag exists only after the merge. The release's tag points at the merge commit on `main`, which holds the same files.
 
 ## Repo tooling
 
