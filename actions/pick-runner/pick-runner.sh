@@ -26,7 +26,7 @@ explain() {
   case "$1" in
     mac) echo "the repo's gate is online" ;;
     untrusted-event) echo "only a push or a pull request from this repo may use the Mac" ;;
-    no-token) echo "the token input is empty; is the RUNNER_STATUS_TOKEN secret set?" ;;
+    no-token) echo "the token input is empty, for example because the RUNNER_STATUS_TOKEN secret is not set" ;;
     gate-offline) echo "no runner labelled \`$gate_label\` is online" ;;
     api-error) echo "the repo's runners could not be read; see the log" ;;
   esac
