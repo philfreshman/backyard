@@ -15,7 +15,7 @@ It has four parts:
 - **Job image**: the Docker image each job runs in, published to `ghcr.io/philfreshman/backyard-runner`.
 - **Docker-in-Docker image**: rootless Docker that the app starts next to each job of a repo with Docker access, published to `ghcr.io/philfreshman/backyard-dind-rootless`.
 
-**Status:** design done and the repo tooling in place; the job image is published, and CI builds the Docker-in-Docker image too; the app and the action are not built yet. Work follows the milestones on GitHub.
+**Status:** the repo tooling, the `pick-runner` action (first release still to come) and both images are done; the app is not built yet. Work follows the milestones on GitHub.
 
 ## Working with me
 
@@ -49,7 +49,7 @@ Run from the repo root; each covers every workspace package.
 | `bun run typecheck` | `tsc --build` over every package and the root config files |
 | `bun run lint` / `lint:fix` | Type-aware oxlint through `vp lint` |
 | `bun run format` / `format:check` | oxfmt through `vp fmt` |
-| `bun run test` | Vitest through `vp test`, one project per package and per action in `actions/` |
+| `bun run test` | Vitest through `vp test`, one project per folder in `projects` in `vite.config.ts` |
 | `bun run fallow` | Full fallow run: dead code, duplication, complexity and the zone boundaries (config: `.fallowrc.jsonc`) |
 | `bun run fallow:audit --base <ref>` | fallow on the changes since `<ref>`; fails only on findings the change introduces. The hook uses `--base "$(git merge-base origin/development HEAD)"`. Without `--base`, a pushed branch is compared with its own upstream, and the audit checks nothing |
 | `bun run test <file>` | One test file, for example `packages/core/src/rules/has-free-slot.test.ts` |
@@ -92,7 +92,7 @@ actionlint does not look inside `action.yml`: composite actions (notably `action
 - **Adapters are passed in, never reached globally**, so tests use fakes (like diffpack's injected `Fetcher`).
 - **core uses Node APIs only**, no `Bun.*`. It runs in Electron's main process. Bun stays the package manager and script runner.
 - **Pin exact versions**: dependencies, and actions by commit SHA with a `# vX.Y.Z` comment.
-- **Run test jobs on the Mac only from the private test repo `philfreshman/backyard-test` or fundo**, never from a public repo. gh's login lacks the `workflow` scope, so it cannot push workflow files: push them to `backyard-test` over SSH (`git@github.com:philfreshman/backyard-test.git`).
+- **Run test jobs on the Mac only from the private test repo `philfreshman/backyard-test` or fundo**, never from a public repo. `backyard-test` is at `git@github.com:philfreshman/backyard-test.git`.
 
 ## Git and GitHub workflow
 
