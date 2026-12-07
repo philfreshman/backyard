@@ -325,7 +325,7 @@ jobs:
       fail-fast: false
       matrix:
         # Keep in step with the matrix in publish-images.yml.
-        image: [runner]
+        image: [runner, dind-rootless]
     permissions:
       contents: read
     # `./`, not GitHub's newer `$/` form that zizmor asks for: actionlint

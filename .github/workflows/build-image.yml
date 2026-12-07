@@ -93,6 +93,17 @@ jobs:
             --tag "ghcr.io/$REPOSITORY:$TAG" \
             "images/$IMAGE"
 
+      # Ubuntu 24.04 gives an unprivileged process outside an AppArmor
+      # profile no privileges in a user namespace it creates, so rootlesskit
+      # in the dind-rootless image (uid 1001 in a privileged container) fails
+      # with "fork/exec /proc/self/exe: operation not permitted". The Mac's
+      # Docker VM has no such rule (see "Docker" in docs/overview.md). Turning
+      # it off gives the job nothing it could not do already: the runner user
+      # has passwordless sudo, and the runner is thrown away after the job.
+      - name: Allow user namespaces for rootless Docker
+        if: env.BUILD == 'true'
+        run: sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Smoke test
         if: env.BUILD == 'true'
         run: '"images/$IMAGE/smoke-test.sh" "ghcr.io/$REPOSITORY:$TAG"'
