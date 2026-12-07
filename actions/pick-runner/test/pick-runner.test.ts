@@ -250,7 +250,7 @@ describe("pick-runner.sh step summary", () => {
 
 		expect(summary).toMatch(
 			new RegExp(
-				`^pick-runner: \`${runner}\`, reason \`${reason}\`: [^\\n]+\\.\\n$`,
+				`^pick-runner: \`${runner}\`, reason \`${reason}\`: [^\\n]*[^.?!\\n]\\.\\n$`,
 			),
 		);
 		expect(log).toContain(summary.trim());

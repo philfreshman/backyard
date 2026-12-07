@@ -74,3 +74,4 @@ The token is never printed and never written to the step summary or the outputs.
 - `rule.sh` holds the rule as two pure functions: `is_trusted_event` (event, repo, head repo) and `gate_is_online` (the runner list on stdin). They answer with their exit status.
 - `pick-runner.sh` is the glue: it checks the event, the token, asks GitHub for the runners and writes the outputs and the summary.
 - `test/` holds the unit tests (Vitest). They call the functions in `rule.sh` directly, and run `pick-runner.sh` whole with a fake `curl` first on the `PATH`. `bun run test` at the repo root runs them with every other test.
+- The `pick-runner` jobs in Backyard's CI (`.github/workflows/ci.yml`) run the action as other repos call it, from `uses: ./actions/pick-runner` without a token: it must answer `ubuntu-latest`, and a second job puts that answer in `runs-on`. Backyard has no gate and no token, so the Mac path is covered only by the unit tests and by fundo as the canary.

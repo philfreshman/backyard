@@ -258,6 +258,63 @@ jobs:
           advanced-security: false
           annotations: true
 
+  # Runs the pick-runner action the way other repos call it, from a short job
+  # whose output the next job puts in `runs-on`. Backyard has no gate and no
+  # RUNNER_STATUS_TOKEN, and must never get them, so the action has to answer
+  # ubuntu-latest here; anything else fails this job, and the next job never
+  # starts. A fork pull request gets untrusted-event instead of no-token,
+  # because the action checks the event before the token; keep
+  # EXPECTED_REASON in step with is_trusted_event in the action's rule.sh.
+  pick-runner:
+    name: pick-runner answers ubuntu-latest
+    if: github.event.action != 'edited' || github.event.changes.base
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No token input, on purpose. `./`, not GitHub's newer `$/` form that
+      # zizmor asks for: actionlint 1.7.12 cannot read `$/` yet. Switch once
+      # it can.
+      - id: pick
+        uses: ./actions/pick-runner # zizmor: ignore[self-repository]
+
+      - name: Check the answer
+        env:
+          RUNNER: ${{ steps.pick.outputs.runner }}
+          REASON: ${{ steps.pick.outputs.reason }}
+          EXPECTED_REASON: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'untrusted-event' || 'no-token' }}
+        run: |
+          if [ "$RUNNER" != "ubuntu-latest" ] || [ "$REASON" != "$EXPECTED_REASON" ]; then
+            echo "::error::pick-runner answered runner '$RUNNER', reason '$REASON'; expected 'ubuntu-latest', reason '$EXPECTED_REASON'."
+            exit 1
+          fi
+          echo "pick-runner answered runner '$RUNNER', reason '$REASON', as expected."
+
+  # Shows that the answer works in `runs-on`, and that the job really landed
+  # on a GitHub-hosted runner.
+  pick-runner-runs-on:
+    name: pick-runner output in runs-on
+    if: github.event.action != 'edited' || github.event.changes.base
+    needs: pick-runner
+    runs-on: ${{ needs.pick-runner.outputs.runner }}
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check the runner
+        run: |
+          if [ "$RUNNER_ENVIRONMENT" != "github-hosted" ]; then
+            echo "::error::This job runs on a '$RUNNER_ENVIRONMENT' runner, not a GitHub-hosted one."
+            exit 1
+          fi
+          echo "Running on $RUNNER_OS, GitHub-hosted, as pick-runner answered."
+
   # The one required check on development. It always runs and fails unless
   # every other job succeeded, so a failed, cancelled or wrongly skipped job
   # cannot slip through. Some jobs only run for one event; on the other event
@@ -273,7 +330,7 @@ jobs:
   all-checks-passed:
     name: ${{ (github.event.action != 'edited' || github.event.changes.base) && 'All checks passed' || 'Not re-run (only the title or body changed)' }}
     if: always()
-    needs: [checks, fallow-audit, fallow-full, commits, branch-name, actionlint, shellcheck, zizmor]
+    needs: [checks, fallow-audit, fallow-full, commits, branch-name, actionlint, shellcheck, zizmor, pick-runner, pick-runner-runs-on]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -288,7 +345,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           NEEDS: ${{ toJSON(needs) }}
           # The number of jobs in `needs` above. Keep the two in step.
-          NEEDED_JOBS: 8
+          NEEDED_JOBS: 10
         run: |
           # Keep in step with the `if:` of each job above.
           case "$EVENT" in
