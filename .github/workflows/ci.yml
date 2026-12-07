@@ -29,10 +29,10 @@ concurrency:
 permissions: {}
 
 jobs:
-  # Typecheck, lint, format check, unit tests and jscpd: the hook's first
+  # Typecheck, lint, format check and unit tests: the hook's first
   # steps, in the same order.
   checks:
-    name: Typecheck, lint, format, tests, jscpd
+    name: Typecheck, lint, format, tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -50,7 +50,6 @@ jobs:
       - run: bun run lint
       - run: bun run format:check
       - run: bun run test
-      - run: bun run jscpd
 
   # The hook's last step for the whole pull request: only findings the pull
   # request brings fail it, and a warning fails it as well as an error.

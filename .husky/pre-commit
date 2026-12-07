@@ -10,7 +10,6 @@ bun run typecheck
 bun run lint
 bun run format:check
 bun run test
-bun run jscpd
 
 # The diff base for the fallow audit below: the commit where this branch left
 # development, so the audit covers the whole branch, as a pull request into

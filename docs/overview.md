@@ -364,7 +364,7 @@ Both tokens are made by hand in GitHub: fine-grained tokens cannot be created th
 Same setup as my other repos:
 
 - bun workspaces, Vite+ (`vp` for test, lint, format, check), TypeScript 7.
-- fallow (dead code, duplication, boundaries) and jscpd (copied code), both in a husky pre-commit hook and in CI. The hook's `fallow audit` compares with the commit where the branch left `development`, like a pull request.
+- fallow (dead code, duplication, complexity, boundaries), in a husky pre-commit hook and in CI. The hook's `fallow audit` compares with the commit where the branch left `development`, like a pull request.
 - actionlint (checks workflow files, with shellcheck over their `run:` scripts), zizmor (security checks for workflows and actions) and shellcheck over every `.sh` file, since Backyard ships an action.
 - actionlint does not look inside `action.yml`, so composite actions (notably `actions/pick-runner`) keep their shell logic in `.sh` files, where shellcheck covers it, and their `run:` steps stay one-line calls.
 - Branch-name check, and one "All checks passed" job as the only required check. Rulesets (repo settings, no file in the repo) protect `development` and `main`: changes only through a pull request with that check green, no force-push, no deletion, no bypass. `main` takes only merge commits, so release PRs keep it on the same history as `development`.
