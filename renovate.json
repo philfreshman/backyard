@@ -1,14 +1,5 @@
 {
 	"$schema": "https://docs.renovatebot.com/renovate-schema.json",
-	"description": [
-		"Self-hosted Renovate, run by .github/workflows/renovate.yml with a personal access token. Every update lands in one weekly PR into development. Renovate merges it itself on a later run, only when every check on the branch is green, including its own release-age and lockfile checks. GitHub auto-merge (platformAutomerge) is off because it only waits for required checks.",
-		"Only the schedule weekday differs between philfreshman repos: diffpack Monday, diffpack-proxy Tuesday, diffpack-engine Wednesday, scheunenhaus Thursday, kasia-swiezak-portfolio Friday, nightbar and backyard Saturday, fundo Sunday.",
-		"Branches start with update/ and commits are Conventional Commits (chore(deps): or fix(deps):), so Renovate's PRs pass the branch-name and commit-message checks in .github/workflows/ci.yml. branchNameStrict turns every other special character into a dash, so the PRs that leave the group (security fixes, replacements) also get names like update/npm-lodash-merge-vulnerability that the check allows.",
-		"Versions must be public for 14 days before they are proposed, the same delay bunfig.toml applies to bun install. Security fixes skip both the weekday schedule and the delay (vulnerabilityAlerts defaults).",
-		"Pinned tool versions that no built-in manager sees get a `# renovate: datasource=… depName=…` comment above a `*_VERSION:` key (workflows) or `ENV/ARG *_VERSION=` (Dockerfiles, such as the job image in images/runner).",
-		"CI installs the bun version in package.json's packageManager. constraints.bun must hold the same version: Renovate rebuilds bun.lock with it (it does not read packageManager for that), so the lockfile is written by the bun CI runs. Renovate updates both in the same grouped PR (constraints.bun through its built-in renovate-config manager); change both together by hand.",
-		"A tool downloaded from a GitHub release and checked against a SHA-256 gets `# renovate: datasource=github-release-attachments depName=<owner>/<repo>`, then its `*_SHA256:` key, then its `*_VERSION:` key holding the release tag (with its v). The custom manager below updates both together."
-	],
 	"extends": [
 		"config:recommended",
 		"helpers:pinGitHubActionDigestsToSemver",
