@@ -321,6 +321,21 @@ describe("poll with conditional requests", () => {
 		]);
 	});
 
+	test("does not keep the ETags of a poll that ends after the repo was forgotten", async () => {
+		const { http, github } = setup();
+		http.on("GET", QUEUED, withEtag(runs(), '"runs-1"'));
+		const inFlight = github.poll("me/app");
+		github.forget("me/app");
+		await inFlight;
+		await github.poll("me/app");
+
+		const sent = http.requests.filter((request) => request.path === QUEUED);
+		expect(sent.map((request) => request.headers["if-none-match"])).toEqual([
+			undefined,
+			undefined,
+		]);
+	});
+
 	test("does not keep the ETags of a round that failed", async () => {
 		const { http, github } = setup();
 		http.on("GET", QUEUED, withEtag(runs(run(1)), '"runs-1"'));

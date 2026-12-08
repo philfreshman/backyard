@@ -93,6 +93,11 @@ export class OctokitGitHub implements GitHub {
 	readonly #token: (repo: RepoName) => string | Promise<string>;
 	readonly #pages = new Map<RepoName, ReadonlyMap<string, Page<unknown>>>();
 	/**
+	 * How often each repo was forgotten, so a poll that ends after
+	 * `forget(repo)` does not store the repo's pages again.
+	 */
+	readonly #forgotten = new Map<RepoName, number>();
+	/**
 	 * The labels of Backyard's one-time runners, lower case. GitHub's docs
 	 * show a `generate-jitconfig` answer whose runner has the read-only label
 	 * `self-hosted` next to the custom ones, so the poll starts from
@@ -121,6 +126,7 @@ export class OctokitGitHub implements GitHub {
 
 	forget(repo: RepoName): void {
 		this.#pages.delete(repo);
+		this.#forgotten.set(repo, (this.#forgotten.get(repo) ?? 0) + 1);
 	}
 
 	rateLimit(): RateLimit | undefined {
@@ -129,6 +135,7 @@ export class OctokitGitHub implements GitHub {
 
 	async poll(repo: RepoName): Promise<RepoPoll> {
 		const where = params(repo);
+		const generation = this.#forgotten.get(repo);
 		const poll: Poll = {
 			token: await this.#token(repo),
 			previous: this.#pages.get(repo) ?? new Map(),
@@ -178,7 +185,9 @@ export class OctokitGitHub implements GitHub {
 				}));
 			}),
 		);
-		this.#pages.set(repo, poll.next);
+		if (this.#forgotten.get(repo) === generation) {
+			this.#pages.set(repo, poll.next);
+		}
 		const ours = jobs
 			.flat()
 			.filter(({ job }) => runnerCanTake(job.labels, [...this.#runnerLabels]));
