@@ -25,6 +25,13 @@ export interface OctokitGitHubOptions {
 	 * An error it throws reaches the caller unchanged.
 	 */
 	token: (repo: RepoName) => string | Promise<string>;
+	/**
+	 * The labels Backyard's one-time runners are known to have, on top of
+	 * `self-hosted` and `backyard`. The app can store the labels the adapter
+	 * learns (each named in a `generate-jitconfig` error) and pass them in
+	 * after a restart, so the poll lists those jobs from the first round.
+	 */
+	runnerLabels?: readonly string[];
 	/** Replaces `fetch`, for tests. */
 	fetch?: typeof fetch;
 }
@@ -89,13 +96,19 @@ export class OctokitGitHub implements GitHub {
 	 * The labels of Backyard's one-time runners, lower case. GitHub's docs
 	 * show a `generate-jitconfig` answer whose runner has the read-only label
 	 * `self-hosted` next to the custom ones, so the poll starts from
-	 * `self-hosted` and `backyard`, and adds every label a real answer names.
+	 * `self-hosted`, `backyard` and the labels the caller passes in.
+	 * `createJitRunner` refuses a runner with any other label and adds it here.
 	 */
-	readonly #runnerLabels = new Set(["self-hosted", JOB_LABEL]);
+	readonly #runnerLabels: Set<string>;
 	#rateLimit: RateLimit | undefined;
 
 	constructor(options: OctokitGitHubOptions) {
 		this.#token = options.token;
+		this.#runnerLabels = new Set(
+			["self-hosted", JOB_LABEL, ...(options.runnerLabels ?? [])].map((label) =>
+				label.toLowerCase(),
+			),
+		);
 		// Octokit and its request function log to the console by default.
 		// Nothing they log is needed, and the adapter's errors say what went
 		// wrong.
@@ -197,13 +210,37 @@ export class OctokitGitHub implements GitHub {
 				},
 			),
 		);
-		for (const label of data.runner.labels ?? []) {
-			this.#runnerLabels.add(label.name.toLowerCase());
+		const runnerId = Number(data.runner.id);
+		const unknown = (data.runner.labels ?? [])
+			.map((label) => label.name.toLowerCase())
+			.filter((label) => !this.#runnerLabels.has(label));
+		if (unknown.length > 0) {
+			await this.#refuseRunner(repo, runnerId, unknown);
 		}
 		return {
-			runnerId: Number(data.runner.id),
+			runnerId,
 			encodedJitConfig: data.encoded_jit_config,
 		};
+	}
+
+	/**
+	 * Fails closed on a runner with labels the poll did not know: it could take
+	 * a job on them that the trust check never saw. Learns the labels, deletes
+	 * the runner as far as GitHub lets it, and throws, so the next poll lists
+	 * those jobs before any runner exists that can take them.
+	 */
+	async #refuseRunner(
+		repo: RepoName,
+		runnerId: number,
+		labels: string[],
+	): Promise<never> {
+		for (const label of labels) this.#runnerLabels.add(label);
+		await this.deleteRunner(repo, runnerId).catch(() => undefined);
+		const { owner, repo: name } = params(repo);
+		throw new GitHubError(
+			`POST /repos/${owner}/${name}/actions/runners/generate-jitconfig made runner ${runnerId} with labels not known yet (${labels.join(", ")}); deleted it, so the trust check sees their jobs first`,
+			201,
+		);
 	}
 
 	async createRegistrationToken(repo: RepoName): Promise<RunnerToken> {

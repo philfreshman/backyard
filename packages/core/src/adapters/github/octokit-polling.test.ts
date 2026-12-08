@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 import { fakeHttp, json } from "./fake-http.ts";
+import { GitHubError } from "./github.ts";
 import { OctokitGitHub } from "./octokit.ts";
 
 const QUEUED = "/repos/me/app/actions/runs?status=queued&per_page=100";
@@ -173,30 +174,79 @@ describe("poll and labels", () => {
 		expect(found.map((each) => each.id)).toEqual([11]);
 	});
 
-	test("learns the one-time runner's labels from GitHub's answer", async () => {
+	const JIT = "/repos/me/app/actions/runners/generate-jitconfig";
+	const jitAnswer = (...labels: string[]) =>
+		json(201, {
+			runner: {
+				id: 42,
+				labels: labels.map((name, index) => ({ id: index, name })),
+			},
+			encoded_jit_config: "config",
+		});
+
+	test("deletes a new runner with a label not known yet, and lists its jobs from then on", async () => {
 		const { http, github } = setup();
-		http.on(
-			"POST",
-			"/repos/me/app/actions/runners/generate-jitconfig",
-			json(201, {
-				runner: {
-					id: 42,
-					labels: [
-						{ id: 1, name: "self-hosted", type: "read-only" },
-						{ id: 2, name: "Linux", type: "read-only" },
-						{ id: 3, name: "backyard", type: "custom" },
-					],
-				},
-				encoded_jit_config: "config",
-			}),
-		);
+		http.on("POST", JIT, jitAnswer("self-hosted", "Linux", "backyard"));
+		http.on("DELETE", "/repos/me/app/actions/runners/42", json(204, undefined));
 		http.on("GET", QUEUED, runs(run(1)));
 		http.on("GET", jobsOf(1), jobs(job(11, 1, ["self-hosted", "linux"])));
 		expect(await queued(github)).toEqual([]);
 
-		await github.createJitRunner("me/app", "backyard-jit-1");
+		const error: unknown = await github
+			.createJitRunner("me/app", "backyard-jit-1")
+			.catch((e) => e);
+		expect(error).toBeInstanceOf(GitHubError);
+		expect((error as GitHubError).message).toBe(
+			"POST /repos/me/app/actions/runners/generate-jitconfig made runner 42 with labels not known yet (linux); deleted it, so the trust check sees their jobs first",
+		);
+		expect(
+			http.requests.filter((request) => request.method === "DELETE"),
+		).toHaveLength(1);
 		const found = await queued(github);
 		expect(found.map((each) => each.id)).toEqual([11]);
+	});
+
+	test("keeps a new runner whose labels are all known", async () => {
+		const { http, github } = setup();
+		http.on("POST", JIT, jitAnswer("Self-Hosted", "backyard"));
+
+		expect(await github.createJitRunner("me/app", "backyard-jit-1")).toEqual({
+			runnerId: 42,
+			encodedJitConfig: "config",
+		});
+		expect(http.requests.map((request) => request.method)).toEqual(["POST"]);
+	});
+
+	test("still refuses a runner with unknown labels when deleting it fails", async () => {
+		const { http, github } = setup();
+		http.on("POST", JIT, jitAnswer("self-hosted", "X64", "backyard"));
+		http.on(
+			"DELETE",
+			"/repos/me/app/actions/runners/42",
+			json(500, { message: "Server Error" }),
+		);
+
+		await expect(
+			github.createJitRunner("me/app", "backyard-jit-1"),
+		).rejects.toThrow("labels not known yet (x64)");
+	});
+
+	test("starts from the runner labels the caller knows", async () => {
+		const http = fakeHttp();
+		http.on("GET", QUEUED, runs(run(1)));
+		http.on("GET", IN_PROGRESS, runs());
+		http.on("GET", jobsOf(1), jobs(job(11, 1, ["self-hosted", "linux"])));
+		http.on("POST", JIT, jitAnswer("self-hosted", "Linux", "backyard"));
+		const github = new OctokitGitHub({
+			token: () => "t0ken",
+			fetch: http.fetch,
+			runnerLabels: ["self-hosted", "backyard", "Linux"],
+		});
+
+		expect((await queued(github)).map((each) => each.id)).toEqual([11]);
+		await expect(
+			github.createJitRunner("me/app", "backyard-jit-1"),
+		).resolves.toMatchObject({ runnerId: 42 });
 	});
 });
 

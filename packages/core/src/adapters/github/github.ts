@@ -33,7 +33,10 @@ export interface GitHub {
 	poll(repo: RepoName): Promise<RepoPoll>;
 	/**
 	 * A one-time (JIT) runner registration with the label `backyard`, for one
-	 * job container. Needs Administration: write.
+	 * job container. Fails closed: when GitHub gives the runner a label `poll`
+	 * did not count with, the runner could take a job the trust check never
+	 * saw, so the runner is deleted and the call throws a `GitHubError`; the
+	 * next `poll` lists the jobs on that label. Needs Administration: write.
 	 */
 	createJitRunner(repo: RepoName, runnerName: string): Promise<JitRunner>;
 	/**
