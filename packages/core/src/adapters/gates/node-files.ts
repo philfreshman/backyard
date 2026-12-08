@@ -1,14 +1,14 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import {
 	access,
 	link,
 	mkdir,
 	readdir,
+	open,
 	readFile,
 	rename,
 	rm,
-	writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Files } from "./files.ts";
@@ -38,10 +38,17 @@ export class NodeFiles implements Files {
 	): Promise<void> {
 		await mkdir(dirname(path), { recursive: true });
 		// A new file renamed over the old name, so a hard link to the old
-		// file is never written through.
-		const fresh = `${path}.new`;
-		await writeFile(fresh, text, { mode: options.executable ? 0o755 : 0o644 });
-		await rename(fresh, path);
+		// file is never written through. Its own name lets two writes run at
+		// once, and flushing it to disk before the rename means even a power
+		// loss leaves the old file or the new one, never part of one.
+		const fresh = `${path}.${randomUUID()}.new`;
+		try {
+			await writeFlushed(fresh, text, options.executable ? 0o755 : 0o644);
+			await rename(fresh, path);
+		} catch (error) {
+			await rm(fresh, { force: true });
+			throw error;
+		}
 	}
 
 	async makeFolder(path: string): Promise<void> {
@@ -71,6 +78,21 @@ export class NodeFiles implements Files {
 		const hash = createHash("sha256");
 		for await (const chunk of createReadStream(path)) hash.update(chunk);
 		return hash.digest("hex");
+	}
+}
+
+/** Writes a new file and waits until its content is on the disk. */
+async function writeFlushed(
+	path: string,
+	text: string,
+	mode: number,
+): Promise<void> {
+	const file = await open(path, "wx", mode);
+	try {
+		await file.writeFile(text);
+		await file.sync();
+	} finally {
+		await file.close();
 	}
 }
 
