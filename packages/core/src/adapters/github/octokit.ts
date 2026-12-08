@@ -18,12 +18,13 @@ import {
 
 export interface OctokitGitHubOptions {
 	/**
-	 * Answers the token before each call: the personal token from storage now,
-	 * or a GitHub App's installation token later. A new token takes effect at
-	 * the next call. It goes only into the `authorization` header, never into
-	 * an error or a log.
+	 * Answers the token for a call to `repo`, before each call: the personal
+	 * token from storage now, or later the installation token of the GitHub
+	 * App for the repo's owner. A new token takes effect at the next call. It
+	 * goes only into the `authorization` header, never into an error or a log.
+	 * An error it throws reaches the caller unchanged.
 	 */
-	token: () => string | Promise<string>;
+	token: (repo: RepoName) => string | Promise<string>;
 	/** Replaces `fetch`, for tests. */
 	fetch?: typeof fetch;
 }
@@ -82,7 +83,7 @@ interface Job {
 
 export class OctokitGitHub implements GitHub {
 	readonly #octokit: Octokit;
-	readonly #token: () => string | Promise<string>;
+	readonly #token: (repo: RepoName) => string | Promise<string>;
 	readonly #pages = new Map<RepoName, ReadonlyMap<string, Page<unknown>>>();
 	/**
 	 * The labels of Backyard's one-time runners, lower case. GitHub's docs
@@ -112,7 +113,7 @@ export class OctokitGitHub implements GitHub {
 	async poll(repo: RepoName): Promise<RepoPoll> {
 		const where = params(repo);
 		const poll: Poll = {
-			token: await this.#token(),
+			token: await this.#token(repo),
 			previous: this.#pages.get(repo) ?? new Map(),
 			next: new Map(),
 		};
@@ -173,7 +174,7 @@ export class OctokitGitHub implements GitHub {
 		repo: RepoName,
 		runnerName: string,
 	): Promise<JitRunner> {
-		const data = await this.#call((headers) =>
+		const data = await this.#call(repo, (headers) =>
 			this.#octokit.request(
 				"POST /repos/{owner}/{repo}/actions/runners/generate-jitconfig",
 				{
@@ -197,7 +198,7 @@ export class OctokitGitHub implements GitHub {
 	}
 
 	async createRegistrationToken(repo: RepoName): Promise<RunnerToken> {
-		const data = await this.#call((headers) =>
+		const data = await this.#call(repo, (headers) =>
 			this.#octokit.request(
 				"POST /repos/{owner}/{repo}/actions/runners/registration-token",
 				{ ...params(repo), headers },
@@ -207,7 +208,7 @@ export class OctokitGitHub implements GitHub {
 	}
 
 	async createRemoveToken(repo: RepoName): Promise<RunnerToken> {
-		const data = await this.#call((headers) =>
+		const data = await this.#call(repo, (headers) =>
 			this.#octokit.request(
 				"POST /repos/{owner}/{repo}/actions/runners/remove-token",
 				{ ...params(repo), headers },
@@ -217,7 +218,7 @@ export class OctokitGitHub implements GitHub {
 	}
 
 	async deleteRunner(repo: RepoName, runnerId: number): Promise<void> {
-		await this.#call((headers) =>
+		await this.#call(repo, (headers) =>
 			this.#octokit.request(
 				"DELETE /repos/{owner}/{repo}/actions/runners/{runner_id}",
 				{ ...params(repo), runner_id: runnerId, headers },
@@ -226,7 +227,7 @@ export class OctokitGitHub implements GitHub {
 	}
 
 	async cancelRun(repo: RepoName, runId: number): Promise<void> {
-		await this.#call((headers) =>
+		await this.#call(repo, (headers) =>
 			this.#octokit.request(
 				"POST /repos/{owner}/{repo}/actions/runs/{run_id}/cancel",
 				{ ...params(repo), run_id: runId, headers },
@@ -235,7 +236,7 @@ export class OctokitGitHub implements GitHub {
 	}
 
 	async rerunRun(repo: RepoName, runId: number): Promise<void> {
-		await this.#call((headers) =>
+		await this.#call(repo, (headers) =>
 			this.#octokit.request(
 				"POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun",
 				{ ...params(repo), run_id: runId, headers },
@@ -244,7 +245,7 @@ export class OctokitGitHub implements GitHub {
 	}
 
 	async getRun(repo: RepoName, runId: number): Promise<RunResult> {
-		const data = await this.#call((headers) =>
+		const data = await this.#call(repo, (headers) =>
 			this.#octokit.request("GET /repos/{owner}/{repo}/actions/runs/{run_id}", {
 				...params(repo),
 				run_id: runId,
@@ -260,14 +261,14 @@ export class OctokitGitHub implements GitHub {
 	}
 
 	async setRunnerStatusToken(repo: RepoName, value: string): Promise<void> {
-		const key = await this.#call((headers) =>
+		const key = await this.#call(repo, (headers) =>
 			this.#octokit.request(
 				"GET /repos/{owner}/{repo}/actions/secrets/public-key",
 				{ ...params(repo), headers },
 			),
 		);
 		const encrypted = await seal(value, key.key);
-		await this.#call((headers) =>
+		await this.#call(repo, (headers) =>
 			this.#octokit.request(
 				"PUT /repos/{owner}/{repo}/actions/secrets/{secret_name}",
 				{
@@ -281,9 +282,9 @@ export class OctokitGitHub implements GitHub {
 		);
 	}
 
-	/** Sends one request that is not conditional and answers its data. */
-	async #call<Data>(call: Call<Data>): Promise<Data> {
-		const answer = await this.#send(await this.#token(), call);
+	/** Sends one request about `repo` that is not conditional; answers its data. */
+	async #call<Data>(repo: RepoName, call: Call<Data>): Promise<Data> {
+		const answer = await this.#send(await this.#token(repo), call);
 		return answer.data;
 	}
 

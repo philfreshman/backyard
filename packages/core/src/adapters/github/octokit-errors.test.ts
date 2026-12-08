@@ -9,7 +9,7 @@ const IN_PROGRESS =
 	"/repos/me/app/actions/runs?status=in_progress&per_page=100";
 const emptyRuns = () => json(200, { total_count: 0, workflow_runs: [] });
 
-function setup(token: () => string = () => TOKEN) {
+function setup(token: (repo: string) => string = () => TOKEN) {
 	const http = fakeHttp();
 	http.on("GET", QUEUED, emptyRuns);
 	http.on("GET", IN_PROGRESS, emptyRuns);
@@ -167,6 +167,33 @@ describe("the token", () => {
 		const { http, github } = setup();
 		await github.poll("me/app");
 		expect(http.requests[0]?.headers.authorization).toBe(`bearer ${TOKEN}`);
+	});
+
+	test("is asked for with the repo of the call, as a GitHub App's token depends on the owner", async () => {
+		const asked: string[] = [];
+		const { http, github } = setup((repo) => {
+			asked.push(repo);
+			return `token-for-${repo}`;
+		});
+		http.on("GET", "/repos/org/lib/actions/runs/7", () =>
+			json(200, { id: 7, status: "queued", conclusion: null, html_url: "" }),
+		);
+		await github.poll("me/app");
+		await github.getRun("org/lib", 7);
+
+		expect(asked).toEqual(["me/app", "org/lib"]);
+		expect(http.requests.at(-1)?.headers.authorization).toBe(
+			"bearer token-for-org/lib",
+		);
+	});
+
+	test("an error from the token function reaches the caller unchanged", async () => {
+		const locked = new Error("The keychain is locked");
+		const { http, github } = setup(() => {
+			throw locked;
+		});
+		await expect(github.poll("me/app")).rejects.toBe(locked);
+		expect(http.requests).toEqual([]);
 	});
 
 	test("is asked for on every request, so a new one takes effect at once", async () => {

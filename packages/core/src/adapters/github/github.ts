@@ -16,7 +16,10 @@ import type { WaitingJob } from "../../rules/queue.ts";
  * | Metadata       | Read-only      | Every fine-grained token has it                                          |
  *
  * `rateLimit` needs no permission. Every method throws a `GitHubError` when
- * GitHub refuses or cannot be reached.
+ * GitHub refuses or cannot be reached. When an implementation cannot get its
+ * credentials (`OctokitGitHub`'s `token` function throws, say because the
+ * keychain is locked), that error reaches the caller unchanged: it is not a
+ * `GitHubError`.
  */
 export interface GitHub {
 	/**
