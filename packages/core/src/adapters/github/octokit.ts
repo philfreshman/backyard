@@ -1,5 +1,6 @@
 import { Octokit } from "@octokit/core";
 import sodium from "libsodium-wrappers";
+import { runnerCanTake } from "../../rules/labels.ts";
 import {
 	type GitHub,
 	GitHubError,
@@ -78,6 +79,13 @@ export class OctokitGitHub implements GitHub {
 	readonly #octokit: Octokit;
 	readonly #token: () => string | Promise<string>;
 	readonly #pages = new Map<RepoName, ReadonlyMap<string, Page<unknown>>>();
+	/**
+	 * The labels of Backyard's one-time runners, lower case. GitHub's docs
+	 * show a `generate-jitconfig` answer whose runner has the read-only label
+	 * `self-hosted` next to the custom ones, so the poll starts from
+	 * `self-hosted` and `backyard`, and adds every label a real answer names.
+	 */
+	readonly #runnerLabels = new Set(["self-hosted", JOB_LABEL]);
 	#rateLimit: RateLimit | undefined;
 
 	constructor(options: OctokitGitHubOptions) {
@@ -139,16 +147,18 @@ export class OctokitGitHub implements GitHub {
 						),
 					(data): Job[] => data.jobs,
 				);
-				return list.filter(waitsForBackyard).map((job): QueuedJob => ({
-					id: Number(job.id),
-					repo,
-					name: job.name,
-					queuedAt: new Date(job.created_at),
-					runId,
-					event: run.event,
-					headRepository: run.head_repository?.full_name ?? null,
-					runUrl: run.html_url,
-				}));
+				return list
+					.filter((job) => this.#waitsForBackyard(job))
+					.map((job): QueuedJob => ({
+						id: Number(job.id),
+						repo,
+						name: job.name,
+						queuedAt: new Date(job.created_at),
+						runId,
+						event: run.event,
+						headRepository: run.head_repository?.full_name ?? null,
+						runUrl: run.html_url,
+					}));
 			}),
 		);
 		this.#pages.set(repo, poll.next);
@@ -173,6 +183,9 @@ export class OctokitGitHub implements GitHub {
 				},
 			),
 		);
+		for (const label of data.runner.labels ?? []) {
+			this.#runnerLabels.add(label.name.toLowerCase());
+		}
 		return {
 			runnerId: Number(data.runner.id),
 			encodedJitConfig: data.encoded_jit_config,
@@ -261,6 +274,14 @@ export class OctokitGitHub implements GitHub {
 					headers,
 				},
 			),
+		);
+	}
+
+	/** A queued job that one of Backyard's one-time runners can take. */
+	#waitsForBackyard(job: Job): boolean {
+		return (
+			job.status === "queued" &&
+			runnerCanTake(job.labels, [...this.#runnerLabels])
 		);
 	}
 
@@ -416,14 +437,6 @@ function retryAt(
 		return new Date(Date.now() + SECONDARY_RATE_LIMIT_WAIT_MS);
 	}
 	return undefined;
-}
-
-function waitsForBackyard(job: Job): boolean {
-	return (
-		job.status === "queued" &&
-		job.labels.length > 0 &&
-		job.labels.every((label) => label === JOB_LABEL)
-	);
 }
 
 function header(headers: ResponseHeaders, name: string): string | undefined {

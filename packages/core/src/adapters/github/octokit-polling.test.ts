@@ -49,7 +49,7 @@ function setup() {
 }
 
 describe("queuedJobs", () => {
-	test("lists the queued jobs labelled only backyard, with their run", async () => {
+	test("lists the queued jobs a Backyard runner can take, with their run", async () => {
 		const { http, github } = setup();
 		http.on("GET", QUEUED, runs(run(1)));
 		http.on("GET", IN_PROGRESS, runs(run(2, "pull_request", "fork/app")));
@@ -60,6 +60,7 @@ describe("queuedJobs", () => {
 				job(11, 1, ["backyard"], "queued", "2026-12-08T10:00:01Z"),
 				job(12, 1, ["ubuntu-latest"]),
 				job(13, 1, ["self-hosted", "backyard"]),
+				job(14, 1, ["backyard", "gpu"]),
 			),
 		);
 		http.on(
@@ -80,6 +81,16 @@ describe("queuedJobs", () => {
 				runUrl: "https://github.com/me/app/actions/runs/1",
 			},
 			{
+				id: 13,
+				repo: "me/app",
+				name: "job 13",
+				queuedAt: new Date("2026-12-08T10:00:00Z"),
+				runId: 1,
+				event: "push",
+				headRepository: "me/app",
+				runUrl: "https://github.com/me/app/actions/runs/1",
+			},
+			{
 				id: 22,
 				repo: "me/app",
 				name: "job 22",
@@ -90,6 +101,53 @@ describe("queuedJobs", () => {
 				runUrl: "https://github.com/me/app/actions/runs/2",
 			},
 		]);
+	});
+});
+
+describe("queuedJobs and labels", () => {
+	test("lists a fork's job on Backyard, as GitHub compares labels without case", async () => {
+		const { http, github } = setup();
+		http.on("GET", QUEUED, runs(run(1, "pull_request", "fork/app")));
+		http.on("GET", jobsOf(1), jobs(job(11, 1, ["Backyard"])));
+
+		expect(await github.queuedJobs("me/app")).toMatchObject([
+			{ id: 11, event: "pull_request", headRepository: "fork/app" },
+		]);
+	});
+
+	test("lists a job on self-hosted alone, which a one-time runner takes too", async () => {
+		const { http, github } = setup();
+		http.on("GET", QUEUED, runs(run(1)));
+		http.on("GET", jobsOf(1), jobs(job(11, 1, ["self-hosted"])));
+
+		const found = await github.queuedJobs("me/app");
+		expect(found.map((each) => each.id)).toEqual([11]);
+	});
+
+	test("learns the one-time runner's labels from GitHub's answer", async () => {
+		const { http, github } = setup();
+		http.on(
+			"POST",
+			"/repos/me/app/actions/runners/generate-jitconfig",
+			json(201, {
+				runner: {
+					id: 42,
+					labels: [
+						{ id: 1, name: "self-hosted", type: "read-only" },
+						{ id: 2, name: "Linux", type: "read-only" },
+						{ id: 3, name: "backyard", type: "custom" },
+					],
+				},
+				encoded_jit_config: "config",
+			}),
+		);
+		http.on("GET", QUEUED, runs(run(1)));
+		http.on("GET", jobsOf(1), jobs(job(11, 1, ["self-hosted", "linux"])));
+		expect(await github.queuedJobs("me/app")).toEqual([]);
+
+		await github.createJitRunner("me/app", "backyard-jit-1");
+		const found = await github.queuedJobs("me/app");
+		expect(found.map((each) => each.id)).toEqual([11]);
 	});
 });
 

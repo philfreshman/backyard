@@ -20,10 +20,11 @@ import type { WaitingJob } from "../../rules/queue.ts";
  */
 export interface GitHub {
 	/**
-	 * The jobs of a repo that wait for the Mac: `queued`, with the label
-	 * `backyard` and no other. Every request is conditional, so a repo whose
-	 * runs did not change costs no API budget and answers the previous result.
-	 * Needs Actions: read.
+	 * The jobs of a repo that wait for the Mac: `queued`, and every label they
+	 * ask for is one of a Backyard runner's labels (`runnerCanTake`), so a
+	 * fork's job on `Backyard` or `self-hosted` is listed for the trust check
+	 * too. Every request is conditional, so a repo whose runs did not change
+	 * costs no API budget and answers the previous result. Needs Actions: read.
 	 */
 	queuedJobs(repo: RepoName): Promise<QueuedJob[]>;
 	/**
