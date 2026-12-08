@@ -29,8 +29,8 @@ export const capacitySettingsSchema = z
 export type CapacitySettings = z.infer<typeof capacitySettingsSchema>;
 
 /**
- * The jobs the Mac holds. A runner started for a job that has not reached it
- * yet counts as running.
+ * The jobs the Mac holds: job containers, and queued jobs no runner was started
+ * for. Built by `jobLoad`, which counts each job once.
  */
 export interface JobLoad {
 	running: number;

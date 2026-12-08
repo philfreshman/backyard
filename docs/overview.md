@@ -217,6 +217,8 @@ Rule: the Mac accepts new work while `running + waiting < limit`. The limit is "
 
 The examples are the defaults. In Queue mode, max total jobs must be at least max parallel jobs. A new container may start while fewer than max parallel jobs run, in either mode.
 
+Running counts every job container, a runner that has not taken its job yet included. Waiting counts the queued jobs no runner was started for: a job stays queued on GitHub for a few seconds after its runner starts, and is not counted twice. The waiting jobs of a paused repo do not count, so one paused repo cannot keep the Mac offline for the others. When it is resumed, its jobs count again, and the gates stay offline until the Mac is back under the limit.
+
 ### Quitting, sleep and draining
 
 - **Drain on quit.** Before quitting, the app cancels jobs that are still waiting for the Mac and re-runs their workflow runs. The re-run's pick job sees the Mac offline and uses GitHub.

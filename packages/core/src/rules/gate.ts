@@ -18,7 +18,7 @@ export interface GateInput {
 	app: AppStatus;
 	/** I paused this repo. */
 	repoPaused: boolean;
-	/** The jobs the Mac holds, across all repos. */
+	/** The jobs the Mac holds, across all repos, from `jobLoad`. */
 	load: JobLoad;
 	capacity: CapacitySettings;
 }
