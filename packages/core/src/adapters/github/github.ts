@@ -15,7 +15,7 @@ import type { WaitingJob } from "../../rules/queue.ts";
  * | Secrets        | Read and write | `setRunnerStatusToken`: the repo's public key (read), the secret (write) |
  * | Metadata       | Read-only      | Every fine-grained token has it                                          |
  *
- * `rateLimit` needs no permission. Every method throws a `GitHubError` when
+ * `forget` and `rateLimit` need no permission. Every method throws a `GitHubError` when
  * GitHub refuses or cannot be reached. When an implementation cannot get its
  * credentials (`OctokitGitHub`'s `token` function throws, say because the
  * keychain is locked), that error reaches the caller unchanged: it is not a
@@ -63,6 +63,11 @@ export interface GitHub {
 	 * the repo's public key as GitHub requires. Needs Secrets: read and write.
 	 */
 	setRunnerStatusToken(repo: RepoName, value: string): Promise<void>;
+	/**
+	 * Forgets what the adapter keeps about a repo, such as the answers its
+	 * conditional requests compare with. For a repo removed from Backyard.
+	 */
+	forget(repo: RepoName): void;
 	/**
 	 * The API budget from the latest answer, so the app can poll more slowly
 	 * when it runs low. Undefined before the first answer.

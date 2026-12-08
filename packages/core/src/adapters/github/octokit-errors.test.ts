@@ -104,6 +104,21 @@ describe("errors", () => {
 		);
 	});
 
+	test("a used-up budget without a reset time waits a minute", async () => {
+		vi.useFakeTimers({
+			toFake: ["Date"],
+			now: new Date("2026-12-08T10:00:00Z"),
+		});
+		const error = await errorFor(() =>
+			json(
+				403,
+				{ message: "API rate limit exceeded for user ID 1." },
+				{ "x-ratelimit-remaining": "0", "x-ratelimit-reset": "" },
+			),
+		);
+		expect(error.retryAt).toEqual(new Date("2026-12-08T10:01:00Z"));
+	});
+
 	test("a secondary rate limit waits as long as retry-after says", async () => {
 		vi.useFakeTimers({
 			toFake: ["Date"],

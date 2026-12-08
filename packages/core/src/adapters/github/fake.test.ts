@@ -102,6 +102,12 @@ describe("FakeGitHub", () => {
 		expect(github.secrets.get("me/a")).toBe("status-token");
 	});
 
+	test("records that a repo was forgotten", () => {
+		const github = new FakeGitHub();
+		github.forget("me/a");
+		expect(github.calls).toEqual([{ method: "forget", args: ["me/a"] }]);
+	});
+
 	test("answers the rate limit a test sets", () => {
 		const github = new FakeGitHub();
 		expect(github.rateLimit()).toBeUndefined();

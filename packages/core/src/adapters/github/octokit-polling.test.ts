@@ -257,6 +257,20 @@ describe("poll with conditional requests", () => {
 		]);
 	});
 
+	test("forgets a repo's ETags when told to", async () => {
+		const { http, github } = setup();
+		http.on("GET", QUEUED, withEtag(runs(), '"runs-1"'));
+		await github.poll("me/app");
+		github.forget("me/app");
+		await github.poll("me/app");
+
+		const sent = http.requests.filter((request) => request.path === QUEUED);
+		expect(sent.map((request) => request.headers["if-none-match"])).toEqual([
+			undefined,
+			undefined,
+		]);
+	});
+
 	test("does not keep the ETags of a round that failed", async () => {
 		const { http, github } = setup();
 		http.on("GET", QUEUED, withEtag(runs(run(1)), '"runs-1"'));
@@ -300,6 +314,38 @@ describe("poll across pages", () => {
 
 		const found = await queued(github);
 		expect(found.map((each) => each.id)).toEqual([11, 21, 22]);
+	});
+
+	test("asks for the next page when a full page has not changed", async () => {
+		const { http, github } = setup();
+		const full = Array.from({ length: 100 }, (_, index) => run(index + 1));
+		for (const each of full) http.on("GET", jobsOf(each.id), jobs());
+		http.on("GET", QUEUED, () =>
+			json(200, { workflow_runs: full }, { etag: '"full"' }),
+		);
+		await github.poll("me/app");
+		http.on("GET", QUEUED, () => json(304, undefined));
+		http.on("GET", `${QUEUED}&page=2`, runs(run(101)));
+		http.on("GET", jobsOf(101), jobs(job(1011, 101, ["backyard"])));
+
+		expect((await queued(github)).map((each) => each.id)).toEqual([1011]);
+	});
+
+	test("lists a job once when it moves to the next page between two requests", async () => {
+		const { http, github } = setup();
+		http.on("GET", QUEUED, runs(run(1)));
+		http.on(
+			"GET",
+			jobsOf(1),
+			json(
+				200,
+				{ jobs: [job(11, 1, ["backyard"])] },
+				next(`${jobsOf(1)}&page=2`),
+			),
+		);
+		http.on("GET", `${jobsOf(1)}&page=2`, jobs(job(11, 1, ["backyard"])));
+
+		expect((await queued(github)).map((each) => each.id)).toEqual([11]);
 	});
 
 	test("lists a run once when it moves from queued to in progress between two requests", async () => {

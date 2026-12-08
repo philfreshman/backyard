@@ -109,6 +109,10 @@ export class FakeGitHub implements GitHub {
 		this.secrets.set(repo, value);
 	}
 
+	forget(repo: RepoName): void {
+		this.#receive("forget", repo);
+	}
+
 	rateLimit(): RateLimit | undefined {
 		return this.budget;
 	}

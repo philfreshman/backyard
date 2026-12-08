@@ -106,6 +106,10 @@ export class OctokitGitHub implements GitHub {
 		});
 	}
 
+	forget(repo: RepoName): void {
+		this.#pages.delete(repo);
+	}
+
 	rateLimit(): RateLimit | undefined {
 		return this.#rateLimit;
 	}
@@ -153,7 +157,12 @@ export class OctokitGitHub implements GitHub {
 						),
 					(data): Job[] => data.jobs,
 				);
-				return list.map((job) => ({ job, run: { ...run, id: runId } }));
+				// A job can move to the next page between two requests.
+				const byId = new Map(list.map((job) => [Number(job.id), job]));
+				return [...byId.values()].map((job) => ({
+					job,
+					run: { ...run, id: runId },
+				}));
 			}),
 		);
 		this.#pages.set(repo, poll.next);
@@ -311,7 +320,9 @@ export class OctokitGitHub implements GitHub {
 				}),
 				(error: unknown) => {
 					if (cached && error instanceof GitHubError && error.status === 304) {
-						return cached;
+						// The list can have grown past a full page without changing it.
+						const full = cached.items.length >= PER_PAGE;
+						return { ...cached, more: cached.more || full };
 					}
 					throw error;
 				},
@@ -454,10 +465,10 @@ function retryAt(
 	if (Number.isFinite(retryAfter)) {
 		return new Date(Date.now() + retryAfter * 1000);
 	}
-	if (header(headers, "x-ratelimit-remaining") === "0") {
-		return new Date(Number(header(headers, "x-ratelimit-reset")) * 1000);
-	}
-	if (status === 429 || /rate limit/i.test(message)) {
+	const usedUp = header(headers, "x-ratelimit-remaining") === "0";
+	const reset = Number(header(headers, "x-ratelimit-reset"));
+	if (usedUp && reset > 0) return new Date(reset * 1000);
+	if (usedUp || status === 429 || /rate limit/i.test(message)) {
 		return new Date(Date.now() + SECONDARY_RATE_LIMIT_WAIT_MS);
 	}
 	return undefined;
