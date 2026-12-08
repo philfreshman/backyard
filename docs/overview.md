@@ -215,6 +215,8 @@ Adapters are passed in, never reached globally (like diffpack's injected `Fetche
 
 Rule: the Mac accepts new work while `running + waiting < limit`. The limit is "max parallel jobs" in Offline mode and "max total jobs" in Queue mode. When the limit is reached, the app takes all gates offline. When a job finishes, the gates come back online.
 
+The examples are the defaults. In Queue mode, max total jobs must be at least max parallel jobs. A new container may start while fewer than max parallel jobs run, in either mode.
+
 ### Quitting, sleep and draining
 
 - **Drain on quit.** Before quitting, the app cancels jobs that are still waiting for the Mac and re-runs their workflow runs. The re-run's pick job sees the Mac offline and uses GitHub.
