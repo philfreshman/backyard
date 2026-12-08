@@ -64,6 +64,8 @@ export interface HistoryPage {
 export interface History {
 	add(entry: NewHistoryEntry): HistoryEntry;
 	list(query?: HistoryQuery): HistoryPage;
+	/** Forgets the log paths of the jobs whose log file was deleted. */
+	forgetLogs(paths: readonly string[]): void;
 }
 
 /** A row of the `jobs` table. */
@@ -204,6 +206,13 @@ export class SqliteHistory implements History {
 			.prepare(`SELECT count(*) AS total FROM jobs WHERE ${MATCHES}`)
 			.get(filters) as { total: number };
 		return { entries: rows.map(toEntry), total };
+	}
+
+	forgetLogs(paths: readonly string[]): void {
+		const forget = this.#database.prepare(
+			"UPDATE jobs SET log_path = NULL WHERE log_path = ?",
+		);
+		for (const path of paths) forget.run(path);
 	}
 
 	/** Closes the database file. */

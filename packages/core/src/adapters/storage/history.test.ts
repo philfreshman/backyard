@@ -88,6 +88,19 @@ describe("SqliteHistory", () => {
 	});
 });
 
+describe("SqliteHistory.forgetLogs", () => {
+	test("forgets the paths of deleted logs and keeps the jobs", () => {
+		const history = new SqliteHistory(":memory:");
+		const deleted = history.add(later(1, { logPath: "/data/logs/old.log" }));
+		const kept = history.add(later(2, { logPath: "/data/logs/new.log" }));
+
+		history.forgetLogs(["/data/logs/old.log"]);
+
+		const { logPath: _deleted, ...withoutLog } = deleted;
+		expect(history.list().entries).toEqual([kept, withoutLog]);
+	});
+});
+
 describe("openHistory", () => {
 	test("keeps the jobs in history.sqlite in the data folder, which it makes", async () => {
 		const folder = await mkdtemp(join(tmpdir(), "backyard-history-"));
