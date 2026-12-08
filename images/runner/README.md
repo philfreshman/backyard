@@ -14,7 +14,7 @@ The Docker image each job runs in, published to `ghcr.io/philfreshman/backyard-r
 
 Every version is an `ARG *_VERSION=` line in the [Dockerfile](Dockerfile) with a `# renovate:` comment directly above it, so Renovate updates it. Nothing may stand between the comment and its `ARG`.
 
-The Dockerfile picks Node's and bun's downloads by the machine's architecture, so it builds for arm64 (the Mac) and x64 (GitHub's Ubuntu runners).
+The Dockerfile picks Node's and bun's downloads by the machine's architecture, so it would build for x64 too; it is published for arm64 only, the Mac's platform.
 
 ## Build it locally
 
