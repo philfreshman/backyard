@@ -6,7 +6,7 @@ import { type RepoList, repoListSchema } from "./repo-list.ts";
 import type { Loaded, Store } from "./store.ts";
 
 /** A value kept as a JSON file, read through a zod schema. */
-class JsonFile<Value> implements Store<Value> {
+export class JsonFile<Value> implements Store<Value> {
 	readonly #path: string;
 	readonly #schema: z.ZodType<Value, unknown>;
 	readonly #files: Files;

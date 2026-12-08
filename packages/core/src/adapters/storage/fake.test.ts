@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { MemoryStore } from "./fake.ts";
+import { MemoryStore, MemoryTokens } from "./fake.ts";
 
 describe("MemoryStore", () => {
 	test("answers what it was given, then what was saved", async () => {
@@ -18,5 +18,18 @@ describe("MemoryStore", () => {
 		(await store.load()).value.repos.push("me/site");
 
 		expect(store.value).toEqual({ repos: ["me/app"] });
+	});
+});
+
+describe("MemoryTokens", () => {
+	test("sets, reads and forgets a token, which a test can read too", async () => {
+		const tokens = new MemoryTokens({ runnerStatus: "status-token" });
+
+		await tokens.set("app", "app-token");
+		expect(await tokens.get("app")).toBe("app-token");
+		expect(tokens.tokens.get("runnerStatus")).toBe("status-token");
+
+		await tokens.delete("app");
+		expect(await tokens.get("app")).toBeUndefined();
 	});
 });
