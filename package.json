@@ -16,7 +16,8 @@
 		"format:check": "vp fmt --check",
 		"fallow": "fallow",
 		"fallow:audit": "fallow audit",
-		"typecheck": "tsc --build"
+		"typecheck": "tsc --build",
+		"app:dev": "bun run --cwd apps/desktop dev"
 	},
 	"devDependencies": {
 		"@types/node": "catalog:",
