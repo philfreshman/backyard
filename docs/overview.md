@@ -297,8 +297,10 @@ Every call and the permission it needs, from [GitHub's list of permissions per e
 | Token status on the Repos screen: is the secret set | `GET /repos/{owner}/{repo}/actions/secrets/RUNNER_STATUS_TOKEN` | Secrets: read |
 | Set `RUNNER_STATUS_TOKEN` | `PUT /repos/{owner}/{repo}/actions/secrets/RUNNER_STATUS_TOKEN` | Secrets: write |
 | Add a repo: does it exist, is it public | `GET /repos/{owner}/{repo}` | Metadata: read |
-| API budget | `GET /rate_limit` (and the `x-ratelimit-*` headers of every answer) | none |
+| API budget | The `x-ratelimit-*` headers of every answer, 304s included (no call of its own) | none |
 | Action archives for the cache (see "The job image") | `GET /repos/{owner}/{repo}/tarball/{ref}` of the action's repo | none for public actions: a fine-grained token can read every public repo ([GitHub docs](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens), read 2026-12-06) |
+
+The app makes these calls through the GitHub adapter in `packages/core/src/adapters/github/`: an interface (`github.ts`, which lists the permission each method needs), its Octokit implementation, and a fake in memory for the tests of the code that uses it. The interface knows nothing about authentication: the Octokit implementation asks for the token before each call, so a new token takes effect at once, and a GitHub App could hand out its installation tokens the same way. The adapter's errors name the request and GitHub's answer, never the token, and Octokit's console logging is off. A secret's value is encrypted for GitHub with a libsodium sealed box (`libsodium-wrappers`, the library GitHub's docs use), as Node has no XSalsa20-Poly1305 of its own. The polling requests are conditional (see "One fresh container per job"); the rate limit comes from the headers of every answer, so `GET /rate_limit` is not needed.
 
 `pick-runner`, with `RUNNER_STATUS_TOKEN`, makes one call: `GET /repos/{owner}/{repo}/actions/runners` (Administration: read).
 
