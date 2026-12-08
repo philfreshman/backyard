@@ -1,0 +1,207 @@
+import { describe, expect, test } from "vite-plus/test";
+import { fakeHttp, json } from "./fake-http.ts";
+import { OctokitGitHub } from "./octokit.ts";
+
+const QUEUED = "/repos/me/app/actions/runs?status=queued&per_page=100";
+const IN_PROGRESS =
+	"/repos/me/app/actions/runs?status=in_progress&per_page=100";
+const jobsOf = (runId: number) =>
+	`/repos/me/app/actions/runs/${runId}/jobs?per_page=100`;
+
+function run(id: number, event = "push", headRepository = "me/app") {
+	return {
+		id,
+		event,
+		status: "queued",
+		html_url: `https://github.com/me/app/actions/runs/${id}`,
+		head_repository: { full_name: headRepository },
+	};
+}
+
+function job(
+	id: number,
+	runId: number,
+	labels: string[],
+	status = "queued",
+	createdAt = "2026-12-08T10:00:00Z",
+) {
+	return {
+		id,
+		run_id: runId,
+		name: `job ${id}`,
+		status,
+		labels,
+		created_at: createdAt,
+	};
+}
+
+const runs = (...list: unknown[]) =>
+	json(200, { total_count: list.length, workflow_runs: list });
+const jobs = (...list: unknown[]) =>
+	json(200, { total_count: list.length, jobs: list });
+
+function setup() {
+	const http = fakeHttp();
+	http.on("GET", QUEUED, runs());
+	http.on("GET", IN_PROGRESS, runs());
+	const github = new OctokitGitHub({ token: () => "t0ken", fetch: http.fetch });
+	return { http, github };
+}
+
+describe("queuedJobs", () => {
+	test("lists the queued jobs labelled only backyard, with their run", async () => {
+		const { http, github } = setup();
+		http.on("GET", QUEUED, runs(run(1)));
+		http.on("GET", IN_PROGRESS, runs(run(2, "pull_request", "fork/app")));
+		http.on(
+			"GET",
+			jobsOf(1),
+			jobs(
+				job(11, 1, ["backyard"], "queued", "2026-12-08T10:00:01Z"),
+				job(12, 1, ["ubuntu-latest"]),
+				job(13, 1, ["self-hosted", "backyard"]),
+			),
+		);
+		http.on(
+			"GET",
+			jobsOf(2),
+			jobs(job(21, 2, ["backyard"], "in_progress"), job(22, 2, ["backyard"])),
+		);
+
+		expect(await github.queuedJobs("me/app")).toEqual([
+			{
+				id: 11,
+				repo: "me/app",
+				name: "job 11",
+				queuedAt: new Date("2026-12-08T10:00:01Z"),
+				runId: 1,
+				event: "push",
+				headRepository: "me/app",
+				runUrl: "https://github.com/me/app/actions/runs/1",
+			},
+			{
+				id: 22,
+				repo: "me/app",
+				name: "job 22",
+				queuedAt: new Date("2026-12-08T10:00:00Z"),
+				runId: 2,
+				event: "pull_request",
+				headRepository: "fork/app",
+				runUrl: "https://github.com/me/app/actions/runs/2",
+			},
+		]);
+	});
+});
+
+describe("queuedJobs with conditional requests", () => {
+	const withEtag = (response: Response, etag: string) => {
+		response.headers.set("etag", etag);
+		return response;
+	};
+	const notModified = () => json(304, undefined);
+
+	test("sends the last answer's ETag and answers the previous result on 304", async () => {
+		const { http, github } = setup();
+		http.on("GET", QUEUED, withEtag(runs(run(1)), '"runs-1"'));
+		http.on(
+			"GET",
+			jobsOf(1),
+			withEtag(jobs(job(11, 1, ["backyard"])), '"jobs-1"'),
+		);
+		const first = await github.queuedJobs("me/app");
+
+		http.on("GET", QUEUED, (request) =>
+			request.headers["if-none-match"] === '"runs-1"' ? notModified() : runs(),
+		);
+		http.on("GET", jobsOf(1), (request) =>
+			request.headers["if-none-match"] === '"jobs-1"' ? notModified() : jobs(),
+		);
+		expect(await github.queuedJobs("me/app")).toEqual(first);
+		expect(first.map((each) => each.id)).toEqual([11]);
+	});
+
+	test("sends the same headers every time, as the ETag depends on them", async () => {
+		const { http, github } = setup();
+		http.on("GET", QUEUED, withEtag(runs(), '"runs-1"'));
+		await github.queuedJobs("me/app");
+		http.on("GET", QUEUED, notModified());
+		await github.queuedJobs("me/app");
+
+		const sent = http.requests.filter((request) => request.path === QUEUED);
+		const { "if-none-match": etag, ...second } = sent[1]?.headers ?? {};
+		expect(etag).toBe('"runs-1"');
+		expect(second).toEqual(sent[0]?.headers);
+	});
+
+	test("asks again without an ETag for a run that left the list and came back", async () => {
+		const { http, github } = setup();
+		http.on("GET", QUEUED, runs(run(1)));
+		http.on("GET", jobsOf(1), withEtag(jobs(), '"jobs-1"'));
+		await github.queuedJobs("me/app");
+		http.on("GET", QUEUED, runs());
+		await github.queuedJobs("me/app");
+		http.on("GET", QUEUED, runs(run(1)));
+		await github.queuedJobs("me/app");
+
+		const sent = http.requests.filter((request) => request.path === jobsOf(1));
+		expect(sent.map((request) => request.headers["if-none-match"])).toEqual([
+			undefined,
+			undefined,
+		]);
+	});
+
+	test("does not keep the ETags of a round that failed", async () => {
+		const { http, github } = setup();
+		http.on("GET", QUEUED, withEtag(runs(run(1)), '"runs-1"'));
+		http.on("GET", jobsOf(1), json(502, { message: "Bad Gateway" }));
+		await expect(github.queuedJobs("me/app")).rejects.toThrow();
+		http.on("GET", jobsOf(1), jobs());
+		await github.queuedJobs("me/app");
+
+		const sent = http.requests.filter((request) => request.path === QUEUED);
+		expect(sent.map((request) => request.headers["if-none-match"])).toEqual([
+			undefined,
+			undefined,
+		]);
+	});
+});
+
+describe("queuedJobs across pages", () => {
+	const next = (path: string) => ({
+		link: `<https://api.github.com${path}>; rel="next", <https://api.github.com${path}>; rel="last"`,
+	});
+
+	test("reads every page of the runs and of each run's jobs", async () => {
+		const { http, github } = setup();
+		const json200 = (body: unknown, headers = {}) => json(200, body, headers);
+		http.on(
+			"GET",
+			QUEUED,
+			json200({ workflow_runs: [run(1)] }, next(`${QUEUED}&page=2`)),
+		);
+		http.on("GET", `${QUEUED}&page=2`, runs(run(2)));
+		http.on("GET", jobsOf(1), jobs(job(11, 1, ["backyard"])));
+		http.on(
+			"GET",
+			jobsOf(2),
+			json200(
+				{ jobs: [job(21, 2, ["backyard"])] },
+				next(`${jobsOf(2)}&page=2`),
+			),
+		);
+		http.on("GET", `${jobsOf(2)}&page=2`, jobs(job(22, 2, ["backyard"])));
+
+		const found = await github.queuedJobs("me/app");
+		expect(found.map((each) => each.id)).toEqual([11, 21, 22]);
+	});
+
+	test("lists a run once when it moves from queued to in progress between two requests", async () => {
+		const { http, github } = setup();
+		http.on("GET", QUEUED, runs(run(1)));
+		http.on("GET", IN_PROGRESS, runs(run(1)));
+		http.on("GET", jobsOf(1), jobs(job(11, 1, ["backyard"])));
+
+		const found = await github.queuedJobs("me/app");
+		expect(found.map((each) => each.id)).toEqual([11]);
+	});
+});
