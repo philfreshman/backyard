@@ -17,11 +17,11 @@ function setup(token: () => string = () => TOKEN) {
 	return { http, github };
 }
 
-/** The error `queuedJobs` throws when GitHub answers the queued runs so. */
+/** The error `poll` throws when GitHub answers the queued runs so. */
 async function errorFor(answer: () => Response): Promise<GitHubError> {
 	const { http, github } = setup();
 	http.on("GET", QUEUED, answer);
-	const error: unknown = await github.queuedJobs("me/app").catch((e) => e);
+	const error: unknown = await github.poll("me/app").catch((e) => e);
 	expect(error).toBeInstanceOf(GitHubError);
 	return error as GitHubError;
 }
@@ -54,7 +54,7 @@ describe("rateLimit", () => {
 				json(200, { workflow_runs: [] }, { etag: '"runs"' }),
 			);
 		}
-		await github.queuedJobs("me/app");
+		await github.poll("me/app");
 		for (const path of [QUEUED, IN_PROGRESS]) {
 			http.on("GET", path, () =>
 				json(304, undefined, {
@@ -63,7 +63,7 @@ describe("rateLimit", () => {
 				}),
 			);
 		}
-		await github.queuedJobs("me/app");
+		await github.poll("me/app");
 
 		expect(github.rateLimit()).toEqual({
 			limit: 5000,
@@ -83,7 +83,7 @@ describe("rateLimit", () => {
 				),
 			);
 		}
-		await github.queuedJobs("me/app").catch(() => undefined);
+		await github.poll("me/app").catch(() => undefined);
 		expect(github.rateLimit()?.remaining).toBe(0);
 	});
 });
@@ -165,16 +165,16 @@ describe("errors", () => {
 describe("the token", () => {
 	test("goes to GitHub in the authorization header", async () => {
 		const { http, github } = setup();
-		await github.queuedJobs("me/app");
+		await github.poll("me/app");
 		expect(http.requests[0]?.headers.authorization).toBe(`bearer ${TOKEN}`);
 	});
 
 	test("is asked for on every request, so a new one takes effect at once", async () => {
 		let token = "first";
 		const { http, github } = setup(() => token);
-		await github.queuedJobs("me/app");
+		await github.poll("me/app");
 		token = "second";
-		await github.queuedJobs("me/app");
+		await github.poll("me/app");
 		expect(
 			http.requests.map((request) => request.headers.authorization),
 		).toEqual([
@@ -224,7 +224,7 @@ describe("the token", () => {
 		http.on("GET", IN_PROGRESS, () =>
 			json(401, { message: "Bad credentials" }),
 		);
-		await github.queuedJobs("me/app").catch(() => undefined);
+		await github.poll("me/app").catch(() => undefined);
 
 		for (const spy of spies) expect(spy).not.toHaveBeenCalled();
 	});

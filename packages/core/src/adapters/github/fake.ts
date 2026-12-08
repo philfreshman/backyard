@@ -2,9 +2,10 @@ import {
 	type GitHub,
 	GitHubError,
 	type JitRunner,
-	type QueuedJob,
+	type BackyardJob,
 	type RateLimit,
 	type RepoName,
+	type RepoPoll,
 	type RunnerToken,
 	type RunResult,
 } from "./github.ts";
@@ -36,12 +37,12 @@ export class FakeGitHub implements GitHub {
 	/** What `rateLimit` answers. */
 	budget: RateLimit | undefined;
 
-	readonly #queued: QueuedJob[] = [];
+	readonly #queued: BackyardJob[] = [];
 	readonly #failures = new Map<keyof GitHub, GitHubError[]>();
 	#lastId = 0;
 
 	/** Puts a job in GitHub's queue, as if its workflow had just started. */
-	queueJob(job: QueuedJob): void {
+	queueJob(job: BackyardJob): void {
 		this.#queued.push(job);
 	}
 
@@ -50,9 +51,12 @@ export class FakeGitHub implements GitHub {
 		this.#failures.set(method, [...(this.#failures.get(method) ?? []), error]);
 	}
 
-	async queuedJobs(repo: RepoName): Promise<QueuedJob[]> {
-		this.#receive("queuedJobs", repo);
-		return this.#queued.filter((job) => job.repo === repo);
+	async poll(repo: RepoName): Promise<RepoPoll> {
+		this.#receive("poll", repo);
+		return {
+			queued: this.#queued.filter((job) => job.repo === repo),
+			running: [],
+		};
 	}
 
 	async createJitRunner(

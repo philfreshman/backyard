@@ -13,6 +13,8 @@ function run(id: number, event = "push", headRepository = "me/app") {
 		id,
 		event,
 		status: "queued",
+		name: "CI",
+		head_branch: "main",
 		html_url: `https://github.com/me/app/actions/runs/${id}`,
 		head_repository: { full_name: headRepository },
 	};
@@ -32,6 +34,7 @@ function job(
 		status,
 		labels,
 		created_at: createdAt,
+		runner_name: status === "queued" ? null : `runner-${id}`,
 	};
 }
 
@@ -48,7 +51,12 @@ function setup() {
 	return { http, github };
 }
 
-describe("queuedJobs", () => {
+/** The queued jobs of one poll of `me/app`. */
+async function queued(github: OctokitGitHub) {
+	return (await github.poll("me/app")).queued;
+}
+
+describe("poll", () => {
 	test("lists the queued jobs a Backyard runner can take, with their run", async () => {
 		const { http, github } = setup();
 		http.on("GET", QUEUED, runs(run(1)));
@@ -69,13 +77,15 @@ describe("queuedJobs", () => {
 			jobs(job(21, 2, ["backyard"], "in_progress"), job(22, 2, ["backyard"])),
 		);
 
-		expect(await github.queuedJobs("me/app")).toEqual([
+		expect(await queued(github)).toEqual([
 			{
 				id: 11,
 				repo: "me/app",
 				name: "job 11",
 				queuedAt: new Date("2026-12-08T10:00:01Z"),
 				runId: 1,
+				workflowName: "CI",
+				headBranch: "main",
 				event: "push",
 				headRepository: "me/app",
 				runUrl: "https://github.com/me/app/actions/runs/1",
@@ -86,6 +96,8 @@ describe("queuedJobs", () => {
 				name: "job 13",
 				queuedAt: new Date("2026-12-08T10:00:00Z"),
 				runId: 1,
+				workflowName: "CI",
+				headBranch: "main",
 				event: "push",
 				headRepository: "me/app",
 				runUrl: "https://github.com/me/app/actions/runs/1",
@@ -96,6 +108,8 @@ describe("queuedJobs", () => {
 				name: "job 22",
 				queuedAt: new Date("2026-12-08T10:00:00Z"),
 				runId: 2,
+				workflowName: "CI",
+				headBranch: "main",
 				event: "pull_request",
 				headRepository: "fork/app",
 				runUrl: "https://github.com/me/app/actions/runs/2",
@@ -104,13 +118,48 @@ describe("queuedJobs", () => {
 	});
 });
 
-describe("queuedJobs and labels", () => {
+describe("poll's running jobs", () => {
+	test("lists the in-progress jobs a Backyard runner can take, with the runner's name", async () => {
+		const { http, github } = setup();
+		http.on("GET", IN_PROGRESS, runs(run(2)));
+		http.on(
+			"GET",
+			jobsOf(2),
+			jobs(
+				job(21, 2, ["backyard"], "in_progress"),
+				job(22, 2, ["backyard"]),
+				job(23, 2, ["ubuntu-latest"], "in_progress"),
+				job(24, 2, ["backyard"], "completed"),
+			),
+		);
+
+		const { queued, running } = await github.poll("me/app");
+		expect(queued.map((each) => each.id)).toEqual([22]);
+		expect(running).toEqual([
+			{
+				id: 21,
+				repo: "me/app",
+				name: "job 21",
+				queuedAt: new Date("2026-12-08T10:00:00Z"),
+				runId: 2,
+				workflowName: "CI",
+				headBranch: "main",
+				event: "push",
+				headRepository: "me/app",
+				runUrl: "https://github.com/me/app/actions/runs/2",
+				runnerName: "runner-21",
+			},
+		]);
+	});
+});
+
+describe("poll and labels", () => {
 	test("lists a fork's job on Backyard, as GitHub compares labels without case", async () => {
 		const { http, github } = setup();
 		http.on("GET", QUEUED, runs(run(1, "pull_request", "fork/app")));
 		http.on("GET", jobsOf(1), jobs(job(11, 1, ["Backyard"])));
 
-		expect(await github.queuedJobs("me/app")).toMatchObject([
+		expect(await queued(github)).toMatchObject([
 			{ id: 11, event: "pull_request", headRepository: "fork/app" },
 		]);
 	});
@@ -120,7 +169,7 @@ describe("queuedJobs and labels", () => {
 		http.on("GET", QUEUED, runs(run(1)));
 		http.on("GET", jobsOf(1), jobs(job(11, 1, ["self-hosted"])));
 
-		const found = await github.queuedJobs("me/app");
+		const found = await queued(github);
 		expect(found.map((each) => each.id)).toEqual([11]);
 	});
 
@@ -143,15 +192,15 @@ describe("queuedJobs and labels", () => {
 		);
 		http.on("GET", QUEUED, runs(run(1)));
 		http.on("GET", jobsOf(1), jobs(job(11, 1, ["self-hosted", "linux"])));
-		expect(await github.queuedJobs("me/app")).toEqual([]);
+		expect(await queued(github)).toEqual([]);
 
 		await github.createJitRunner("me/app", "backyard-jit-1");
-		const found = await github.queuedJobs("me/app");
+		const found = await queued(github);
 		expect(found.map((each) => each.id)).toEqual([11]);
 	});
 });
 
-describe("queuedJobs with conditional requests", () => {
+describe("poll with conditional requests", () => {
 	const withEtag = (response: Response, etag: string) => {
 		response.headers.set("etag", etag);
 		return response;
@@ -166,7 +215,7 @@ describe("queuedJobs with conditional requests", () => {
 			jobsOf(1),
 			withEtag(jobs(job(11, 1, ["backyard"])), '"jobs-1"'),
 		);
-		const first = await github.queuedJobs("me/app");
+		const first = await queued(github);
 
 		http.on("GET", QUEUED, (request) =>
 			request.headers["if-none-match"] === '"runs-1"' ? notModified() : runs(),
@@ -174,16 +223,16 @@ describe("queuedJobs with conditional requests", () => {
 		http.on("GET", jobsOf(1), (request) =>
 			request.headers["if-none-match"] === '"jobs-1"' ? notModified() : jobs(),
 		);
-		expect(await github.queuedJobs("me/app")).toEqual(first);
+		expect(await queued(github)).toEqual(first);
 		expect(first.map((each) => each.id)).toEqual([11]);
 	});
 
 	test("sends the same headers every time, as the ETag depends on them", async () => {
 		const { http, github } = setup();
 		http.on("GET", QUEUED, withEtag(runs(), '"runs-1"'));
-		await github.queuedJobs("me/app");
+		await queued(github);
 		http.on("GET", QUEUED, notModified());
-		await github.queuedJobs("me/app");
+		await queued(github);
 
 		const sent = http.requests.filter((request) => request.path === QUEUED);
 		const { "if-none-match": etag, ...second } = sent[1]?.headers ?? {};
@@ -195,11 +244,11 @@ describe("queuedJobs with conditional requests", () => {
 		const { http, github } = setup();
 		http.on("GET", QUEUED, runs(run(1)));
 		http.on("GET", jobsOf(1), withEtag(jobs(), '"jobs-1"'));
-		await github.queuedJobs("me/app");
+		await queued(github);
 		http.on("GET", QUEUED, runs());
-		await github.queuedJobs("me/app");
+		await queued(github);
 		http.on("GET", QUEUED, runs(run(1)));
-		await github.queuedJobs("me/app");
+		await queued(github);
 
 		const sent = http.requests.filter((request) => request.path === jobsOf(1));
 		expect(sent.map((request) => request.headers["if-none-match"])).toEqual([
@@ -212,9 +261,9 @@ describe("queuedJobs with conditional requests", () => {
 		const { http, github } = setup();
 		http.on("GET", QUEUED, withEtag(runs(run(1)), '"runs-1"'));
 		http.on("GET", jobsOf(1), json(502, { message: "Bad Gateway" }));
-		await expect(github.queuedJobs("me/app")).rejects.toThrow();
+		await expect(queued(github)).rejects.toThrow();
 		http.on("GET", jobsOf(1), jobs());
-		await github.queuedJobs("me/app");
+		await queued(github);
 
 		const sent = http.requests.filter((request) => request.path === QUEUED);
 		expect(sent.map((request) => request.headers["if-none-match"])).toEqual([
@@ -224,7 +273,7 @@ describe("queuedJobs with conditional requests", () => {
 	});
 });
 
-describe("queuedJobs across pages", () => {
+describe("poll across pages", () => {
 	const next = (path: string) => ({
 		link: `<https://api.github.com${path}>; rel="next", <https://api.github.com${path}>; rel="last"`,
 	});
@@ -249,7 +298,7 @@ describe("queuedJobs across pages", () => {
 		);
 		http.on("GET", `${jobsOf(2)}&page=2`, jobs(job(22, 2, ["backyard"])));
 
-		const found = await github.queuedJobs("me/app");
+		const found = await queued(github);
 		expect(found.map((each) => each.id)).toEqual([11, 21, 22]);
 	});
 
@@ -259,7 +308,7 @@ describe("queuedJobs across pages", () => {
 		http.on("GET", IN_PROGRESS, runs(run(1)));
 		http.on("GET", jobsOf(1), jobs(job(11, 1, ["backyard"])));
 
-		const found = await github.queuedJobs("me/app");
+		const found = await queued(github);
 		expect(found.map((each) => each.id)).toEqual([11]);
 	});
 });

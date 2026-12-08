@@ -6,11 +6,13 @@ import {
 	GitHubError,
 	type JitRunner,
 	JOB_LABEL,
-	type QueuedJob,
+	type BackyardJob,
 	type RateLimit,
 	type RepoName,
+	type RepoPoll,
 	RUNNER_STATUS_SECRET,
 	type RunnerToken,
+	type RunningJob,
 	type RunResult,
 } from "./github.ts";
 
@@ -62,6 +64,8 @@ interface Poll {
 // GitHub's API description types ids as `number | bigint`; JSON gives numbers.
 interface Run {
 	id: number | bigint;
+	name?: string | null;
+	head_branch: string | null;
 	event: string;
 	html_url: string;
 	head_repository?: { full_name: string } | null;
@@ -73,6 +77,7 @@ interface Job {
 	status: string;
 	labels: string[];
 	created_at: string;
+	runner_name: string | null;
 }
 
 export class OctokitGitHub implements GitHub {
@@ -104,7 +109,7 @@ export class OctokitGitHub implements GitHub {
 		return this.#rateLimit;
 	}
 
-	async queuedJobs(repo: RepoName): Promise<QueuedJob[]> {
+	async poll(repo: RepoName): Promise<RepoPoll> {
 		const where = params(repo);
 		const poll: Poll = {
 			token: await this.#token(),
@@ -147,22 +152,21 @@ export class OctokitGitHub implements GitHub {
 						),
 					(data): Job[] => data.jobs,
 				);
-				return list
-					.filter((job) => this.#waitsForBackyard(job))
-					.map((job): QueuedJob => ({
-						id: Number(job.id),
-						repo,
-						name: job.name,
-						queuedAt: new Date(job.created_at),
-						runId,
-						event: run.event,
-						headRepository: run.head_repository?.full_name ?? null,
-						runUrl: run.html_url,
-					}));
+				return list.map((job) => ({ job, run: { ...run, id: runId } }));
 			}),
 		);
 		this.#pages.set(repo, poll.next);
-		return jobs.flat();
+		const ours = jobs
+			.flat()
+			.filter(({ job }) => runnerCanTake(job.labels, [...this.#runnerLabels]));
+		return {
+			queued: ours
+				.filter(({ job }) => job.status === "queued")
+				.map(({ job, run }) => backyardJob(repo, run, job)),
+			running: ours
+				.filter(({ job }) => job.status === "in_progress")
+				.map(({ job, run }) => runningJob(repo, run, job)),
+		};
 	}
 
 	async createJitRunner(
@@ -277,14 +281,6 @@ export class OctokitGitHub implements GitHub {
 		);
 	}
 
-	/** A queued job that one of Backyard's one-time runners can take. */
-	#waitsForBackyard(job: Job): boolean {
-		return (
-			job.status === "queued" &&
-			runnerCanTake(job.labels, [...this.#runnerLabels])
-		);
-	}
-
 	/** Sends one request that is not conditional and answers its data. */
 	async #call<Data>(call: Call<Data>): Promise<Data> {
 		const answer = await this.#send(await this.#token(), call);
@@ -356,6 +352,33 @@ export class OctokitGitHub implements GitHub {
 			this.#rateLimit = { limit, remaining, resetAt: new Date(reset * 1000) };
 		}
 	}
+}
+
+function backyardJob(
+	repo: RepoName,
+	run: Run & { id: number },
+	job: Job,
+): BackyardJob {
+	return {
+		id: Number(job.id),
+		repo,
+		name: job.name,
+		queuedAt: new Date(job.created_at),
+		runId: run.id,
+		workflowName: run.name ?? null,
+		headBranch: run.head_branch,
+		event: run.event,
+		headRepository: run.head_repository?.full_name ?? null,
+		runUrl: run.html_url,
+	};
+}
+
+function runningJob(
+	repo: RepoName,
+	run: Run & { id: number },
+	job: Job,
+): RunningJob {
+	return { ...backyardJob(repo, run, job), runnerName: job.runner_name };
 }
 
 /** GitHub asks to wait at least this long after a secondary rate limit. */

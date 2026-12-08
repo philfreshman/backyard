@@ -1,14 +1,16 @@
 import { describe, expect, test } from "vite-plus/test";
 import { FakeGitHub } from "./fake.ts";
-import { GitHubError, type QueuedJob } from "./github.ts";
+import { type BackyardJob, GitHubError } from "./github.ts";
 
-function job(id: number, repo: string, runId: number): QueuedJob {
+function job(id: number, repo: string, runId: number): BackyardJob {
 	return {
 		id,
 		repo,
 		name: `job ${id}`,
 		queuedAt: new Date("2026-12-08T10:00:00Z"),
 		runId,
+		workflowName: "CI",
+		headBranch: "main",
 		event: "push",
 		headRepository: repo,
 		runUrl: `https://github.com/${repo}/actions/runs/${runId}`,
@@ -21,8 +23,11 @@ describe("FakeGitHub", () => {
 		github.queueJob(job(1, "me/a", 10));
 		github.queueJob(job(2, "me/b", 20));
 
-		expect(await github.queuedJobs("me/a")).toEqual([job(1, "me/a", 10)]);
-		expect(await github.queuedJobs("me/c")).toEqual([]);
+		expect(await github.poll("me/a")).toEqual({
+			queued: [job(1, "me/a", 10)],
+			running: [],
+		});
+		expect((await github.poll("me/c")).queued).toEqual([]);
 	});
 
 	test("keeps each one-time runner registered until it is deleted", async () => {
@@ -56,7 +61,7 @@ describe("FakeGitHub", () => {
 		github.queueJob(job(2, "me/a", 11));
 
 		await github.cancelRun("me/a", 10);
-		expect(await github.queuedJobs("me/a")).toEqual([job(2, "me/a", 11)]);
+		expect((await github.poll("me/a")).queued).toEqual([job(2, "me/a", 11)]);
 		expect(await github.getRun("me/a", 10)).toEqual({
 			id: 10,
 			status: "completed",
@@ -108,13 +113,13 @@ describe("FakeGitHub", () => {
 	test("records every call, and fails the next one of a method when told", async () => {
 		const github = new FakeGitHub();
 		const limited = new GitHubError("rate limited", 403, new Date());
-		github.failNext("queuedJobs", limited);
+		github.failNext("poll", limited);
 
-		await expect(github.queuedJobs("me/a")).rejects.toBe(limited);
-		expect(await github.queuedJobs("me/a")).toEqual([]);
+		await expect(github.poll("me/a")).rejects.toBe(limited);
+		expect((await github.poll("me/a")).queued).toEqual([]);
 		expect(github.calls).toEqual([
-			{ method: "queuedJobs", args: ["me/a"] },
-			{ method: "queuedJobs", args: ["me/a"] },
+			{ method: "poll", args: ["me/a"] },
+			{ method: "poll", args: ["me/a"] },
 		]);
 	});
 });

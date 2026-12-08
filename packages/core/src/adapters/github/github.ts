@@ -10,7 +10,7 @@ import type { WaitingJob } from "../../rules/queue.ts";
  *
  * | Permission     | Access         | Used by                                                                  |
  * | :------------- | :------------- | :----------------------------------------------------------------------- |
- * | Actions        | Read and write | `queuedJobs`, `getRun` (read); `cancelRun`, `rerunRun` (write)            |
+ * | Actions        | Read and write | `poll`, `getRun` (read); `cancelRun`, `rerunRun` (write)                  |
  * | Administration | Read and write | `createJitRunner`, `createRegistrationToken`, `createRemoveToken`, `deleteRunner` |
  * | Secrets        | Read and write | `setRunnerStatusToken`: the repo's public key (read), the secret (write) |
  * | Metadata       | Read-only      | Every fine-grained token has it                                          |
@@ -20,13 +20,14 @@ import type { WaitingJob } from "../../rules/queue.ts";
  */
 export interface GitHub {
 	/**
-	 * The jobs of a repo that wait for the Mac: `queued`, and every label they
-	 * ask for is one of a Backyard runner's labels (`runnerCanTake`), so a
-	 * fork's job on `Backyard` or `self-hosted` is listed for the trust check
-	 * too. Every request is conditional, so a repo whose runs did not change
-	 * costs no API budget and answers the previous result. Needs Actions: read.
+	 * The jobs of a repo's queued and in-progress runs that a Backyard runner
+	 * can take: every label they ask for is one of its labels (`runnerCanTake`),
+	 * so a fork's job on `Backyard` or `self-hosted` is listed for the trust
+	 * check too. Every request is conditional, so a repo whose runs did not
+	 * change costs no API budget and answers the previous result. Needs
+	 * Actions: read.
 	 */
-	queuedJobs(repo: RepoName): Promise<QueuedJob[]>;
+	poll(repo: RepoName): Promise<RepoPoll>;
 	/**
 	 * A one-time (JIT) runner registration with the label `backyard`, for one
 	 * job container. Needs Administration: write.
@@ -75,10 +76,25 @@ export const JOB_LABEL = "backyard";
 /** The secret `pick-runner` reads the repo's runners with. */
 export const RUNNER_STATUS_SECRET = "RUNNER_STATUS_TOKEN";
 
-/** A job that waits for the Mac, with what the trust check needs of its run. */
-export interface QueuedJob extends WaitingJob {
+/** What one poll of a repo found. */
+export interface RepoPoll {
+	/** The jobs waiting for a runner, which the trust check looks at. */
+	queued: BackyardJob[];
+	/** The jobs a runner has taken, with its name. */
+	running: RunningJob[];
+}
+
+/**
+ * A job a Backyard runner can take, with what the trust check and the history
+ * need of its run.
+ */
+export interface BackyardJob extends WaitingJob {
 	name: string;
 	runId: number;
+	/** The workflow's name, `null` when GitHub names none. */
+	workflowName: string | null;
+	/** The branch the run is for, `null` when GitHub names none. */
+	headBranch: string | null;
 	/** The event that started the run, such as `push` or `pull_request`. */
 	event: string;
 	/**
@@ -88,6 +104,15 @@ export interface QueuedJob extends WaitingJob {
 	headRepository: string | null;
 	/** The run's page on GitHub. */
 	runUrl: string;
+}
+
+export interface RunningJob extends BackyardJob {
+	/**
+	 * The runner that took the job. A Backyard runner's name is its
+	 * container's, so this tells which container runs the job; another
+	 * self-hosted runner of the repo can have taken it too.
+	 */
+	runnerName: string | null;
 }
 
 export interface JitRunner {
