@@ -9,9 +9,14 @@
 	// belongs to the first zone whose pattern matches it.
 	"boundaries": {
 		"zones": [
-			// core's public entry: the one file `apps/*` may import. It does not
-			// exist yet; it arrives with the first app that uses core.
-			{ "name": "core-entry", "patterns": ["packages/core/src/index.ts"] },
+			// core's public entry: the one file `apps/*` may import. As a public
+			// file, an import through it counts as an import of this zone, not
+			// of the zone of the file it re-exports from.
+			{
+				"name": "core-entry",
+				"patterns": ["packages/core/src/index.ts"],
+				"publicFiles": ["packages/core/src/index.ts"],
+			},
 			{ "name": "rules", "patterns": ["packages/core/src/rules/**"] },
 			{ "name": "adapters", "patterns": ["packages/core/src/adapters/**"] },
 			{ "name": "app", "patterns": ["packages/core/src/app/**"] },
@@ -23,9 +28,13 @@
 			{ "name": "actions", "patterns": ["actions/**"] },
 			// The tests of the release scripts, which are shell like the actions.
 			{ "name": "scripts", "patterns": ["scripts/**"] },
-			// Vite+ config, at the root and in any package. A zone rather than an
-			// `allowUnmatched` exception, so it may not import app code either.
-			{ "name": "tooling", "patterns": ["**/vite.config.ts"] },
+			// Vite+ and electron-vite config, at the root and in any package. A
+			// zone rather than an `allowUnmatched` exception, so it may not import
+			// app code either.
+			{
+				"name": "tooling",
+				"patterns": ["**/vite.config.ts", "**/electron.vite.config.ts"],
+			},
 		],
 		"rules": [
 			// Pure logic: no I/O, so its tests need no fakes.

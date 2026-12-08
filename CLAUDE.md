@@ -15,7 +15,7 @@ It has four parts:
 - **Job image**: the Docker image each job runs in, published to `ghcr.io/philfreshman/backyard-runner`.
 - **Docker-in-Docker image**: rootless Docker that the app starts next to each job of a repo with Docker access, published to `ghcr.io/philfreshman/backyard-dind-rootless`.
 
-**Status:** the repo tooling, the `pick-runner` action (first release still to come) and both images are done; the app is not built yet. Work follows the milestones on GitHub.
+**Status:** the repo tooling, the `pick-runner` action (first release still to come) and both images are done. The app is being built (milestone 4): the desktop app runs core without a window, so far only to start and stop the gates. Work follows the milestones on GitHub.
 
 ## Working with me
 
@@ -55,6 +55,7 @@ Run from the repo root; each covers every workspace package.
 | `bun run test <path>` | One test file, or one project's folder such as `actions/pick-runner`. A folder that holds several projects, like `actions/`, matches nothing and exits 1 |
 | `bunx fallow guard <file>` | The zone a file belongs to, what it may import and which calls it may not make. Run it before editing a file in core |
 | `bunx fallow list --boundaries` | Every zone, its import rule and how many files it holds |
+| `bun run app:dev` | Runs the desktop app from source (electron-vite), with core's events in the console. Set `BACKYARD_DATA_FOLDER` to the absolute path of a scratch folder: until the job loop (#26), a gate of a real repo would come online and send its jobs to the Mac, where nothing runs them |
 
 Check workflow and action changes locally before pushing. These tools are not npm packages: install actionlint and shellcheck yourself (for example with Homebrew, which installs the latest actionlint; when a finding differs from CI, match `ACTIONLINT_VERSION` in `ci.yml`), and [uv](https://docs.astral.sh/uv/) for `uvx`. The `sed` part reads the version CI uses, so the command never goes stale.
 

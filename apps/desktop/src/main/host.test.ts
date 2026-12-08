@@ -1,0 +1,225 @@
+import type { CoreEvent } from "@backyard/core";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { type HostApp, type HostedCore, runHost } from "./host.ts";
+
+/** Stands in for Electron's `app`. */
+class FakeApp implements HostApp {
+	quits = 0;
+	#beforeQuit: Array<(event: { preventDefault(): void }) => void> = [];
+
+	constructor(readonly firstInstance = true) {}
+
+	requestSingleInstanceLock(): boolean {
+		return this.firstInstance;
+	}
+
+	async whenReady(): Promise<void> {}
+
+	on(
+		_event: "before-quit",
+		listener: (event: { preventDefault(): void }) => void,
+	): void {
+		this.#beforeQuit.push(listener);
+	}
+
+	quit(): void {
+		this.quits += 1;
+	}
+
+	/** Asks the app to quit, as the Quit menu item does. Answers whether it was held back. */
+	beforeQuit(): boolean {
+		let prevented = false;
+		const event = { preventDefault: () => (prevented = true) };
+		for (const listener of this.#beforeQuit) listener(event);
+		return prevented;
+	}
+}
+
+/** Stands in for core: records its calls, and its `stop` ends when the test says so. */
+class FakeCore implements HostedCore {
+	readonly calls: string[] = [];
+	readonly #listeners = new Set<(event: CoreEvent) => void>();
+	#stopped = () => {};
+	#failStopping = (_error: Error) => {};
+
+	/** Makes `start` fail with this error. */
+	startError: Error | undefined;
+
+	async start(): Promise<void> {
+		this.calls.push("start");
+		if (this.startError) throw this.startError;
+	}
+
+	stop(): Promise<void> {
+		this.calls.push("stop");
+		return new Promise((resolve, reject) => {
+			this.#stopped = resolve;
+			this.#failStopping = reject;
+		});
+	}
+
+	/** Lets the pending `stop` end. */
+	finishStopping(): void {
+		this.#stopped();
+	}
+
+	/** Makes the pending `stop` fail. */
+	failStopping(error: Error): void {
+		this.#failStopping(error);
+	}
+
+	onEvent(listener: (event: CoreEvent) => void): () => void {
+		this.#listeners.add(listener);
+		return () => this.#listeners.delete(listener);
+	}
+
+	emit(event: CoreEvent): void {
+		for (const listener of this.#listeners) listener(event);
+	}
+}
+
+/** Waits until every promise that can settle now has settled. */
+function settled(): Promise<void> {
+	return new Promise((resolve) => setImmediate(resolve));
+}
+
+async function host(
+	app = new FakeApp(),
+	core = new FakeCore(),
+	openCore: () => HostedCore = () => core,
+) {
+	const lines: string[] = [];
+	const signals = new Map<string, () => void>();
+	await runHost({
+		app,
+		openCore,
+		showMenu: () => lines.push("menu"),
+		signals: { on: (signal, listener) => signals.set(signal, listener) },
+		log: (line) => lines.push(line),
+	});
+	return { app, core, lines, signals };
+}
+
+afterEach(() => {
+	vi.useRealTimers();
+});
+
+describe("runHost", () => {
+	test("starts core once the app is ready, with the menu, and says so", async () => {
+		const { core, lines } = await host();
+
+		expect(core.calls).toEqual(["start"]);
+		expect(lines).toEqual(["menu", "Backyard is running."]);
+	});
+
+	test("a second start quits without starting core", async () => {
+		const { app, core, lines } = await host(new FakeApp(false));
+
+		expect(app.quits).toBe(1);
+		expect(core.calls).toEqual([]);
+		expect(lines).toEqual(["Backyard is already running."]);
+	});
+
+	test("quitting holds the app back until core has stopped, then quits", async () => {
+		const { app, core, lines } = await host();
+
+		expect(app.beforeQuit()).toBe(true);
+		expect(core.calls).toEqual(["start", "stop"]);
+		expect(app.quits).toBe(0);
+
+		core.finishStopping();
+		await settled();
+
+		expect(lines.at(-1)).toBe("Backyard has stopped.");
+		expect(app.quits).toBe(1);
+		expect(app.beforeQuit()).toBe(false);
+	});
+
+	test("quits even when core fails to stop, and says why", async () => {
+		const { app, core, lines } = await host();
+		app.beforeQuit();
+
+		core.failStopping(new Error("Docker did not answer"));
+		await settled();
+
+		expect(app.quits).toBe(1);
+		expect(lines).toContain(
+			"Backyard could not stop cleanly: Docker did not answer",
+		);
+	});
+
+	test("quits after 30 s even when core has not stopped by then, and says so", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const { app, lines } = await host();
+		app.beforeQuit();
+
+		vi.advanceTimersByTime(29_999);
+		await settled();
+		expect(app.quits).toBe(0);
+
+		vi.advanceTimersByTime(1);
+		await settled();
+		expect(app.quits).toBe(1);
+		expect(lines.at(-1)).toBe(
+			"Backyard did not stop within 30 s and quits anyway; the gates' watchdogs stop them",
+		);
+	});
+
+	test("logs core's events to the console", async () => {
+		const { core, lines } = await host();
+
+		core.emit({ type: "gate", repo: "me/app", state: "online" });
+		core.emit({
+			type: "gate",
+			repo: "me/app",
+			state: "error",
+			message: "Runner.Listener exited with code 1",
+		});
+		core.emit({ type: "unreadable-file", backup: "/data/repos-broken-1.json" });
+		core.emit({
+			type: "error",
+			message: "The gate of me/site could not start",
+		});
+
+		expect(lines.slice(2)).toEqual([
+			"Gate of me/app: online",
+			"Gate of me/app: error, Runner.Listener exited with code 1",
+			"A stored file could not be read and was moved to /data/repos-broken-1.json; using the defaults",
+			"Error: The gate of me/site could not start",
+		]);
+	});
+
+	test("keeps running when core cannot start, and says why", async () => {
+		const core = new FakeCore();
+		core.startError = new Error("GitHub could not be reached");
+
+		const { app, lines } = await host(new FakeApp(), core);
+
+		expect(lines).toContain(
+			"Backyard could not start: GitHub could not be reached",
+		);
+		expect(app.quits).toBe(0);
+	});
+
+	test("keeps running when core cannot be built, says why, and quits at once when asked", async () => {
+		const { app, lines } = await host(new FakeApp(), new FakeCore(), () => {
+			throw new Error("history.sqlite is from a newer Backyard");
+		});
+
+		expect(lines).toContain(
+			"Backyard could not start: history.sqlite is from a newer Backyard",
+		);
+		expect(app.beforeQuit()).toBe(false);
+	});
+
+	test.each(["SIGINT", "SIGTERM"])(
+		"%s asks the app to quit, so core stops first",
+		async (signal) => {
+			const { app, signals } = await host();
+
+			signals.get(signal)?.();
+
+			expect(app.quits).toBe(1);
+		},
+	);
+});
