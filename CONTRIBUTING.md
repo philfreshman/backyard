@@ -14,7 +14,7 @@ cd backyard
 bun install
 ```
 
-`bun install` installs the exact versions in `bun.lock` and sets up the pre-commit hook. There is nothing to start yet: the app and the CLI arrive in later milestones.
+`bun install` installs the exact versions in `bun.lock` and sets up the pre-commit hook. `bun run app:dev` starts the desktop app from source; so far it has no window and only runs the gates of the repos in its data folder (see "Commands" in CLAUDE.md). The CLI arrives later.
 
 ## Everyday commands
 
