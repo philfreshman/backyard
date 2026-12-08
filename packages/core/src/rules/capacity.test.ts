@@ -51,6 +51,15 @@ describe("capacitySettingsSchema", () => {
 		expect(result.success).toBe(false);
 	});
 
+	test("accepts as many total jobs as parallel jobs in Queue mode", () => {
+		const result = capacitySettingsSchema.safeParse({
+			maxParallelJobs: 3,
+			whenFull: "queue",
+			maxTotalJobs: 3,
+		});
+		expect(result.success).toBe(true);
+	});
+
 	test("ignores max total jobs in Offline mode", () => {
 		const result = capacitySettingsSchema.safeParse({
 			maxParallelJobs: 8,
