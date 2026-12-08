@@ -96,7 +96,7 @@ All gates share one copy of GitHub's runner program (macOS arm64, the same versi
 
 **Updating the runner.** Gates are registered with `--disableupdate`, and that is part of their security. A runner that updates itself does it inside its own folder: it replaces the gate's `bin/` with a full new copy, real `Runner.Worker` included, which would quietly remove the stub. So the app updates the gates itself. It unpacks the new version into `runner/<new version>/`, then for each gate builds `bin/` again from it (new hard links plus the stub) and restarts the gate. Only after that does it delete the old `runner/<version>/`; its disk space is freed only once no hard link points to the old files. GitHub expects a runner with automatic updates turned off to be updated within 30 days of each new release. If that is missed, the gate is expected to stop working (not tested; `run.sh` has its own exit code, 7, for a deprecated runner version) and every job silently goes to GitHub, so the app warns well before the deadline. The app follows the job image's runner version, which Renovate keeps current, but the app is built from source, so a Renovate bump reaches the Mac only when I rebuild the app.
 
-The gates run as child processes of the Backyard app and stop when the app stops, also when it crashes. A plain child process outlives its parent on macOS, so each gate runs under a small **watchdog**: the app starts it with a pipe as its standard input and never writes to it. When the app ends, also through a crash or `kill -9`, macOS closes the pipe, and the watchdog stops the gate with SIGTERM (not SIGINT, which a program started in the background by a script ignores). A clean stop ends the runner's session, so GitHub shows the gate offline within about a second. The app stops a gate on purpose (at the capacity limit, when Docker stops, on quit) the same way: it closes the gate's pipe or sends the watchdog SIGTERM, which the watchdog passes on to the gate. The real watchdog is a small Node script or a tiny compiled helper, not the spike's bash script. On start, the app also stops any gate process left over from an earlier run: it reads the gate's PID file and signals that process only if it really is `<gate folder>/bin/Runner.Listener`, because after a reboot the PID may belong to another program. The app also takes the gates offline when Docker is not running. GitHub marks a runner offline by itself when it stops checking in: about 43 s after the gate's process is killed without a clean stop. So if the Mac crashes (and, still to be confirmed, sleeps or loses its network), the gates go offline and new jobs fall back to GitHub automatically; jobs whose pick job ran in those seconds wait for the Mac. A gate restarted after such an end needs about 2 more minutes to come back online, because GitHub still holds its old session.
+The gates run as child processes of the Backyard app and stop when the app stops, also when it crashes. A plain child process outlives its parent on macOS, so each gate runs under a small **watchdog**: the app starts it with a pipe as its standard input and never writes to it. When the app ends, also through a crash or `kill -9`, macOS closes the pipe, and the watchdog stops the gate with SIGTERM (not SIGINT, which a program started in the background by a script ignores). A clean stop ends the runner's session, so GitHub shows the gate offline within about a second. The app stops a gate on purpose (at the capacity limit, when Docker stops, on quit, and while I pause Backyard or the repo) the same way: it closes the gate's pipe or sends the watchdog SIGTERM, which the watchdog passes on to the gate. The real watchdog is a small Node script or a tiny compiled helper, not the spike's bash script. On start, the app also stops any gate process left over from an earlier run: it reads the gate's PID file and signals that process only if it really is `<gate folder>/bin/Runner.Listener`, because after a reboot the PID may belong to another program. The app also takes the gates offline when Docker is not running. GitHub marks a runner offline by itself when it stops checking in: about 43 s after the gate's process is killed without a clean stop. So if the Mac crashes (and, still to be confirmed, sleeps or loses its network), the gates go offline and new jobs fall back to GitHub automatically; jobs whose pick job ran in those seconds wait for the Mac. A gate restarted after such an end needs about 2 more minutes to come back online, because GitHub still holds its old session.
 
 ### One fresh container per job
 
@@ -114,7 +114,7 @@ A runner whose job goes away before it connects (cancelled, drained on quit, or 
 
 A crash or a hard shutdown can leave containers and volumes behind. On start, the app deletes every Docker-in-Docker container and per-job volume (found by a label the app sets) that has no job container of the same name, like the leftover `_diag` folders (see "Storage").
 
-Waiting jobs start oldest first, across all repos.
+Waiting jobs start oldest first, across all repos. Of two jobs queued at the same time, the one with the lower job id starts first. Jobs of a paused repo are skipped until the repo is resumed.
 
 All connections go from the Mac to GitHub. GitHub never connects to the Mac, so no ports are opened and the Mac needs no public address.
 
@@ -207,13 +207,17 @@ Adapters are passed in, never reached globally (like diffpack's injected `Fetche
 
 ### Capacity settings
 
-| Setting | Example | Meaning |
+| Setting | Default | Meaning |
 |---|---|---|
 | Max parallel jobs | 3 | At most this many job containers run at once |
-| When full | Offline / Queue | What happens when all slots are busy |
+| When full | Offline | What happens when all slots are busy: Offline or Queue |
 | Max total jobs (Queue mode only) | 6 | Running + waiting. Here: 3 running, 3 waiting |
 
 Rule: the Mac accepts new work while `running + waiting < limit`. The limit is "max parallel jobs" in Offline mode and "max total jobs" in Queue mode. When the limit is reached, the app takes all gates offline. When a job finishes, the gates come back online.
+
+In Queue mode, max total jobs must be at least max parallel jobs. A new container may start while fewer than max parallel jobs run, in either mode.
+
+Running counts every job container, a runner that has not taken its job yet included. Waiting counts the queued jobs no runner was started for: a job stays queued on GitHub for a few seconds after its runner starts, and is not counted twice. The waiting jobs of a paused repo do not count, so one paused repo cannot keep the Mac offline for the others. When it is resumed, its jobs count again, and the gates stay offline until the Mac is back under the limit.
 
 ### Quitting, sleep and draining
 
