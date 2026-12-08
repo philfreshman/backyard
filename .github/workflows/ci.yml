@@ -51,6 +51,35 @@ jobs:
       - run: bun run format:check
       - run: bun run test
 
+  # The Docker adapter against a real Docker, which the hook skips so it never
+  # starts containers on the Mac. An arm64 runner, because the job image and
+  # the Docker-in-Docker image are published for arm64 only.
+  docker:
+    name: Docker adapter against real Docker
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # `./`, not GitHub's newer `$/` form that zizmor asks for: actionlint
+      # 1.7.12 cannot read `$/` yet. Switch once it can.
+      - uses: ./.github/actions/install # zizmor: ignore[self-repository]
+
+      # As in build-image.yml: Ubuntu 24.04 keeps rootlesskit in the
+      # Docker-in-Docker image from creating its user namespace. The runner is
+      # thrown away after the job.
+      - name: Allow user namespaces for rootless Docker
+        run: sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Integration tests
+        env:
+          BACKYARD_DOCKER_TESTS: "1"
+        run: bun run test packages/core/src/adapters/docker/docker.integration.test.ts
+
   # The hook's last step for the whole pull request: only findings the pull
   # request brings fail it, and a warning fails it as well as an error.
   fallow-audit:
@@ -332,7 +361,7 @@ jobs:
   all-checks-passed:
     name: All checks passed
     if: always()
-    needs: [checks, fallow-audit, fallow-full, commits, branch-name, actionlint, shellcheck, zizmor, pick-runner, pick-runner-runs-on, images]
+    needs: [checks, docker, fallow-audit, fallow-full, commits, branch-name, actionlint, shellcheck, zizmor, pick-runner, pick-runner-runs-on, images]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -342,7 +371,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           NEEDS: ${{ toJSON(needs) }}
           # The number of jobs in `needs` above. Keep the two in step.
-          NEEDED_JOBS: 11
+          NEEDED_JOBS: 12
         run: |
           # Keep in step with the `if:` of each job above.
           case "$EVENT" in
