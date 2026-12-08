@@ -2,6 +2,7 @@ import { describe, expect, test } from "vite-plus/test";
 import {
 	acceptsWork,
 	type CapacitySettings,
+	capacitySettingsFields,
 	capacitySettingsSchema,
 	hasFreeSlot,
 } from "./capacity.ts";
@@ -126,5 +127,30 @@ describe("hasFreeSlot", () => {
 	test("does not depend on the mode", () => {
 		expect(hasFreeSlot(3, queue)).toBe(false);
 		expect(hasFreeSlot(2, queue)).toBe(true);
+	});
+});
+
+describe("capacitySettingsFields", () => {
+	test("reads a change to some settings without filling in defaults", () => {
+		expect(
+			capacitySettingsFields.partial().parse({ maxParallelJobs: 5 }),
+		).toEqual({ maxParallelJobs: 5 });
+	});
+
+	test("refuses a bad value in a change", () => {
+		const change = capacitySettingsFields.partial().safeParse({
+			maxTotalJobs: 0,
+		});
+		expect(change.success).toBe(false);
+	});
+
+	test("leaves the check across settings to capacitySettingsSchema, after the change is merged", () => {
+		const stored = capacitySettingsSchema.parse({ whenFull: "queue" });
+		const change = capacitySettingsFields
+			.partial()
+			.parse({ maxParallelJobs: 8 });
+		expect(
+			capacitySettingsSchema.safeParse({ ...stored, ...change }).success,
+		).toBe(false);
 	});
 });

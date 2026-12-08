@@ -1,20 +1,37 @@
 import * as z from "zod";
 
 /**
+ * Each capacity setting on its own, without defaults or the check across
+ * settings. `.partial()` of it reads a change to some settings; merge the
+ * change with the stored settings and parse the result with
+ * `capacitySettingsSchema`. (`.partial()` of a schema with defaults would fill
+ * in the missing settings, and zod refuses it on a refined schema.)
+ */
+export const capacitySettingsFields = z.object({
+	/** At most this many job containers run at once. */
+	maxParallelJobs: z.int().min(1),
+	/**
+	 * What happens when every slot is busy: `offline` sends new work to
+	 * GitHub, `queue` lets it wait for the Mac up to `maxTotalJobs`.
+	 */
+	whenFull: z.enum(["offline", "queue"]),
+	/** Running plus waiting jobs, in Queue mode only. */
+	maxTotalJobs: z.int().min(1),
+});
+
+const { maxParallelJobs, whenFull, maxTotalJobs } =
+	capacitySettingsFields.shape;
+
+/**
  * The capacity settings, with their defaults. See "Capacity settings" in
- * docs/overview.md.
+ * docs/overview.md. To nest it with defaults, use `.prefault({})`: zod 4's
+ * `.default({})` returns `{}` as it is, without the defaults inside.
  */
 export const capacitySettingsSchema = z
 	.object({
-		/** At most this many job containers run at once. */
-		maxParallelJobs: z.int().min(1).default(3),
-		/**
-		 * What happens when every slot is busy: `offline` sends new work to
-		 * GitHub, `queue` lets it wait for the Mac up to `maxTotalJobs`.
-		 */
-		whenFull: z.enum(["offline", "queue"]).default("offline"),
-		/** Running plus waiting jobs, in Queue mode only. */
-		maxTotalJobs: z.int().min(1).default(6),
+		maxParallelJobs: maxParallelJobs.default(3),
+		whenFull: whenFull.default("offline"),
+		maxTotalJobs: maxTotalJobs.default(6),
 	})
 	.refine(
 		(settings) =>
