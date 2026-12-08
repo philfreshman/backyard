@@ -88,6 +88,16 @@ describe("NodeFiles.writeText", () => {
 		expect(await files.readText(path)).toBe("42");
 		expect((await stat(path)).mode & 0o111).toBe(0);
 	});
+
+	test("writes made at the same time each leave a whole file, and no temp file", async () => {
+		const path = join(folder, "settings.json");
+		const texts = ["a", "b", "c", "d"].map((letter) => letter.repeat(1 << 20));
+
+		await Promise.all(texts.map((text) => files.writeText(path, text)));
+
+		expect(texts).toContain(await files.readText(path));
+		expect(await files.list(folder)).toEqual(["settings.json"]);
+	});
 });
 
 describe("NodeFiles, reading", () => {

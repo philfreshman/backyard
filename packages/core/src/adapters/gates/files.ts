@@ -16,7 +16,9 @@ export interface Files {
 	 * Writes a file, and the folders it is in. It replaces the file rather
 	 * than writing into it, so the other names of a hard-linked file keep
 	 * their content: the shared runner install stays as it is when a gate's
-	 * `bin/` gets its stub `Runner.Worker`.
+	 * `bin/` gets its stub `Runner.Worker`. The file holds the old text or
+	 * the new one, never part of one: not after a crash or a power loss, and
+	 * not when two writes run at once.
 	 */
 	writeText(
 		path: string,

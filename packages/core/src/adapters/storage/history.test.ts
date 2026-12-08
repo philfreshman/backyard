@@ -1,0 +1,160 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { type NewHistoryEntry, openHistory, SqliteHistory } from "./history.ts";
+
+/** A job that passed on the Mac. */
+const passed: NewHistoryEntry = {
+	repo: "me/app",
+	workflow: "Test",
+	job: "unit",
+	branch: "main",
+	jobId: 101,
+	runUrl: "https://github.com/me/app/actions/runs/1",
+	place: "mac",
+	result: "passed",
+	finishedAt: new Date("2026-12-08T10:00:00Z"),
+	waitedMs: 14_000,
+	durationMs: 35_000,
+	logPath: "/data/logs/backyard-job-1.log",
+};
+
+/** `passed`, finished `minutes` after it, with the changes in `entry`. */
+function later(
+	minutes: number,
+	entry: Partial<NewHistoryEntry> = {},
+): NewHistoryEntry {
+	const finishedAt = new Date(passed.finishedAt.getTime() + minutes * 60_000);
+	return { ...passed, finishedAt, ...entry };
+}
+
+describe("SqliteHistory", () => {
+	test("lists an added job with its id", () => {
+		const history = new SqliteHistory(":memory:");
+
+		const added = history.add(passed);
+
+		expect(history.list()).toEqual({ entries: [added], total: 1 });
+		expect(added).toEqual({ id: 1, ...passed });
+	});
+
+	test("pages through the jobs, newest first, and counts them all", () => {
+		const history = new SqliteHistory(":memory:");
+		const [first, second, third] = [later(1), later(3), later(2)].map((entry) =>
+			history.add(entry),
+		);
+
+		expect(history.list({ limit: 2 })).toEqual({
+			entries: [second, third],
+			total: 3,
+		});
+		expect(history.list({ limit: 2, offset: 2 })).toEqual({
+			entries: [first],
+			total: 3,
+		});
+	});
+
+	test("filters by repo, result and place, alone or together", () => {
+		const history = new SqliteHistory(":memory:");
+		const [appPassed, appFailed, siteOnGitHub, siteFailed] = [
+			later(1),
+			later(2, { result: "failed" }),
+			later(3, {
+				repo: "me/site",
+				place: "github",
+				githubReason: "mac-full",
+				waitedMs: 0,
+			}),
+			later(4, { repo: "me/site", result: "failed" }),
+		].map((entry) => history.add(entry));
+
+		expect(history.list({ repo: "me/app" }).entries).toEqual([
+			appFailed,
+			appPassed,
+		]);
+		expect(history.list({ result: "failed" }).entries).toEqual([
+			siteFailed,
+			appFailed,
+		]);
+		expect(history.list({ place: "github" })).toEqual({
+			entries: [siteOnGitHub],
+			total: 1,
+		});
+		expect(
+			history.list({ repo: "me/site", result: "failed", place: "mac" }),
+		).toEqual({ entries: [siteFailed], total: 1 });
+	});
+});
+
+describe("SqliteHistory.forgetLogs", () => {
+	test("forgets the paths of deleted logs and keeps the jobs", () => {
+		const history = new SqliteHistory(":memory:");
+		const deleted = history.add(later(1, { logPath: "/data/logs/old.log" }));
+		const kept = history.add(later(2, { logPath: "/data/logs/new.log" }));
+
+		history.forgetLogs(["/data/logs/old.log"]);
+
+		const { logPath: _deleted, ...withoutLog } = deleted;
+		expect(history.list().entries).toEqual([kept, withoutLog]);
+	});
+});
+
+describe("openHistory", () => {
+	test("keeps the jobs in history.sqlite in the data folder, which it makes", async () => {
+		const folder = await mkdtemp(join(tmpdir(), "backyard-history-"));
+		try {
+			const data = join(folder, "backyard");
+			const history = openHistory(data);
+			const added = history.add(passed);
+			history.close();
+
+			const reopened = openHistory(data);
+			expect(reopened.list().entries).toEqual([added]);
+			reopened.close();
+		} finally {
+			await rm(folder, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("SqliteHistory, the table's version", () => {
+	let folder: string;
+
+	beforeEach(async () => {
+		folder = await mkdtemp(join(tmpdir(), "backyard-history-"));
+	});
+
+	afterEach(async () => {
+		await rm(folder, { recursive: true, force: true });
+	});
+
+	/** The `user_version` of the database at `path`. */
+	function versionOf(path: string): number {
+		const database = new DatabaseSync(path);
+		const { user_version } = database.prepare("PRAGMA user_version").get() as {
+			user_version: number;
+		};
+		database.close();
+		return user_version;
+	}
+
+	test("marks a new database with the table's version, 1", () => {
+		const path = join(folder, "history.sqlite");
+
+		new SqliteHistory(path).close();
+
+		expect(versionOf(path)).toBe(1);
+	});
+
+	test("refuses a history from a newer Backyard, and leaves it as it is", () => {
+		const path = join(folder, "history.sqlite");
+		const newer = new DatabaseSync(path);
+		newer.exec("PRAGMA user_version = 2");
+		newer.close();
+
+		expect(() => new SqliteHistory(path)).toThrow(/newer Backyard/);
+		expect(versionOf(path)).toBe(2);
+	});
+});
