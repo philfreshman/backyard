@@ -6,6 +6,7 @@ import {
 	type RateLimit,
 	type RepoName,
 	type RepoPoll,
+	type RunningJob,
 	type RunnerToken,
 	type RunResult,
 } from "./github.ts";
@@ -21,9 +22,9 @@ const TOKEN_LIFETIME_MS = 60 * 60 * 1000;
 
 /**
  * GitHub in memory, for tests of the code that uses the GitHub adapter. A test
- * queues jobs and sets runs, then checks what the code under test did through
- * `calls`, `runners` and `secrets`. `failNext` makes a method fail, for
- * example with a rate limit.
+ * queues jobs, lets a runner take and finish them, and sets runs, then checks
+ * what the code under test did through `calls`, `runners` and `secrets`.
+ * `failNext` makes a method fail, for example with a rate limit.
  */
 export class FakeGitHub implements GitHub {
 	/** Every call, in order. */
@@ -37,13 +38,40 @@ export class FakeGitHub implements GitHub {
 	/** What `rateLimit` answers. */
 	budget: RateLimit | undefined;
 
-	readonly #queued: BackyardJob[] = [];
+	#queued: BackyardJob[] = [];
+	#running: RunningJob[] = [];
 	readonly #failures = new Map<keyof GitHub, GitHubError[]>();
 	#lastId = 0;
 
 	/** Puts a job in GitHub's queue, as if its workflow had just started. */
 	queueJob(job: BackyardJob): void {
 		this.#queued.push(job);
+	}
+
+	/**
+	 * A runner takes a queued job, as GitHub hands it to the first runner of
+	 * the repo with matching labels. Its run is in progress.
+	 */
+	startJob(jobId: number, runnerName: string): void {
+		const job = this.#queued.find((each) => each.id === jobId);
+		if (!job) throw new Error(`Job ${jobId} is not queued`);
+		this.#queued = this.#queued.filter((each) => each !== job);
+		this.#running.push({ ...job, runnerName });
+		this.#setRun(job.repo, job.runId, "in_progress", null);
+	}
+
+	/**
+	 * A running job ends. When it was the last job of its run, the run is
+	 * completed with the job's conclusion.
+	 */
+	finishJob(jobId: number, conclusion: string): void {
+		const job = this.#running.find((each) => each.id === jobId);
+		if (!job) throw new Error(`Job ${jobId} is not running`);
+		this.#running = this.#running.filter((each) => each !== job);
+		const left = [...this.#queued, ...this.#running];
+		if (!left.some((each) => each.runId === job.runId)) {
+			this.#setRun(job.repo, job.runId, "completed", conclusion);
+		}
 	}
 
 	/** Makes the next call of `method` throw `error`. */
@@ -55,7 +83,7 @@ export class FakeGitHub implements GitHub {
 		this.#receive("poll", repo);
 		return {
 			queued: this.#queued.filter((job) => job.repo === repo),
-			running: [],
+			running: this.#running.filter((job) => job.repo === repo),
 		};
 	}
 
@@ -86,9 +114,8 @@ export class FakeGitHub implements GitHub {
 
 	async cancelRun(repo: RepoName, runId: number): Promise<void> {
 		this.#receive("cancelRun", repo, runId);
-		for (let index = this.#queued.length - 1; index >= 0; index--) {
-			if (this.#queued[index]?.runId === runId) this.#queued.splice(index, 1);
-		}
+		this.#queued = this.#queued.filter((job) => job.runId !== runId);
+		this.#running = this.#running.filter((job) => job.runId !== runId);
 		this.#setRun(repo, runId, "completed", "cancelled");
 	}
 

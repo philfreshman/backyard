@@ -30,6 +30,53 @@ describe("FakeGitHub", () => {
 		expect((await github.poll("me/c")).queued).toEqual([]);
 	});
 
+	test("a runner takes one job and finishes it", async () => {
+		const github = new FakeGitHub();
+		github.queueJob(job(1, "me/a", 10));
+		github.queueJob(job(2, "me/a", 10));
+
+		github.startJob(1, "backyard-jit-1");
+		expect(await github.poll("me/a")).toEqual({
+			queued: [job(2, "me/a", 10)],
+			running: [{ ...job(1, "me/a", 10), runnerName: "backyard-jit-1" }],
+		});
+		expect(await github.getRun("me/a", 10)).toMatchObject({
+			status: "in_progress",
+			conclusion: null,
+		});
+
+		github.finishJob(1, "success");
+		expect(await github.poll("me/a")).toEqual({
+			queued: [job(2, "me/a", 10)],
+			running: [],
+		});
+		expect(await github.getRun("me/a", 10)).toMatchObject({
+			status: "in_progress",
+		});
+	});
+
+	test("a run ends with its last job", async () => {
+		const github = new FakeGitHub();
+		github.queueJob(job(1, "me/a", 10));
+		github.startJob(1, "backyard-jit-1");
+		github.finishJob(1, "failure");
+
+		expect(await github.getRun("me/a", 10)).toEqual({
+			id: 10,
+			status: "completed",
+			conclusion: "failure",
+			url: "https://github.com/me/a/actions/runs/10",
+		});
+	});
+
+	test("refuses to start a job that is not queued, or finish one that is not running", () => {
+		const github = new FakeGitHub();
+		github.queueJob(job(1, "me/a", 10));
+		expect(() => github.finishJob(1, "success")).toThrow("not running");
+		github.startJob(1, "backyard-jit-1");
+		expect(() => github.startJob(1, "backyard-jit-2")).toThrow("not queued");
+	});
+
 	test("keeps each one-time runner registered until it is deleted", async () => {
 		const github = new FakeGitHub();
 		const first = await github.createJitRunner("me/a", "backyard-jit-1");
@@ -55,13 +102,18 @@ describe("FakeGitHub", () => {
 		expect(registration.expiresAt.getTime()).toBeGreaterThan(Date.now());
 	});
 
-	test("cancelling a run takes its jobs out of the queue", async () => {
+	test("cancelling a run ends its queued and running jobs", async () => {
 		const github = new FakeGitHub();
 		github.queueJob(job(1, "me/a", 10));
 		github.queueJob(job(2, "me/a", 11));
 
+		github.queueJob(job(3, "me/a", 10));
+		github.startJob(3, "backyard-jit-1");
 		await github.cancelRun("me/a", 10);
-		expect((await github.poll("me/a")).queued).toEqual([job(2, "me/a", 11)]);
+		expect(await github.poll("me/a")).toEqual({
+			queued: [job(2, "me/a", 11)],
+			running: [],
+		});
 		expect(await github.getRun("me/a", 10)).toEqual({
 			id: 10,
 			status: "completed",
