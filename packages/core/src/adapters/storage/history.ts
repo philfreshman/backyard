@@ -1,0 +1,241 @@
+import { mkdirSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import type { RepoName } from "../github/github.ts";
+
+/** Where a job ran. */
+export type JobPlace = "mac" | "github";
+
+/** Why a job ran on GitHub instead of the Mac. */
+export type GitHubReason = "mac-full" | "fork-pr" | "drained";
+
+export type JobResult = "passed" | "failed" | "cancelled";
+
+/**
+ * A finished job, with what GitHub does not know about it: where it ran,
+ * why it went to GitHub, and how long it waited for the Mac.
+ */
+export interface HistoryEntry {
+	id: number;
+	repo: RepoName;
+	workflow: string;
+	job: string;
+	/** The branch the run is for. */
+	branch: string;
+	/** GitHub's job id. */
+	jobId: number;
+	runUrl: string;
+	place: JobPlace;
+	/** Only for a job that ran on GitHub. */
+	githubReason?: GitHubReason;
+	result: JobResult;
+	finishedAt: Date;
+	/** From when GitHub queued the job to when it started. */
+	waitedMs: number;
+	durationMs: number;
+	/** The job's log file; none when it ran on GitHub or its log was deleted. */
+	logPath?: string;
+}
+
+export type NewHistoryEntry = Omit<HistoryEntry, "id">;
+
+/** Which jobs to list, and which page of them. A filter not given matches every job. */
+export interface HistoryQuery {
+	repo?: RepoName;
+	result?: JobResult;
+	place?: JobPlace;
+	/** At most this many jobs; 50 when not given. */
+	limit?: number;
+	/** Skips this many of the newest jobs. */
+	offset?: number;
+}
+
+/** A page of the history, newest job first. */
+export interface HistoryPage {
+	entries: HistoryEntry[];
+	/** How many jobs match the query, on every page. */
+	total: number;
+}
+
+/**
+ * The finished jobs, for the History screen. The app gets one passed in;
+ * `SqliteHistory` is the real one, and tests use it with an in-memory
+ * database (`:memory:`).
+ */
+export interface History {
+	add(entry: NewHistoryEntry): HistoryEntry;
+	list(query?: HistoryQuery): HistoryPage;
+}
+
+/** A row of the `jobs` table. */
+interface JobRow {
+	id: number;
+	repo: string;
+	workflow: string;
+	job: string;
+	branch: string;
+	job_id: number;
+	run_url: string;
+	place: JobPlace;
+	github_reason: GitHubReason | null;
+	result: JobResult;
+	finished_at: number;
+	waited_ms: number;
+	duration_ms: number;
+	log_path: string | null;
+}
+
+/** The rows that match the filters `:repo`, `:result` and `:place`; null matches all. */
+const MATCHES = `(:repo IS NULL OR repo = :repo)
+	AND (:result IS NULL OR result = :result)
+	AND (:place IS NULL OR place = :place)`;
+
+/**
+ * The version of the `jobs` table this code reads and writes, kept in
+ * SQLite's `user_version`. A change to the table raises it and migrates a
+ * database from the version before.
+ */
+const TABLE_VERSION = 1;
+
+/** The `jobs` table and its index, as version 1 makes them. */
+const CREATE_TABLE = `
+	CREATE TABLE jobs (
+		id INTEGER PRIMARY KEY,
+		repo TEXT NOT NULL,
+		workflow TEXT NOT NULL,
+		job TEXT NOT NULL,
+		branch TEXT NOT NULL,
+		job_id INTEGER NOT NULL,
+		run_url TEXT NOT NULL,
+		place TEXT NOT NULL CHECK (place IN ('mac', 'github')),
+		github_reason TEXT
+			CHECK (github_reason IN ('mac-full', 'fork-pr', 'drained')),
+		result TEXT NOT NULL
+			CHECK (result IN ('passed', 'failed', 'cancelled')),
+		finished_at INTEGER NOT NULL,
+		waited_ms INTEGER NOT NULL,
+		duration_ms INTEGER NOT NULL,
+		log_path TEXT
+	);
+	-- The History screen lists the newest jobs first.
+	CREATE INDEX jobs_newest_first ON jobs (finished_at DESC, id DESC);
+`;
+
+/** The history in a SQLite database file, through Node's `node:sqlite`. */
+export class SqliteHistory implements History {
+	readonly #database: DatabaseSync;
+
+	/**
+	 * Opens the database at `path`, and makes its table if it is new. Throws
+	 * at a database a newer Backyard wrote, and leaves it as it is.
+	 */
+	constructor(path: string) {
+		this.#database = new DatabaseSync(path);
+		try {
+			this.#makeTable(path);
+		} catch (error) {
+			this.#database.close();
+			throw error;
+		}
+	}
+
+	/** Makes the table in a new database, after checking its version. */
+	#makeTable(path: string): void {
+		const { user_version: version } = this.#database
+			.prepare("PRAGMA user_version")
+			.get() as { user_version: number };
+		if (version > TABLE_VERSION) {
+			throw new Error(
+				`${path} is from a newer Backyard: its table is version ${version}, this one reads up to ${TABLE_VERSION}`,
+			);
+		}
+		if (version === 0) {
+			this.#database.exec(
+				`BEGIN; ${CREATE_TABLE} PRAGMA user_version = ${TABLE_VERSION}; COMMIT;`,
+			);
+		}
+	}
+
+	add(entry: NewHistoryEntry): HistoryEntry {
+		const { lastInsertRowid } = this.#database
+			.prepare(
+				`INSERT INTO jobs (repo, workflow, job, branch, job_id, run_url,
+					place, github_reason, result, finished_at, waited_ms,
+					duration_ms, log_path)
+				VALUES (:repo, :workflow, :job, :branch, :jobId, :runUrl, :place,
+					:githubReason, :result, :finishedAt, :waitedMs, :durationMs,
+					:logPath)`,
+			)
+			.run({
+				repo: entry.repo,
+				workflow: entry.workflow,
+				job: entry.job,
+				branch: entry.branch,
+				jobId: entry.jobId,
+				runUrl: entry.runUrl,
+				place: entry.place,
+				githubReason: entry.githubReason ?? null,
+				result: entry.result,
+				finishedAt: entry.finishedAt.getTime(),
+				waitedMs: entry.waitedMs,
+				durationMs: entry.durationMs,
+				logPath: entry.logPath ?? null,
+			});
+		return { id: Number(lastInsertRowid), ...entry };
+	}
+
+	list(query: HistoryQuery = {}): HistoryPage {
+		const filters = {
+			repo: query.repo ?? null,
+			result: query.result ?? null,
+			place: query.place ?? null,
+		};
+		const rows = this.#database
+			.prepare(
+				`SELECT * FROM jobs WHERE ${MATCHES}
+				ORDER BY finished_at DESC, id DESC
+				LIMIT :limit OFFSET :offset`,
+			)
+			.all({
+				...filters,
+				limit: query.limit ?? 50,
+				offset: query.offset ?? 0,
+			}) as unknown as JobRow[];
+		const { total } = this.#database
+			.prepare(`SELECT count(*) AS total FROM jobs WHERE ${MATCHES}`)
+			.get(filters) as { total: number };
+		return { entries: rows.map(toEntry), total };
+	}
+
+	/** Closes the database file. */
+	close(): void {
+		this.#database.close();
+	}
+}
+
+/**
+ * The history in `history.sqlite` in the data folder. Makes the folder when
+ * it does not exist yet.
+ */
+export function openHistory(dataFolder: string): SqliteHistory {
+	mkdirSync(dataFolder, { recursive: true });
+	return new SqliteHistory(`${dataFolder}/history.sqlite`);
+}
+
+function toEntry(row: JobRow): HistoryEntry {
+	return {
+		id: row.id,
+		repo: row.repo,
+		workflow: row.workflow,
+		job: row.job,
+		branch: row.branch,
+		jobId: row.job_id,
+		runUrl: row.run_url,
+		place: row.place,
+		...(row.github_reason ? { githubReason: row.github_reason } : {}),
+		result: row.result,
+		finishedAt: new Date(row.finished_at),
+		waitedMs: row.waited_ms,
+		durationMs: row.duration_ms,
+		...(row.log_path ? { logPath: row.log_path } : {}),
+	};
+}
