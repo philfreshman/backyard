@@ -9,8 +9,7 @@
 	// belongs to the first zone whose pattern matches it.
 	"boundaries": {
 		"zones": [
-			// core's public entry: the one file `apps/*` may import. It does not
-			// exist yet; it arrives with the first app that uses core.
+			// core's public entry: the one file `apps/*` may import.
 			{ "name": "core-entry", "patterns": ["packages/core/src/index.ts"] },
 			{ "name": "rules", "patterns": ["packages/core/src/rules/**"] },
 			{ "name": "adapters", "patterns": ["packages/core/src/adapters/**"] },

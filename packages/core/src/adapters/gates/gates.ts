@@ -21,7 +21,8 @@ export interface Gates {
 	 * (`RUNNER_VERSION`), if it is missing: downloads it and checks it
 	 * against the SHA-256 in GitHub's release notes. Then moves every gate to
 	 * it, stopping and starting again the gates that run, and deletes every
-	 * other version. Call it when the app starts, before any other method.
+	 * other version. Call it when the app starts, after `stopLeftovers` and
+	 * before any other method.
 	 */
 	install(version: string): Promise<void>;
 	/**
@@ -52,7 +53,8 @@ export interface Gates {
 	 * Stops every gate left running by an earlier run of the app whose
 	 * watchdog was killed too. Signals only a process that really is a gate's
 	 * runner program, because after a reboot its PID may belong to another
-	 * program. Call it when the app starts, before any gate starts.
+	 * program. Call it first when the app starts, before `install`, so no
+	 * gate's `bin/` is rebuilt while a leftover runs from it.
 	 */
 	stopLeftovers(): Promise<void>;
 	/**
