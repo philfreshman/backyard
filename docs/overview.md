@@ -207,15 +207,15 @@ Adapters are passed in, never reached globally (like diffpack's injected `Fetche
 
 ### Capacity settings
 
-| Setting | Example | Meaning |
+| Setting | Default | Meaning |
 |---|---|---|
 | Max parallel jobs | 3 | At most this many job containers run at once |
-| When full | Offline / Queue | What happens when all slots are busy |
+| When full | Offline | What happens when all slots are busy: Offline or Queue |
 | Max total jobs (Queue mode only) | 6 | Running + waiting. Here: 3 running, 3 waiting |
 
 Rule: the Mac accepts new work while `running + waiting < limit`. The limit is "max parallel jobs" in Offline mode and "max total jobs" in Queue mode. When the limit is reached, the app takes all gates offline. When a job finishes, the gates come back online.
 
-The examples are the defaults. In Queue mode, max total jobs must be at least max parallel jobs. A new container may start while fewer than max parallel jobs run, in either mode.
+In Queue mode, max total jobs must be at least max parallel jobs. A new container may start while fewer than max parallel jobs run, in either mode.
 
 Running counts every job container, a runner that has not taken its job yet included. Waiting counts the queued jobs no runner was started for: a job stays queued on GitHub for a few seconds after its runner starts, and is not counted twice. The waiting jobs of a paused repo do not count, so one paused repo cannot keep the Mac offline for the others. When it is resumed, its jobs count again, and the gates stay offline until the Mac is back under the limit.
 
