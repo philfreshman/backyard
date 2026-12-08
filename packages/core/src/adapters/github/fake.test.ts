@@ -1,0 +1,120 @@
+import { describe, expect, test } from "vite-plus/test";
+import { FakeGitHub } from "./fake.ts";
+import { GitHubError, type QueuedJob } from "./github.ts";
+
+function job(id: number, repo: string, runId: number): QueuedJob {
+	return {
+		id,
+		repo,
+		name: `job ${id}`,
+		queuedAt: new Date("2026-12-08T10:00:00Z"),
+		runId,
+		event: "push",
+		headRepository: repo,
+		runUrl: `https://github.com/${repo}/actions/runs/${runId}`,
+	};
+}
+
+describe("FakeGitHub", () => {
+	test("answers the jobs queued for a repo", async () => {
+		const github = new FakeGitHub();
+		github.queueJob(job(1, "me/a", 10));
+		github.queueJob(job(2, "me/b", 20));
+
+		expect(await github.queuedJobs("me/a")).toEqual([job(1, "me/a", 10)]);
+		expect(await github.queuedJobs("me/c")).toEqual([]);
+	});
+
+	test("keeps each one-time runner registered until it is deleted", async () => {
+		const github = new FakeGitHub();
+		const first = await github.createJitRunner("me/a", "backyard-jit-1");
+		const second = await github.createJitRunner("me/a", "backyard-jit-2");
+		expect(first.runnerId).not.toBe(second.runnerId);
+		expect([...github.runners.values()]).toEqual([
+			{ repo: "me/a", name: "backyard-jit-1" },
+			{ repo: "me/a", name: "backyard-jit-2" },
+		]);
+
+		await github.deleteRunner("me/a", first.runnerId);
+		expect([...github.runners.keys()]).toEqual([second.runnerId]);
+		await expect(github.deleteRunner("me/a", first.runnerId)).rejects.toThrow(
+			GitHubError,
+		);
+	});
+
+	test("hands out gate tokens that have not expired", async () => {
+		const github = new FakeGitHub();
+		const registration = await github.createRegistrationToken("me/a");
+		const removal = await github.createRemoveToken("me/a");
+		expect(registration.token).not.toBe(removal.token);
+		expect(registration.expiresAt.getTime()).toBeGreaterThan(Date.now());
+	});
+
+	test("cancelling a run takes its jobs out of the queue", async () => {
+		const github = new FakeGitHub();
+		github.queueJob(job(1, "me/a", 10));
+		github.queueJob(job(2, "me/a", 11));
+
+		await github.cancelRun("me/a", 10);
+		expect(await github.queuedJobs("me/a")).toEqual([job(2, "me/a", 11)]);
+		expect(await github.getRun("me/a", 10)).toEqual({
+			id: 10,
+			status: "completed",
+			conclusion: "cancelled",
+			url: "https://github.com/me/a/actions/runs/10",
+		});
+	});
+
+	test("a re-run run is queued again", async () => {
+		const github = new FakeGitHub();
+		await github.cancelRun("me/a", 10);
+		await github.rerunRun("me/a", 10);
+		expect(await github.getRun("me/a", 10)).toMatchObject({
+			status: "queued",
+			conclusion: null,
+		});
+	});
+
+	test("reads runs a test sets, and refuses unknown ones", async () => {
+		const github = new FakeGitHub();
+		const run = {
+			id: 7,
+			status: "completed",
+			conclusion: "success",
+			url: "https://github.com/me/a/actions/runs/7",
+		};
+		github.runs.set(7, run);
+
+		expect(await github.getRun("me/a", 7)).toEqual(run);
+		await expect(github.getRun("me/a", 8)).rejects.toMatchObject({
+			status: 404,
+		});
+	});
+
+	test("keeps the RUNNER_STATUS_TOKEN of each repo", async () => {
+		const github = new FakeGitHub();
+		await github.setRunnerStatusToken("me/a", "status-token");
+		expect(github.secrets.get("me/a")).toBe("status-token");
+	});
+
+	test("answers the rate limit a test sets", () => {
+		const github = new FakeGitHub();
+		expect(github.rateLimit()).toBeUndefined();
+		const budget = { limit: 5000, remaining: 10, resetAt: new Date() };
+		github.budget = budget;
+		expect(github.rateLimit()).toBe(budget);
+	});
+
+	test("records every call, and fails the next one of a method when told", async () => {
+		const github = new FakeGitHub();
+		const limited = new GitHubError("rate limited", 403, new Date());
+		github.failNext("queuedJobs", limited);
+
+		await expect(github.queuedJobs("me/a")).rejects.toBe(limited);
+		expect(await github.queuedJobs("me/a")).toEqual([]);
+		expect(github.calls).toEqual([
+			{ method: "queuedJobs", args: ["me/a"] },
+			{ method: "queuedJobs", args: ["me/a"] },
+		]);
+	});
+});
