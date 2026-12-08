@@ -114,7 +114,7 @@ A runner whose job goes away before it connects (cancelled, drained on quit, or 
 
 A crash or a hard shutdown can leave containers and volumes behind. On start, the app deletes every Docker-in-Docker container and per-job volume (found by a label the app sets) that has no job container of the same name, like the leftover `_diag` folders (see "Storage").
 
-Waiting jobs start oldest first, across all repos.
+Waiting jobs start oldest first, across all repos. Of two jobs queued at the same time, the one with the lower job id starts first. Jobs of a paused repo are skipped until the repo is resumed.
 
 All connections go from the Mac to GitHub. GitHub never connects to the Mac, so no ports are opened and the Mac needs no public address.
 
