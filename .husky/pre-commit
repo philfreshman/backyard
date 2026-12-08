@@ -1,0 +1,42 @@
+set -e
+
+# GUI git clients may start the hook without bun on PATH.
+export PATH="$HOME/.bun/bin:$PATH"
+
+# fallow logs a warning on every run for each zone in .fallowrc.jsonc that has
+# no files yet, which buries the output that matters. Its findings are not
+# logs, and a mistyped zone still fails the zone coverage check, so only the
+# log's errors are shown.
+export RUST_LOG="${RUST_LOG:-error}"
+
+# Every step below checks the working tree, not only the staged files, so an
+# unstaged edit or an untracked file can change the result. CI checks the
+# pushed commits and is the backstop.
+bun run typecheck
+bun run lint
+bun run format:check
+bun run test
+
+# The diff base for the fallow audit below: the commit where this branch left
+# development, so the audit covers the whole branch, as a pull request into
+# development would. Falls back to the local development branch when
+# origin/development is unknown.
+BASE="$(git merge-base origin/development HEAD 2>/dev/null || echo development)"
+if ! git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null; then
+  echo "No development base found for fallow audit; run \`git fetch origin development\`."
+  exit 1
+fi
+
+# Audit the changes since $BASE (dead code, boundaries, complexity,
+# duplication). The marker tells fallow this run is the pre-commit gate.
+audit() {
+  bunx fallow audit --base "$BASE" --quiet --gate-marker pre-commit "$@"
+}
+
+# A warning fails the commit as well as an error, so nothing is left for later.
+VERDICT="$(audit --format json | bun -e 'console.log((await Bun.stdin.json()).verdict)')"
+if [ "$VERDICT" != "pass" ]; then
+  audit || true
+  echo "fallow audit verdict: $VERDICT. Fix the findings above, then commit again."
+  exit 1
+fi

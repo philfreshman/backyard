@@ -1,0 +1,51 @@
+name: Pick runner
+description: >-
+  Answers where a workflow's jobs run: on the Mac (Backyard) when the event is
+  trusted and the repo's gate is online, on a GitHub-hosted runner otherwise.
+  Never fails the calling workflow.
+author: philfreshman
+
+inputs:
+  token:
+    description: >-
+      RUNNER_STATUS_TOKEN: a fine-grained token with "Administration: read" on
+      this repo. Empty or missing sends every job to the fallback.
+    required: false
+  label:
+    description: Runner label to answer when the Mac accepts the jobs.
+    required: false
+    default: backyard
+  gate-label:
+    description: Label of the repo's gate runner, whose status says whether the Mac accepts work.
+    required: false
+    default: backyard-gate
+  fallback:
+    description: Runner to answer otherwise.
+    required: false
+    default: ubuntu-latest
+
+outputs:
+  runner:
+    description: The label to put in `runs-on`.
+    value: ${{ steps.pick.outputs.runner }}
+  reason:
+    description: "Why, in one word: mac, untrusted-event, no-token, gate-offline or api-error."
+    value: ${{ steps.pick.outputs.reason }}
+
+runs:
+  using: composite
+  steps:
+    # The logic is in pick-runner.sh and rule.sh, where shellcheck and the
+    # tests in test/ reach it; actionlint does not look inside this file.
+    - id: pick
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.token }}
+        LABEL: ${{ inputs.label }}
+        GATE_LABEL: ${{ inputs.gate-label }}
+        FALLBACK: ${{ inputs.fallback }}
+        EVENT_NAME: ${{ github.event_name }}
+        REPOSITORY: ${{ github.repository }}
+        HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        API_URL: ${{ github.api_url }}
+      run: bash "$GITHUB_ACTION_PATH/pick-runner.sh"

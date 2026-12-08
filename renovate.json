@@ -1,0 +1,85 @@
+{
+	"$schema": "https://docs.renovatebot.com/renovate-schema.json",
+	"extends": [
+		"config:recommended",
+		"helpers:pinGitHubActionDigestsToSemver",
+		"customManagers:githubActionsVersions",
+		"customManagers:dockerfileVersions"
+	],
+	"baseBranchPatterns": ["development"],
+	"branchPrefix": "update/",
+	"branchNameStrict": true,
+	"timezone": "Europe/Warsaw",
+	"schedule": ["* * * * 6"],
+	"minimumReleaseAge": "14 days",
+	"internalChecksFilter": "strict",
+	"dependencyDashboard": {
+		"enabled": true
+	},
+	"semanticCommits": "enabled",
+	"automerge": true,
+	"automergeType": "pr",
+	"platformAutomerge": false,
+	"separateMajorMinor": false,
+	"separateMultipleMajor": false,
+	"constraints": {
+		"bun": "1.4.5"
+	},
+	"lockFileMaintenance": {
+		"enabled": false
+	},
+	"customManagers": [
+		{
+			"description": "A release download checked against a SHA-256 (actionlint in ci.yml). The new hash comes from the release's checksums file. The hash key sits between the comment and the version key, so customManagers:githubActionsVersions, which needs the version key right below the comment, does not pick the version up a second time.",
+			"customType": "regex",
+			"managerFilePatterns": [
+				"/(^|/)(workflow-templates|\\.(?:github|gitea|forgejo)/(?:workflows|actions))/.+\\.ya?ml$/",
+				"/(^|/)action\\.ya?ml$/"
+			],
+			"matchStrings": [
+				"# renovate: datasource=(?<datasource>github-release-attachments) depName=(?<depName>[^\\s]+?)\\s+[A-Za-z0-9_]+?_SHA256\\s*:\\s*[\"']?(?<currentDigest>[a-f0-9]{64})[\"']?\\s+[A-Za-z0-9_]+?_VERSION\\s*:\\s*[\"']?(?<currentValue>[^\\s\"']+)[\"']?\\s"
+			]
+		}
+	],
+	"packageRules": [
+		{
+			"description": "One PR for everything: all managers, all update types including major",
+			"matchPackageNames": ["*"],
+			"groupName": "all dependencies",
+			"groupSlug": "all"
+		},
+		{
+			"description": "The Renovate image tag in renovate.yml is an expression; RENOVATE_VERSION next to it is updated through npm instead, because GHCR has no release dates for the 14-day delay",
+			"matchManagers": ["github-actions"],
+			"matchDepNames": ["ghcr.io/renovatebot/renovate"],
+			"enabled": false
+		},
+		{
+			"description": "semantic-release in release.yml stays on 25: version 26 needs Node 26.13 or newer, and cycjimmy/semantic-release-action runs on the node24 runtime, so a release would stop at semantic-release's Node check and tag nothing. Lift this when the action runs a newer Node",
+			"matchDepNames": ["semantic-release"],
+			"allowedVersions": "<26"
+		},
+		{
+			"description": "conventional-changelog-conventionalcommits in release.yml stays on 9: preset 10 needs conventional-changelog-writer 9, and semantic-release 25 ships writer 8. Lift this together with the rule above",
+			"matchDepNames": ["conventional-changelog-conventionalcommits"],
+			"allowedVersions": "<10"
+		},
+		{
+			"description": "The job image's FROM in images/runner/Dockerfile reads its tag from RUNNER_VERSION; that ARG is updated through GitHub releases of actions/runner instead, because GHCR has no release dates for the 14-day delay",
+			"matchManagers": ["dockerfile"],
+			"matchDepNames": ["ghcr.io/actions/actions-runner"],
+			"enabled": false
+		},
+		{
+			"description": "The Docker-in-Docker image's FROM in images/dind-rootless/Dockerfile reads its tag from DOCKER_VERSION; that ARG is updated through GitHub releases of moby/moby instead, because Docker Hub gives a signed-out Renovate no release dates for the docker image (too many tags) and the 14-day delay would hold every update back. The dockerfile manager would also write the whole tag, -dind-rootless included, into the ARG",
+			"matchManagers": ["dockerfile"],
+			"matchFileNames": ["images/dind-rootless/Dockerfile"],
+			"matchDepNames": ["docker"],
+			"enabled": false
+		}
+	],
+	"vulnerabilityAlerts": {
+		"enabled": true
+	},
+	"osvVulnerabilityAlerts": true
+}
