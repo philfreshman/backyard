@@ -1,3 +1,6 @@
+import type { JobFolders } from "./job-folders.ts";
+import type { LogCopy, LogCopyResult } from "./job-log-copy.ts";
+import type { JobLogs } from "./job-logs.ts";
 import type { Loaded, Store } from "./store.ts";
 import type { TokenName, Tokens } from "./tokens.ts";
 
@@ -43,5 +46,84 @@ export class MemoryTokens implements Tokens {
 
 	async delete(name: TokenName): Promise<void> {
 		this.tokens.delete(name);
+	}
+}
+
+/** What a test sees of a log copy the code under test started. */
+interface FakeCopy {
+	logFile: string;
+	record: string | undefined;
+	finished: boolean;
+}
+
+/**
+ * Job folders in memory, for tests of the job loop. A test sets a folder's
+ * size through `sizes` and what each log copy answers through
+ * `skippedPages`, and checks the copies through `copies`.
+ */
+export class FakeJobFolders implements JobFolders {
+	readonly folders = new Set<string>();
+	readonly sizes = new Map<string, number>();
+	readonly copies = new Map<string, FakeCopy>();
+	skippedPages = 0;
+
+	async create(name: string): Promise<string> {
+		if (this.folders.has(name)) throw new Error(`${name} exists already`);
+		this.folders.add(name);
+		return `/data/job-folders/${name}`;
+	}
+
+	async remove(name: string): Promise<void> {
+		this.folders.delete(name);
+		this.sizes.delete(name);
+	}
+
+	async removeLeftovers(running: ReadonlySet<string>): Promise<string[]> {
+		const left = [...this.folders].filter((name) => !running.has(name));
+		for (const name of left) {
+			this.folders.delete(name);
+			this.sizes.delete(name);
+		}
+		return left;
+	}
+
+	async size(name: string): Promise<number> {
+		return this.sizes.get(name) ?? 0;
+	}
+
+	copyLog(name: string, logFile: string): LogCopy {
+		const copy: FakeCopy = { logFile, record: undefined, finished: false };
+		this.copies.set(name, copy);
+		const result: LogCopyResult = {
+			bytes: 0,
+			skippedPages: this.skippedPages,
+			truncated: false,
+			refused: false,
+		};
+		return {
+			setJobRecord: (id) => {
+				copy.record ??= id;
+			},
+			finish: async () => {
+				copy.finished = true;
+				return result;
+			},
+		};
+	}
+}
+
+/**
+ * Job log files that exist only as paths, for tests of the job loop. A test
+ * sets the paths `deleteOlderThan` answers through `old`.
+ */
+export class FakeJobLogs implements JobLogs {
+	old: string[] = [];
+
+	async logFile(jobName: string): Promise<string> {
+		return `/data/logs/${jobName}.log`;
+	}
+
+	async deleteOlderThan(): Promise<string[]> {
+		return this.old.splice(0);
 	}
 }
