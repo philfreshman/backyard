@@ -85,4 +85,12 @@ describe("openAdapters", () => {
 			join(dataFolder, "logs", "backyard-job-1.log"),
 		);
 	});
+
+	test("keeps the job folders in the data folder", async () => {
+		const { jobFolders } = openAdapters({ dataFolder, encryption: reversing });
+
+		expect(await jobFolders.create("backyard-0a1b2c3d")).toBe(
+			join(dataFolder, "job-folders", "backyard-0a1b2c3d"),
+		);
+	});
 });

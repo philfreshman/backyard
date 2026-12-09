@@ -128,10 +128,33 @@ function describe(event: CoreEvent): string {
 		}
 		case "unreadable-file":
 			return `A stored file could not be read and was moved to ${event.backup}; using the defaults`;
+		case "docker":
+			return event.ready
+				? "Docker is ready for jobs"
+				: "Docker is not ready for jobs: every gate is offline";
+		case "container-started":
+			return `Container ${event.name} started for ${event.repo}`;
+		case "job-finished":
+			return describeJob(event.entry);
 		case "error":
 			return `Error: ${event.message}`;
 	}
 }
+
+/** One line about a finished job, from its history row. */
+function describeJob(entry: JobEntry): string {
+	const job = `Job "${entry.job}" of ${entry.repo}`;
+	if (entry.place === "github") {
+		return `${job}: ${entry.result}, sent to GitHub (${entry.githubReason})`;
+	}
+	return `${job}: ${entry.result} on the Mac in ${seconds(entry.durationMs)}, after ${seconds(entry.waitedMs)} of waiting`;
+}
+
+function seconds(ms: number): string {
+	return `${Math.round(ms / 1000)} s`;
+}
+
+type JobEntry = Extract<CoreEvent, { type: "job-finished" }>["entry"];
 
 function messageOf(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
