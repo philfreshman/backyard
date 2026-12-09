@@ -1,6 +1,11 @@
 import type { Dirent } from "node:fs";
 import { lstat, mkdir, opendir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
+import {
+	copyJobLog,
+	type LogCopy,
+	type LogCopyOptions,
+} from "./job-log-copy.ts";
 
 /**
  * The jobs' `_diag` folders: one fresh folder of the Mac per job container,
@@ -28,6 +33,11 @@ export interface JobFolders {
 	 * more entries than the app looks at counts as over any limit.
 	 */
 	size(name: string): Promise<number>;
+	/**
+	 * Starts copying the job's log from its folder into `logFile`, while the
+	 * job runs (see `copyJobLog`).
+	 */
+	copyLog(name: string, logFile: string, options: LogCopyOptions): LogCopy;
 }
 
 export interface JobFoldersOptions {
@@ -114,6 +124,10 @@ class FolderJobFolders implements JobFolders {
 			}
 		}
 		return bytes;
+	}
+
+	copyLog(name: string, logFile: string, options: LogCopyOptions): LogCopy {
+		return copyJobLog(this.#path(name), logFile, options);
 	}
 
 	#path(name: string): string {
