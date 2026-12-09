@@ -164,6 +164,28 @@ describe("errors", () => {
 		);
 	});
 
+	test("gives up on a request GitHub does not answer in time", async () => {
+		const silent = (_input: unknown, init?: RequestInit) =>
+			new Promise<Response>((_resolve, reject) =>
+				init?.signal?.addEventListener("abort", () =>
+					reject(init.signal?.reason),
+				),
+			);
+		const github = new OctokitGitHub({
+			token: () => TOKEN,
+			fetch: silent as typeof fetch,
+			requestTimeoutMs: 20,
+		});
+
+		const error: unknown = await github.getRun("me/app", 7).catch((e) => e);
+		expect(error).toBeInstanceOf(GitHubError);
+		expect(error).toMatchObject({
+			status: 0,
+			message:
+				"GET /repos/me/app/actions/runs/7 could not reach GitHub: no answer within 0.02 s",
+		});
+	});
+
 	test("says so when GitHub cannot be reached", async () => {
 		const error = await errorFor(() => {
 			throw new TypeError("fetch failed", {
