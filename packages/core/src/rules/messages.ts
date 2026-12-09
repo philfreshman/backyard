@@ -1,6 +1,7 @@
 import * as z from "zod";
+import { describeIssues } from "./issues.ts";
 import { repoNameSchema, repoSchema } from "./repos.ts";
-import { settingsSchema } from "./settings.ts";
+import { settingsChangeSchema, settingsSchema } from "./settings.ts";
 
 // The messages the window (over IPC) and the CLI (over the local socket)
 // exchange with core, defined once (see "Backyard app → Structure" in
@@ -72,3 +73,231 @@ export const jobListSchema = z.object({
 });
 
 export type JobList = z.infer<typeof jobListSchema>;
+
+/** A finished job, as the history holds it. */
+const historyEntrySchema = z.object({
+	id: z.int(),
+	repo: repoNameSchema,
+	workflow: z.string(),
+	job: z.string(),
+	branch: z.string(),
+	/** GitHub's job id. */
+	jobId: z.int(),
+	runUrl: z.string(),
+	place: z.enum(["mac", "github"]),
+	/** Why it ran on GitHub, for a job that did. */
+	githubReason: z.enum(["mac-full", "fork-pr", "drained"]).optional(),
+	result: z.enum(["passed", "failed", "cancelled"]),
+	finishedAt: dateSchema,
+	waitedMs: z.number(),
+	durationMs: z.number(),
+	logPath: z.string().optional(),
+	skippedLogPages: z.int().optional(),
+});
+
+/** An event of core, as `subscribe` sends them. */
+const eventSchema = z.discriminatedUnion("type", [
+	/** A gate's state changed. */
+	z.object({
+		type: z.literal("gate"),
+		repo: repoNameSchema,
+		state: gateStateSchema,
+		message: z.string().optional(),
+	}),
+	/** A stored file could not be read and was moved to `backup`. */
+	z.object({ type: z.literal("unreadable-file"), backup: z.string() }),
+	/** Docker became ready for jobs, or not. */
+	z.object({ type: z.literal("docker"), ready: z.boolean() }),
+	/** A job container started. */
+	z.object({
+		type: z.literal("container-started"),
+		name: z.string(),
+		repo: repoNameSchema,
+	}),
+	/** A job ended and its history row was written. */
+	z.object({ type: z.literal("job-finished"), entry: historyEntrySchema }),
+	/** Something went wrong; the message says what, never with a token. */
+	z.object({ type: z.literal("error"), message: z.string() }),
+]);
+
+/** A line of the stream that follows `subscribe`'s answer. */
+export const eventLineSchema = z.object({ event: eventSchema });
+
+export type EventLine = z.input<typeof eventLineSchema>;
+
+/**
+ * A GitHub token, as `set-token` carries it: one word of printable
+ * characters. Core keeps it and never answers it.
+ */
+const tokenSchema = z
+	.string()
+	.min(1)
+	.max(1000)
+	.regex(/^[\x21-\x7e]+$/, { error: "Must be printable, without spaces" });
+
+/**
+ * Every message the window and the CLI may send. A field a message does not
+ * have is refused, so a misspelt one does not pass unseen.
+ */
+const requestSchemas = {
+	/** Answers `statusSchema`. */
+	status: z.strictObject({ type: z.literal("status") }),
+	/** Answers `jobListSchema`. */
+	"list-jobs": z.strictObject({ type: z.literal("list-jobs") }),
+	/**
+	 * Adds a repo: sets its `RUNNER_STATUS_TOKEN` secret, registers its gate
+	 * and keeps it in the repo list. Answers the repo.
+	 */
+	"add-repo": z.strictObject({
+		type: z.literal("add-repo"),
+		repo: repoNameSchema,
+		/** Its jobs get their own Docker; off when not given. */
+		dockerAccess: z.boolean().default(false),
+	}),
+	/** Removes a repo, its gate and its registration. Answers `null`. */
+	"remove-repo": z.strictObject({
+		type: z.literal("remove-repo"),
+		repo: repoNameSchema,
+	}),
+	/** Pauses one repo, or Backyard as a whole without `repo`. Answers `null`. */
+	pause: z.strictObject({
+		type: z.literal("pause"),
+		repo: repoNameSchema.optional(),
+	}),
+	/** Resumes one repo, or Backyard as a whole without `repo`. Answers `null`. */
+	resume: z.strictObject({
+		type: z.literal("resume"),
+		repo: repoNameSchema.optional(),
+	}),
+	/** Changes some settings, keeps the others. Answers every setting. */
+	"set-settings": z.strictObject({
+		type: z.literal("set-settings"),
+		settings: settingsChangeSchema,
+	}),
+	/**
+	 * Keeps the app's GitHub token or the `RUNNER_STATUS_TOKEN` value; a new
+	 * `RUNNER_STATUS_TOKEN` goes into every repo at once. Answers the repos
+	 * where that failed, never a token.
+	 */
+	"set-token": z.strictObject({
+		type: z.literal("set-token"),
+		name: z.enum(["app", "runnerStatus"]),
+		token: tokenSchema,
+	}),
+	/**
+	 * Answers `null`, then every event of core as it comes, one
+	 * `eventLineSchema` each, until the connection closes.
+	 */
+	subscribe: z.strictObject({ type: z.literal("subscribe") }),
+};
+
+export type RequestType = keyof typeof requestSchemas;
+
+export type ControlRequest = z.infer<(typeof requestSchemas)[RequestType]>;
+
+/** The messages that get one answer, unlike `subscribe`. */
+export type CallRequest = Exclude<ControlRequest, { type: "subscribe" }>;
+
+/** What each message answers when it succeeds. */
+const resultSchemas = {
+	status: statusSchema,
+	"list-jobs": jobListSchema,
+	"add-repo": repoSchema,
+	"remove-repo": z.null(),
+	pause: z.null(),
+	resume: z.null(),
+	"set-settings": settingsSchema,
+	"set-token": z.object({
+		/** The repos whose `RUNNER_STATUS_TOKEN` could not be set, and why. */
+		failedRepos: z.array(
+			z.object({ repo: repoNameSchema, message: z.string() }),
+		),
+	}),
+	subscribe: z.null(),
+} satisfies Record<RequestType, z.ZodType>;
+
+/** What a message of type `Type` answers when it succeeds, as core gives it. */
+export type Result<Type extends RequestType> = z.input<
+	(typeof resultSchemas)[Type]
+>;
+
+/** Why a message got an error answer. */
+const errorCodeSchema = z.enum([
+	/** The line is not JSON. */
+	"bad-json",
+	/** The message is longer than `MAX_MESSAGE_BYTES`. */
+	"too-large",
+	/** The message has no `type`, or one that is not in `requestSchemas`. */
+	"unknown-message",
+	/** The message's fields do not fit its type. */
+	"invalid-message",
+	/** No whole message came within the time limit. */
+	"timeout",
+	/** Core is still starting, could not start, or is stopping. */
+	"not-running",
+	/** The repo is not one Backyard serves. */
+	"unknown-repo",
+	/** The repo is one Backyard serves already. */
+	"repo-exists",
+	/** Adding a repo needs the `RUNNER_STATUS_TOKEN` value, which is not set. */
+	"no-runner-status-token",
+	/** The settings would not fit together. */
+	"invalid-settings",
+	/** GitHub, Docker, a gate or a file refused; the message says which. */
+	"failed",
+]);
+
+export type ErrorCode = z.infer<typeof errorCodeSchema>;
+
+const errorAnswerSchema = z.object({
+	ok: z.literal(false),
+	error: z.object({ code: errorCodeSchema, message: z.string() }),
+});
+
+export type ErrorAnswer = z.infer<typeof errorAnswerSchema>;
+
+/** What a message of type `type` answers: its result, or an error. */
+export function answerSchema<Type extends RequestType>(type: Type) {
+	return z.union([
+		z.object({ ok: z.literal(true), result: resultSchemas[type] }),
+		errorAnswerSchema,
+	]);
+}
+
+/** The answer core gives to a message of type `Type`. */
+export type Answer<Type extends RequestType = RequestType> =
+	| { ok: true; result: Result<Type> }
+	| ErrorAnswer;
+
+/** The longest message the socket reads, in bytes. */
+export const MAX_MESSAGE_BYTES = 64 * 1024;
+
+/** An error answer. */
+export function errorAnswer(code: ErrorCode, message: string): ErrorAnswer {
+	return { ok: false, error: { code, message } };
+}
+
+/**
+ * The message `input` holds, or the error answer that says what is wrong
+ * with it. The answer repeats no value of the message, so a token sent in
+ * a broken message does not come back.
+ */
+export function parseRequest(
+	input: unknown,
+): { ok: true; request: ControlRequest } | ErrorAnswer {
+	const type =
+		typeof input === "object" && input !== null && "type" in input
+			? input.type
+			: undefined;
+	if (typeof type !== "string" || !Object.hasOwn(requestSchemas, type)) {
+		return errorAnswer(
+			"unknown-message",
+			`Unknown message type. Known: ${Object.keys(requestSchemas).join(", ")}`,
+		);
+	}
+	const parsed = requestSchemas[type as RequestType].safeParse(input);
+	if (!parsed.success) {
+		return errorAnswer("invalid-message", describeIssues(parsed.error));
+	}
+	return { ok: true, request: parsed.data };
+}
