@@ -9,10 +9,26 @@ import { capacitySettingsSchema } from "./capacity.ts";
  */
 export const settingsSchema = z.object({
 	capacity: capacitySettingsSchema.prefault({}),
+	github: z
+		.object({
+			/**
+			 * Seconds between two polls of GitHub for waiting jobs; longer
+			 * while the API budget runs low (`nextRoundDelay`).
+			 */
+			pollSeconds: z.int().min(1).default(2),
+		})
+		.prefault({}),
 	logs: z
 		.object({
 			/** Job logs older than this many days are deleted. */
 			keepDays: z.int().min(1).default(30),
+			/** The copy of a job's log stops at this size. */
+			maxCopyMegabytes: z.int().min(1).default(100),
+			/**
+			 * A job whose `_diag` folder grows beyond this is stopped: the job
+			 * writes that folder on the Mac's disk.
+			 */
+			maxJobFolderMegabytes: z.int().min(1).default(1024),
 		})
 		.prefault({}),
 });

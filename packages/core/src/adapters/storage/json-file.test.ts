@@ -8,7 +8,8 @@ import { reposFile, settingsFile } from "./json-file.ts";
 
 const defaults: Settings = {
 	capacity: { maxParallelJobs: 3, whenFull: "offline", maxTotalJobs: 6 },
-	logs: { keepDays: 30 },
+	github: { pollSeconds: 2 },
+	logs: { keepDays: 30, maxCopyMegabytes: 100, maxJobFolderMegabytes: 1024 },
 };
 
 let folder: string;
@@ -32,7 +33,8 @@ describe("settingsFile", () => {
 	test("reads back what it saved", async () => {
 		const changed = {
 			capacity: { maxParallelJobs: 2, whenFull: "queue", maxTotalJobs: 4 },
-			logs: { keepDays: 7 },
+			github: { pollSeconds: 5 },
+			logs: { keepDays: 7, maxCopyMegabytes: 10, maxJobFolderMegabytes: 50 },
 		} as const;
 		await settingsFile(folder, files).save(changed);
 
@@ -68,7 +70,10 @@ describe("settingsFile", () => {
 		// change what it reads too.
 		await link(join(folder, "settings.json"), join(folder, "before"));
 
-		await settings.save({ ...defaults, logs: { keepDays: 1 } });
+		await settings.save({
+			...defaults,
+			logs: { ...defaults.logs, keepDays: 1 },
+		});
 
 		expect(await readFile(join(folder, "before"), "utf8")).toBe(before);
 		expect((await settings.load()).value.logs.keepDays).toBe(1);
@@ -77,7 +82,7 @@ describe("settingsFile", () => {
 	test("saves made at the same time land one after the other", async () => {
 		const settings = settingsFile(folder, files);
 		const saves = [1, 2, 3, 4, 5].map((keepDays) =>
-			settings.save({ ...defaults, logs: { keepDays } }),
+			settings.save({ ...defaults, logs: { ...defaults.logs, keepDays } }),
 		);
 
 		await Promise.all(saves);
@@ -88,7 +93,10 @@ describe("settingsFile", () => {
 	test("a load answers what the saves started before it saved", async () => {
 		const settings = settingsFile(folder, files);
 
-		void settings.save({ ...defaults, logs: { keepDays: 9 } });
+		void settings.save({
+			...defaults,
+			logs: { ...defaults.logs, keepDays: 9 },
+		});
 
 		expect((await settings.load()).value.logs.keepDays).toBe(9);
 	});
@@ -97,8 +105,8 @@ describe("settingsFile", () => {
 		const settings = settingsFile(folder, files);
 		await settings.save(defaults);
 		const fewerTotal = {
+			...defaults,
 			capacity: { maxParallelJobs: 4, whenFull: "queue", maxTotalJobs: 3 },
-			logs: { keepDays: 30 },
 		} as const;
 
 		await expect(settings.save(fewerTotal)).rejects.toThrow(/Max total jobs/);
