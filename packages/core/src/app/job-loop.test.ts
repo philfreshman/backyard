@@ -1,0 +1,841 @@
+import { describe, expect, test } from "vite-plus/test";
+import { FakeClock } from "../adapters/clock/fake.ts";
+import {
+	ContainerEngineError,
+	type JobSpec,
+} from "../adapters/docker/engine.ts";
+import { FakeContainerEngine } from "../adapters/docker/fake.ts";
+import { FakeGates } from "../adapters/gates/fake.ts";
+import { GateError } from "../adapters/gates/gates.ts";
+import { FakeGitHub } from "../adapters/github/fake.ts";
+import { type BackyardJob, GitHubError } from "../adapters/github/github.ts";
+import { FakeJobFolders, FakeJobLogs } from "../adapters/storage/fake.ts";
+import { SqliteHistory } from "../adapters/storage/history.ts";
+import type { RepoList } from "../adapters/storage/repo-list.ts";
+import { type Settings, settingsSchema } from "../rules/settings.ts";
+import { JobLoop, type LoopEvent } from "./job-loop.ts";
+
+type Repo = RepoList["repos"][number];
+
+const JOB_RECORD = "22222222-2222-2222-2222-222222222222";
+/** The line of the runner's trace that names the job's page. */
+const JOB_ID_LINE = `[2026-12-01 10:00:05Z INFO JobDispatcher] Job ID ${JOB_RECORD}`;
+
+function repo(name: string, change: Partial<Repo> = {}): Repo {
+	return { name, paused: false, dockerAccess: false, ...change };
+}
+
+/** A job of a push to `repo`, queued at `queuedAt`. */
+function job(
+	id: number,
+	repoName = "me/app",
+	change: Partial<BackyardJob> = {},
+): BackyardJob {
+	return {
+		id,
+		repo: repoName,
+		queuedAt: new Date("2026-12-01T09:59:00Z"),
+		name: `test ${id}`,
+		runId: 100 + id,
+		workflowName: "CI",
+		headBranch: "main",
+		event: "push",
+		headRepository: repoName,
+		runUrl: `https://github.com/${repoName}/actions/runs/${100 + id}`,
+		...change,
+	};
+}
+
+/** Waits until `check` holds, for at most two seconds of real time. */
+async function until(check: () => boolean): Promise<void> {
+	const deadline = Date.now() + 2_000;
+	while (!check()) {
+		if (Date.now() > deadline) throw new Error("Timed out");
+		await new Promise((resolve) => setTimeout(resolve, 2));
+	}
+}
+
+interface Setup {
+	repos?: Repo[];
+	settings?: Partial<Settings["capacity"]>;
+	engine?: FakeContainerEngine;
+	github?: FakeGitHub;
+	jobFolders?: FakeJobFolders;
+	jobLogs?: FakeJobLogs;
+	clock?: FakeClock;
+}
+
+async function setup(options: Setup = {}) {
+	const github = options.github ?? new FakeGitHub();
+	const engine = options.engine ?? new FakeContainerEngine();
+	const gates = new FakeGates();
+	await gates.install("2.330.0");
+	const history = new SqliteHistory(":memory:");
+	const jobLogs = options.jobLogs ?? new FakeJobLogs();
+	const jobFolders = options.jobFolders ?? new FakeJobFolders();
+	const clock = options.clock ?? new FakeClock();
+	const events: LoopEvent[] = [];
+	const settings = settingsSchema.parse({
+		capacity: options.settings ?? {},
+	});
+	const loop = new JobLoop(
+		{ github, engine, gates, history, jobLogs, jobFolders, clock },
+		{ settings, repos: options.repos ?? [repo("me/app")] },
+		(event) => events.push(event),
+	);
+	return {
+		github,
+		engine,
+		gates,
+		history,
+		jobLogs,
+		jobFolders,
+		clock,
+		events,
+		loop,
+		/** The names of the job containers, oldest first. */
+		containers: () => [...engine.jobs.keys()],
+	};
+}
+
+describe("JobLoop", () => {
+	test("runs one job end to end: runner, container, log, history row", async () => {
+		const {
+			github,
+			engine,
+			history,
+			jobFolders,
+			clock,
+			events,
+			loop,
+			containers,
+		} = await setup();
+		github.queueJob(job(1));
+
+		await loop.round();
+
+		expect(containers()).toHaveLength(1);
+		const name = containers()[0] as string;
+		expect(engine.jobs.get(name)?.spec).toEqual({
+			name,
+			repo: "me/app",
+			runnerId: 1,
+			encodedJitConfig: "jit-config-1",
+			diagFolder: `/data/job-folders/${name}`,
+			dockerAccess: false,
+		});
+		expect(events).toContainEqual({
+			type: "container-started",
+			name,
+			repo: "me/app",
+		});
+
+		clock.advance(5_000);
+		github.startJob(1, name, clock.now());
+		engine.print(name, JOB_ID_LINE);
+		await loop.round();
+		clock.advance(60_000);
+		github.finishJob(1, "success", clock.now());
+		engine.exit(name, 0);
+
+		await until(() => history.list().total === 1);
+		expect(history.list().entries[0]).toMatchObject({
+			repo: "me/app",
+			workflow: "CI",
+			job: "test 1",
+			branch: "main",
+			jobId: 1,
+			runUrl: "https://github.com/me/app/actions/runs/101",
+			place: "mac",
+			result: "passed",
+			finishedAt: new Date("2026-12-01T10:01:05Z"),
+			waitedMs: 5_000,
+			durationMs: 60_000,
+			logPath: `/data/logs/${name}.log`,
+		});
+		expect(jobFolders.copies.get(name)).toEqual({
+			logFile: `/data/logs/${name}.log`,
+			record: JOB_RECORD,
+			finished: true,
+		});
+		expect(containers()).toEqual([]);
+		expect(jobFolders.folders).toEqual(new Set());
+		expect(github.runners.size).toBe(0);
+		expect(events).toContainEqual(
+			expect.objectContaining({ type: "job-finished" }),
+		);
+	});
+
+	test("waits for GitHub to show the job completed after its container ended", async () => {
+		const { github, engine, history, clock, loop, containers } = await setup();
+		github.queueJob(job(1));
+		await loop.round();
+		const [name = ""] = containers();
+		github.startJob(1, name);
+		await loop.round();
+
+		engine.exit(name, 0);
+		await until(() => clock.sleeping === 1);
+		github.finishJob(1, "cancelled");
+		clock.advance(2_000);
+
+		await until(() => history.list().total === 1);
+		expect(history.list().entries[0]?.result).toBe("cancelled");
+	});
+
+	test("frees a job's slot when its container ends, while GitHub's answer about the job is still awaited", async () => {
+		const { github, engine, clock, loop, containers } = await setup({
+			settings: { maxParallelJobs: 1 },
+		});
+		github.queueJob(job(1));
+		github.queueJob(job(2));
+		await loop.round();
+		const [first = ""] = containers();
+		github.startJob(1, first);
+		await loop.round();
+
+		github.finishJob(1, "success");
+		github.failNext("getJob", new GitHubError("Server error", 502));
+		engine.exit(first, 0);
+		await until(() => clock.sleeping === 1);
+		await loop.round();
+
+		expect(containers()).toHaveLength(1);
+		expect(containers()).not.toContain(first);
+	});
+
+	test("reports a job whose result GitHub did not give, which then has no history row", async () => {
+		const { github, engine, history, clock, events, loop, containers } =
+			await setup();
+		github.queueJob(job(1));
+		await loop.round();
+		const [name = ""] = containers();
+		github.startJob(1, name);
+		await loop.round();
+
+		for (const _ of [1, 2, 3, 4, 5]) {
+			github.failNext("getJob", new GitHubError("Server error", 502));
+		}
+		engine.exit(name, 0);
+		for (const _ of [1, 2, 3, 4]) {
+			await until(() => clock.sleeping === 1);
+			clock.advance(2_000);
+		}
+
+		await until(() =>
+			events.some(
+				(event) =>
+					event.type === "error" && event.message.includes("job 1 of me/app"),
+			),
+		);
+		expect(history.list().total).toBe(0);
+	});
+
+	test("records a job that ended before a later poll could show its runner", async () => {
+		const { github, engine, history, loop, containers } = await setup({
+			clock: new TickingClock(),
+		});
+		github.queueJob(job(1));
+		await loop.round();
+		const [name = ""] = containers();
+
+		github.startJob(1, name);
+		github.finishJob(1, "success");
+		engine.exit(name, 0);
+
+		await until(() => history.list().total === 1);
+		expect(history.list().entries[0]).toMatchObject({ jobId: 1 });
+	});
+
+	test("gives the jobs of a repo with Docker access their own Docker", async () => {
+		const { github, engine, loop, containers } = await setup({
+			repos: [repo("me/app", { dockerAccess: true })],
+		});
+		github.queueJob(job(1));
+
+		await loop.round();
+
+		expect(engine.jobs.get(containers()[0] ?? "")?.spec.dockerAccess).toBe(
+			true,
+		);
+	});
+
+	test("starts no job of a paused repo and keeps its gate offline", async () => {
+		const { github, gates, loop, containers } = await setup({
+			repos: [repo("me/app", { paused: true }), repo("me/site")],
+		});
+		github.queueJob(job(1));
+
+		await loop.round();
+
+		expect(containers()).toEqual([]);
+		expect(gates.running).toEqual(new Set(["me/site"]));
+	});
+
+	test("starts no more containers than slots, and the next job once one ends", async () => {
+		const { github, engine, history, loop, containers } = await setup({
+			settings: { maxParallelJobs: 2 },
+		});
+		for (const id of [1, 2, 3]) github.queueJob(job(id));
+
+		await loop.round();
+		expect(containers()).toHaveLength(2);
+		const [first = "", second = ""] = containers();
+		github.startJob(1, first);
+		github.startJob(2, second);
+		await loop.round();
+		expect(containers()).toHaveLength(2);
+
+		github.finishJob(1, "success");
+		engine.exit(first, 0);
+		await until(() => history.list().total === 1);
+		await loop.round();
+
+		expect(containers()).toHaveLength(2);
+		expect(containers()).not.toContain(first);
+	});
+
+	test("in Offline mode, takes the gates offline once every slot is busy", async () => {
+		const { github, engine, gates, history, loop, containers } = await setup({
+			repos: [repo("me/app"), repo("me/site")],
+			settings: { maxParallelJobs: 2, whenFull: "offline" },
+		});
+		await loop.round();
+		expect(gates.running).toEqual(new Set(["me/app", "me/site"]));
+
+		github.queueJob(job(1));
+		github.queueJob(job(2, "me/site"));
+		await loop.round();
+		expect(containers()).toHaveLength(2);
+		expect(gates.running).toEqual(new Set());
+
+		const [first = ""] = containers();
+		github.startJob(1, first);
+		github.finishJob(1, "success");
+		engine.exit(first, 0);
+		await until(() => history.list().total === 1);
+		await loop.round();
+		expect(gates.running).toEqual(new Set(["me/app", "me/site"]));
+	});
+
+	test("in Queue mode, keeps the gates online until running and waiting jobs reach the total", async () => {
+		const { github, gates, loop, containers } = await setup({
+			settings: { maxParallelJobs: 1, whenFull: "queue", maxTotalJobs: 3 },
+		});
+		github.queueJob(job(1));
+		github.queueJob(job(2));
+
+		await loop.round();
+		expect(containers()).toHaveLength(1);
+		expect(gates.running).toEqual(new Set(["me/app"]));
+
+		github.queueJob(job(3));
+		await loop.round();
+		expect(containers()).toHaveLength(1);
+		expect(gates.running).toEqual(new Set());
+	});
+
+	test("takes the gates offline while Docker is away, and finishes the job once it is back", async () => {
+		const { github, engine, gates, history, events, loop, containers } =
+			await setup({ settings: { maxParallelJobs: 1 } });
+		github.queueJob(job(1));
+		await loop.round();
+		const [name = ""] = containers();
+		github.startJob(1, name);
+		engine.print(name, JOB_ID_LINE);
+		github.queueJob(job(2));
+		await loop.round();
+
+		engine.goAway();
+		await loop.round();
+		expect(events).toContainEqual({ type: "docker", ready: false });
+		expect(gates.running).toEqual(new Set());
+
+		// Docker stopped the container; GitHub ends the job without its runner.
+		engine.exit(name, 137);
+		github.finishJob(1, "failure");
+		engine.comeBack();
+		await loop.round();
+
+		expect(events.filter(({ type }) => type === "docker")).toEqual([
+			{ type: "docker", ready: true },
+			{ type: "docker", ready: false },
+			{ type: "docker", ready: true },
+		]);
+		expect(
+			engine.calls.filter(({ method }) => method === "prepare"),
+		).toHaveLength(2);
+		await until(() => history.list().total === 1);
+		expect(history.list().entries[0]).toMatchObject({
+			jobId: 1,
+			result: "failed",
+		});
+		expect(engine.jobs.has(name)).toBe(false);
+		await loop.round();
+		expect(containers()).toHaveLength(1);
+	});
+
+	test("starts no job and keeps the gates offline while Docker does not answer", async () => {
+		const engine = new FakeContainerEngine();
+		engine.goAway();
+		const { github, gates, loop, containers } = await setup({ engine });
+		github.queueJob(job(1));
+
+		await loop.round();
+
+		expect(containers()).toEqual([]);
+		expect(gates.running).toEqual(new Set());
+		expect(engine.calls.map(({ method }) => method)).toEqual([]);
+	});
+
+	test("after a restart, removes the leftovers first, adopts the running container and starts the waiting jobs", async () => {
+		const engine = new FakeContainerEngine();
+		const github = new FakeGitHub();
+		const jobFolders = new FakeJobFolders();
+		const { runnerId, encodedJitConfig } = await github.createJitRunner(
+			"me/app",
+			"backyard-earlier",
+		);
+		for (const name of ["backyard-earlier", "backyard-ended"]) {
+			await engine.startJob({
+				name,
+				repo: "me/app",
+				runnerId,
+				encodedJitConfig,
+				diagFolder: `/data/job-folders/${name}`,
+				dockerAccess: false,
+			});
+			await jobFolders.create(name);
+		}
+		engine.exit("backyard-ended", 0);
+		engine.print("backyard-earlier", JOB_ID_LINE);
+		github.queueJob(job(1));
+		github.startJob(1, "backyard-earlier");
+		github.queueJob(job(2));
+		engine.calls.length = 0;
+
+		const { history, loop, containers } = await setup({
+			engine,
+			github,
+			jobFolders,
+		});
+		await loop.round();
+
+		const order = engine.calls
+			.map(({ method }) => method)
+			.filter((method) =>
+				["removeLeftovers", "listJobs", "prepare", "startJob"].includes(method),
+			);
+		expect(order).toEqual([
+			"removeLeftovers",
+			"listJobs",
+			"prepare",
+			"startJob",
+		]);
+		expect(jobFolders.folders.has("backyard-ended")).toBe(false);
+		expect(containers()).toHaveLength(2);
+		expect(containers()[0]).toBe("backyard-earlier");
+
+		github.finishJob(1, "success");
+		engine.exit("backyard-earlier", 0);
+		await until(() => history.list().total === 1);
+		expect(history.list().entries[0]).toMatchObject({
+			jobId: 1,
+			result: "passed",
+			logPath: "/data/logs/backyard-earlier.log",
+		});
+		expect(jobFolders.copies.get("backyard-earlier")?.record).toBe(JOB_RECORD);
+	});
+
+	test("cancels an untrusted run once, records it, and starts no runner in its repo", async () => {
+		const github = new SlowCancelGitHub();
+		const { history, events, loop, containers } = await setup({ github });
+		github.queueJob(job(1));
+		github.queueJob(
+			job(2, "me/app", {
+				event: "pull_request",
+				headRepository: "stranger/app",
+			}),
+		);
+
+		await loop.round();
+		await loop.round();
+
+		const methods = github.calls.map(({ method }) => method);
+		expect(methods).not.toContain("createJitRunner");
+		expect(github.calls.filter(({ method }) => method === "cancelRun")).toEqual(
+			[{ method: "cancelRun", args: ["me/app", 102] }],
+		);
+		expect(history.list().entries).toEqual([
+			expect.objectContaining({
+				jobId: 2,
+				place: "github",
+				githubReason: "fork-pr",
+				result: "cancelled",
+			}),
+		]);
+		expect(events).toContainEqual(
+			expect.objectContaining({ type: "job-finished" }),
+		);
+
+		// The cancelled run leaves the queue: the trusted job starts.
+		await github.cancelNow(102);
+		await loop.round();
+		expect(containers()).toHaveLength(1);
+	});
+
+	test("stops a runner without a job at once when an untrusted job waits in its repo", async () => {
+		const github = new SlowCancelGitHub();
+		const { engine, loop, containers } = await setup({ github });
+		github.queueJob(job(1));
+		await loop.round();
+		const [name = ""] = containers();
+
+		github.queueJob(job(2, "me/app", { event: "pull_request_target" }));
+		await loop.round();
+
+		expect(engine.calls).toContainEqual({ method: "stopJob", args: [name] });
+	});
+
+	test("stops a runner that took an untrusted job between two polls, and cancels its run", async () => {
+		const { github, engine, events, loop, containers } = await setup();
+		github.queueJob(job(1));
+		await loop.round();
+		const [name = ""] = containers();
+
+		github.queueJob(
+			job(2, "me/app", {
+				event: "pull_request",
+				headRepository: "stranger/app",
+			}),
+		);
+		github.startJob(2, name);
+		await loop.round();
+
+		expect(engine.calls).toContainEqual({ method: "stopJob", args: [name] });
+		expect(github.calls).toContainEqual({
+			method: "cancelRun",
+			args: ["me/app", 102],
+		});
+		expect(events).toContainEqual(
+			expect.objectContaining({
+				type: "error",
+				message: expect.stringContaining(`${name} took the untrusted job 2`),
+			}),
+		);
+	});
+
+	test("stops a runner still starting in a repo where an untrusted job waits, once its container runs", async () => {
+		const github = new HeldGitHub();
+		const { engine, loop } = await setup({ github });
+		github.queueJob(job(1));
+		await loop.round();
+		await until(() => github.holding);
+
+		github.queueJob(job(2, "me/app", { event: "workflow_dispatch" }));
+		await loop.round();
+		github.release();
+
+		const methods = () => engine.calls.map(({ method }) => method);
+		await until(() => methods().includes("stopJob"));
+		expect(methods().indexOf("startJob")).toBeLessThan(
+			methods().indexOf("stopJob"),
+		);
+	});
+
+	test("cancels a re-run of an untrusted run it cancelled before", async () => {
+		const { github, loop } = await setup();
+		const untrusted = { event: "schedule" };
+		github.queueJob(job(2, "me/app", untrusted));
+		await loop.round();
+
+		// A re-run keeps the run's id and gives its jobs new ids.
+		github.queueJob(job(3, "me/app", { ...untrusted, runId: 102 }));
+		await loop.round();
+
+		expect(github.calls.filter(({ method }) => method === "cancelRun")).toEqual(
+			[
+				{ method: "cancelRun", args: ["me/app", 102] },
+				{ method: "cancelRun", args: ["me/app", 102] },
+			],
+		);
+	});
+
+	test("stops a runner without a job once its grace has passed", async () => {
+		const { github, engine, history, clock, loop, containers } = await setup();
+		github.queueJob(job(1));
+		await loop.round();
+		const [name = ""] = containers();
+		// The job goes away before the runner takes it.
+		await github.cancelRun("me/app", 101);
+
+		clock.advance(30_000);
+		await loop.round();
+		expect(engine.jobs.get(name)?.exitCode).toBeUndefined();
+
+		clock.advance(30_000);
+		await loop.round();
+		await until(() => containers().length === 0);
+		await until(() => github.runners.size === 0);
+		expect(history.list().total).toBe(0);
+	});
+
+	test("cleans up when a container cannot start, and tries again next round", async () => {
+		const { github, engine, jobFolders, events, loop, containers } =
+			await setup();
+		engine.failNext("startJob", new ContainerEngineError("No image", 500));
+		github.queueJob(job(1));
+
+		await loop.round();
+
+		await until(() => github.runners.size === 0);
+		expect(jobFolders.folders).toEqual(new Set());
+		expect(events).toContainEqual({
+			type: "error",
+			message: "A runner for me/app could not start: No image",
+		});
+		await loop.round();
+		expect(containers()).toHaveLength(1);
+	});
+
+	test("stops a job whose folder grows over the limit", async () => {
+		const { github, engine, jobFolders, clock, loop, containers } =
+			await setup();
+		github.queueJob(job(1));
+		await loop.round();
+		const [name = ""] = containers();
+		github.startJob(1, name);
+		jobFolders.sizes.set(name, 2 * 1024 * 1024 * 1024);
+
+		clock.advance(10_000);
+		await loop.round();
+
+		expect(engine.calls).toContainEqual({ method: "stopJob", args: [name] });
+	});
+
+	test("removes a container again in a later round when its removal failed", async () => {
+		const { github, engine, history, loop, containers } = await setup();
+		github.queueJob(job(1));
+		await loop.round();
+		const [name = ""] = containers();
+		github.startJob(1, name);
+		github.finishJob(1, "success");
+		engine.failNext("removeJob", new ContainerEngineError("Busy", 500));
+		engine.exit(name, 0);
+		await until(() => history.list().total === 1);
+		expect(containers()).toEqual([name]);
+
+		await loop.round();
+
+		expect(containers()).toEqual([]);
+	});
+
+	test("reports a failing poll once, and keeps the time GitHub asks to wait", async () => {
+		const { github, events, loop } = await setup();
+		const retryAt = new Date("2026-12-01T10:05:00Z");
+		for (const _ of [1, 2]) {
+			github.failNext("poll", new GitHubError("Rate limited", 403, retryAt));
+		}
+
+		await loop.round();
+		await loop.round();
+
+		expect(events.filter(({ type }) => type === "error")).toEqual([
+			{
+				type: "error",
+				message: "The jobs of me/app could not be read: Rate limited",
+			},
+		]);
+		expect(loop.retryAt).toEqual(retryAt);
+		await loop.round();
+		expect(loop.retryAt).toBeUndefined();
+	});
+
+	test("tries a gate that failed to start again after a minute", async () => {
+		const { gates, clock, events, loop } = await setup();
+		gates.failNext("start", new GateError("No network"));
+
+		await loop.round();
+		expect(events).toContainEqual({
+			type: "error",
+			message: "The gate of me/app could not start: No network",
+		});
+		clock.advance(30_000);
+		await loop.round();
+		expect(gates.running).toEqual(new Set());
+
+		clock.advance(30_000);
+		await loop.round();
+		expect(gates.running).toEqual(new Set(["me/app"]));
+	});
+
+	test("starts a gate that crashed again after a minute", async () => {
+		const { gates, clock, loop } = await setup();
+		await loop.round();
+
+		gates.crash("me/app", "Runner.Listener exited with code 1");
+		await loop.round();
+		expect(gates.running).toEqual(new Set());
+
+		clock.advance(60_000);
+		await loop.round();
+		expect(gates.running).toEqual(new Set(["me/app"]));
+	});
+
+	test("deletes the old job logs once an hour, and the history forgets them", async () => {
+		const { history, jobLogs, clock, loop } = await setup();
+		const old = history.add({
+			repo: "me/app",
+			workflow: "CI",
+			job: "test",
+			branch: "main",
+			jobId: 9,
+			runUrl: "https://github.com/me/app/actions/runs/9",
+			place: "mac",
+			result: "passed",
+			finishedAt: new Date("2026-10-01T10:00:00Z"),
+			waitedMs: 0,
+			durationMs: 0,
+			logPath: "/data/logs/backyard-old.log",
+		});
+		jobLogs.old = ["/data/logs/backyard-old.log"];
+
+		await loop.round();
+
+		expect(history.list().entries).toEqual([{ ...old, logPath: undefined }]);
+		jobLogs.old = ["/data/logs/backyard-later.log"];
+		clock.advance(59 * 60 * 1000);
+		await loop.round();
+		expect(jobLogs.old).toHaveLength(1);
+		clock.advance(60 * 1000);
+		await loop.round();
+		expect(jobLogs.old).toHaveLength(0);
+	});
+
+	test("a stop during a runner's start lets the step end, then undoes the start", async () => {
+		const github = new HeldGitHub();
+		const { engine, gates, loop, containers } = await setup({ github });
+		github.queueJob(job(1));
+		await loop.round();
+		await until(() => github.holding);
+
+		const stopped = loop.stop();
+		github.release();
+		await stopped;
+
+		expect(containers()).toEqual([]);
+		expect(github.runners.size).toBe(0);
+		expect(gates.running).toEqual(new Set());
+		expect(engine.calls.map(({ method }) => method)).not.toContain("startJob");
+	});
+
+	test("a stop while the container starts lets it start, then removes it and its registration", async () => {
+		const engine = new HeldEngine();
+		const { github, loop, containers } = await setup({ engine });
+		github.queueJob(job(1));
+		await loop.round();
+		await until(() => engine.holding);
+
+		const stopped = loop.stop();
+		engine.release();
+		await stopped;
+
+		expect(containers()).toEqual([]);
+		expect(github.runners.size).toBe(0);
+	});
+
+	test("a stop while a log copy starts waits for it, then closes it", async () => {
+		const jobLogs = new HeldJobLogs();
+		const { github, jobFolders, loop, containers } = await setup({ jobLogs });
+		github.queueJob(job(1));
+		await loop.round();
+		await until(() => jobLogs.holding);
+
+		const stopped = loop.stop();
+		jobLogs.release();
+		await stopped;
+
+		const [name = ""] = containers();
+		expect(jobFolders.copies.get(name)?.finished).toBe(true);
+	});
+
+	test("a stop leaves a running job's container for the next start", async () => {
+		const { github, jobFolders, loop, containers } = await setup();
+		github.queueJob(job(1));
+		await loop.round();
+		const [name = ""] = containers();
+		github.startJob(1, name);
+
+		await loop.stop();
+
+		expect(containers()).toEqual([name]);
+		expect(jobFolders.copies.get(name)?.finished).toBe(true);
+	});
+});
+
+/** GitHub whose next one-time runner is made only when the test says so. */
+class HeldGitHub extends FakeGitHub {
+	holding = false;
+	#release = () => {};
+
+	release(): void {
+		this.#release();
+	}
+
+	override async createJitRunner(repo: string, runnerName: string) {
+		this.holding = true;
+		await new Promise<void>((resolve) => (this.#release = resolve));
+		return super.createJitRunner(repo, runnerName);
+	}
+}
+
+/** GitHub whose cancelled runs stay queued until the test says so. */
+class SlowCancelGitHub extends FakeGitHub {
+	override async cancelRun(repo: string, runId: number): Promise<void> {
+		this.calls.push({ method: "cancelRun", args: [repo, runId] });
+	}
+
+	async cancelNow(runId: number): Promise<void> {
+		await super.cancelRun("me/app", runId);
+	}
+}
+
+/** Docker whose next job container starts only when the test says so. */
+class HeldEngine extends FakeContainerEngine {
+	holding = false;
+	#release = () => {};
+
+	release(): void {
+		this.#release();
+	}
+
+	override async startJob(spec: JobSpec): Promise<void> {
+		this.holding = true;
+		await new Promise<void>((resolve) => (this.#release = resolve));
+		return super.startJob(spec);
+	}
+}
+
+/** Job logs whose next log file is ready only when the test says so. */
+class HeldJobLogs extends FakeJobLogs {
+	holding = false;
+	#release = () => {};
+
+	release(): void {
+		this.#release();
+	}
+
+	override async logFile(jobName: string): Promise<string> {
+		this.holding = true;
+		await new Promise<void>((resolve) => (this.#release = resolve));
+		return super.logFile(jobName);
+	}
+}
+
+/** A clock that moves on a millisecond at every look, as the real one does. */
+class TickingClock extends FakeClock {
+	override now(): Date {
+		this.advance(1);
+		return super.now();
+	}
+}
