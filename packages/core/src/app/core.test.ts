@@ -14,6 +14,7 @@ import {
 import { SqliteHistory } from "../adapters/storage/history.ts";
 import type { RepoList } from "../adapters/storage/repo-list.ts";
 import type { Store } from "../adapters/storage/store.ts";
+import { jobListSchema, statusSchema } from "../rules/messages.ts";
 import { type Settings, settingsSchema } from "../rules/settings.ts";
 import { Core, CoreError, type CoreEvent } from "./core.ts";
 
@@ -601,3 +602,117 @@ describe("Core changes while it runs", () => {
 		expect(gates.running).toEqual(new Set());
 	});
 });
+
+describe("Core status", () => {
+	test("before it runs, status says it is starting", () => {
+		const { core } = coreWith([repo("me/app")]);
+
+		expect(core.status()).toMatchObject({ state: "starting", repos: [] });
+	});
+
+	test("status names the state, Docker, the capacity in use and each repo with its gate", async () => {
+		const { core, gates } = coreWith([repo("me/app"), repo("me/site", true)]);
+		await core.start();
+		await until(() => gates.running.size === 1);
+
+		expect(core.status()).toEqual({
+			state: "running",
+			paused: false,
+			dockerReady: true,
+			load: { running: 0, waiting: 0 },
+			settings: defaultSettings,
+			repos: [
+				{ ...repo("me/app"), gate: "online" },
+				{ ...repo("me/site", true), gate: "offline" },
+			],
+		});
+	});
+
+	test("status of a core that could not start says why", async () => {
+		const gates = new FakeGates();
+		gates.failNext("install", new GateError("The download failed"));
+		const { core } = coreWith([], { gates });
+		await core.start().catch(() => undefined);
+
+		expect(core.status()).toMatchObject({
+			state: "failed",
+			error: "The download failed",
+		});
+	});
+
+	test("the status and the job list read back the same from JSON, dates included", async () => {
+		const github = new FakeGitHub();
+		const { core, engine } = coreWith([repo("me/app")], { github });
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+		await core.start();
+		await until(() => engine.jobs.size === 1);
+
+		const viaJson = (value: unknown) => JSON.parse(JSON.stringify(value));
+		expect(statusSchema.parse(viaJson(core.status()))).toEqual(core.status());
+		expect(jobListSchema.parse(viaJson(core.jobs()))).toEqual(core.jobs());
+	});
+
+	test("jobs lists the job containers with the job each took, and the jobs waiting for the Mac", async () => {
+		const github = new FakeGitHub();
+		const { core, engine, clock } = coreWith([repo("me/app")], {
+			github,
+			settings: new MemoryStore(
+				settingsSchema.parse({ capacity: { maxParallelJobs: 1 } }),
+			),
+		});
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+		github.queueJob(pushJob(2, "2026-12-01T09:59:00Z"));
+		await core.start();
+		await until(() => engine.jobs.size === 1);
+		const [container = ""] = engine.jobs.keys();
+		github.startJob(1, container);
+		clock.advance(2_000);
+		await until(() => core.jobs().running[0]?.job !== undefined);
+
+		expect(core.jobs()).toEqual({
+			running: [
+				{
+					container,
+					repo: "me/app",
+					since: new Date("2026-12-01T10:00:00Z"),
+					job: pushJob(1, "2026-12-01T09:58:00Z"),
+				},
+			],
+			waiting: [pushJob(2, "2026-12-01T09:59:00Z")],
+		});
+	});
+
+	test("jobs leaves out of the waiting the jobs of paused repos and the jobs a runner was started for, as the load does", async () => {
+		const github = new FakeGitHub();
+		const { core, engine } = coreWith(
+			[repo("me/app"), repo("me/paused", true)],
+			{ github },
+		);
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+		github.queueJob({
+			...pushJob(2, "2026-12-01T09:59:00Z"),
+			repo: "me/paused",
+		});
+		await core.start();
+		await until(() => engine.jobs.size === 1);
+
+		expect(core.jobs().waiting).toEqual([]);
+		expect(core.status().load).toEqual({ running: 1, waiting: 0 });
+	});
+});
+
+/** A queued job of a push to me/app. */
+function pushJob(id: number, queuedAt: string) {
+	return {
+		id,
+		repo: "me/app",
+		queuedAt: new Date(queuedAt),
+		name: `test ${id}`,
+		runId: 100 + id,
+		workflowName: "CI",
+		headBranch: "main",
+		event: "push",
+		headRepository: "me/app",
+		runUrl: `https://github.com/me/app/actions/runs/${100 + id}`,
+	};
+}

@@ -1,9 +1,14 @@
-import { type GateEvent, RUNNER_VERSION } from "../adapters/gates/gates.ts";
+import {
+	type GateEvent,
+	type GateState,
+	RUNNER_VERSION,
+} from "../adapters/gates/gates.ts";
 import type { RepoName } from "../adapters/github/github.ts";
 import type { RepoList } from "../adapters/storage/repo-list.ts";
 import type { Store } from "../adapters/storage/store.ts";
 import type { TokenName, Tokens } from "../adapters/storage/tokens.ts";
 import { describeIssues } from "../rules/issues.ts";
+import type { JobList, Status } from "../rules/messages.ts";
 import { nextRoundDelay } from "../rules/polling.ts";
 import {
 	changeSettings,
@@ -97,10 +102,15 @@ export class Core {
 	#settings: Settings = settingsSchema.parse({});
 	/** The repos Backyard serves, as the repo list holds them. */
 	#repos: Repo[] = [];
+	/** Each gate's state, as its last event said. */
+	readonly #gateStates = new Map<RepoName, GateState>();
 
 	constructor(adapters: CoreAdapters) {
 		this.#adapters = adapters;
-		adapters.gates.onEvent((event) => this.#emit({ type: "gate", ...event }));
+		adapters.gates.onEvent((event) => {
+			this.#gateStates.set(event.repo, event.state);
+			this.#emit({ type: "gate", ...event });
+		});
 	}
 
 	/**
@@ -144,6 +154,32 @@ export class Core {
 		// A change in flight, such as adding a repo, ends first.
 		await this.#changes;
 		await this.#loop?.stop();
+	}
+
+	/**
+	 * Where core is, whether Docker is ready, the capacity in use, the
+	 * settings and each repo with its gate.
+	 */
+	status(): Status {
+		const state = this.#state;
+		const loop = this.#loop;
+		return {
+			state: state.name,
+			...(state.name === "failed" && { error: state.message }),
+			paused: loop?.paused ?? false,
+			dockerReady: loop?.dockerReady ?? false,
+			load: loop?.load() ?? { running: 0, waiting: 0 },
+			settings: this.#settings,
+			repos: this.#repos.map((repo) => ({
+				...repo,
+				gate: this.#gateStates.get(repo.name) ?? "offline",
+			})),
+		};
+	}
+
+	/** The job containers and the jobs waiting for the Mac. */
+	jobs(): JobList {
+		return this.#loop?.jobs() ?? { running: [], waiting: [] };
 	}
 
 	/**

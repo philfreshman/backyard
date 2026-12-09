@@ -15,8 +15,15 @@ import type { History, HistoryEntry } from "../adapters/storage/history.ts";
 import type { JobFolders } from "../adapters/storage/job-folders.ts";
 import type { JobLogs } from "../adapters/storage/job-logs.ts";
 import type { RepoList } from "../adapters/storage/repo-list.ts";
+import type { JobLoad } from "../rules/capacity.ts";
 import { gateState } from "../rules/gate.ts";
-import { jobLoad, jobsToStart, type QueueState } from "../rules/queue.ts";
+import type { JobList } from "../rules/messages.ts";
+import {
+	jobLoad,
+	jobsToStart,
+	type QueueState,
+	unclaimedJobs,
+} from "../rules/queue.ts";
 import { extraRunners } from "../rules/runners.ts";
 import type { Settings } from "../rules/settings.ts";
 import { isTrustedRun } from "../rules/trust.ts";
@@ -132,6 +139,44 @@ export class JobLoop {
 	/** When GitHub asked the app to wait until, at the last round. */
 	get retryAt(): Date | undefined {
 		return this.#retryAt;
+	}
+
+	/** Docker answers and has the job images. */
+	get dockerReady(): boolean {
+		return this.#dockerReady === true;
+	}
+
+	/** Backyard as a whole is paused. */
+	get paused(): boolean {
+		return this.#paused;
+	}
+
+	/** The jobs the Mac holds, as the capacity rule counts them. */
+	load(): JobLoad {
+		return jobLoad(this.#queueState());
+	}
+
+	/**
+	 * The job containers with the job each took, and the trusted jobs of the
+	 * repos served that wait in GitHub's queue for the Mac, oldest first: as
+	 * `load` counts them, without the jobs of paused repos and the jobs a
+	 * runner was started for.
+	 */
+	jobs(): JobList {
+		const running = [...this.#runners.values()].map((runner) => {
+			const seen =
+				runner.jobId === undefined ? undefined : this.#seen.get(runner.jobId);
+			return {
+				container: runner.name,
+				repo: runner.repo,
+				since: runner.startedAt,
+				...(seen && { job: withoutRunner(seen.job) }),
+			};
+		});
+		return {
+			running,
+			waiting: unclaimedJobs(this.#queueState()),
+		};
 	}
 
 	/**
@@ -743,6 +788,13 @@ export class JobLoop {
 	#reportError(message: string): void {
 		this.#emit({ type: "error", message });
 	}
+}
+
+/** The job, without the runner that took it, which a list names already. */
+function withoutRunner(job: BackyardJob | RunningJob): BackyardJob {
+	if (!("runnerName" in job)) return job;
+	const { runnerName: _taken, ...rest } = job;
+	return rest;
 }
 
 /** `jobs` grouped by their run. */

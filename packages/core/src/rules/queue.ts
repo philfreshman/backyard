@@ -45,11 +45,14 @@ export interface QueueState<Job extends WaitingJob = WaitingJob> {
 }
 
 /**
- * The queued jobs no runner was started for yet, in queue order. A runner
- * takes any job of its repo, so each repo's runners without a job account
- * for its oldest jobs.
+ * The queued jobs no runner was started for yet, in queue order: the jobs
+ * that wait for the Mac. A runner takes any job of its repo, so each repo's
+ * runners without a job account for its oldest jobs. Jobs of paused repos
+ * are left out.
  */
-function unclaimedJobs<Job extends WaitingJob>(state: QueueState<Job>): Job[] {
+export function unclaimedJobs<Job extends WaitingJob>(
+	state: QueueState<Job>,
+): Job[] {
 	const claimed = new Map<string, number>();
 	return queueOrder(state.queued, state.pausedRepos).filter((job) => {
 		const taken = claimed.get(job.repo) ?? 0;
