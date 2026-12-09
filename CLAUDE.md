@@ -27,7 +27,7 @@ It has four parts:
 ## Where to look first
 
 - **[docs/overview.md](docs/overview.md)** is the source of truth: how a job reaches the Mac, the app's structure, storage, security, every decision with its alternatives, and the "To verify" list. Read the sections an issue names before starting it. When a decision changes, update this file in the same PR.
-- **[CODING_STANDARDS.md](CODING_STANDARDS.md)** is what reviewers check a pull request against: doc consistency, what a job can reach on the Mac, and shell robustness. Read it before writing code too.
+- **[CODING_STANDARDS.md](CODING_STANDARDS.md)** is what reviewers check a pull request against: doc consistency, what a job can reach on the Mac, lifecycle and concurrency, and shell robustness. Read it before writing code too.
 - **GitHub milestones 1–6** follow the roadmap at the end of the overview. Each milestone has a parent issue with the order of its sub-issues and the rules that apply to all of them. Read the parent before a sub-issue.
 - **Mockups** of the app: linked in the overview under "Look" (private to me; ask for screenshots if you cannot open them).
 
