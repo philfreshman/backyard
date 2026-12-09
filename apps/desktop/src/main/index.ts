@@ -2,7 +2,12 @@
 // (see "Backyard app" in docs/overview.md). The logic is in `host.ts`, where
 // tests can reach it; this file only hands it Electron's parts.
 import { join } from "node:path";
-import { Core, openAdapters } from "@backyard/core";
+import {
+	Core,
+	openAdapters,
+	serveControlSocket,
+	socketPath,
+} from "@backyard/core";
 import { app, Menu, safeStorage } from "electron";
 import { dataFolder } from "./data-folder.ts";
 import { runHost } from "./host.ts";
@@ -18,6 +23,7 @@ void runHost({
 	app,
 	openCore: () =>
 		new Core(openAdapters({ dataFolder: data, encryption: safeStorage })),
+	serveControl: (core) => serveControlSocket({ path: socketPath(data), core }),
 	// The app menu holds "Quit"; with no window, there is nothing else yet.
 	showMenu: () =>
 		Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: "appMenu" }])),
