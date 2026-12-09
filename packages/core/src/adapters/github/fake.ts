@@ -2,6 +2,7 @@ import {
 	type GitHub,
 	GitHubError,
 	type JitRunner,
+	type JobDetails,
 	type BackyardJob,
 	type RateLimit,
 	type RepoName,
@@ -40,34 +41,50 @@ export class FakeGitHub implements GitHub {
 
 	#queued: BackyardJob[] = [];
 	#running: RunningJob[] = [];
+	/** What `getJob` answers, for every job queued so far. */
+	readonly #details = new Map<number, JobDetails>();
 	readonly #failures = new Map<keyof GitHub, GitHubError[]>();
 	#lastId = 0;
 
 	/** Puts a job in GitHub's queue, as if its workflow had just started. */
 	queueJob(job: BackyardJob): void {
 		this.#queued.push(job);
+		this.#details.set(job.id, {
+			id: job.id,
+			status: "queued",
+			conclusion: null,
+			runnerName: null,
+			startedAt: null,
+			completedAt: null,
+		});
 	}
 
 	/**
 	 * A runner takes a queued job, as GitHub hands it to the first runner of
 	 * the repo with matching labels. Its run is in progress.
 	 */
-	startJob(jobId: number, runnerName: string): void {
+	startJob(jobId: number, runnerName: string, at = new Date()): void {
 		const job = this.#queued.find((each) => each.id === jobId);
 		if (!job) throw new Error(`Job ${jobId} is not queued`);
 		this.#queued = this.#queued.filter((each) => each !== job);
 		this.#running.push({ ...job, runnerName });
 		this.#setRun(job.repo, job.runId, "in_progress", null);
+		this.#update(jobId, { status: "in_progress", runnerName, startedAt: at });
 	}
 
 	/**
 	 * A running job ends. When it was the last job of its run, the run is
-	 * completed with the job's conclusion.
+	 * completed with the job's conclusion. GitHub deletes the registration
+	 * of the one-time runner that ran it.
 	 */
-	finishJob(jobId: number, conclusion: string): void {
+	finishJob(jobId: number, conclusion: string, at = new Date()): void {
 		const job = this.#running.find((each) => each.id === jobId);
 		if (!job) throw new Error(`Job ${jobId} is not running`);
 		this.#running = this.#running.filter((each) => each !== job);
+		this.#update(jobId, { status: "completed", conclusion, completedAt: at });
+		for (const [id, runner] of this.runners) {
+			if (runner.name === job.runnerName) this.runners.delete(id);
+		}
 		const left = [...this.#queued, ...this.#running];
 		if (!left.some((each) => each.runId === job.runId)) {
 			this.#setRun(job.repo, job.runId, "completed", conclusion);
@@ -114,6 +131,14 @@ export class FakeGitHub implements GitHub {
 
 	async cancelRun(repo: RepoName, runId: number): Promise<void> {
 		this.#receive("cancelRun", repo, runId);
+		for (const job of [...this.#queued, ...this.#running]) {
+			if (job.runId !== runId) continue;
+			this.#update(job.id, {
+				status: "completed",
+				conclusion: "cancelled",
+				completedAt: new Date(),
+			});
+		}
 		this.#queued = this.#queued.filter((job) => job.runId !== runId);
 		this.#running = this.#running.filter((job) => job.runId !== runId);
 		this.#setRun(repo, runId, "completed", "cancelled");
@@ -129,6 +154,13 @@ export class FakeGitHub implements GitHub {
 		const run = this.runs.get(runId);
 		if (!run) throw notFound();
 		return run;
+	}
+
+	async getJob(repo: RepoName, jobId: number): Promise<JobDetails> {
+		this.#receive("getJob", repo, jobId);
+		const details = this.#details.get(jobId);
+		if (!details) throw notFound();
+		return { ...details };
 	}
 
 	async setRunnerStatusToken(repo: RepoName, value: string): Promise<void> {
@@ -149,6 +181,11 @@ export class FakeGitHub implements GitHub {
 		this.calls.push({ method, args });
 		const failure = this.#failures.get(method)?.shift();
 		if (failure) throw failure;
+	}
+
+	#update(jobId: number, change: Partial<JobDetails>): void {
+		const details = this.#details.get(jobId);
+		if (details) this.#details.set(jobId, { ...details, ...change });
 	}
 
 	#nextId(): number {

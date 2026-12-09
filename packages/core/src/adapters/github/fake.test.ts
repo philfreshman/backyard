@@ -69,6 +69,60 @@ describe("FakeGitHub", () => {
 		});
 	});
 
+	test("tells a job's status, its runner, its result and when it ran", async () => {
+		const github = new FakeGitHub();
+		github.queueJob(job(1, "me/a", 10));
+		expect(await github.getJob("me/a", 1)).toEqual({
+			id: 1,
+			status: "queued",
+			conclusion: null,
+			runnerName: null,
+			startedAt: null,
+			completedAt: null,
+		});
+
+		const started = new Date("2026-12-08T10:00:10Z");
+		const finished = new Date("2026-12-08T10:01:10Z");
+		github.startJob(1, "backyard-jit-1", started);
+		expect(await github.getJob("me/a", 1)).toMatchObject({
+			status: "in_progress",
+			runnerName: "backyard-jit-1",
+			startedAt: started,
+		});
+
+		github.finishJob(1, "success", finished);
+		expect(await github.getJob("me/a", 1)).toEqual({
+			id: 1,
+			status: "completed",
+			conclusion: "success",
+			runnerName: "backyard-jit-1",
+			startedAt: started,
+			completedAt: finished,
+		});
+		await expect(github.getJob("me/a", 2)).rejects.toMatchObject({
+			status: 404,
+		});
+	});
+
+	test("a cancelled run cancels its jobs", async () => {
+		const github = new FakeGitHub();
+		github.queueJob(job(1, "me/a", 10));
+		await github.cancelRun("me/a", 10);
+		expect(await github.getJob("me/a", 1)).toMatchObject({
+			status: "completed",
+			conclusion: "cancelled",
+		});
+	});
+
+	test("deletes a one-time runner's registration once its job is done", async () => {
+		const github = new FakeGitHub();
+		github.queueJob(job(1, "me/a", 10));
+		const { runnerId } = await github.createJitRunner("me/a", "backyard-jit-1");
+		github.startJob(1, "backyard-jit-1");
+		github.finishJob(1, "success");
+		expect(github.runners.has(runnerId)).toBe(false);
+	});
+
 	test("refuses to start a job that is not queued, or finish one that is not running", () => {
 		const github = new FakeGitHub();
 		github.queueJob(job(1, "me/a", 10));

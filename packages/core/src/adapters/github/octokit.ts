@@ -5,6 +5,7 @@ import {
 	type GitHub,
 	GitHubError,
 	type JitRunner,
+	type JobDetails,
 	JOB_LABEL,
 	type BackyardJob,
 	type RateLimit,
@@ -324,6 +325,24 @@ export class OctokitGitHub implements GitHub {
 		};
 	}
 
+	async getJob(repo: RepoName, jobId: number): Promise<JobDetails> {
+		const data = await this.#call(repo, (headers) =>
+			this.#octokit.request("GET /repos/{owner}/{repo}/actions/jobs/{job_id}", {
+				...params(repo),
+				job_id: jobId,
+				headers,
+			}),
+		);
+		return {
+			id: Number(data.id),
+			status: data.status,
+			conclusion: data.conclusion,
+			runnerName: data.runner_name,
+			startedAt: dateOrNull(data.started_at),
+			completedAt: dateOrNull(data.completed_at),
+		};
+	}
+
 	async setRunnerStatusToken(repo: RepoName, value: string): Promise<void> {
 		const key = await this.#call(repo, (headers) =>
 			this.#octokit.request(
@@ -446,6 +465,10 @@ function runningJob(
 	job: Job,
 ): RunningJob {
 	return { ...backyardJob(repo, run, job), runnerName: job.runner_name };
+}
+
+function dateOrNull(value: string | null): Date | null {
+	return value === null ? null : new Date(value);
 }
 
 /**
