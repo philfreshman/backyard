@@ -45,6 +45,18 @@ export class GateSync {
 		});
 	}
 
+	/**
+	 * Stops the repo's gate and removes it, registration and folder, after
+	 * the change in flight. Throws what the gates adapter throws.
+	 */
+	remove(repo: RepoName): Promise<void> {
+		return this.#queue(async () => {
+			this.#online.delete(repo);
+			this.#failedAt.delete(repo);
+			await this.#gates.remove(repo);
+		});
+	}
+
 	/** Stops every gate this started, after the change in flight. */
 	stopAll(): Promise<void> {
 		return this.#queue(async () => {
@@ -55,8 +67,10 @@ export class GateSync {
 	}
 
 	#queue(change: () => Promise<void>): Promise<void> {
-		this.#work = this.#work.then(change);
-		return this.#work;
+		const done = this.#work.then(change);
+		// A failed change is its caller's error; the next change still runs.
+		this.#work = done.catch(() => undefined);
+		return done;
 	}
 
 	async #bringOnline(repo: RepoName): Promise<void> {

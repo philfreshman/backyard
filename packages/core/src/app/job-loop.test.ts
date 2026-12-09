@@ -272,6 +272,40 @@ describe("JobLoop", () => {
 		expect(gates.running).toEqual(new Set(["me/site"]));
 	});
 
+	test("while Backyard is paused, starts no job and keeps every gate offline", async () => {
+		const { github, gates, loop, containers } = await setup({
+			repos: [repo("me/app"), repo("me/site")],
+		});
+		await loop.setPaused(true);
+		github.queueJob(job(1));
+
+		await loop.round();
+
+		expect(containers()).toEqual([]);
+		expect(gates.running).toEqual(new Set());
+	});
+
+	test("removing a repo stops its runners that have no job and lets a running job go on", async () => {
+		const { github, engine, gates, loop, containers } = await setup({
+			repos: [repo("me/app"), repo("me/site")],
+		});
+		github.queueJob(job(1, "me/site"));
+		github.queueJob(job(2, "me/site"));
+		await loop.round();
+		const [busy = "", idle = ""] = containers();
+		github.startJob(1, busy);
+		await loop.round();
+
+		await loop.removeRepo("me/site");
+
+		expect(engine.calls).toContainEqual({ method: "stopJob", args: [idle] });
+		expect(engine.calls).not.toContainEqual({
+			method: "stopJob",
+			args: [busy],
+		});
+		expect(gates.added).toEqual(new Set(["me/app"]));
+	});
+
 	test("starts no more containers than slots, and the next job once one ends", async () => {
 		const { github, engine, history, loop, containers } = await setup({
 			settings: { maxParallelJobs: 2 },

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { settingsSchema } from "./settings.ts";
+import { settingsChangeSchema, settingsSchema } from "./settings.ts";
 
 describe("settingsSchema", () => {
 	test("fills in every default: capacity's, a poll every 2 s, and the log limits", () => {
@@ -37,5 +37,21 @@ describe("settingsSchema refuses", () => {
 		["an empty job folder", { logs: { maxJobFolderMegabytes: 0 } }],
 	])("%s", (_name, settings) => {
 		expect(settingsSchema.safeParse(settings).success).toBe(false);
+	});
+});
+
+describe("settingsChangeSchema", () => {
+	test("reads a change to some settings of some groups", () => {
+		const change = { capacity: { maxParallelJobs: 2 }, logs: { keepDays: 7 } };
+
+		expect(settingsChangeSchema.parse(change)).toEqual(change);
+	});
+
+	test.each([
+		["a group that does not exist", { network: {} }],
+		["a misspelt setting", { capacity: { maxParalelJobs: 2 } }],
+		["a setting out of range", { github: { pollSeconds: 0 } }],
+	])("refuses %s", (_name, change) => {
+		expect(settingsChangeSchema.safeParse(change).success).toBe(false);
 	});
 });

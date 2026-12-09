@@ -17,11 +17,6 @@ import {
 } from "../adapters/storage/tokens.ts";
 import type { CoreAdapters } from "./core.ts";
 
-/** Every adapter of the app, as `openAdapters` builds them. */
-export interface Adapters extends CoreAdapters {
-	tokens: Tokens;
-}
-
 export interface OpenAdaptersOptions {
 	/** The app's data folder, such as `~/Library/Application Support/backyard`. */
 	dataFolder: string;
@@ -34,7 +29,7 @@ export interface OpenAdaptersOptions {
  * everything they keep in the data folder (see "Storage" in
  * docs/overview.md).
  */
-export function openAdapters(options: OpenAdaptersOptions): Adapters {
+export function openAdapters(options: OpenAdaptersOptions): CoreAdapters {
 	const { dataFolder } = options;
 	const files = new NodeFiles();
 	const tokens = encryptedTokens(dataFolder, files, options.encryption);

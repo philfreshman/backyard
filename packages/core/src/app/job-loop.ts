@@ -84,7 +84,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  */
 export class JobLoop {
 	readonly #adapters: JobLoopAdapters;
-	readonly #config: JobLoopConfig;
+	#config: JobLoopConfig;
 	readonly #emit: (event: LoopEvent) => void;
 	readonly #gateSync: GateSync;
 	/** The runners, from their registration until their container is gone. */
@@ -112,6 +112,8 @@ export class JobLoop {
 	/** When the latest poll answered. */
 	#polledAt: Date | undefined;
 	#stopping = false;
+	/** I paused Backyard as a whole: no gate is online and no job starts. */
+	#paused = false;
 	#round: Promise<void> | undefined;
 
 	constructor(
@@ -130,6 +132,61 @@ export class JobLoop {
 	/** When GitHub asked the app to wait until, at the last round. */
 	get retryAt(): Date | undefined {
 		return this.#retryAt;
+	}
+
+	/**
+	 * Pauses or resumes Backyard as a whole, and resolves once the gates
+	 * are online or offline as that says.
+	 */
+	setPaused(paused: boolean): Promise<void> {
+		this.#paused = paused;
+		return this.#syncGates();
+	}
+
+	/**
+	 * Serves `repos` from now on, and resolves once their gates are online
+	 * or offline as the rules say.
+	 */
+	setRepos(repos: readonly Repo[]): Promise<void> {
+		this.#config = { ...this.#config, repos };
+		return this.#syncGates();
+	}
+
+	/**
+	 * Stops serving `repo`: stops its runners that have not taken a job, and
+	 * removes its gate. Runners with a job run it to its end. Throws when
+	 * the gate cannot be removed; the caller then serves the repo again with
+	 * `setRepos`.
+	 */
+	async removeRepo(repo: RepoName): Promise<void> {
+		this.#config = {
+			...this.#config,
+			repos: this.#config.repos.filter(({ name }) => name !== repo),
+		};
+		// A poll of the repo in flight may set its answer once more; that
+		// answer only notes the jobs its runners took and cancels its
+		// untrusted runs, and no job of a repo not served starts.
+		this.#polls.delete(repo);
+		this.#pollErrors.delete(repo);
+		const idle = [...this.#runners.values()].filter(
+			(runner) =>
+				runner.repo === repo &&
+				runner.jobId === undefined &&
+				!runner.stopRequested,
+		);
+		await Promise.all([
+			...idle.map((runner) => runner.stop()),
+			this.#gateSync.remove(repo),
+		]);
+	}
+
+	/**
+	 * Works with `settings` from now on. A runner that runs keeps the
+	 * settings it started with.
+	 */
+	setSettings(settings: Settings): Promise<void> {
+		this.#config = { ...this.#config, settings };
+		return this.#syncGates();
 	}
 
 	/** One round. A call during a round answers that round. */
@@ -587,7 +644,7 @@ export class JobLoop {
 		const load = jobLoad(this.#queueState());
 		const app = {
 			quitting: this.#stopping,
-			paused: false,
+			paused: this.#paused,
 			dockerReachable: this.#dockerReady === true,
 		};
 		const wanted = new Map(
@@ -620,9 +677,10 @@ export class JobLoop {
 			),
 			running: runners.length,
 			runnersWithoutJob,
+			// While Backyard is paused, every repo is.
 			pausedRepos: new Set(
 				this.#config.repos
-					.filter(({ paused }) => paused)
+					.filter(({ paused }) => paused || this.#paused)
 					.map(({ name }) => name),
 			),
 		};

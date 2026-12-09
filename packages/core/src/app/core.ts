@@ -1,15 +1,26 @@
 import { type GateEvent, RUNNER_VERSION } from "../adapters/gates/gates.ts";
+import type { RepoName } from "../adapters/github/github.ts";
 import type { RepoList } from "../adapters/storage/repo-list.ts";
 import type { Store } from "../adapters/storage/store.ts";
+import type { TokenName, Tokens } from "../adapters/storage/tokens.ts";
+import { describeIssues } from "../rules/issues.ts";
 import { nextRoundDelay } from "../rules/polling.ts";
-import type { Settings } from "../rules/settings.ts";
+import {
+	changeSettings,
+	settingsSchema,
+	type Settings,
+	type SettingsChange,
+} from "../rules/settings.ts";
 import { messageOf } from "./gate-sync.ts";
 import { JobLoop, type JobLoopAdapters, type LoopEvent } from "./job-loop.ts";
+
+type Repo = RepoList["repos"][number];
 
 /** The adapters core works with, passed in so tests can use fakes. */
 export interface CoreAdapters extends JobLoopAdapters {
 	settings: Store<Settings>;
 	repos: Store<RepoList>;
+	tokens: Tokens;
 }
 
 /** What core reports, for the console now and the window and CLI later. */
@@ -23,6 +34,44 @@ export type CoreEvent =
 	| { type: "unreadable-file"; backup: string }
 	/** Docker, a container or a job changed, or something went wrong. */
 	| LoopEvent;
+
+/** Why core refused a change, for the window and the CLI. */
+export type CoreErrorCode =
+	/** Core is still starting, could not start, or is stopping. */
+	| "not-running"
+	/** The repo is not one Backyard serves. */
+	| "unknown-repo"
+	/** The repo is one Backyard serves already. */
+	| "repo-exists"
+	/** Adding a repo needs the value of `RUNNER_STATUS_TOKEN`, which is not set. */
+	| "no-runner-status-token"
+	/** The settings would not fit together, or one is out of range. */
+	| "invalid-settings";
+
+/** A change core refused, with a message for me. */
+export class CoreError extends Error {
+	override readonly name = "CoreError";
+
+	constructor(
+		readonly code: CoreErrorCode,
+		message: string,
+	) {
+		super(message);
+	}
+}
+
+/** What `setToken` answers. */
+export interface SetTokenResult {
+	/** The repos whose `RUNNER_STATUS_TOKEN` could not be set, and why. */
+	failedRepos: Array<{ repo: RepoName; message: string }>;
+}
+
+/** Where core is in its life. */
+type CoreState =
+	| { name: "starting" }
+	| { name: "running" }
+	| { name: "failed"; message: string }
+	| { name: "stopping" };
 
 /**
  * Backyard's core, as the app hosts it: started once the app is ready,
@@ -41,6 +90,13 @@ export class Core {
 	/** The last `start`, which `stop` waits for. */
 	#starting: Promise<void> = Promise.resolve();
 	readonly #listeners = new Set<(event: CoreEvent) => void>();
+	/** The last change, such as a pause, which the next one waits for. */
+	#changes: Promise<unknown> = Promise.resolve();
+	#state: CoreState = { name: "starting" };
+	/** The settings, as `settings.json` holds them. */
+	#settings: Settings = settingsSchema.parse({});
+	/** The repos Backyard serves, as the repo list holds them. */
+	#repos: Repo[] = [];
 
 	constructor(adapters: CoreAdapters) {
 		this.#adapters = adapters;
@@ -55,7 +111,17 @@ export class Core {
 	 * it ends after the step it is in.
 	 */
 	start(): Promise<void> {
-		this.#starting = this.#start();
+		this.#starting = this.#start().then(
+			() => {
+				if (this.#state.name === "starting") this.#state = { name: "running" };
+			},
+			(error: unknown) => {
+				if (this.#state.name === "starting") {
+					this.#state = { name: "failed", message: messageOf(error) };
+				}
+				throw error;
+			},
+		);
 		return this.#starting;
 	}
 
@@ -63,18 +129,123 @@ export class Core {
 	 * Stops the job loop and every gate it started, and resolves once all of
 	 * them have ended, so GitHub shows them offline. First it waits for the
 	 * step of `start` in flight, such as the runner's download, and for the
-	 * round in flight, so no step is cut off when the app quits; no step
-	 * starts after it was called. Job containers that run stay, and the next
-	 * start adopts them. A gate that cannot stop is an `error` event; its
+	 * round and the change (such as adding a repo) in flight, so no step is
+	 * cut off when the app quits; no step starts after it was called. Job
+	 * containers that run stay, and the next start adopts them. A gate that cannot stop is an `error` event; its
 	 * watchdog still stops it when the app ends.
 	 */
 	async stop(): Promise<void> {
 		this.#stopping = true;
+		this.#state = { name: "stopping" };
 		this.#wake.abort();
 		// The host has reported a failed start already.
 		await this.#starting.catch(() => undefined);
 		await this.#rounds;
+		// A change in flight, such as adding a repo, ends first.
+		await this.#changes;
 		await this.#loop?.stop();
+	}
+
+	/**
+	 * Adds `repo`: sets its `RUNNER_STATUS_TOKEN` secret, registers its gate
+	 * and keeps it in the repo list; its gate then comes online as the rules
+	 * say. Answers the repo as the list holds it. When the list cannot be
+	 * saved, it removes the gate again; the secret stays, which does no harm.
+	 */
+	addRepo(name: RepoName, options: { dockerAccess: boolean }): Promise<Repo> {
+		return this.#change(async (loop) => {
+			if (this.#repos.some((repo) => sameRepo(repo.name, name))) {
+				throw new CoreError("repo-exists", `Backyard serves ${name} already`);
+			}
+			const { github, gates } = this.#adapters;
+			await github.setRunnerStatusToken(name, await this.#runnerStatusToken());
+			await gates.add(name);
+			const added = { name, paused: false, dockerAccess: options.dockerAccess };
+			await this.#saveRepos(loop, [...this.#repos, added]).catch(
+				async (error: unknown) => {
+					await gates.remove(name).catch(() => undefined);
+					throw error;
+				},
+			);
+			return added;
+		});
+	}
+
+	/**
+	 * Removes `repo`: stops its runners that have not taken a job, removes
+	 * its gate with its registration, and takes it off the repo list. Jobs
+	 * that run go on to their end. When the gate cannot be removed or the
+	 * repo list cannot be saved, the repo stays, with its gate, so the
+	 * removal can be tried again.
+	 */
+	removeRepo(name: RepoName): Promise<void> {
+		return this.#change(async (loop) => {
+			const removed = this.#served(name);
+			const others = this.#repos.filter((repo) => repo !== removed);
+			try {
+				await loop.removeRepo(removed.name);
+				await this.#adapters.repos.save({ repos: others });
+			} catch (error) {
+				await loop.setRepos(this.#repos);
+				throw error;
+			}
+			this.#repos = others;
+			this.#adapters.github.forget(removed.name);
+		});
+	}
+
+	/**
+	 * Pauses `repo`, or Backyard as a whole when no repo is given: their
+	 * gates go offline and no job of theirs starts. A repo's pause is kept
+	 * in the repo list; Backyard's lasts until it is resumed or quits.
+	 */
+	pause(repo?: RepoName): Promise<void> {
+		return this.#setPaused(repo, true);
+	}
+
+	/** Resumes `repo`, or Backyard as a whole, after `pause`. */
+	resume(repo?: RepoName): Promise<void> {
+		return this.#setPaused(repo, false);
+	}
+
+	/**
+	 * Keeps a GitHub token, encrypted: the app's own, or the value it sets
+	 * as `RUNNER_STATUS_TOKEN`. A new `RUNNER_STATUS_TOKEN` goes into every
+	 * repo Backyard serves at once; answers the repos where that failed, so
+	 * the window and the CLI can name them. Never answers a token.
+	 */
+	setToken(name: TokenName, token: string): Promise<SetTokenResult> {
+		return this.#change(async () => {
+			const { tokens, github } = this.#adapters;
+			await tokens.set(name, token);
+			const failedRepos: SetTokenResult["failedRepos"] = [];
+			if (name !== "runnerStatus") return { failedRepos };
+			for (const { name: repo } of this.#repos) {
+				await github
+					.setRunnerStatusToken(repo, token)
+					.catch((error: unknown) =>
+						failedRepos.push({ repo, message: messageOf(error) }),
+					);
+			}
+			return { failedRepos };
+		});
+	}
+
+	/**
+	 * Applies `change` to the settings, keeps the settings not named, saves
+	 * them and works with them from now on. Answers the new settings.
+	 */
+	changeSettings(change: SettingsChange): Promise<Settings> {
+		return this.#change(async (loop) => {
+			const result = changeSettings(this.#settings, change);
+			if (!result.success) {
+				throw new CoreError("invalid-settings", describeIssues(result.error));
+			}
+			await this.#adapters.settings.save(result.data);
+			this.#settings = result.data;
+			await loop.setSettings(result.data);
+			return result.data;
+		});
 	}
 
 	/** Calls `listener` with every event. Answers a function that stops the calls. */
@@ -86,7 +257,9 @@ export class Core {
 	async #start(): Promise<void> {
 		const { gates, settings, repos } = this.#adapters;
 		const loaded = await this.#load(settings);
+		this.#settings = loaded;
 		const { repos: served } = await this.#load(repos);
+		this.#repos = served;
 		for (const step of [
 			() => gates.stopLeftovers(),
 			() => gates.install(RUNNER_VERSION),
@@ -101,11 +274,11 @@ export class Core {
 			(event) => this.#emit(event),
 		);
 		this.#loop = loop;
-		this.#rounds = this.#runRounds(loop, loaded);
+		this.#rounds = this.#runRounds(loop);
 	}
 
 	/** Runs a round, sleeps as long as GitHub allows, and again, until `stop`. */
-	async #runRounds(loop: JobLoop, settings: Settings): Promise<void> {
+	async #runRounds(loop: JobLoop): Promise<void> {
 		const { github, clock } = this.#adapters;
 		while (!this.#stopping) {
 			await loop.round().catch((error: unknown) =>
@@ -115,13 +288,67 @@ export class Core {
 				}),
 			);
 			const delay = nextRoundDelay({
-				intervalMs: settings.github.pollSeconds * 1000,
+				intervalMs: this.#settings.github.pollSeconds * 1000,
 				rateLimit: github.rateLimit(),
 				retryAt: loop.retryAt,
 				now: clock.now(),
 			});
 			await clock.sleep(delay, this.#wake.signal);
 		}
+	}
+
+	#setPaused(name: RepoName | undefined, paused: boolean): Promise<void> {
+		return this.#change((loop) => {
+			if (name === undefined) return loop.setPaused(paused);
+			const changed = this.#served(name);
+			const repos = this.#repos.map((repo) =>
+				repo === changed ? { ...repo, paused } : repo,
+			);
+			return this.#saveRepos(loop, repos);
+		});
+	}
+
+	async #runnerStatusToken(): Promise<string> {
+		const token = await this.#adapters.tokens.get("runnerStatus");
+		if (token !== undefined) return token;
+		throw new CoreError(
+			"no-runner-status-token",
+			"Give Backyard the RUNNER_STATUS_TOKEN value first: it sets it as a secret in every repo it serves",
+		);
+	}
+
+	/**
+	 * The repo Backyard serves by that name, in any case; a `CoreError` when
+	 * it serves none.
+	 */
+	#served(name: RepoName): Repo {
+		const served = this.#repos.find((repo) => sameRepo(repo.name, name));
+		if (served) return served;
+		throw new CoreError("unknown-repo", `Backyard does not serve ${name}`);
+	}
+
+	/** Keeps `repos` in the repo list, then serves them. */
+	async #saveRepos(loop: JobLoop, repos: Repo[]): Promise<void> {
+		await this.#adapters.repos.save({ repos });
+		this.#repos = repos;
+		await loop.setRepos(repos);
+	}
+
+	/**
+	 * Runs `change` once the one before it has ended, so two changes never
+	 * overlap.
+	 */
+	#change<Result>(change: (loop: JobLoop) => Promise<Result>): Promise<Result> {
+		const done = this.#changes.then(() => change(this.#runningLoop()));
+		this.#changes = done.catch(() => undefined);
+		return done;
+	}
+
+	/** The job loop, while core runs; otherwise a `CoreError` says why not. */
+	#runningLoop(): JobLoop {
+		const state = this.#state;
+		if (state.name === "running") return this.#loop as JobLoop;
+		throw new CoreError("not-running", notRunningMessage(state));
 	}
 
 	/** The stored value, after reporting a file that could not be read. */
@@ -133,5 +360,21 @@ export class Core {
 
 	#emit(event: CoreEvent): void {
 		for (const listener of this.#listeners) listener(event);
+	}
+}
+
+/** Whether two names are of the same repo: GitHub ignores their case. */
+function sameRepo(a: RepoName, b: RepoName): boolean {
+	return a.toLowerCase() === b.toLowerCase();
+}
+
+function notRunningMessage(state: CoreState): string {
+	switch (state.name) {
+		case "failed":
+			return `Backyard could not start: ${state.message}`;
+		case "stopping":
+			return "Backyard is quitting";
+		default:
+			return "Backyard is still starting";
 	}
 }
