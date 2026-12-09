@@ -126,4 +126,38 @@ describe("FakeContainerEngine", () => {
 		expect(await engine.isReachable()).toBe(false);
 		expect(engine.calls).toEqual([]);
 	});
+
+	describe("Docker going away", () => {
+		test("ends the waits and the output in flight with an error", async () => {
+			const engine = new FakeContainerEngine();
+			await engine.startJob(spec("backyard-1"));
+			const exit = engine.waitForExit("backyard-1").catch((e) => e);
+			const lines = collect(engine.output("backyard-1")).catch((e) => e);
+
+			engine.goAway();
+
+			for (const error of [await exit, await lines]) {
+				expect(error).toBeInstanceOf(ContainerEngineError);
+				expect(error).toMatchObject({ status: 0 });
+			}
+		});
+
+		test("refuses every call until it comes back, with its jobs as they were", async () => {
+			const engine = new FakeContainerEngine();
+			await engine.startJob(spec("backyard-1"));
+			engine.goAway();
+
+			expect(await engine.isReachable()).toBe(false);
+			await expect(engine.listJobs()).rejects.toMatchObject({ status: 0 });
+			await expect(engine.removeJob("backyard-1")).rejects.toMatchObject({
+				status: 0,
+			});
+
+			engine.comeBack();
+			expect(await engine.isReachable()).toBe(true);
+			expect(await engine.listJobs()).toMatchObject([
+				{ name: "backyard-1", running: true },
+			]);
+		});
+	});
 });
