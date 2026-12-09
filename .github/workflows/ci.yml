@@ -166,6 +166,34 @@ jobs:
           fi
           echo "Every commit is a Conventional Commit."
 
+      # CLAUDE.md: no Claude attribution in commits or pull request bodies.
+      # An agent's commit can name Claude as its author, or carry the trailer
+      # or the "Generated with" line Claude Code adds by default.
+      - name: Check for Claude attribution
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          pattern='^claude <|noreply@anthropic\.com|^co-authored-by:.*claude|generated with \[?claude'
+          bad=""
+          for sha in $(git log --no-merges --format='%H' "$BASE_SHA..$HEAD_SHA"); do
+            text=$(git log -1 --format='%an <%ae>%n%cn <%ce>%n%B' "$sha")
+            if grep -qiE "$pattern" <<<"$text"; then
+              bad+="$(git log -1 --format='%h %s' "$sha")"$'\n'
+            fi
+          done
+          if [ -n "$bad" ]; then
+            echo "::error::These commits name Claude as author, committer or co-author:"
+            printf '%s' "$bad"
+            exit 1
+          fi
+          if grep -qiE "$pattern" <<<"$PR_BODY"; then
+            echo "::error::The pull request body credits Claude. Remove that line."
+            exit 1
+          fi
+          echo "No commit and not the pull request body credit Claude."
+
   # Same rule as nightbar, plus `ci/`: work branches are <type>/<kebab-case>,
   # and main only takes pull requests from development. Renovate's branches
   # need the `update/` prefix.

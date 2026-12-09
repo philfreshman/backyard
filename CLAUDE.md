@@ -27,7 +27,7 @@ It has four parts:
 ## Where to look first
 
 - **[docs/overview.md](docs/overview.md)** is the source of truth: how a job reaches the Mac, the app's structure, storage, security, every decision with its alternatives, and the "To verify" list. Read the sections an issue names before starting it. When a decision changes, update this file in the same PR.
-- **[CODING_STANDARDS.md](CODING_STANDARDS.md)** is what reviewers check a pull request against: doc consistency, what a job can reach on the Mac, and shell robustness. Read it before writing code too.
+- **[CODING_STANDARDS.md](CODING_STANDARDS.md)** is what reviewers check a pull request against: doc consistency, what a job can reach on the Mac, lifecycle and concurrency, and shell robustness. Read it before writing code too.
 - **GitHub milestones 1–6** follow the roadmap at the end of the overview. Each milestone has a parent issue with the order of its sub-issues and the rules that apply to all of them. Read the parent before a sub-issue.
 - **Mockups** of the app: linked in the overview under "Look" (private to me; ask for screenshots if you cannot open them).
 
@@ -82,6 +82,8 @@ CI (`.github/workflows/ci.yml`) runs on every pull request into `development` or
 actionlint does not look inside `action.yml`: composite actions (notably `actions/pick-runner`) keep their shell logic in `.sh` files so shellcheck covers it, and their `run:` steps stay one-line calls. A zizmor or actionlint finding is fixed, or ignored on its line with a comment saying why; never ignored for a whole file or rule.
 
 **fallow counts a renamed function or type as new.** A rename commit can fail the audit gate for complexity or dead code that was already there. Run `bun run fallow:audit --base "$(git merge-base origin/development HEAD)"` before a rename and fix real findings in a separate commit before it.
+
+**The hook audits each commit, not only the finished branch.** An export that nothing uses yet fails it as dead code, so add an export in the commit that first uses it.
 
 ## Rules that are easy to break
 
