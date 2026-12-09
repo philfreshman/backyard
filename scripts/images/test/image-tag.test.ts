@@ -3,7 +3,14 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { beforeEach, describe, expect, test } from "vite-plus/test";
+import {
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	test,
+	vi,
+} from "vite-plus/test";
 
 const imageTagScript = fileURLToPath(
 	new URL("../image-tag.sh", import.meta.url),
@@ -11,9 +18,25 @@ const imageTagScript = fileURLToPath(
 
 let repo: string;
 
+/**
+ * The environment without git's own variables. A pre-commit hook in a linked
+ * worktree sets GIT_DIR and GIT_INDEX_FILE to the real repo, and git follows
+ * them instead of the folder it runs in, so the tests would change the real
+ * repo instead of their own.
+ */
+function envWithoutGit(): NodeJS.ProcessEnv {
+	return Object.fromEntries(
+		Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
+	);
+}
+
 /** Runs git in the test repo and fails the test when git fails. */
 function git(...args: string[]): string {
-	const result = spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+	const result = spawnSync("git", args, {
+		cwd: repo,
+		env: envWithoutGit(),
+		encoding: "utf8",
+	});
 	if (result.status !== 0) {
 		throw new Error(`git ${args.join(" ")} failed: ${result.stderr}`);
 	}
@@ -44,6 +67,7 @@ function dockerfile(baseVersion: string, toolVersion = "1.0.0"): string {
 function imageTag(image: string) {
 	const result = spawnSync("bash", [imageTagScript, image], {
 		cwd: repo,
+		env: envWithoutGit(),
 		encoding: "utf8",
 	});
 	return { status: result.status, stdout: result.stdout, log: result.stderr };
@@ -55,6 +79,10 @@ beforeEach(() => {
 	git("config", "user.name", "Test");
 	git("config", "user.email", "test@example.com");
 	git("config", "commit.gpgsign", "false");
+});
+
+afterEach(() => {
+	vi.unstubAllEnvs();
 });
 
 describe("image-tag.sh", () => {
@@ -136,6 +164,19 @@ describe("image-tag.sh", () => {
 		expect(run.status).not.toBe(0);
 		expect(run.stdout).toBe("");
 		expect(run.log).toContain("needs the full history");
+	});
+
+	test("works in its own repo even when a pre-commit hook in a worktree points git at another repo", () => {
+		const otherRepo = mkdtempSync(join(tmpdir(), "image-tag-other-"));
+		git("init", "--quiet", otherRepo);
+		vi.stubEnv("GIT_DIR", join(otherRepo, ".git"));
+		vi.stubEnv("GIT_INDEX_FILE", join(otherRepo, ".git", "index"));
+
+		commitFile("images/runner/Dockerfile", dockerfile("2.338.2"));
+
+		expect(imageTag("runner").stdout).toBe("2.338.2-1\n");
+		vi.unstubAllEnvs();
+		expect(git("-C", otherRepo, "rev-list", "--all", "--count")).toBe("0\n");
 	});
 
 	test("fails when the image has no Dockerfile", () => {
