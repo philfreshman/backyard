@@ -15,7 +15,7 @@ It has four parts:
 - **Job image**: the Docker image each job runs in, published to `ghcr.io/philfreshman/backyard-runner`.
 - **Docker-in-Docker image**: rootless Docker that the app starts next to each job of a repo with Docker access, published to `ghcr.io/philfreshman/backyard-dind-rootless`.
 
-**Status:** the repo tooling, the `pick-runner` action (first release still to come) and both images are done. The app is being built (milestone 4): the desktop app runs core without a window, whose job loop polls GitHub, runs each waiting job in a fresh container and starts and stops the gates. Work follows the milestones on GitHub.
+**Status:** the repo tooling, the `pick-runner` action (first release still to come) and both images are done. The app is being built (milestone 4): the desktop app runs core without a window, whose job loop polls GitHub, runs each waiting job in a fresh container and starts and stops the gates, and it serves the control socket the CLI will use. Work follows the milestones on GitHub.
 
 ## Working with me
 
