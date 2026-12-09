@@ -10,7 +10,7 @@ import type { WaitingJob } from "../../rules/queue.ts";
  *
  * | Permission     | Access         | Used by                                                                  |
  * | :------------- | :------------- | :----------------------------------------------------------------------- |
- * | Actions        | Read and write | `poll`, `getRun` (read); `cancelRun`, `rerunRun` (write)                  |
+ * | Actions        | Read and write | `poll`, `getRun`, `getJob` (read); `cancelRun`, `rerunRun` (write)        |
  * | Administration | Read and write | `createJitRunner`, `createRegistrationToken`, `createRemoveToken`, `deleteRunner` |
  * | Secrets        | Read and write | `setRunnerStatusToken`: the repo's public key (read), the secret (write) |
  * | Metadata       | Read-only      | Every fine-grained token has it                                          |
@@ -61,6 +61,11 @@ export interface GitHub {
 	rerunRun(repo: RepoName, runId: number): Promise<void>;
 	/** A workflow run's status, result and link. Needs Actions: read. */
 	getRun(repo: RepoName, runId: number): Promise<RunResult>;
+	/**
+	 * A job's status and result, the runner that took it and when it ran:
+	 * which job a one-time runner ran, and how it ended. Needs Actions: read.
+	 */
+	getJob(repo: RepoName, jobId: number): Promise<JobDetails>;
 	/**
 	 * Sets the repo's `RUNNER_STATUS_TOKEN` secret to `value`, encrypted with
 	 * the repo's public key as GitHub requires. Needs Secrets: read and write.
@@ -145,6 +150,18 @@ export interface RunResult {
 	conclusion: string | null;
 	/** The run's page on GitHub. */
 	url: string;
+}
+
+export interface JobDetails {
+	id: number;
+	/** Such as `queued`, `in_progress` or `completed`. */
+	status: string;
+	/** Such as `success`, `failure` or `cancelled`; `null` until it ends. */
+	conclusion: string | null;
+	/** The runner that took the job; `null` before one did. */
+	runnerName: string | null;
+	startedAt: Date | null;
+	completedAt: Date | null;
 }
 
 export interface RateLimit {

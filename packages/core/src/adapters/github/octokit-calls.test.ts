@@ -129,6 +129,54 @@ describe("runs", () => {
 		});
 	});
 
+	test("getJob reads the job's result, its runner and its times", async () => {
+		const { http, github } = setup();
+		http.on(
+			"GET",
+			`${REPO}/actions/jobs/31`,
+			json(200, {
+				id: 31,
+				run_id: 7,
+				status: "completed",
+				conclusion: "failure",
+				runner_name: "backyard-0a1b2c3d",
+				started_at: "2026-12-09T10:00:05Z",
+				completed_at: "2026-12-09T10:01:35Z",
+			}),
+		);
+
+		expect(await github.getJob("me/app", 31)).toEqual({
+			id: 31,
+			status: "completed",
+			conclusion: "failure",
+			runnerName: "backyard-0a1b2c3d",
+			startedAt: new Date("2026-12-09T10:00:05Z"),
+			completedAt: new Date("2026-12-09T10:01:35Z"),
+		});
+	});
+
+	test("getJob answers null for the times and runner a waiting job lacks", async () => {
+		const { http, github } = setup();
+		http.on(
+			"GET",
+			`${REPO}/actions/jobs/31`,
+			json(200, {
+				id: 31,
+				run_id: 7,
+				status: "queued",
+				conclusion: null,
+				runner_name: null,
+				started_at: "2026-12-09T10:00:00Z",
+				completed_at: null,
+			}),
+		);
+
+		expect(await github.getJob("me/app", 31)).toMatchObject({
+			runnerName: null,
+			completedAt: null,
+		});
+	});
+
 	test("a refused write names the request and GitHub's answer", async () => {
 		const { http, github } = setup();
 		http.on(

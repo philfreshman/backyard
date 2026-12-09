@@ -1,0 +1,91 @@
+import type { BackyardJob, JobDetails } from "../adapters/github/github.ts";
+import type {
+	JobResult,
+	NewHistoryEntry,
+} from "../adapters/storage/history.ts";
+import type { EndedCopy } from "./job-runner.ts";
+
+/** A job the app has seen in a poll, queued or running. */
+export interface SeenJob {
+	job: BackyardJob;
+	/** When a poll first showed it; its wait for the Mac counts from here. */
+	firstSeen: Date;
+	lastSeen: Date;
+}
+
+/** What the history needs of a job that ran on the Mac. */
+export interface MacJob {
+	seen: SeenJob;
+	details: JobDetails;
+	/** The app stopped the container. */
+	stopped: boolean;
+	copy: EndedCopy | undefined;
+	now: Date;
+}
+
+/**
+ * The history row of a job that ran on the Mac. Its wait counts from when
+ * the app first saw it queued, not from GitHub's `created_at`, which for a
+ * job that needs another one is the start of the run (see docs/spikes.md).
+ */
+export function macEntry({
+	seen,
+	details,
+	stopped,
+	copy,
+	now,
+}: MacJob): NewHistoryEntry {
+	const startedAt = details.startedAt ?? seen.firstSeen;
+	const finishedAt = details.completedAt ?? now;
+	return {
+		...jobFields(seen.job),
+		place: "mac",
+		result: resultOf(details.conclusion, stopped),
+		finishedAt,
+		waitedMs: span(seen.firstSeen, startedAt),
+		durationMs: span(startedAt, finishedAt),
+		...(copy && {
+			logPath: copy.logPath,
+			skippedLogPages: copy.result.skippedPages,
+		}),
+	};
+}
+
+/** The history row of a job whose run the app cancelled as untrusted. */
+export function forkEntry(seen: SeenJob, now: Date): NewHistoryEntry {
+	return {
+		...jobFields(seen.job),
+		place: "github",
+		githubReason: "fork-pr",
+		result: "cancelled",
+		finishedAt: now,
+		waitedMs: span(seen.firstSeen, now),
+		durationMs: 0,
+	};
+}
+
+function jobFields(job: BackyardJob) {
+	return {
+		repo: job.repo,
+		workflow: job.workflowName ?? "",
+		job: job.name,
+		branch: job.headBranch ?? "",
+		jobId: job.id,
+		runUrl: job.runUrl,
+	};
+}
+
+/**
+ * GitHub's conclusion as a result. A job without one has not been completed
+ * yet, as after its container was stopped or Docker went away.
+ */
+function resultOf(conclusion: string | null, stopped: boolean): JobResult {
+	if (conclusion === "success") return "passed";
+	if (conclusion === "cancelled") return "cancelled";
+	if (conclusion === null && stopped) return "cancelled";
+	return "failed";
+}
+
+function span(from: Date, to: Date): number {
+	return Math.max(0, to.getTime() - from.getTime());
+}

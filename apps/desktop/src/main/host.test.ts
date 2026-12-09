@@ -189,6 +189,51 @@ describe("runHost", () => {
 		]);
 	});
 
+	test("logs Docker, the containers and the finished jobs to the console", async () => {
+		const { core, lines } = await host();
+		const entry = {
+			id: 1,
+			repo: "me/app",
+			workflow: "CI",
+			job: "test",
+			branch: "main",
+			jobId: 7,
+			runUrl: "https://github.com/me/app/actions/runs/7",
+			finishedAt: new Date("2026-12-01T10:01:05Z"),
+			waitedMs: 5_400,
+			durationMs: 60_000,
+		};
+
+		core.emit({ type: "docker", ready: false });
+		core.emit({ type: "docker", ready: true });
+		core.emit({
+			type: "container-started",
+			name: "backyard-0a1b2c3d",
+			repo: "me/app",
+		});
+		core.emit({
+			type: "job-finished",
+			entry: { ...entry, place: "mac", result: "passed" },
+		});
+		core.emit({
+			type: "job-finished",
+			entry: {
+				...entry,
+				place: "github",
+				githubReason: "fork-pr",
+				result: "cancelled",
+			},
+		});
+
+		expect(lines.slice(2)).toEqual([
+			"Docker is not ready for jobs: every gate is offline",
+			"Docker is ready for jobs",
+			"Container backyard-0a1b2c3d started for me/app",
+			'Job "test" of me/app: passed on the Mac in 60 s, after 5 s of waiting',
+			'Job "test" of me/app: cancelled, sent to GitHub (fork-pr)',
+		]);
+	});
+
 	test("keeps running when core cannot start, and says why", async () => {
 		const core = new FakeCore();
 		core.startError = new Error("GitHub could not be reached");

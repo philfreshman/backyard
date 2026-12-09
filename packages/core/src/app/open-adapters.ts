@@ -1,14 +1,14 @@
+import { systemClock } from "../adapters/clock/clock.ts";
 import { DockerEngine } from "../adapters/docker/docker.ts";
 import { dockerodeApi } from "../adapters/docker/dockerode.ts";
-import type { ContainerEngine } from "../adapters/docker/engine.ts";
 import { GitHubReleases } from "../adapters/gates/github-releases.ts";
 import { NodeFiles } from "../adapters/gates/node-files.ts";
 import { NodeProcesses } from "../adapters/gates/node-processes.ts";
 import { RunnerGates } from "../adapters/gates/runner-gates.ts";
-import type { GitHub } from "../adapters/github/github.ts";
 import { OctokitGitHub } from "../adapters/github/octokit.ts";
-import { type History, openHistory } from "../adapters/storage/history.ts";
-import { type JobLogs, jobLogs } from "../adapters/storage/job-logs.ts";
+import { openHistory } from "../adapters/storage/history.ts";
+import { jobFolders } from "../adapters/storage/job-folders.ts";
+import { jobLogs } from "../adapters/storage/job-logs.ts";
 import { reposFile, settingsFile } from "../adapters/storage/json-file.ts";
 import {
 	type Encryption,
@@ -20,10 +20,6 @@ import type { CoreAdapters } from "./core.ts";
 /** Every adapter of the app, as `openAdapters` builds them. */
 export interface Adapters extends CoreAdapters {
 	tokens: Tokens;
-	github: GitHub;
-	engine: ContainerEngine;
-	history: History;
-	jobLogs: JobLogs;
 }
 
 export interface OpenAdaptersOptions {
@@ -61,6 +57,8 @@ export function openAdapters(options: OpenAdaptersOptions): Adapters {
 		engine: new DockerEngine({ docker: dockerodeApi({}) }),
 		history: openHistory(dataFolder),
 		jobLogs: jobLogs(dataFolder),
+		jobFolders: jobFolders(dataFolder),
+		clock: systemClock,
 	};
 }
 

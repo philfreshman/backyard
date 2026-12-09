@@ -30,7 +30,8 @@ const KILLED = 137;
  * A container engine in memory, for tests of the code that uses the engine.
  * A test lets a job print lines and exit, and checks what the code under
  * test did through `calls` and `jobs`. `reachable` sets what `isReachable`
- * answers, and `failNext` makes a method fail.
+ * answers, `failNext` makes a method fail, and `goAway` and `comeBack` stop
+ * and start Docker itself.
  */
 export class FakeContainerEngine implements ContainerEngine {
 	/** Every call but `isReachable`, which the app makes all the time. */
@@ -41,6 +42,8 @@ export class FakeContainerEngine implements ContainerEngine {
 	reachable = true;
 
 	readonly #failures = new Map<keyof ContainerEngine, ContainerEngineError[]>();
+	/** Docker has stopped: every call fails, as without an answer. */
+	#away = false;
 
 	/** Wakes everyone waiting for a change of a job. */
 	readonly #waiting = new Map<string, Array<() => void>>();
@@ -55,6 +58,23 @@ export class FakeContainerEngine implements ContainerEngine {
 	exit(name: string, code: number): void {
 		this.#job(name).exitCode = code;
 		this.#wake(name);
+	}
+
+	/**
+	 * Docker stops, as when OrbStack quits: every call fails without an
+	 * answer (status 0), and the waits and outputs in flight end with that
+	 * error. The jobs stay as they were; `exit` ends one while Docker is away.
+	 */
+	goAway(): void {
+		this.#away = true;
+		this.reachable = false;
+		for (const name of this.#waiting.keys()) this.#wake(name);
+	}
+
+	/** Docker answers again. */
+	comeBack(): void {
+		this.#away = false;
+		this.reachable = true;
 	}
 
 	/** Makes the next call of `method` throw `error`. */
@@ -86,7 +106,10 @@ export class FakeContainerEngine implements ContainerEngine {
 	async waitForExit(name: string): Promise<number> {
 		this.#receive("waitForExit", name);
 		const job = this.#job(name);
-		while (job.exitCode === undefined) await this.#change(name);
+		while (job.exitCode === undefined) {
+			await this.#change(name);
+			this.#failIfAway();
+		}
 		return job.exitCode;
 	}
 
@@ -101,6 +124,7 @@ export class FakeContainerEngine implements ContainerEngine {
 			}
 			if (job.exitCode !== undefined) return;
 			await this.#change(name);
+			this.#failIfAway();
 		}
 	}
 
@@ -140,8 +164,15 @@ export class FakeContainerEngine implements ContainerEngine {
 	/** Records a call, and throws the failure set for it, if any. */
 	#receive(method: keyof ContainerEngine, ...args: unknown[]): void {
 		this.calls.push({ method, args });
+		this.#failIfAway();
 		const failure = this.#failures.get(method)?.shift();
 		if (failure) throw failure;
+	}
+
+	#failIfAway(): void {
+		if (this.#away) {
+			throw new ContainerEngineError("Docker does not answer", 0);
+		}
 	}
 
 	#job(name: string): FakeJob {
