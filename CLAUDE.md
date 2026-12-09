@@ -95,7 +95,7 @@ actionlint does not look inside `action.yml`: composite actions (notably `action
 - **Adapters are passed in, never reached globally**, so tests use fakes (like diffpack's injected `Fetcher`).
 - **core uses Node APIs only**, no `Bun.*`. It runs in Electron's main process. Bun stays the package manager and script runner.
 - **Pin exact versions**: dependencies, and actions by commit SHA with a `# vX.Y.Z` comment.
-- **Run test jobs on the Mac only from the private test repo `philfreshman/backyard-test` or fundo**, never from a public repo. `backyard-test` is at `git@github.com:philfreshman/backyard-test.git`.
+- **Run test jobs on the Mac only from repos of mine, public or private.** diffpack's end-to-end tests are the heavy test. The private `philfreshman/backyard-test` (`git@github.com:philfreshman/backyard-test.git`) stays the place for anything that might break. A public repo only once the trust check (#26) is merged and its end-to-end fork check in `backyard-test` has passed (see "Security" in [docs/overview.md](docs/overview.md)).
 
 ## Git and GitHub workflow
 
