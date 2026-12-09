@@ -21,6 +21,29 @@ const passed: NewHistoryEntry = {
 	logPath: "/data/logs/backyard-job-1.log",
 };
 
+/** The `jobs` table as version 1 of the history made it. */
+const VERSION_1_TABLE = `
+	CREATE TABLE jobs (
+		id INTEGER PRIMARY KEY,
+		repo TEXT NOT NULL,
+		workflow TEXT NOT NULL,
+		job TEXT NOT NULL,
+		branch TEXT NOT NULL,
+		job_id INTEGER NOT NULL,
+		run_url TEXT NOT NULL,
+		place TEXT NOT NULL CHECK (place IN ('mac', 'github')),
+		github_reason TEXT
+			CHECK (github_reason IN ('mac-full', 'fork-pr', 'drained')),
+		result TEXT NOT NULL
+			CHECK (result IN ('passed', 'failed', 'cancelled')),
+		finished_at INTEGER NOT NULL,
+		waited_ms INTEGER NOT NULL,
+		duration_ms INTEGER NOT NULL,
+		log_path TEXT
+	);
+	CREATE INDEX jobs_newest_first ON jobs (finished_at DESC, id DESC);
+`;
+
 /** `passed`, finished `minutes` after it, with the changes in `entry`. */
 function later(
 	minutes: number,
@@ -89,6 +112,15 @@ describe("SqliteHistory", () => {
 });
 
 describe("SqliteHistory.forgetLogs", () => {
+	test("keeps how many log pages a job's copy ignored", () => {
+		const history = new SqliteHistory(":memory:");
+
+		const added = history.add({ ...passed, skippedLogPages: 12 });
+
+		expect(history.list().entries).toEqual([added]);
+		expect(added.skippedLogPages).toBe(12);
+	});
+
 	test("forgets the paths of deleted logs and keeps the jobs", () => {
 		const history = new SqliteHistory(":memory:");
 		const deleted = history.add(later(1, { logPath: "/data/logs/old.log" }));
@@ -140,21 +172,39 @@ describe("SqliteHistory, the table's version", () => {
 		return user_version;
 	}
 
-	test("marks a new database with the table's version, 1", () => {
+	test("marks a new database with the table's version, 2", () => {
 		const path = join(folder, "history.sqlite");
 
 		new SqliteHistory(path).close();
 
-		expect(versionOf(path)).toBe(1);
+		expect(versionOf(path)).toBe(2);
+	});
+
+	test("moves a version 1 history to version 2 and keeps its jobs", () => {
+		const path = join(folder, "history.sqlite");
+		const old = new DatabaseSync(path);
+		old.exec(`${VERSION_1_TABLE} PRAGMA user_version = 1;`);
+		old.exec(`INSERT INTO jobs (repo, workflow, job, branch, job_id, run_url,
+			place, result, finished_at, waited_ms, duration_ms, log_path)
+			VALUES ('me/app', 'Test', 'unit', 'main', 101,
+			'https://github.com/me/app/actions/runs/1', 'mac', 'passed',
+			${passed.finishedAt.getTime()}, 14000, 35000,
+			'/data/logs/backyard-job-1.log')`);
+		old.close();
+
+		const history = new SqliteHistory(path);
+		expect(history.list().entries).toEqual([{ id: 1, ...passed }]);
+		history.close();
+		expect(versionOf(path)).toBe(2);
 	});
 
 	test("refuses a history from a newer Backyard, and leaves it as it is", () => {
 		const path = join(folder, "history.sqlite");
 		const newer = new DatabaseSync(path);
-		newer.exec("PRAGMA user_version = 2");
+		newer.exec("PRAGMA user_version = 3");
 		newer.close();
 
 		expect(() => new SqliteHistory(path)).toThrow(/newer Backyard/);
-		expect(versionOf(path)).toBe(2);
+		expect(versionOf(path)).toBe(3);
 	});
 });

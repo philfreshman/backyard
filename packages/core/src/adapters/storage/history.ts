@@ -34,6 +34,12 @@ export interface HistoryEntry {
 	durationMs: number;
 	/** The job's log file; none when it ran on GitHub or its log was deleted. */
 	logPath?: string;
+	/**
+	 * How many pages of the job's log the copy ignored, beyond its cap of
+	 * pages a job may open (see "Security" in docs/overview.md). Only set
+	 * when it ignored any.
+	 */
+	skippedLogPages?: number;
 }
 
 export type NewHistoryEntry = Omit<HistoryEntry, "id">;
@@ -84,6 +90,7 @@ interface JobRow {
 	waited_ms: number;
 	duration_ms: number;
 	log_path: string | null;
+	skipped_log_pages: number;
 }
 
 /** The rows that match the filters `:repo`, `:result` and `:place`; null matches all. */
@@ -91,15 +98,8 @@ const MATCHES = `(:repo IS NULL OR repo = :repo)
 	AND (:result IS NULL OR result = :result)
 	AND (:place IS NULL OR place = :place)`;
 
-/**
- * The version of the `jobs` table this code reads and writes, kept in
- * SQLite's `user_version`. A change to the table raises it and migrates a
- * database from the version before.
- */
-const TABLE_VERSION = 1;
-
-/** The `jobs` table and its index, as version 1 makes them. */
-const CREATE_TABLE = `
+/** The `jobs` table and its index, as version 1 made them. */
+const VERSION_1 = `
 	CREATE TABLE jobs (
 		id INTEGER PRIMARY KEY,
 		repo TEXT NOT NULL,
@@ -122,6 +122,23 @@ const CREATE_TABLE = `
 	CREATE INDEX jobs_newest_first ON jobs (finished_at DESC, id DESC);
 `;
 
+/**
+ * Each version's change to the table, from an empty database on: entry `n`
+ * turns version `n` into version `n + 1`. A change to the table adds one at
+ * the end and leaves the ones before as they are.
+ */
+const MIGRATIONS = [
+	VERSION_1,
+	// Version 2: how many pages of a job's log the copy ignored (#26).
+	"ALTER TABLE jobs ADD COLUMN skipped_log_pages INTEGER NOT NULL DEFAULT 0;",
+];
+
+/**
+ * The version of the `jobs` table this code reads and writes, kept in
+ * SQLite's `user_version`.
+ */
+const TABLE_VERSION = MIGRATIONS.length;
+
 /** The history in a SQLite database file, through Node's `node:sqlite`. */
 export class SqliteHistory implements History {
 	readonly #database: DatabaseSync;
@@ -140,7 +157,10 @@ export class SqliteHistory implements History {
 		}
 	}
 
-	/** Makes the table in a new database, after checking its version. */
+	/**
+	 * Makes the table in a new database, or brings an older one up to date,
+	 * after checking its version.
+	 */
 	#makeTable(path: string): void {
 		const { user_version: version } = this.#database
 			.prepare("PRAGMA user_version")
@@ -150,9 +170,10 @@ export class SqliteHistory implements History {
 				`${path} is from a newer Backyard: its table is version ${version}, this one reads up to ${TABLE_VERSION}`,
 			);
 		}
-		if (version === 0) {
+		if (version < TABLE_VERSION) {
+			const changes = MIGRATIONS.slice(version).join("\n");
 			this.#database.exec(
-				`BEGIN; ${CREATE_TABLE} PRAGMA user_version = ${TABLE_VERSION}; COMMIT;`,
+				`BEGIN; ${changes} PRAGMA user_version = ${TABLE_VERSION}; COMMIT;`,
 			);
 		}
 	}
@@ -162,10 +183,10 @@ export class SqliteHistory implements History {
 			.prepare(
 				`INSERT INTO jobs (repo, workflow, job, branch, job_id, run_url,
 					place, github_reason, result, finished_at, waited_ms,
-					duration_ms, log_path)
+					duration_ms, log_path, skipped_log_pages)
 				VALUES (:repo, :workflow, :job, :branch, :jobId, :runUrl, :place,
 					:githubReason, :result, :finishedAt, :waitedMs, :durationMs,
-					:logPath)`,
+					:logPath, :skippedLogPages)`,
 			)
 			.run({
 				repo: entry.repo,
@@ -181,6 +202,7 @@ export class SqliteHistory implements History {
 				waitedMs: entry.waitedMs,
 				durationMs: entry.durationMs,
 				logPath: entry.logPath ?? null,
+				skippedLogPages: entry.skippedLogPages ?? 0,
 			});
 		return { id: Number(lastInsertRowid), ...entry };
 	}
@@ -246,5 +268,8 @@ function toEntry(row: JobRow): HistoryEntry {
 		waitedMs: row.waited_ms,
 		durationMs: row.duration_ms,
 		...(row.log_path ? { logPath: row.log_path } : {}),
+		...(row.skipped_log_pages > 0
+			? { skippedLogPages: row.skipped_log_pages }
+			: {}),
 	};
 }
