@@ -83,6 +83,8 @@ actionlint does not look inside `action.yml`: composite actions (notably `action
 
 **fallow counts a renamed function or type as new.** A rename commit can fail the audit gate for complexity or dead code that was already there. Run `bun run fallow:audit --base "$(git merge-base origin/development HEAD)"` before a rename and fix real findings in a separate commit before it.
 
+**The hook audits each commit, not only the finished branch.** An export that nothing uses yet fails it as dead code, so add an export in the commit that first uses it.
+
 ## Rules that are easy to break
 
 - **The repo is public.** No secrets in any file, workflow, issue or example. Secrets live in the repos that use Backyard.
