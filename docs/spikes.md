@@ -1,6 +1,6 @@
 # Backyard — spike evidence
 
-The measurements, commands, scripts and run IDs behind the answers in "To verify before building" in [overview.md](overview.md#to-verify-before-building), from milestone 2's spikes. The overview keeps a short answer per point and is the source of truth for the design; this file is the evidence. Each point below starts with the answer as the spike gave it. Point 7 (licenses) was desk research without measurements and stays whole in the overview. A section name in quotes, such as "Security", is a section of the overview.
+The measurements, commands, scripts and run IDs behind the answers in "To verify before building" in [overview.md](overview.md#to-verify-before-building), from milestone 2's spikes. The overview keeps each answer next to what it settles and is the source of truth for the design; this file is the evidence. Each point below starts with the answer as the spike gave it. Point 7 (licenses) was desk research without measurements and stays whole in the overview, in "Docker". A section name in quotes, such as "Security", is a section of the overview.
 
 The scripts are in [`spikes/`](../spikes). Run IDs are runs in the private test repo `philfreshman/backyard-test`.
 
