@@ -3,6 +3,9 @@
 	"version": "0.0.0",
 	"private": true,
 	"type": "module",
+	"dependencies": {
+		"@backyard/core": "workspace:*"
+	},
 	"devDependencies": {
 		"@types/node": "catalog:"
 	}

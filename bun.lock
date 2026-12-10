@@ -16,6 +16,9 @@
     "apps/cli": {
       "name": "@backyard/cli",
       "version": "0.0.0",
+      "dependencies": {
+        "@backyard/core": "workspace:*",
+      },
       "devDependencies": {
         "@types/node": "catalog:",
       },
