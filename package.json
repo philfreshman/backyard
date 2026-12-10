@@ -17,7 +17,8 @@
 		"fallow": "fallow",
 		"fallow:audit": "fallow audit",
 		"typecheck": "tsc --build",
-		"app:dev": "bun run --cwd apps/desktop dev"
+		"app:dev": "bun run --cwd apps/desktop dev",
+		"app:check": "bun scripts/app-check/app-check.ts"
 	},
 	"devDependencies": {
 		"@types/node": "catalog:",
