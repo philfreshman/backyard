@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Spike for issue #13 (throwaway): checks that a fine-grained token with only
-# the permissions in docs/overview.md ("GitHub access") can make every GitHub
-# API call the Backyard app makes, and nothing more.
+# the permissions in docs/github-access.md can make every GitHub API call the
+# Backyard app makes, and nothing more.
 #
 # Usage: GH_TOKEN=<fine-grained token> spikes/token-permissions/check.sh <owner/repo> <workflow file>
 #   owner/repo     a private test repo, never a public one (backyard-test)

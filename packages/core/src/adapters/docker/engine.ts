@@ -3,11 +3,11 @@ import type { RepoName } from "../github/github.ts";
 /**
  * All of Backyard's contact with the container engine: one fresh container
  * per job, and for a repo with Docker access a rootless Docker-in-Docker
- * container next to it (see "One fresh container per job" and "Docker" in
- * docs/overview.md). The app gets one passed in, so tests use
- * `FakeContainerEngine`. It is kept small so that another engine, such as
- * Apple `container`, can be added later; `DockerEngine` talks to any
- * Docker-compatible tool through the Docker API.
+ * container next to it (see "One fresh container per job" in
+ * docs/job-flow.md and "Docker" in docs/docker.md). The app gets one passed
+ * in, so tests use `FakeContainerEngine`. It is kept small so that another
+ * engine, such as Apple `container`, can be added later; `DockerEngine` talks
+ * to any Docker-compatible tool through the Docker API.
  *
  * A job container is known by its name, which is also its one-time runner's
  * name, so the runner GitHub names for a job tells which container runs it.

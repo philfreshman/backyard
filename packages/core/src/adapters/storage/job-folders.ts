@@ -10,7 +10,8 @@ import {
 /**
  * The jobs' `_diag` folders: one fresh folder of the Mac per job container,
  * mounted at the runner's `_diag` folder, where the runner writes the job's
- * log (see "Where the data comes from" and "Security" in docs/overview.md).
+ * log (see "Where the data comes from" in docs/storage.md and "Security" in
+ * docs/security.md).
  * The job can write anything there, so the app reads it as untrusted.
  */
 export interface JobFolders {

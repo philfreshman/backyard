@@ -1,5 +1,5 @@
 // The Electron main process: hosts Backyard's core, without a window for now
-// (see "Backyard app" in docs/overview.md). The logic is in `host.ts`, where
+// (see "Backyard app" in docs/app.md). The logic is in `host.ts`, where
 // tests can reach it; this file only hands it Electron's parts.
 import { join } from "node:path";
 import {

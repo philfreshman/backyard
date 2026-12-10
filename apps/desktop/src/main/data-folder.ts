@@ -1,7 +1,7 @@
 import { isAbsolute, join } from "node:path";
 
 /**
- * The app's data folder (see "Storage" in docs/overview.md): `backyard` in
+ * The app's data folder (see "Storage" in docs/storage.md): `backyard` in
  * the Mac's folder for app data, `~/Library/Application Support`, unless
  * `BACKYARD_DATA_FOLDER` names another one. That must be an absolute path:
  * `bun run app:dev` runs in `apps/desktop`, so a relative one would put the

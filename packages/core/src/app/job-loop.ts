@@ -86,7 +86,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * per free slot, stops runners no job needs, and starts or stops the gates
  * as the capacity rules say. Each runner follows its job in the background
  * until its container is removed and the job's history row written (see
- * "One fresh container per job" in docs/overview.md). Rounds never overlap:
+ * "One fresh container per job" in docs/job-flow.md). Rounds never overlap:
  * a round asked for during one is that same round.
  */
 export class JobLoop {

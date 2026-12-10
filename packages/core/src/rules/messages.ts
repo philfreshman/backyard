@@ -5,7 +5,7 @@ import { settingsChangeSchema, settingsSchema } from "./settings.ts";
 
 // The messages the window (over IPC) and the CLI (over the local socket)
 // exchange with core, defined once (see "Backyard app → Structure" in
-// docs/overview.md). Each schema reads what core answers: in memory and over
+// docs/app.md). Each schema reads what core answers: in memory and over
 // IPC a date is a `Date`, in JSON the text `JSON.stringify` makes of it.
 
 /** A date, as a `Date` or as the ISO 8601 text JSON makes of one. */

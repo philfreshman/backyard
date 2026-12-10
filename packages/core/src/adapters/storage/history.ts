@@ -36,7 +36,7 @@ export interface HistoryEntry {
 	logPath?: string;
 	/**
 	 * How many pages of the job's log the copy ignored, beyond its cap of
-	 * pages a job may open (see "Security" in docs/overview.md). Only set
+	 * pages a job may open (see "Security" in docs/security.md). Only set
 	 * when it ignored any.
 	 */
 	skippedLogPages?: number;

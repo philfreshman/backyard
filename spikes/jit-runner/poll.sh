@@ -40,7 +40,7 @@
 #                 built before those settings, the script sets bun's cache
 #                 and makes the folder writable itself. The spike mounts one
 #                 volume for every repo, writable; the design in
-#                 docs/overview.md mounts the action archives read-only and
+#                 docs/docker.md mounts the action archives read-only and
 #                 keeps the other caches per repo.
 #   LOG_DIR       default ~/Library/Caches/backyard-spike/jit-runner
 #   DIAG_DIR      a folder on the Mac. Default: none. When set, each container

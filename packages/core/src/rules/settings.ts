@@ -25,7 +25,7 @@ const logsFields = z.object({
 
 /**
  * Every setting of the app, with its defaults, as `settings.json` holds them
- * (see "Storage" in docs/overview.md). A setting is added here, with a
+ * (see "Storage" in docs/storage.md). A setting is added here, with a
  * default, by the change that first uses it, so a settings file written
  * before still reads: the setting it lacks gets its default. It is added to
  * its group's fields above too, so `settingsChangeSchema` can change it.
