@@ -65,10 +65,10 @@
 			"allowedVersions": "<10"
 		},
 		{
-			"description": "Node in .nvmrc stays on the major version Electron runs (Node 24 in Electron 45), because core and its tests run in Electron's Node. Lift this together with an Electron that runs a newer Node",
-			"matchManagers": ["nvm"],
-			"matchDepNames": ["node"],
-			"allowedVersions": "<25"
+			"description": "No major updates of Node until a stable Electron officially ships the next Node major (Node 26 comes with Electron 46), because core and its tests run in Electron's Node: in .nvmrc, in the job image's NODE_VERSION and in @types/node, so the types match the Node the code runs on. Minor and patch updates still come. Remove this rule together with the Electron update that moves to Node 26, and move all three to 26 in the same PR",
+			"matchDepNames": ["node", "@types/node"],
+			"matchUpdateTypes": ["major"],
+			"enabled": false
 		},
 		{
 			"description": "The job image's FROM in images/runner/Dockerfile reads its tag from RUNNER_VERSION; that ARG is updated through GitHub releases of actions/runner instead, because GHCR has no release dates for the 14-day delay",

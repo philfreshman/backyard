@@ -13,7 +13,7 @@ ARG RUNNER_VERSION=2.338.2
 FROM ghcr.io/actions/actions-runner:${RUNNER_VERSION}
 
 # renovate: datasource=node-version depName=node
-ARG NODE_VERSION=26.13.1
+ARG NODE_VERSION=24.22.3
 # renovate: datasource=github-releases depName=oven-sh/bun extractVersion=^bun-v(?<version>.+)$
 ARG BUN_VERSION=1.4.5
 # renovate: datasource=npm depName=playwright
