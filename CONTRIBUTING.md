@@ -6,11 +6,12 @@ Read ["Rules that are easy to break"](CLAUDE.md#rules-that-are-easy-to-break) be
 
 ## Setup
 
-You need [Bun](https://bun.sh), at the version in `packageManager` in `package.json`. Nothing else for the TypeScript code. Changes to workflows or actions also need actionlint, shellcheck and [uv](https://docs.astral.sh/uv/); see the end of ["Commands"](CLAUDE.md#commands).
+You need [Bun](https://bun.sh), at the version in `packageManager` in `package.json`, and Node at the version in `.nvmrc` (`nvm install` reads it). Nothing else for the TypeScript code. Changes to workflows or actions also need actionlint, shellcheck and [uv](https://docs.astral.sh/uv/); see the end of ["Commands"](CLAUDE.md#commands).
 
 ```bash
 git clone https://github.com/philfreshman/backyard.git
 cd backyard
+nvm install
 bun install
 ```
 

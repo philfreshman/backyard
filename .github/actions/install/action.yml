@@ -1,9 +1,14 @@
 name: Install
-description: Installs the bun version from packageManager in package.json and the workspace dependencies exactly as bun.lock lists them.
+description: Installs the Node version from .nvmrc, the bun version from packageManager in package.json and the workspace dependencies exactly as bun.lock lists them.
 
 runs:
   using: composite
   steps:
+    # .nvmrc holds the Node that Electron runs, which core and its tests need.
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version-file: .nvmrc
+
     # package.json's packageManager is the one place the bun version is set:
     # CI reads it here, and Renovate updates it.
     - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
