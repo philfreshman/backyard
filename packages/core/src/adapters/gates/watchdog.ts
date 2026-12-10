@@ -3,7 +3,7 @@
  * needs no file of its own and runs with Electron's own Node
  * (`ELECTRON_RUN_AS_NODE=1`). It replaces the spike's bash watchdog
  * (`spikes/gate-runner/watchdog.sh`; see "Gate runners" in
- * docs/overview.md).
+ * docs/job-flow.md).
  *
  * Usage: `node -e WATCHDOG <pid file> <grace ms> <program> [args…]`
  *

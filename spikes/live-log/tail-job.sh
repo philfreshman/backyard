@@ -26,7 +26,7 @@
 # folder for the rest of the job once it is a symlink or not a folder, and
 # opens at most MAX_PAGES pages. Checking and then opening by path leaves a
 # short race; the app opens with O_NOFOLLOW | O_NONBLOCK and checks the open
-# file instead (see "Security" in docs/overview.md).
+# file instead (see "Security" in docs/security.md).
 #
 # Environment:
 #   INTERVAL       seconds between looks at the folder, default 0.2. A page

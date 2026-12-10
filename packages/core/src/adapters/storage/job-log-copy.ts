@@ -64,7 +64,7 @@ interface Page {
  * second after it is complete, so the copy opens each page as soon as it
  * appears; an open file can still be read after it is deleted. Everything in
  * the folder is the job's to write, so it follows the rules in "Security" in
- * docs/overview.md: only files named like pages, `pages` a real folder, no
+ * docs/security.md: only files named like pages, `pages` a real folder, no
  * links or FIFOs, at most `maxPages` pages, lines split at 64 KB, and the
  * copy capped at `maxBytes`.
  */

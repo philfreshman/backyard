@@ -5,7 +5,7 @@ import type { RepoName } from "../github/github.ts";
  * Each repo's gate: GitHub's runner program on the Mac, registered with the
  * repo with only the label `backyard-gate`. No job runs on it; while it is
  * online, `pick-runner` sends the repo's jobs to the Mac (see "Gate runners"
- * in docs/overview.md). The app gets one passed in, so tests use
+ * in docs/job-flow.md). The app gets one passed in, so tests use
  * `FakeGates`; `RunnerGates` is the real one.
  *
  * A gate runs as a child process of the app and stops when the app stops,

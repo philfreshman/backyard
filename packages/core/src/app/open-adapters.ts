@@ -27,7 +27,7 @@ export interface OpenAdaptersOptions {
 /**
  * The real adapters, on the Mac's files, processes, Docker and GitHub, with
  * everything they keep in the data folder (see "Storage" in
- * docs/overview.md).
+ * docs/storage.md).
  */
 export function openAdapters(options: OpenAdaptersOptions): CoreAdapters {
 	const { dataFolder } = options;

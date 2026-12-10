@@ -6,7 +6,7 @@ import type { WaitingJob } from "../../rules/queue.ts";
  * interface knows nothing about how a request is authenticated.
  *
  * The token needs these repository permissions on every repo Backyard serves
- * (see "GitHub access" in docs/overview.md, and #13):
+ * (see "GitHub access" in docs/github-access.md, and #13):
  *
  * | Permission     | Access         | Used by                                                                  |
  * | :------------- | :------------- | :----------------------------------------------------------------------- |

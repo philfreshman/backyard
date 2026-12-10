@@ -4,9 +4,9 @@ Rules for reviewing a pull request in this repo. They come from the findings tha
 
 ## Doc consistency
 
-[docs/overview.md](docs/overview.md) states many design facts in more than one place.
+The design docs in `docs/` state many design facts in more than one place, often in more than one file. The index in [docs/overview.md](docs/overview.md#index) names the file that holds each section.
 
-- When a pull request changes a design statement, every other place in the overview that states it changes in the same pull request. Look at least in Parts, Repo layout, Capacity settings, the Settings list under Main window, Storage, Security, Known limitations and Decisions.
+- When a pull request changes a design statement, every other place in the docs in `docs/` that states it changes in the same pull request. Look at least in Parts and Repo layout (`overview.md`), Capacity settings and the Settings list under Main window (`app.md`), Storage (`storage.md`), `security.md`, `known-limitations.md` and `decisions.md`.
 - A Decisions row and the section it points to say the same thing.
 - Every note that something is not tried yet, untested or needs Philip links the issue that tracks it. A pull request that adds such a note without an issue adds the point to the milestone's "needs Philip" issue (#76 for milestone 4), or opens one.
 

@@ -4,7 +4,7 @@
 # own line of history (`--first-parent`: a pull request merged with a merge
 # commit or squashed counts once, a rebased one once per commit) that changed
 # the folder, as in 2.338.2-5. Run it from the repo root. See "Versions and
-# releases" in docs/overview.md.
+# releases" in docs/releases-and-tooling.md.
 set -euo pipefail
 
 image="${1:?usage: image-tag.sh <folder under images/>}"

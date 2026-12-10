@@ -35,7 +35,7 @@ export interface DockerEngineOptions {
 
 /**
  * The job image, published from `images/runner/` (tag scheme: "Versions and
- * releases" in docs/overview.md).
+ * releases" in docs/releases-and-tooling.md).
  */
 export const JOB_IMAGE = "ghcr.io/philfreshman/backyard-runner:2.338.2-5";
 
@@ -93,7 +93,7 @@ const RUNNER_ID = "backyard.runner-id";
  * The container engine through the Docker API, so any Docker-compatible tool
  * works: OrbStack, Docker Desktop or Colima. The containers and their
  * settings are the ones the milestone 2 spike tested (see "Docker" in
- * docs/overview.md).
+ * docs/docker.md).
  */
 export class DockerEngine implements ContainerEngine {
 	readonly #docker: DockerApi;
@@ -294,7 +294,7 @@ export class DockerEngine implements ContainerEngine {
 				volume(externals, `${RUNNER_HOME}/externals`, true),
 			],
 			// Rootless Docker needs it; a container in it is privileged only
-			// inside its user namespace (see "Security" in docs/overview.md).
+			// inside its user namespace (see "Security" in docs/security.md).
 			privileged: true,
 		});
 		await this.#waitForDocker(dind);

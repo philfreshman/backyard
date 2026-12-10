@@ -1,6 +1,6 @@
 # pick-runner
 
-The composite GitHub Action other repos use to send a job to the Mac or to a GitHub-hosted runner (`philfreshman/backyard/actions/pick-runner@v1`). The design is in "Pick-runner" in [docs/overview.md](../../docs/overview.md).
+The composite GitHub Action other repos use to send a job to the Mac or to a GitHub-hosted runner (`philfreshman/backyard/actions/pick-runner@v1`). The design is in "Pick-runner" in [docs/job-flow.md](../../docs/job-flow.md#pick-runner).
 
 Use it as `@v1`: that tag moves to every new `v1.x.y` release, and a breaking change becomes `v2` without touching it. Until the first release, `v1.0.0`, the tag does not exist yet. How releases are made: "Releases" in [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
@@ -29,7 +29,7 @@ jobs:
 
 | Input | Default | Meaning |
 |:--|:--|:--|
-| `token` | (none) | `RUNNER_STATUS_TOKEN`, a fine-grained token with "Administration: read" (see "Token setup" in the overview) |
+| `token` | (none) | `RUNNER_STATUS_TOKEN`, a fine-grained token with "Administration: read" (see "Token setup" in [docs/github-access.md](../../docs/github-access.md#token-setup)) |
 | `label` | `backyard` | Runner label to answer when the Mac accepts |
 | `gate-label` | `backyard-gate` | Label of the repo's gate runner |
 | `fallback` | `ubuntu-latest` | Runner to answer otherwise |

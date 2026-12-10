@@ -5,7 +5,7 @@
 	// warning. With this on, the run fails and names the file instead.
 	"failOnParseError": true,
 
-	// The zones of core, see "Zones inside core" in docs/overview.md. A file
+	// The zones of core, see "Zones inside core" in docs/app.md. A file
 	// belongs to the first zone whose pattern matches it.
 	"boundaries": {
 		"zones": [

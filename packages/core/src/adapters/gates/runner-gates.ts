@@ -80,7 +80,7 @@ interface RunningGate {
  * The gates, run with GitHub's runner program: one shared install of it,
  * and per repo a folder whose `bin/` holds hard links to it and a stub in
  * place of `Runner.Worker`, so a gate can never run a job (see "Gate
- * runners" in docs/overview.md).
+ * runners" in docs/job-flow.md).
  */
 export class RunnerGates implements Gates {
 	readonly #files: Files;

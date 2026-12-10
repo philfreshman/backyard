@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-The guide for Claude Code in this repo: the commands, the gates, the rules that are easy to break and the git workflow. [docs/overview.md](docs/overview.md) holds the design and the reasons behind it.
+The guide for Claude Code in this repo: the commands, the gates, the rules that are easy to break and the git workflow. The design and the reasons behind it are in `docs/`, starting at [docs/overview.md](docs/overview.md).
 
 [CONTRIBUTING.md](CONTRIBUTING.md) is the short start for people.
 
@@ -21,15 +21,15 @@ It has four parts:
 
 - I am a web developer (TypeScript, React, bun, Vite). I don't know Swift. Prefer stacks I can read and maintain.
 - Plain, direct language. Explain a technical term briefly when you need one.
-- When several decisions need my input, ask them one at a time as clickable choices, recommended option first. Then write the results into `docs/overview.md` once.
+- When several decisions need my input, ask them one at a time as clickable choices, recommended option first. Then write the results into the design docs in `docs/` once.
 - Docker on the Mac is OrbStack.
 
 ## Where to look first
 
-- **[docs/overview.md](docs/overview.md)** is the source of truth: how a job reaches the Mac, the app's structure, storage, security, every decision with its alternatives, and the "To verify" list. Read the sections an issue names before starting it. When a decision changes, update this file in the same PR.
+- **The design docs in `docs/`** are the source of truth, one file per area: how a job reaches the Mac, the app, storage, security, every decision with its alternatives. [docs/overview.md](docs/overview.md) is the entry point; its index names the file that holds each section. Read the index, then only the files and sections an issue names. When a decision changes, update the docs in the same PR.
 - **[CODING_STANDARDS.md](CODING_STANDARDS.md)** is what reviewers check a pull request against: doc consistency, what a job can reach on the Mac, lifecycle and concurrency, and shell robustness. Read it before writing code too.
 - **GitHub milestones 1–6** follow the roadmap at the end of the overview. Each milestone has a parent issue with the order of its sub-issues and the rules that apply to all of them. Read the parent before a sub-issue.
-- **Mockups** of the app: linked in the overview under "Look" (private to me; ask for screenshots if you cannot open them).
+- **Mockups** of the app: linked in `docs/app.md` under "Look" (private to me; ask for screenshots if you cannot open them).
 
 ## Related repos (all in `~/Projects`)
 
@@ -55,7 +55,7 @@ Run from the repo root; each covers every workspace package. They need the Node 
 | `bun run test <path>` | One test file, or one project's folder such as `actions/pick-runner`. A folder that holds several projects, like `actions/`, matches nothing and exits 1 |
 | `bunx fallow guard <file>` | The zone a file belongs to, what it may import and which calls it may not make. Run it before editing a file in core |
 | `bunx fallow list --boundaries` | Every zone, its import rule and how many files it holds |
-| `bun run app:dev` | Runs the desktop app from source (electron-vite), with core's events in the console. Set `BACKYARD_DATA_FOLDER` to the absolute path of a scratch folder whose `repos.json` lists only repos whose test jobs may run on the Mac (see "Rules that are easy to break"), usually `philfreshman/backyard-test`: the job loop runs the jobs of every repo listed there on the Mac. Set `DOCKER_HOST=unix://$HOME/.orbstack/run/docker.sock` too, or the app finds no Docker (see "Known limitations" in the overview). To check that the running app works, use `bun run app:check` instead |
+| `bun run app:dev` | Runs the desktop app from source (electron-vite), with core's events in the console. Set `BACKYARD_DATA_FOLDER` to the absolute path of a scratch folder whose `repos.json` lists only repos whose test jobs may run on the Mac (see "Rules that are easy to break"), usually `philfreshman/backyard-test`: the job loop runs the jobs of every repo listed there on the Mac. Set `DOCKER_HOST=unix://$HOME/.orbstack/run/docker.sock` too, or the app finds no Docker (see `docs/known-limitations.md`). To check that the running app works, use `bun run app:check` instead |
 | `bun run app:check` | Starts the app on a scratch data folder with no repo, sends `status` and `list-jobs` over the control socket, quits it with SIGTERM and checks that it cleaned up; exits non-zero naming the step that failed. `--keep`, then `--data-folder <path>`, reuses the folder, so core starts in a second instead of 30 s or more |
 
 Check workflow and action changes locally before pushing. These tools are not npm packages: install actionlint and shellcheck yourself (for example with Homebrew, which installs the latest actionlint; when a finding differs from CI, match `ACTIONLINT_VERSION` in `ci.yml`), and [uv](https://docs.astral.sh/uv/) for `uvx`. The `sed` part reads the version CI uses, so the command never goes stale.
@@ -78,7 +78,7 @@ bunx --package renovate@"$(sed -n 's/^ *RENOVATE_VERSION: //p' .github/workflows
 
 `bun install` sets up a husky pre-commit hook (`.husky/pre-commit`). It runs typecheck, lint, format check and tests, then `fallow audit` against the commit where the branch left `development`, and stops the commit when any step fails or the audit verdict is not `pass`. It checks the working tree, not only the staged files, so CI is the backstop. Fix the finding; don't skip the hook with `--no-verify`.
 
-CI (`.github/workflows/ci.yml`) runs on every pull request into `development` or `main` and every push to them. Both run the hook's typecheck, lint, format check and tests, and the Docker adapter's integration tests against real Docker on GitHub's arm64 runner (`BACKYARD_DOCKER_TESTS=1`; the hook skips them). A pull request also gets the fallow audit of its changes, the commit-message check and the branch-name check (`<type>/<kebab-case>` with type feat, fix, chore, update, docs, refactor, build, test or ci; `main` only takes `development`); a push gets the full fallow run instead, and a pull request that changes an image builds it for arm64 and runs its `images/<name>/smoke-test.sh` (`build-image.yml`; `publish-images.yml` pushes it after the merge, see "Versions and releases" in the overview). Both also run actionlint, shellcheck over every tracked `.sh` file and zizmor, and run `actions/pick-runner` the way other repos call it: without a token it must answer `ubuntu-latest`, and a second job puts that answer in `runs-on`. CI's "All checks passed" job is the only required check. Two rulesets in the repo settings protect the branches: `development` and `main` take changes only through a pull request whose "All checks passed" is green, and cannot be force-pushed or deleted; `main` also takes only merge commits, so it shares its history with `development`. Nobody can bypass them, including the repo admin.
+CI (`.github/workflows/ci.yml`) runs on every pull request into `development` or `main` and every push to them. Both run the hook's typecheck, lint, format check and tests, and the Docker adapter's integration tests against real Docker on GitHub's arm64 runner (`BACKYARD_DOCKER_TESTS=1`; the hook skips them). A pull request also gets the fallow audit of its changes, the commit-message check and the branch-name check (`<type>/<kebab-case>` with type feat, fix, chore, update, docs, refactor, build, test or ci; `main` only takes `development`); a push gets the full fallow run instead, and a pull request that changes an image builds it for arm64 and runs its `images/<name>/smoke-test.sh` (`build-image.yml`; `publish-images.yml` pushes it after the merge, see `docs/releases-and-tooling.md`). Both also run actionlint, shellcheck over every tracked `.sh` file and zizmor, and run `actions/pick-runner` the way other repos call it: without a token it must answer `ubuntu-latest`, and a second job puts that answer in `runs-on`. CI's "All checks passed" job is the only required check. Two rulesets in the repo settings protect the branches: `development` and `main` take changes only through a pull request whose "All checks passed" is green, and cannot be force-pushed or deleted; `main` also takes only merge commits, so it shares its history with `development`. Nobody can bypass them, including the repo admin.
 
 actionlint does not look inside `action.yml`: composite actions (notably `actions/pick-runner`) keep their shell logic in `.sh` files so shellcheck covers it, and their `run:` steps stay one-line calls. A zizmor or actionlint finding is fixed, or ignored on its line with a comment saying why; never ignored for a whole file or rule.
 
@@ -96,7 +96,7 @@ actionlint does not look inside `action.yml`: composite actions (notably `action
 - **Adapters are passed in, never reached globally**, so tests use fakes (like diffpack's injected `Fetcher`).
 - **core uses Node APIs only**, no `Bun.*`. It runs in Electron's main process. Bun stays the package manager and script runner.
 - **Pin exact versions**: dependencies, and actions by commit SHA with a `# vX.Y.Z` comment.
-- **Run test jobs on the Mac only from repos of mine, public or private.** diffpack's end-to-end tests are the heavy test. The private `philfreshman/backyard-test` (`git@github.com:philfreshman/backyard-test.git`) stays the place for anything that might break. A public repo only once the trust check (#26) is merged and its end-to-end fork check in `backyard-test` has passed (see "Security" in [docs/overview.md](docs/overview.md)).
+- **Run test jobs on the Mac only from repos of mine, public or private.** diffpack's end-to-end tests are the heavy test. The private `philfreshman/backyard-test` (`git@github.com:philfreshman/backyard-test.git`) stays the place for anything that might break. A public repo only once the trust check (#26) is merged and its end-to-end fork check in `backyard-test` has passed (see [docs/security.md](docs/security.md)).
 
 ## Git and GitHub workflow
 
@@ -110,7 +110,7 @@ actionlint does not look inside `action.yml`: composite actions (notably `action
 
 ## Renovate and pinned tool versions
 
-Renovate (`renovate.json`, run daily by `.github/workflows/renovate.yml`) opens one grouped PR into `development` on Saturdays and merges it itself once every check is green. A tool version pinned in a workflow or Dockerfile needs a `# renovate: datasource=… depName=…` comment right above its `*_VERSION` key, or Renovate never updates it. In workflows and actions only, a release download checked against a SHA-256 puts its `*_SHA256` key between the comment and the `*_VERSION` key (see actionlint in `ci.yml`); the manager for that does not read Dockerfiles, and a key between the comment and the `ARG` there stops Renovate from seeing the version at all. A GHCR image gets no release dates, so its version comes from GitHub releases (`docs/overview.md`, "Repo tooling"). The same goes for Docker Hub's `docker` image: it has too many tags for a signed-out Renovate to read their dates, so the Docker-in-Docker image takes its Docker version from `moby/moby`'s releases. The bun version is `packageManager` in `package.json` and `constraints.bun` in `renovate.json`; change both together.
+Renovate (`renovate.json`, run daily by `.github/workflows/renovate.yml`) opens one grouped PR into `development` on Saturdays and merges it itself once every check is green. A tool version pinned in a workflow or Dockerfile needs a `# renovate: datasource=… depName=…` comment right above its `*_VERSION` key, or Renovate never updates it. In workflows and actions only, a release download checked against a SHA-256 puts its `*_SHA256` key between the comment and the `*_VERSION` key (see actionlint in `ci.yml`); the manager for that does not read Dockerfiles, and a key between the comment and the `ARG` there stops Renovate from seeing the version at all. A GHCR image gets no release dates, so its version comes from GitHub releases (`docs/releases-and-tooling.md`, "Repo tooling"). The same goes for Docker Hub's `docker` image: it has too many tags for a signed-out Renovate to read their dates, so the Docker-in-Docker image takes its Docker version from `moby/moby`'s releases. The bun version is `packageManager` in `package.json` and `constraints.bun` in `renovate.json`; change both together.
 
 ## Adding a package
 

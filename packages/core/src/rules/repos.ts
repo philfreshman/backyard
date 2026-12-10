@@ -15,6 +15,6 @@ export const repoSchema = z.object({
 	name: repoNameSchema,
 	/** I paused the repo: its jobs go to GitHub. */
 	paused: z.boolean(),
-	/** Its jobs get their own Docker (see "Docker" in docs/overview.md). */
+	/** Its jobs get their own Docker (see "Docker" in docs/docker.md). */
 	dockerAccess: z.boolean(),
 });

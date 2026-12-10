@@ -5,7 +5,7 @@ name: Build image
 # with `publish` pushes it to ghcr.io/philfreshman/backyard-<image>. ci.yml
 # calls it on pull requests (nothing is pushed), publish-images.yml after a
 # merge into development. An image joins by adding its folder to the matrix
-# in both. Tag scheme: "Versions and releases" in docs/overview.md.
+# in both. Tag scheme: "Versions and releases" in docs/releases-and-tooling.md.
 on:
   workflow_call:
     inputs:
@@ -97,7 +97,7 @@ jobs:
       # profile no privileges in a user namespace it creates, so rootlesskit
       # in the dind-rootless image (uid 1001 in a privileged container) fails
       # with "fork/exec /proc/self/exe: operation not permitted". The Mac's
-      # Docker VM has no such rule (see "Docker" in docs/overview.md). Turning
+      # Docker VM has no such rule (see "Docker" in docs/docker.md). Turning
       # it off gives the job nothing it could not do already: the runner user
       # has passwordless sudo, and the runner is thrown away after the job.
       - name: Allow user namespaces for rootless Docker

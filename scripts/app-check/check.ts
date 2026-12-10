@@ -232,7 +232,7 @@ class Run {
 		}
 	}
 
-	/** Only my user may reach the socket (see "Security" in docs/overview.md). */
+	/** Only my user may reach the socket (see "Security" in docs/security.md). */
 	#checkModes(): void {
 		expectMode(this.#folder.socket, "socket", 0o600);
 		expectMode(this.#folder.path, "folder", 0o700);

@@ -4,7 +4,8 @@ name: Publish images
 # yet, checks it with its smoke test and pushes it (build-image.yml). Only
 # development publishes, never main: the tag counts development's merges, and
 # the app pins an image by its tag, so an image is ready as soon as the change
-# that makes it is merged. See "Versions and releases" in docs/overview.md.
+# that makes it is merged. See "Versions and releases" in
+# docs/releases-and-tooling.md.
 on:
   push:
     branches: [development]

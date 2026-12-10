@@ -1,6 +1,6 @@
 # Contributing to Backyard
 
-This page takes you from a fresh clone to an open pull request. The full reference is [CLAUDE.md](CLAUDE.md): it is written for Claude Code, but every command and rule in it applies to people too. The design, and the reasons behind it, are in [docs/overview.md](docs/overview.md).
+This page takes you from a fresh clone to an open pull request. The full reference is [CLAUDE.md](CLAUDE.md): it is written for Claude Code, but every command and rule in it applies to people too. The design, and the reasons behind it, are in `docs/`, starting at [docs/overview.md](docs/overview.md).
 
 Read ["Rules that are easy to break"](CLAUDE.md#rules-that-are-easy-to-break) before your first change. The repo is public, and Backyard runs jobs on a real Mac, so some mistakes leak secrets or let untrusted code onto that Mac.
 
@@ -62,14 +62,14 @@ The release version is worked out from these types (see "Releases" below), so a 
 
 1. Open the pull request into `development`, never into `main`.
 2. Say what the change does and why, and link the issue it closes.
-3. If the change alters a decision in the design, update [docs/overview.md](docs/overview.md) in the same pull request.
+3. If the change alters a decision in the design, update the design docs in `docs/` in the same pull request; the index in [docs/overview.md](docs/overview.md#index) names the file that holds each section.
 4. Wait for "All checks passed" to go green.
 
 `main` only receives release pull requests from `development`. Renovate opens and merges its own dependency pull requests (see ["Renovate and pinned tool versions"](CLAUDE.md#renovate-and-pinned-tool-versions)).
 
 ## Releases
 
-Releases are for the `pick-runner` action. Other repos use it as `@v1`, so a change reaches them only when it is released, and a breaking change never reaches them unasked. The design is in "Versions and releases" in [docs/overview.md](docs/overview.md).
+Releases are for the `pick-runner` action. Other repos use it as `@v1`, so a change reaches them only when it is released, and a breaking change never reaches them unasked. The design is in "Versions and releases" in [docs/releases-and-tooling.md](docs/releases-and-tooling.md#versions-and-releases).
 
 A release starts when a release pull request from `development` is merged into `main`. `.github/workflows/release.yml` then runs semantic-release, which reads the commits since the last tag:
 

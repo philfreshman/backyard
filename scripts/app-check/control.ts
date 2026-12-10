@@ -1,6 +1,6 @@
 import { createConnection } from "node:net";
 
-/** A message to the running app (see "The control socket" in docs/overview.md). */
+/** A message to the running app (see docs/control-socket.md). */
 export type ControlMessage = { type: string } & Record<string, unknown>;
 
 /** The app's answer to one message. */

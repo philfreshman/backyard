@@ -65,7 +65,7 @@ export interface ControlSocket {
 
 /**
  * Serves core's messages on a Unix socket, readable only by the Mac user
- * the app runs as (see "The control socket" in docs/overview.md). A client
+ * the app runs as (see docs/control-socket.md). A client
  * sends one message as a line of JSON and gets one line back; after a
  * `subscribe`, one line per event follows until either side closes.
  *

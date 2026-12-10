@@ -141,7 +141,7 @@ export class AppRun {
  * The environment of the app: the scratch data folder, the `PATH` with the
  * right Node, and OrbStack's Docker unless `DOCKER_HOST` names another (the
  * app finds no Docker otherwise, see "Known limitations" in
- * docs/overview.md).
+ * docs/known-limitations.md).
  */
 function appEnvironment(options: AppStart): NodeJS.ProcessEnv {
 	return {

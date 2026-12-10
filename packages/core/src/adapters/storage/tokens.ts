@@ -6,7 +6,7 @@ import type { Store } from "./store.ts";
 /**
  * The GitHub tokens the app keeps: its own (`app`), and the value it sets
  * as `RUNNER_STATUS_TOKEN` in each repo it adds (`runnerStatus`). See
- * "GitHub access" in docs/overview.md.
+ * "GitHub access" in docs/github-access.md.
  */
 export type TokenName = "app" | "runnerStatus";
 

@@ -24,7 +24,7 @@ const { maxParallelJobs, whenFull, maxTotalJobs } =
 
 /**
  * The capacity settings, with their defaults. See "Capacity settings" in
- * docs/overview.md. To nest it with defaults, use `.prefault({})`: zod 4's
+ * docs/app.md. To nest it with defaults, use `.prefault({})`: zod 4's
  * `.default({})` returns `{}` as it is, without the defaults inside.
  */
 export const capacitySettingsSchema = z
