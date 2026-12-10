@@ -264,6 +264,19 @@ export function answerSchema<Type extends RequestType>(type: Type) {
 	]);
 }
 
+/**
+ * What a message of type `Type` answers when it succeeds, as a client reads
+ * it with `answerSchema`: dates as `Date`.
+ */
+export type ReadResult<Type extends RequestType> = z.output<
+	(typeof resultSchemas)[Type]
+>;
+
+/** The answer to a message of type `Type`, as a client reads it. */
+export type ReadAnswer<Type extends RequestType> =
+	| { ok: true; result: ReadResult<Type> }
+	| ErrorAnswer;
+
 /** The answer core gives to a message of type `Type`. */
 export type Answer<Type extends RequestType = RequestType> =
 	| { ok: true; result: Result<Type> }

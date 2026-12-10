@@ -15,7 +15,7 @@ nvm install
 bun install
 ```
 
-`bun install` installs the exact versions in `bun.lock` and sets up the pre-commit hook. `bun run app:dev` starts the desktop app from source; so far it has no window and only runs the gates of the repos in its data folder (see "Commands" in CLAUDE.md). `bun run app:check` starts it on a scratch data folder, talks to it and quits it, to check that it works. The CLI arrives later.
+`bun install` installs the exact versions in `bun.lock` and sets up the pre-commit hook. `bun run app:dev` starts the desktop app from source; so far it has no window and only runs the gates of the repos in its data folder (see "Commands" in CLAUDE.md). `bun run app:check` starts it on a scratch data folder, talks to it and quits it, to check that it works. `bun run cli:install` installs the `backyard` CLI, which talks to the running app.
 
 ## Everyday commands
 
