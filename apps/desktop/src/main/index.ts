@@ -4,12 +4,12 @@
 import { join } from "node:path";
 import {
 	Core,
+	dataFolder,
 	openAdapters,
 	serveControlSocket,
 	socketPath,
 } from "@backyard/core";
 import { app, Menu, safeStorage } from "electron";
-import { dataFolder } from "./data-folder.ts";
 import { runHost } from "./host.ts";
 
 const data = chooseDataFolder();
