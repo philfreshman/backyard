@@ -11,10 +11,21 @@ export RUST_LOG="${RUST_LOG:-error}"
 
 # Every step runs on the Node major in .nvmrc, the Node inside Electron. On an
 # older one vp stops with an unclear error (Node 18: no `styleText` in
-# node:util), so say plainly which Node is missing.
+# node:util). A shell may start on another Node (the Claude desktop app's
+# shells start on Node 18), so the hook puts an nvm install of the needed major
+# first on PATH, as it does for bun, and says plainly when there is none.
 NEEDED_NODE="$(cut -d. -f1 .nvmrc)"
-if [ "$(node --version | sed 's/^v//; s/\..*//')" != "$NEEDED_NODE" ]; then
-  echo "This shell runs Node $(node --version), but the checks need Node $NEEDED_NODE (see .nvmrc). Switch with \`nvm install\`, which installs it if needed."
+node_major() { node --version 2>/dev/null | sed 's/^v//; s/\..*//'; }
+if [ "$(node_major)" != "$NEEDED_NODE" ]; then
+  for dir in "${NVM_DIR:-$HOME/.nvm}/versions/node/v$NEEDED_NODE".*/bin; do
+    if [ -x "$dir/node" ]; then
+      export PATH="$dir:$PATH"
+      break
+    fi
+  done
+fi
+if [ "$(node_major)" != "$NEEDED_NODE" ]; then
+  echo "The checks need Node $NEEDED_NODE (see .nvmrc), but this shell runs $(node --version 2>/dev/null || echo no Node) and nvm has no Node $NEEDED_NODE. Install it with \`nvm install\`."
   exit 1
 fi
 
