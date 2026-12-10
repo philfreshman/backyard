@@ -31,7 +31,7 @@ export type GateOfflineReason =
 	| "repo-paused"
 	| "full";
 
-export type GateState =
+export type GateDecision =
 	| { online: true }
 	| { online: false; reason: GateOfflineReason };
 
@@ -40,7 +40,7 @@ export type GateState =
  * quitting nor paused, Docker answers, the repo is not paused and the capacity
  * rule accepts work. Otherwise it names the first reason that holds.
  */
-export function gateState(input: GateInput): GateState {
+export function gateState(input: GateInput): GateDecision {
 	const reason = offlineReason(input);
 	return reason === undefined ? { online: true } : { online: false, reason };
 }
