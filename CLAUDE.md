@@ -15,7 +15,7 @@ It has four parts:
 - **Job image**: the Docker image each job runs in, published to `ghcr.io/philfreshman/backyard-runner`.
 - **Docker-in-Docker image**: rootless Docker that the app starts next to each job of a repo with Docker access, published to `ghcr.io/philfreshman/backyard-dind-rootless`.
 
-**Status:** the repo tooling, the `pick-runner` action (first release still to come) and both images are done. The app is being built (milestone 4): the desktop app runs core without a window, whose job loop polls GitHub, runs each waiting job in a fresh container and starts and stops the gates, and it serves the control socket the CLI will use. Work follows the milestones on GitHub.
+**Status:** the repo tooling, the `pick-runner` action (first release still to come) and both images are done. The app is being built (milestone 4): the desktop app runs core without a window, whose job loop polls GitHub, runs each waiting job in a fresh container and starts and stops the gates, and it serves the control socket the `backyard` CLI uses. Work follows the milestones on GitHub.
 
 ## Working with me
 
@@ -56,6 +56,7 @@ Run from the repo root; each covers every workspace package. They need the Node 
 | `bunx fallow guard <file>` | The zone a file belongs to, what it may import and which calls it may not make. Run it before editing a file in core |
 | `bunx fallow list --boundaries` | Every zone, its import rule and how many files it holds |
 | `bun run app:dev` | Runs the desktop app from source (electron-vite), with core's events in the console. Set `BACKYARD_DATA_FOLDER` to the absolute path of a scratch folder whose `repos.json` lists only repos whose test jobs may run on the Mac (see "Rules that are easy to break"), usually `philfreshman/backyard-test`: the job loop runs the jobs of every repo listed there on the Mac. Set `DOCKER_HOST=unix://$HOME/.orbstack/run/docker.sock` too, or the app finds no Docker (see `docs/known-limitations.md`). To check that the running app works, use `bun run app:check` instead |
+| `bun run cli:install` | Compiles the `backyard` CLI into one file and installs it in `~/.local/bin` (or `BACKYARD_BIN_DIR`). It talks to the app running on the same data folder, so set `BACKYARD_DATA_FOLDER` as for `app:dev` |
 | `bun run app:check` | Starts the app on a scratch data folder with no repo, sends `status` and `list-jobs` over the control socket, quits it with SIGTERM and checks that it cleaned up; exits non-zero naming the step that failed. `--keep`, then `--data-folder <path>`, reuses the folder, so core starts in a second instead of 30 s or more |
 
 Check workflow and action changes locally before pushing. These tools are not npm packages: install actionlint and shellcheck yourself (for example with Homebrew, which installs the latest actionlint; when a finding differs from CI, match `ACTIONLINT_VERSION` in `ci.yml`), and [uv](https://docs.astral.sh/uv/) for `uvx`. The `sed` part reads the version CI uses, so the command never goes stale.
