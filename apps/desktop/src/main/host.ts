@@ -18,10 +18,17 @@ export interface HostedCore {
 	onEvent(listener: (event: CoreEvent) => void): () => void;
 }
 
-export interface HostOptions {
+/** The control socket while it serves: `serveControlSocket` from core. */
+export interface ControlServer {
+	close(): Promise<void>;
+}
+
+export interface HostOptions<Hosted extends HostedCore = HostedCore> {
 	app: HostApp;
 	/** Builds core. Called once the app is ready: `safeStorage` works only then. */
-	openCore: () => HostedCore;
+	openCore: () => Hosted;
+	/** Serves core's messages to the CLI on the control socket. */
+	serveControl: (core: Hosted) => Promise<ControlServer>;
 	/** Sets up the menu with "Quit", once the app is ready. */
 	showMenu: () => void;
 	/** Where the host hears SIGINT and SIGTERM: `process`. */
@@ -36,7 +43,9 @@ export interface HostOptions {
  * Runs Backyard's core in the Electron app, without a window: starts it once
  * the app is ready, and stops it before the app quits.
  */
-export async function runHost(options: HostOptions): Promise<void> {
+export async function runHost<Hosted extends HostedCore>(
+	options: HostOptions<Hosted>,
+): Promise<void> {
 	const { app } = options;
 	if (!app.requestSingleInstanceLock()) {
 		options.log("Backyard is already running.");
@@ -56,13 +65,47 @@ export async function runHost(options: HostOptions): Promise<void> {
 	);
 }
 
-async function startCore(options: HostOptions): Promise<void> {
+/**
+ * Serves the control socket, then starts core: the CLI can then tell
+ * whether core is still starting, or why it could not start. A quit that
+ * comes while the socket starts is held back until it is closed again, and
+ * core does not start.
+ */
+async function startCore<Hosted extends HostedCore>(
+	options: HostOptions<Hosted>,
+): Promise<void> {
 	const { app, log } = options;
 	const core = options.openCore();
 	core.onEvent((event) => log(describe(event)));
-	stopBeforeQuit(app, core, log);
+	const control = options.serveControl(core).catch((error: unknown) => {
+		// The app works without it: only the CLI cannot reach it.
+		log(
+			`The control socket could not start, so the CLI cannot reach Backyard: ${messageOf(error)}`,
+		);
+		return undefined;
+	});
+	let quitting = false;
+	stopBeforeQuit(
+		app,
+		async () => {
+			quitting = true;
+			await stopAll(core, await control);
+		},
+		log,
+	);
+	await control;
+	if (quitting) return;
 	await core.start();
 	log("Backyard is running.");
+}
+
+/** Closes the control socket, so no change comes in while core stops, then stops core. */
+async function stopAll(
+	core: HostedCore,
+	control: ControlServer | undefined,
+): Promise<void> {
+	await control?.close();
+	await core.stop();
 }
 
 /**
@@ -73,12 +116,13 @@ async function startCore(options: HostOptions): Promise<void> {
 const QUIT_TIME_LIMIT_MS = 30_000;
 
 /**
- * Holds the app back when it is asked to quit, until core has stopped and
- * taken the gates offline, or for at most `QUIT_TIME_LIMIT_MS`, then quits it.
+ * Holds the app back when it is asked to quit, until `stop` has stopped
+ * core and taken the gates offline, or for at most `QUIT_TIME_LIMIT_MS`,
+ * then quits it.
  */
 function stopBeforeQuit(
 	app: HostApp,
-	core: HostedCore,
+	stop: () => Promise<void>,
 	log: HostOptions["log"],
 ): void {
 	let stopped = false;
@@ -86,7 +130,7 @@ function stopBeforeQuit(
 	app.on("before-quit", (event) => {
 		if (stopped) return;
 		event.preventDefault();
-		stopping ??= stopWithin(core, QUIT_TIME_LIMIT_MS).then((outcome) => {
+		stopping ??= stopWithin(stop, QUIT_TIME_LIMIT_MS).then((outcome) => {
 			log(outcome);
 			stopped = true;
 			app.quit();
@@ -94,8 +138,11 @@ function stopBeforeQuit(
 	});
 }
 
-/** Stops core, and answers how that went, after `limitMs` at the latest. */
-async function stopWithin(core: HostedCore, limitMs: number): Promise<string> {
+/** Runs `stop`, and answers how that went, after `limitMs` at the latest. */
+async function stopWithin(
+	stop: () => Promise<void>,
+	limitMs: number,
+): Promise<string> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const timeUp = new Promise<string>((resolve) => {
 		timer = setTimeout(
@@ -106,7 +153,7 @@ async function stopWithin(core: HostedCore, limitMs: number): Promise<string> {
 			limitMs,
 		);
 	});
-	const stopped = core.stop().then(
+	const stopped = stop().then(
 		() => "Backyard has stopped.",
 		(error: unknown) => `Backyard could not stop cleanly: ${messageOf(error)}`,
 	);

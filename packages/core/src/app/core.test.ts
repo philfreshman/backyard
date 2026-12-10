@@ -9,12 +9,14 @@ import {
 	FakeJobFolders,
 	FakeJobLogs,
 	MemoryStore,
+	MemoryTokens,
 } from "../adapters/storage/fake.ts";
 import { SqliteHistory } from "../adapters/storage/history.ts";
 import type { RepoList } from "../adapters/storage/repo-list.ts";
 import type { Store } from "../adapters/storage/store.ts";
+import { jobListSchema, statusSchema } from "../rules/messages.ts";
 import { type Settings, settingsSchema } from "../rules/settings.ts";
-import { Core, type CoreEvent } from "./core.ts";
+import { Core, CoreError, type CoreEvent } from "./core.ts";
 
 function repo(name: string, paused = false) {
 	return { name, paused, dockerAccess: false };
@@ -64,6 +66,7 @@ interface Fakes {
 	github: FakeGitHub;
 	engine: FakeContainerEngine;
 	clock: FakeClock;
+	tokens: MemoryTokens;
 }
 
 function coreWith(repos: RepoList["repos"], fakes: Partial<Fakes> = {}) {
@@ -77,6 +80,7 @@ function coreWith(repos: RepoList["repos"], fakes: Partial<Fakes> = {}) {
 		jobLogs: new FakeJobLogs(),
 		jobFolders: new FakeJobFolders(),
 		clock: new FakeClock(),
+		tokens: new MemoryTokens({ runnerStatus: "status-token" }),
 		...fakes,
 	};
 	const core = new Core(all);
@@ -277,3 +281,438 @@ describe("Core", () => {
 		expect(github.calls).toEqual([]);
 	});
 });
+
+describe("Core changes while it runs", () => {
+	test("pause takes every gate offline, and resume brings them back", async () => {
+		const { core, gates } = coreWith([repo("me/app"), repo("me/site")]);
+		await core.start();
+		await until(() => gates.running.size === 2);
+
+		await core.pause();
+		expect(gates.running).toEqual(new Set());
+
+		await core.resume();
+		expect(gates.running).toEqual(new Set(["me/app", "me/site"]));
+	});
+
+	test("a change before core runs, after it failed to start or once it stops is refused", async () => {
+		const gates = new FakeGates();
+		gates.failNext("install", new GateError("The download failed"));
+		const { core } = coreWith([repo("me/app")], { gates });
+
+		await expect(core.pause()).rejects.toEqual(
+			new CoreError("not-running", "Backyard is still starting"),
+		);
+		await expect(core.start()).rejects.toThrow("The download failed");
+		await expect(core.pause()).rejects.toEqual(
+			new CoreError(
+				"not-running",
+				"Backyard could not start: The download failed",
+			),
+		);
+		await core.stop();
+		await expect(core.resume()).rejects.toEqual(
+			new CoreError("not-running", "Backyard is quitting"),
+		);
+	});
+
+	test("pause and resume of one repo keep its state in the repo list and change only its gate", async () => {
+		const repos = new MemoryStore<RepoList>({
+			repos: [repo("me/app"), repo("me/site")],
+		});
+		const { core, gates } = coreWith([], { repos });
+		await core.start();
+		await until(() => gates.running.size === 2);
+
+		await core.pause("me/app");
+		expect(gates.running).toEqual(new Set(["me/site"]));
+		expect(repos.value.repos).toEqual([repo("me/app", true), repo("me/site")]);
+
+		await core.resume("me/app");
+		expect(gates.running).toEqual(new Set(["me/app", "me/site"]));
+		expect(repos.value.repos).toEqual([repo("me/app"), repo("me/site")]);
+	});
+
+	test("a change to a repo Backyard does not serve is refused", async () => {
+		const { core } = coreWith([repo("me/app")]);
+		await core.start();
+
+		await expect(core.pause("me/other")).rejects.toEqual(
+			new CoreError("unknown-repo", "Backyard does not serve me/other"),
+		);
+	});
+
+	test("changeSettings keeps the settings not named, saves them and polls at the new interval", async () => {
+		const settings = new MemoryStore(defaultSettings);
+		const { core, clock, polls } = coreWith([repo("me/app")], { settings });
+		await core.start();
+		await until(() => clock.sleeping === 1);
+
+		const changed = await core.changeSettings({
+			capacity: { maxParallelJobs: 1 },
+			github: { pollSeconds: 5 },
+		});
+
+		const expected = settingsSchema.parse({
+			capacity: { maxParallelJobs: 1 },
+			github: { pollSeconds: 5 },
+		});
+		expect(changed).toEqual(expected);
+		expect(settings.value).toEqual(expected);
+		clock.advance(2_000);
+		await until(() => polls() === 2 && clock.sleeping === 1);
+		expect(clock.nextWakeAt).toEqual(new Date("2026-12-01T10:00:07Z"));
+	});
+
+	test("changeSettings refuses settings that do not fit together, and keeps the stored ones", async () => {
+		const settings = new MemoryStore(defaultSettings);
+		const { core } = coreWith([], { settings });
+		await core.start();
+
+		await expect(
+			core.changeSettings({
+				capacity: { whenFull: "queue", maxTotalJobs: 2 },
+			}),
+		).rejects.toEqual(
+			new CoreError(
+				"invalid-settings",
+				"capacity.maxTotalJobs: Max total jobs must be at least max parallel jobs",
+			),
+		);
+		expect(settings.value).toEqual(defaultSettings);
+	});
+
+	test("addRepo sets the repo's RUNNER_STATUS_TOKEN, registers its gate, keeps it in the repo list and brings its gate online", async () => {
+		const repos = new MemoryStore<RepoList>({ repos: [repo("me/app")] });
+		const { core, gates, github } = coreWith([], { repos });
+		await core.start();
+		await until(() => gates.running.size === 1);
+
+		const added = await core.addRepo("me/new", { dockerAccess: true });
+
+		expect(added).toEqual({
+			name: "me/new",
+			paused: false,
+			dockerAccess: true,
+		});
+		expect(github.secrets.get("me/new")).toBe("status-token");
+		expect(repos.value.repos).toEqual([repo("me/app"), added]);
+		expect(gates.running).toEqual(new Set(["me/app", "me/new"]));
+	});
+
+	test("addRepo refuses a repo Backyard serves already", async () => {
+		const { core, github } = coreWith([repo("me/app")]);
+		await core.start();
+
+		await expect(
+			core.addRepo("me/app", { dockerAccess: false }),
+		).rejects.toEqual(
+			new CoreError("repo-exists", "Backyard serves me/app already"),
+		);
+		expect(github.secrets.size).toBe(0);
+	});
+
+	test("repo names are the same in any case, as on GitHub", async () => {
+		const repos = new MemoryStore<RepoList>({ repos: [repo("me/app")] });
+		const { core, gates } = coreWith([], { repos });
+		await core.start();
+
+		await expect(
+			core.addRepo("Me/App", { dockerAccess: false }),
+		).rejects.toEqual(
+			new CoreError("repo-exists", "Backyard serves Me/App already"),
+		);
+		await core.pause("ME/APP");
+		expect(repos.value.repos).toEqual([repo("me/app", true)]);
+		await core.removeRepo("Me/app");
+		expect(repos.value.repos).toEqual([]);
+		expect(gates.added).toEqual(new Set());
+	});
+
+	test("addRepo needs the RUNNER_STATUS_TOKEN value first, and changes nothing without it", async () => {
+		const repos = new MemoryStore<RepoList>({ repos: [] });
+		const { core, github, gates } = coreWith([], {
+			repos,
+			tokens: new MemoryTokens(),
+		});
+		await core.start();
+
+		await expect(
+			core.addRepo("me/new", { dockerAccess: false }),
+		).rejects.toEqual(
+			new CoreError(
+				"no-runner-status-token",
+				"Give Backyard the RUNNER_STATUS_TOKEN value first: it sets it as a secret in every repo it serves",
+			),
+		);
+		expect(github.secrets.size).toBe(0);
+		expect(gates.added.size).toBe(0);
+		expect(repos.value.repos).toEqual([]);
+	});
+
+	test("addRepo whose gate cannot be registered leaves the repo list as it was", async () => {
+		const repos = new MemoryStore<RepoList>({ repos: [] });
+		const gates = new FakeGates();
+		const { core } = coreWith([], { repos, gates });
+		await core.start();
+		gates.failNext("add", new GateError("GitHub refused the registration"));
+
+		await expect(
+			core.addRepo("me/new", { dockerAccess: false }),
+		).rejects.toThrow("GitHub refused the registration");
+		expect(repos.value.repos).toEqual([]);
+	});
+
+	test("addRepo removes the gate it registered when the repo list cannot be saved", async () => {
+		const repos = new MemoryStore<RepoList>({ repos: [] });
+		repos.save = () => Promise.reject(new Error("The disk is full"));
+		const { core, gates } = coreWith([], { repos });
+		await core.start();
+
+		await expect(
+			core.addRepo("me/new", { dockerAccess: false }),
+		).rejects.toThrow("The disk is full");
+		expect(gates.added).toEqual(new Set());
+	});
+
+	test("removeRepo removes the repo's gate and its registration, and takes it off the repo list", async () => {
+		const repos = new MemoryStore<RepoList>({
+			repos: [repo("me/app"), repo("me/site")],
+		});
+		const { core, gates, github } = coreWith([], { repos });
+		await core.start();
+		await until(() => gates.running.size === 2);
+
+		await core.removeRepo("me/site");
+
+		expect(gates.added).toEqual(new Set(["me/app"]));
+		expect(gates.running).toEqual(new Set(["me/app"]));
+		expect(repos.value.repos).toEqual([repo("me/app")]);
+		expect(github.calls).toContainEqual({
+			method: "forget",
+			args: ["me/site"],
+		});
+	});
+
+	test("removeRepo whose gate cannot be removed keeps the repo, so it can be tried again", async () => {
+		const repos = new MemoryStore<RepoList>({ repos: [repo("me/app")] });
+		const gates = new FakeGates();
+		const { core } = coreWith([], { repos, gates });
+		await core.start();
+		await until(() => gates.running.size === 1);
+		gates.failNext("remove", new GateError("GitHub refused the remove token"));
+
+		await expect(core.removeRepo("me/app")).rejects.toThrow(
+			"GitHub refused the remove token",
+		);
+		expect(repos.value.repos).toEqual([repo("me/app")]);
+		expect(gates.running).toEqual(new Set(["me/app"]));
+	});
+
+	test("removeRepo whose repo list cannot be saved keeps serving the repo, gate included, so it can be tried again", async () => {
+		const repos = new MemoryStore<RepoList>({ repos: [repo("me/app")] });
+		const { core, gates } = coreWith([], { repos });
+		await core.start();
+		await until(() => gates.running.size === 1);
+		const save = repos.save.bind(repos);
+		repos.save = () => Promise.reject(new Error("The disk is full"));
+
+		await expect(core.removeRepo("me/app")).rejects.toThrow("The disk is full");
+		expect(gates.added).toEqual(new Set(["me/app"]));
+		expect(gates.running).toEqual(new Set(["me/app"]));
+
+		repos.save = save;
+		await core.removeRepo("me/app");
+		expect(repos.value.repos).toEqual([]);
+		expect(gates.added).toEqual(new Set());
+	});
+
+	test("removeRepo refuses a repo Backyard does not serve", async () => {
+		const { core } = coreWith([repo("me/app")]);
+		await core.start();
+
+		await expect(core.removeRepo("me/other")).rejects.toEqual(
+			new CoreError("unknown-repo", "Backyard does not serve me/other"),
+		);
+	});
+
+	test("setToken keeps the app's token", async () => {
+		const tokens = new MemoryTokens();
+		const { core } = coreWith([], { tokens });
+		await core.start();
+
+		await expect(core.setToken("app", "app-token")).resolves.toEqual({
+			failedRepos: [],
+		});
+		expect(tokens.tokens.get("app")).toBe("app-token");
+	});
+
+	test("setToken of RUNNER_STATUS_TOKEN keeps it and sets it in every repo, and names the repos where that failed", async () => {
+		const tokens = new MemoryTokens();
+		const github = new FakeGitHub();
+		const { core } = coreWith([repo("me/app"), repo("me/site")], {
+			tokens,
+			github,
+		});
+		await core.start();
+		github.failNext(
+			"setRunnerStatusToken",
+			new GitHubError("PUT /repos/me/app/actions/secrets: 403 Forbidden", 403),
+		);
+
+		const answer = await core.setToken("runnerStatus", "new-status-token");
+
+		expect(tokens.tokens.get("runnerStatus")).toBe("new-status-token");
+		expect(github.secrets.get("me/site")).toBe("new-status-token");
+		expect(answer).toEqual({
+			failedRepos: [
+				{
+					repo: "me/app",
+					message: "PUT /repos/me/app/actions/secrets: 403 Forbidden",
+				},
+			],
+		});
+	});
+
+	test("a stop made during a change waits for it, and leaves no gate running", async () => {
+		const github = new FakeGitHub();
+		let release = () => {};
+		const held = new Promise<void>((resolve) => (release = resolve));
+		const setSecret = github.setRunnerStatusToken.bind(github);
+		let asked = false;
+		github.setRunnerStatusToken = async (repoName, value) => {
+			asked = true;
+			await held;
+			return setSecret(repoName, value);
+		};
+		const repos = new MemoryStore<RepoList>({ repos: [] });
+		const { core, gates } = coreWith([], { github, repos });
+		await core.start();
+
+		const adding = core.addRepo("me/new", { dockerAccess: false });
+		await until(() => asked);
+		let stopped = false;
+		const stopping = core.stop().then(() => (stopped = true));
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(stopped).toBe(false);
+
+		release();
+		await Promise.all([adding, stopping]);
+		expect(repos.value.repos).toEqual([repo("me/new")]);
+		expect(gates.running).toEqual(new Set());
+	});
+});
+
+describe("Core status", () => {
+	test("before it runs, status says it is starting", () => {
+		const { core } = coreWith([repo("me/app")]);
+
+		expect(core.status()).toMatchObject({ state: "starting", repos: [] });
+	});
+
+	test("status names the state, Docker, the capacity in use and each repo with its gate", async () => {
+		const { core, gates } = coreWith([repo("me/app"), repo("me/site", true)]);
+		await core.start();
+		await until(() => gates.running.size === 1);
+
+		expect(core.status()).toEqual({
+			state: "running",
+			paused: false,
+			dockerReady: true,
+			load: { running: 0, waiting: 0 },
+			settings: defaultSettings,
+			repos: [
+				{ ...repo("me/app"), gate: "online" },
+				{ ...repo("me/site", true), gate: "offline" },
+			],
+		});
+	});
+
+	test("status of a core that could not start says why", async () => {
+		const gates = new FakeGates();
+		gates.failNext("install", new GateError("The download failed"));
+		const { core } = coreWith([], { gates });
+		await core.start().catch(() => undefined);
+
+		expect(core.status()).toMatchObject({
+			state: "failed",
+			error: "The download failed",
+		});
+	});
+
+	test("the status and the job list read back the same from JSON, dates included", async () => {
+		const github = new FakeGitHub();
+		const { core, engine } = coreWith([repo("me/app")], { github });
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+		await core.start();
+		await until(() => engine.jobs.size === 1);
+
+		const viaJson = (value: unknown) => JSON.parse(JSON.stringify(value));
+		expect(statusSchema.parse(viaJson(core.status()))).toEqual(core.status());
+		expect(jobListSchema.parse(viaJson(core.jobs()))).toEqual(core.jobs());
+	});
+
+	test("jobs lists the job containers with the job each took, and the jobs waiting for the Mac", async () => {
+		const github = new FakeGitHub();
+		const { core, engine, clock } = coreWith([repo("me/app")], {
+			github,
+			settings: new MemoryStore(
+				settingsSchema.parse({ capacity: { maxParallelJobs: 1 } }),
+			),
+		});
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+		github.queueJob(pushJob(2, "2026-12-01T09:59:00Z"));
+		await core.start();
+		await until(() => engine.jobs.size === 1);
+		const [container = ""] = engine.jobs.keys();
+		github.startJob(1, container);
+		clock.advance(2_000);
+		await until(() => core.jobs().running[0]?.job !== undefined);
+
+		expect(core.jobs()).toEqual({
+			running: [
+				{
+					container,
+					repo: "me/app",
+					since: new Date("2026-12-01T10:00:00Z"),
+					job: pushJob(1, "2026-12-01T09:58:00Z"),
+				},
+			],
+			waiting: [pushJob(2, "2026-12-01T09:59:00Z")],
+		});
+	});
+
+	test("jobs leaves out of the waiting the jobs of paused repos and the jobs a runner was started for, as the load does", async () => {
+		const github = new FakeGitHub();
+		const { core, engine } = coreWith(
+			[repo("me/app"), repo("me/paused", true)],
+			{ github },
+		);
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+		github.queueJob({
+			...pushJob(2, "2026-12-01T09:59:00Z"),
+			repo: "me/paused",
+		});
+		await core.start();
+		await until(() => engine.jobs.size === 1);
+
+		expect(core.jobs().waiting).toEqual([]);
+		expect(core.status().load).toEqual({ running: 1, waiting: 0 });
+	});
+});
+
+/** A queued job of a push to me/app. */
+function pushJob(id: number, queuedAt: string) {
+	return {
+		id,
+		repo: "me/app",
+		queuedAt: new Date(queuedAt),
+		name: `test ${id}`,
+		runId: 100 + id,
+		workflowName: "CI",
+		headBranch: "main",
+		event: "push",
+		headRepository: "me/app",
+		runUrl: `https://github.com/me/app/actions/runs/${100 + id}`,
+	};
+}

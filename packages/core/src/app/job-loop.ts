@@ -15,8 +15,15 @@ import type { History, HistoryEntry } from "../adapters/storage/history.ts";
 import type { JobFolders } from "../adapters/storage/job-folders.ts";
 import type { JobLogs } from "../adapters/storage/job-logs.ts";
 import type { RepoList } from "../adapters/storage/repo-list.ts";
+import type { JobLoad } from "../rules/capacity.ts";
 import { gateState } from "../rules/gate.ts";
-import { jobLoad, jobsToStart, type QueueState } from "../rules/queue.ts";
+import type { JobList } from "../rules/messages.ts";
+import {
+	jobLoad,
+	jobsToStart,
+	type QueueState,
+	unclaimedJobs,
+} from "../rules/queue.ts";
 import { extraRunners } from "../rules/runners.ts";
 import type { Settings } from "../rules/settings.ts";
 import { isTrustedRun } from "../rules/trust.ts";
@@ -84,7 +91,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  */
 export class JobLoop {
 	readonly #adapters: JobLoopAdapters;
-	readonly #config: JobLoopConfig;
+	#config: JobLoopConfig;
 	readonly #emit: (event: LoopEvent) => void;
 	readonly #gateSync: GateSync;
 	/** The runners, from their registration until their container is gone. */
@@ -112,6 +119,8 @@ export class JobLoop {
 	/** When the latest poll answered. */
 	#polledAt: Date | undefined;
 	#stopping = false;
+	/** I paused Backyard as a whole: no gate is online and no job starts. */
+	#paused = false;
 	#round: Promise<void> | undefined;
 
 	constructor(
@@ -130,6 +139,99 @@ export class JobLoop {
 	/** When GitHub asked the app to wait until, at the last round. */
 	get retryAt(): Date | undefined {
 		return this.#retryAt;
+	}
+
+	/** Docker answers and has the job images. */
+	get dockerReady(): boolean {
+		return this.#dockerReady === true;
+	}
+
+	/** Backyard as a whole is paused. */
+	get paused(): boolean {
+		return this.#paused;
+	}
+
+	/** The jobs the Mac holds, as the capacity rule counts them. */
+	load(): JobLoad {
+		return jobLoad(this.#queueState());
+	}
+
+	/**
+	 * The job containers with the job each took, and the trusted jobs of the
+	 * repos served that wait in GitHub's queue for the Mac, oldest first: as
+	 * `load` counts them, without the jobs of paused repos and the jobs a
+	 * runner was started for.
+	 */
+	jobs(): JobList {
+		const running = [...this.#runners.values()].map((runner) => {
+			const seen =
+				runner.jobId === undefined ? undefined : this.#seen.get(runner.jobId);
+			return {
+				container: runner.name,
+				repo: runner.repo,
+				since: runner.startedAt,
+				...(seen && { job: withoutRunner(seen.job) }),
+			};
+		});
+		return {
+			running,
+			waiting: unclaimedJobs(this.#queueState()),
+		};
+	}
+
+	/**
+	 * Pauses or resumes Backyard as a whole, and resolves once the gates
+	 * are online or offline as that says.
+	 */
+	setPaused(paused: boolean): Promise<void> {
+		this.#paused = paused;
+		return this.#syncGates();
+	}
+
+	/**
+	 * Serves `repos` from now on, and resolves once their gates are online
+	 * or offline as the rules say.
+	 */
+	setRepos(repos: readonly Repo[]): Promise<void> {
+		this.#config = { ...this.#config, repos };
+		return this.#syncGates();
+	}
+
+	/**
+	 * Stops serving `repo`: stops its runners that have not taken a job, and
+	 * removes its gate. Runners with a job run it to its end. Throws when
+	 * the gate cannot be removed; the caller then serves the repo again with
+	 * `setRepos`.
+	 */
+	async removeRepo(repo: RepoName): Promise<void> {
+		this.#config = {
+			...this.#config,
+			repos: this.#config.repos.filter(({ name }) => name !== repo),
+		};
+		// A poll of the repo in flight may set its answer once more; that
+		// answer only notes the jobs its runners took and cancels its
+		// untrusted runs, and no job of a repo not served starts.
+		this.#polls.delete(repo);
+		this.#pollErrors.delete(repo);
+		const idle = [...this.#runners.values()].filter(
+			(runner) =>
+				runner.repo === repo &&
+				runner.jobId === undefined &&
+				!runner.stopRequested,
+		);
+		await Promise.all([
+			...idle.map((runner) => runner.stop()),
+			this.#gateSync.remove(repo),
+		]);
+	}
+
+	/**
+	 * Works with `settings` from now on. A runner that runs keeps the
+	 * settings it started with.
+	 */
+	setSettings(settings: Settings): Promise<void> {
+		this.#config = { ...this.#config, settings };
+		return this.#syncGates();
 	}
 
 	/** One round. A call during a round answers that round. */
@@ -587,7 +689,7 @@ export class JobLoop {
 		const load = jobLoad(this.#queueState());
 		const app = {
 			quitting: this.#stopping,
-			paused: false,
+			paused: this.#paused,
 			dockerReachable: this.#dockerReady === true,
 		};
 		const wanted = new Map(
@@ -620,9 +722,10 @@ export class JobLoop {
 			),
 			running: runners.length,
 			runnersWithoutJob,
+			// While Backyard is paused, every repo is.
 			pausedRepos: new Set(
 				this.#config.repos
-					.filter(({ paused }) => paused)
+					.filter(({ paused }) => paused || this.#paused)
 					.map(({ name }) => name),
 			),
 		};
@@ -685,6 +788,13 @@ export class JobLoop {
 	#reportError(message: string): void {
 		this.#emit({ type: "error", message });
 	}
+}
+
+/** The job, without the runner that took it, which a list names already. */
+function withoutRunner(job: BackyardJob | RunningJob): BackyardJob {
+	if (!("runnerName" in job)) return job;
+	const { runnerName: _taken, ...rest } = job;
+	return rest;
 }
 
 /** `jobs` grouped by their run. */

@@ -86,13 +86,23 @@ function settled(): Promise<void> {
 async function host(
 	app = new FakeApp(),
 	core = new FakeCore(),
-	openCore: () => HostedCore = () => core,
+	openCore: () => FakeCore = () => core,
+	serveError?: Error,
 ) {
 	const lines: string[] = [];
 	const signals = new Map<string, () => void>();
 	await runHost({
 		app,
 		openCore,
+		serveControl: async (served) => {
+			served.calls.push("serve");
+			if (serveError) throw serveError;
+			return {
+				close: async () => {
+					served.calls.push("close");
+				},
+			};
+		},
 		showMenu: () => lines.push("menu"),
 		signals: { on: (signal, listener) => signals.set(signal, listener) },
 		log: (line) => lines.push(line),
@@ -105,10 +115,10 @@ afterEach(() => {
 });
 
 describe("runHost", () => {
-	test("starts core once the app is ready, with the menu, and says so", async () => {
+	test("serves the control socket, starts core once the app is ready, with the menu, and says so", async () => {
 		const { core, lines } = await host();
 
-		expect(core.calls).toEqual(["start"]);
+		expect(core.calls).toEqual(["serve", "start"]);
 		expect(lines).toEqual(["menu", "Backyard is running."]);
 	});
 
@@ -124,7 +134,8 @@ describe("runHost", () => {
 		const { app, core, lines } = await host();
 
 		expect(app.beforeQuit()).toBe(true);
-		expect(core.calls).toEqual(["start", "stop"]);
+		await settled();
+		expect(core.calls).toEqual(["serve", "start", "close", "stop"]);
 		expect(app.quits).toBe(0);
 
 		core.finishStopping();
@@ -138,6 +149,7 @@ describe("runHost", () => {
 	test("quits even when core fails to stop, and says why", async () => {
 		const { app, core, lines } = await host();
 		app.beforeQuit();
+		await settled();
 
 		core.failStopping(new Error("Docker did not answer"));
 		await settled();
@@ -255,6 +267,54 @@ describe("runHost", () => {
 			"Backyard could not start: history.sqlite is from a newer Backyard",
 		);
 		expect(app.beforeQuit()).toBe(false);
+	});
+
+	test("a quit while the control socket starts is held back, closes the socket once it serves, and starts no core", async () => {
+		const app = new FakeApp();
+		const core = new FakeCore();
+		let serve = (_server: { close(): Promise<void> }) => {};
+		const running = runHost({
+			app,
+			openCore: () => core,
+			serveControl: () => {
+				core.calls.push("serve");
+				return new Promise((resolve) => (serve = resolve));
+			},
+			showMenu: () => undefined,
+			signals: { on: () => undefined },
+			log: () => undefined,
+		});
+		await settled();
+
+		expect(app.beforeQuit()).toBe(true);
+		serve({ close: async () => void core.calls.push("close") });
+		await running;
+		await settled();
+
+		expect(core.calls).toEqual(["serve", "close", "stop"]);
+		core.finishStopping();
+		await settled();
+		expect(app.quits).toBe(1);
+	});
+
+	test("keeps running core when the control socket cannot start, and says why", async () => {
+		const { app, core, lines } = await host(
+			new FakeApp(),
+			new FakeCore(),
+			undefined,
+			new Error("Another Backyard answers on /data/backyard.sock"),
+		);
+
+		expect(core.calls).toEqual(["serve", "start"]);
+		expect(lines).toEqual([
+			"menu",
+			"The control socket could not start, so the CLI cannot reach Backyard: Another Backyard answers on /data/backyard.sock",
+			"Backyard is running.",
+		]);
+
+		app.beforeQuit();
+		await settled();
+		expect(core.calls).toEqual(["serve", "start", "stop"]);
 	});
 
 	test.each(["SIGINT", "SIGTERM"])(
