@@ -7,6 +7,7 @@
 		{ "path": "./apps/cli" },
 		{ "path": "./actions/pick-runner" },
 		{ "path": "./scripts/release" },
-		{ "path": "./scripts/images" }
+		{ "path": "./scripts/images" },
+		{ "path": "./scripts/app-check" }
 	]
 }
