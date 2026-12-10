@@ -18,7 +18,8 @@
 		"fallow:audit": "fallow audit",
 		"typecheck": "tsc --build",
 		"app:dev": "bun run --cwd apps/desktop dev",
-		"app:check": "bun scripts/app-check/app-check.ts"
+		"app:check": "bun scripts/app-check/app-check.ts",
+		"cli:install": "apps/cli/install.sh"
 	},
 	"devDependencies": {
 		"@types/node": "catalog:",
