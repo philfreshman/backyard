@@ -17,7 +17,7 @@ It consists of a small macOS desktop app that manages the jobs, a job container 
 | Backyard app | Standard Electron desktop app in TypeScript and React: a window with jobs, live logs, history, repos and settings, plus the logic that runs jobs in Docker containers. Optional menu bar icon |
 | `pick-runner` action | A composite GitHub Action other repos use to send their jobs to the Mac or to GitHub |
 | Job image | The Docker image each job runs in, published to GitHub's container registry |
-| Docker-in-Docker image | Rootless Docker, one container next to each job of a repo with Docker access (see "Docker"), published to GitHub's container registry |
+| Docker-in-Docker image | Rootless Docker, one container next to each job of a repo with Docker access (see ["Docker"](docker.md#docker)), published to GitHub's container registry |
 
 ### Repo layout
 
@@ -86,22 +86,22 @@ The design is split into one file per area in `docs/`, so an issue usually needs
 
 The milestone 2 spike answered these points. Each answer now sits next to what it settles, with its issue as the evidence, and [spikes.md](spikes.md) holds the measurements, scripts and runs.
 
-1. Gate runners (#9): "Gate runners". Still open: the offline time after Mac sleep and network loss (#76).
-2. Job container start (#8): "One fresh container per job".
-3. The core loop and job times (#10): "One fresh container per job" and "The job image".
-4. Live logs (#11): "Where the data comes from".
-5. Docker access (#12): "Docker".
-6. Token permissions (#13): "GitHub access".
-7. Docker tool licenses (#13): "Docker".
-8. GitHub's fee for self-hosted runners (#13): "Known limitations".
-9. The job history database (#13): "Storage".
+1. Gate runners (#9): ["Gate runners"](job-flow.md#gate-runners-the-mac-accepts-work-signal). Still open: the offline time after Mac sleep and network loss (#76).
+2. Job container start (#8): ["One fresh container per job"](job-flow.md#one-fresh-container-per-job).
+3. The core loop and job times (#10): ["One fresh container per job"](job-flow.md#one-fresh-container-per-job) and ["The job image"](docker.md#the-job-image).
+4. Live logs (#11): ["Where the data comes from"](storage.md#where-the-data-comes-from).
+5. Docker access (#12): ["Docker"](docker.md#docker).
+6. Token permissions (#13): ["GitHub access"](github-access.md).
+7. Docker tool licenses (#13): ["Docker"](docker.md#docker).
+8. GitHub's fee for self-hosted runners (#13): ["Known limitations"](known-limitations.md).
+9. The job history database (#13): ["Storage"](storage.md#storage).
 
 ## Roadmap
 
 1. **Repo setup:** bun workspace, tooling (Vite+, fallow, husky, actionlint, zizmor), CI with "All checks passed", branch-name check, Renovate, CLAUDE.md.
 2. **Spike:** answer "To verify" points 1–9, build the first job image.
 3. **`pick-runner` action and job image publishing:** action with tests, first `v1` release, image published to GHCR, and the rootless Docker-in-Docker image for Docker access next to it (#52).
-4. **Core and CLI:** add repos, gate runners, polling with the trust check of waiting jobs (a test for each event type, see "Security"), container per job, stopping extra waiting runners, capacity rules, history. Then switch fundo to the action and retire its old `fundo-mac` runner (the old runner keeps working until then, because the action only sees Backyard's gates).
+4. **Core and CLI:** add repos, gate runners, polling with the trust check of waiting jobs (a test for each event type, see ["Security"](security.md)), container per job, stopping extra waiting runners, capacity rules, history. Then switch fundo to the action and retire its old `fundo-mac` runner (the old runner keeps working until then, because the action only sees Backyard's gates).
 5. **Electron app:** main window with jobs, live logs, history, repos and settings; drain on quit, keep awake.
 6. **Menu bar icon (optional):** status summary and quick actions.
 7. **Later:** items from "Future considerations".

@@ -1,5 +1,7 @@
 # The control socket
 
+Part of Backyard's design docs; the [index in overview.md](overview.md#index) lists every section and the file that holds it.
+
 The running app answers the CLI on a Unix socket, `backyard.sock` in its data folder (`packages/core/src/app/control/socket-server.ts`). The CLI finds it the way the app finds the data folder: `BACKYARD_DATA_FOLDER` when set, else `~/Library/Application Support/backyard/backyard.sock`. When the socket is missing or nobody answers on it, the app is not running.
 
 - **Only my user can reach it.** Before it listens, the app makes the data folder if it is missing, checks that it is a real folder (not a link) owned by my user, and sets it to mode 0700, also when the socket then cannot start; then it sets the socket to 0600. No other user can reach the socket at any moment, because the folder is closed before the socket exists. Every process of my user can, as it can run the CLI: the socket gives the control the CLI has, never a token.
