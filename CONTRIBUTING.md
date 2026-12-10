@@ -86,15 +86,15 @@ Every commit in the repo counts, not only the action's: a breaking change to the
 
 ### Steps for a release
 
-1. **Try the new version in fundo first (the canary).** The new tag only exists after the merge, so fundo tries the exact commit instead: the head of `development`, by its full SHA (`git rev-parse origin/development`). On a branch in fundo, point the pick job at it, push and open a pull request there:
+1. **Try the new version in fundo and diffpack first (the canaries).** The new tag only exists after the merge, so they try the exact commit instead: the head of `development`, by its full SHA (`git rev-parse origin/development`). In each of them, on a branch, point the pick job at it, push and open a pull request there:
 
    ```yaml
    uses: philfreshman/backyard/actions/pick-runner@<full SHA of development>
    ```
 
-   Check that the pick job answers what you expect (its step summary says the runner and why) and that the jobs it routes pass. If something is wrong, fix it in Backyard first and try again with the new SHA. Close the fundo pull request afterwards without merging it. This way `v1` only ever moves to versions fundo has used.
-2. **Open the release pull request** from `development` into `main` (`gh pr create --base main --head development`), with no new commits on `development` since the SHA fundo tried. Its commit list shows what the release holds.
-3. **Merge it with a merge commit** once "All checks passed" is green, pinned to the SHA fundo tried: `gh pr merge <number> --merge --match-head-commit <full SHA fundo tried>`. Renovate merges into `development` by itself, so a commit fundo never ran can arrive in the meantime; GitHub then refuses the merge, and you go back to step 1. The release tag points at that merge commit, which holds the same files as the commit fundo tried.
+   Check that the pick job answers what you expect (its step summary says the runner and why) and that the jobs it routes pass. If something is wrong, fix it in Backyard first and try again with the new SHA in both. Close both pull requests afterwards without merging them. This way `v1` only ever moves to versions fundo and diffpack have used. Until diffpack uses the action (#88), fundo is the only canary.
+2. **Open the release pull request** from `development` into `main` (`gh pr create --base main --head development`), with no new commits on `development` since the SHA the canaries tried. Its commit list shows what the release holds.
+3. **Merge it with a merge commit** once "All checks passed" is green, pinned to the SHA the canaries tried: `gh pr merge <number> --merge --match-head-commit <full SHA the canaries tried>`. Renovate merges into `development` by itself, so a commit the canaries never ran can arrive in the meantime; GitHub then refuses the merge, and you go back to step 1. The release tag points at that merge commit, which holds the same files as the commit the canaries tried.
 4. **Check the result:** the "Release" workflow run is green, the release is on the releases page, and the new tag and the major tag point at the same commit (`git fetch --tags --force && git rev-parse v1 v1.2.4`).
 
 If the "Move the major tag" step fails after the release tag was pushed, running the workflow again does not help: semantic-release sees no new commits and releases nothing, so the step is skipped. Move the tag from your machine instead, with your own gh login. It needs the `workflow` scope (`gh auth status` lists the scopes, `gh auth refresh -s workflow` adds it): GitHub can refuse a token without it to move a tag across changes to `.github/workflows/`, and most releases hold such changes, because Renovate updates the pinned actions there.

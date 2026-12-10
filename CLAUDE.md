@@ -35,8 +35,8 @@ It has four parts:
 
 | Repo | Why it matters here |
 |:--|:--|
-| `fundo` | Prior art: its `.github/workflows/test.yml` pick job, `scripts/setup-ci-runner.sh`, the `fundo-mac` runner and the `RUNNER_STATUS_TOKEN` secret. First real user of Backyard and the canary for new action versions |
-| `diff/diffpack` | The model for repo tooling (`package.json` scripts, `.husky/pre-commit`, `ci.yml`, `renovate.json`, `.releaserc.json`) and for how issues are written (parent issue + lettered sub-issues) |
+| `fundo` | Prior art: its `.github/workflows/test.yml` pick job, `scripts/setup-ci-runner.sh`, the `fundo-mac` runner and the `RUNNER_STATUS_TOKEN` secret. First real user of Backyard, with diffpack, and a canary for new action versions |
+| `diff/diffpack` | The model for repo tooling (`package.json` scripts, `.husky/pre-commit`, `ci.yml`, `renovate.json`, `.releaserc.json`) and for how issues are written (parent issue + lettered sub-issues). First real user of Backyard, with fundo, and a canary for new action versions; public, so its switch to the action (#88) waits for the end-to-end fork check |
 | `nightbar` | Plain-CSS styling approach; shares the Saturday Renovate slot with Backyard |
 
 ## Commands
@@ -100,7 +100,7 @@ actionlint does not look inside `action.yml`: composite actions (notably `action
 
 ## Git and GitHub workflow
 
-- `development` is the default branch. Branch off the latest `development` (`feat/…`, `fix/…`, `docs/…`, `ci/…`) and open the PR into `development`. `main` is for releases only: release PRs go from `development` into `main`, and `release.yml` tags a release from each merge and moves the major tag (`v1`). The steps, with the fundo canary, are in `CONTRIBUTING.md`, "Releases". Every commit in the repo counts towards the version, not only the action's, so mark a commit breaking (`!`) only when it breaks the action for the repos that use it.
+- `development` is the default branch. Branch off the latest `development` (`feat/…`, `fix/…`, `docs/…`, `ci/…`) and open the PR into `development`. `main` is for releases only: release PRs go from `development` into `main`, and `release.yml` tags a release from each merge and moves the major tag (`v1`). The steps, with the fundo and diffpack canaries, are in `CONTRIBUTING.md`, "Releases". Every commit in the repo counts towards the version, not only the action's, so mark a commit breaking (`!`) only when it breaks the action for the repos that use it.
 - Conventional Commits. No Claude attribution, such as a `Co-Authored-By:` trailer for Claude or a "Generated with …" line, in commits or PR bodies.
 - Stage files by explicit path, never `git add -A` or `git add .`. Other sessions may have untracked files in the same working tree. Check with `git diff --cached --stat` before committing.
 - Before every commit and push, check `git branch --show-current`. Push with an explicit refspec (`git push origin HEAD:<branch>`), never a bare `git push`: the checkout has been switched to `development` mid-session in other repos, and bare pushes then landed on it.

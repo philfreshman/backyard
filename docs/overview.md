@@ -101,7 +101,7 @@ The milestone 2 spike answered these points. Each answer now sits next to what i
 1. **Repo setup:** bun workspace, tooling (Vite+, fallow, husky, actionlint, zizmor), CI with "All checks passed", branch-name check, Renovate, CLAUDE.md.
 2. **Spike:** answer "To verify" points 1–9, build the first job image.
 3. **`pick-runner` action and job image publishing:** action with tests, first `v1` release, image published to GHCR, and the rootless Docker-in-Docker image for Docker access next to it (#52).
-4. **Core and CLI:** add repos, gate runners, polling with the trust check of waiting jobs (a test for each event type, see ["Security"](security.md)), container per job, stopping extra waiting runners, capacity rules, history. Then switch fundo to the action and retire its old `fundo-mac` runner (the old runner keeps working until then, because the action only sees Backyard's gates).
+4. **Core and CLI:** add repos, gate runners, polling with the trust check of waiting jobs (a test for each event type, see ["Security"](security.md)), container per job, stopping extra waiting runners, capacity rules, history. Then switch the first two users to the action: fundo, retiring its old `fundo-mac` runner (the old runner keeps working until then, because the action only sees Backyard's gates), and diffpack, which is public and so waits for the end-to-end fork check (see ["Security"](security.md)).
 5. **Electron app:** main window with jobs, live logs, history, repos and settings; drain on quit, keep awake.
 6. **Menu bar icon (optional):** status summary and quick actions.
 7. **Later:** items from "Future considerations".
