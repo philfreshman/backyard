@@ -1,0 +1,38 @@
+# The control socket
+
+The running app answers the CLI on a Unix socket, `backyard.sock` in its data folder (`packages/core/src/app/control/socket-server.ts`). The CLI finds it the way the app finds the data folder: `BACKYARD_DATA_FOLDER` when set, else `~/Library/Application Support/backyard/backyard.sock`. When the socket is missing or nobody answers on it, the app is not running.
+
+- **Only my user can reach it.** Before it listens, the app makes the data folder if it is missing, checks that it is a real folder (not a link) owned by my user, and sets it to mode 0700, also when the socket then cannot start; then it sets the socket to 0600. No other user can reach the socket at any moment, because the folder is closed before the socket exists. Every process of my user can, as it can run the CLI: the socket gives the control the CLI has, never a token.
+- **At most 103 bytes of path.** macOS keeps a socket's path in 104 bytes, the last for the closing zero. The app refuses a longer path (a deep `BACKYARD_DATA_FOLDER`) with an error that names its length, rather than Node's bare `EINVAL`.
+- **A crash leaves the file behind.** On start, a socket file that nobody answers on within 1 s is removed and served anew. A socket another app answers on is left alone, and so is a file that is not a socket: the app logs why and runs without the socket. Quitting removes the file.
+- **One message per connection.** A client sends one message as a line of JSON (a newline, or closing its side, ends it) and gets one line back: `{"ok":true,"result":…}` or `{"ok":false,"error":{"code":…,"message":…}}`; then the app closes the connection. After `subscribe`, a line `{"event":…}` follows for every event of core, until either side closes; a client that ended `subscribe` by closing its side gets the answer, and the stream ends at once.
+- **Limits.** A message is at most 64 KB; a longer one is answered `too-large` and the rest is not read. A client has 10 s in all to send its message, however slowly it trickles in, and 10 s to read its answer; the time core needs for a change does not count. An event stream that falls more than 1 MB behind, because its client does not read, is cut off, so a stuck client cannot make the app hold every event. At most 32 clients are served at once. On quit the app closes the socket before it stops core, so no change comes in while core stops: a client that has not sent its message yet is answered `not-running`, the others get their answer, and every connection is cut off after 2 s, within the 30 s the quit may take.
+
+| Message | Fields | Answers |
+|---|---|---|
+| `status` | | Core's state (`starting`, `running`, `failed` with why, `stopping`), whether Backyard is paused, whether Docker is ready, how many jobs run and wait, the settings, and each repo with its gate's state. While `starting`, the settings are the defaults and the repo list is empty until core has read its files |
+| `list-jobs` | | The job containers that run, with their repo, since when and their job once it has one, and the waiting jobs in the order they will start: the same jobs `status` counts, so without those of paused repos and those a runner was just started for |
+| `add-repo` | `repo` (`owner/name`), `dockerAccess` (default false) | The repo. Sets its `RUNNER_STATUS_TOKEN` secret, registers its gate and adds it to `repos.json`; needs the `RUNNER_STATUS_TOKEN` value set first |
+| `remove-repo` | `repo` | `null`. Stops its runners that have no job, removes its gate and its registration, and drops it from `repos.json`; its running jobs finish |
+| `pause`, `resume` | `repo` (optional) | `null`. With a repo: that repo, kept in `repos.json`. Without: Backyard as a whole, in memory only (open, #76): no new runner starts and every gate goes offline; running jobs finish, and so does a runner started a moment before for a waiting job, which still takes it |
+| `set-settings` | `settings`: any of the groups `capacity`, `github`, `logs`, each with any of its fields | Every setting, after the change. The others keep their values |
+| `set-token` | `name` (`app` or `runnerStatus`), `token` | The repos whose `RUNNER_STATUS_TOKEN` could not be set, and why. Keeps the token; a new `RUNNER_STATUS_TOKEN` value goes into every repo at once |
+| `subscribe` | | `null`, then core's events: a gate's state, Docker ready or gone, a container started, a job finished with its history row, a stored file moved aside, an error |
+
+A message has exactly these fields; a misspelt one is refused. A repo's name matches in any case, as on GitHub: `add-repo Me/App` is refused when `me/app` is served, and `pause ME/APP` pauses it. No answer and no event holds a token: `set-token` answers only the repos where it failed, and an error answer never repeats the message, so a token sent in a broken message does not come back.
+
+| Error code | When |
+|---|---|
+| `bad-json` | The line is not JSON |
+| `too-large` | The message is longer than 64 KB |
+| `unknown-message` | The message has no `type`, or one not in the table above; the answer lists the known ones |
+| `invalid-message` | A field is missing, wrong or unknown; the answer names each, without its value |
+| `timeout` | No whole message came within 10 s |
+| `not-running` | A change while core is still starting, could not start, or is stopping; `status` and `list-jobs` always answer |
+| `unknown-repo` | The repo is not one Backyard serves |
+| `repo-exists` | `add-repo` for a repo Backyard serves already |
+| `no-runner-status-token` | `add-repo` before the `RUNNER_STATUS_TOKEN` value is set |
+| `invalid-settings` | The settings would not fit together, such as max total jobs below max parallel jobs |
+| `failed` | GitHub, Docker, a gate or a file refused; the message says which. Nothing is half done: a repo whose gate could not be registered is not added (its secret stays set), and one whose gate could not be removed, or whose removal could not be saved in `repos.json`, stays, with its gate |
+
+Core makes the changes one after the other, in the order they came, and a quit waits for the change in flight.
