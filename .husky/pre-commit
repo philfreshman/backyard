@@ -9,6 +9,15 @@ export PATH="$HOME/.bun/bin:$PATH"
 # log's errors are shown.
 export RUST_LOG="${RUST_LOG:-error}"
 
+# Every step runs on the Node major in .nvmrc, the Node inside Electron. On an
+# older one vp stops with an unclear error (Node 18: no `styleText` in
+# node:util), so say plainly which Node is missing.
+NEEDED_NODE="$(cut -d. -f1 .nvmrc)"
+if [ "$(node --version | sed 's/^v//; s/\..*//')" != "$NEEDED_NODE" ]; then
+  echo "This shell runs Node $(node --version), but the checks need Node $NEEDED_NODE (see .nvmrc). Switch with \`nvm install\`, which installs it if needed."
+  exit 1
+fi
+
 # Every step below checks the working tree, not only the staged files, so an
 # unstaged edit or an untracked file can change the result. CI checks the
 # pushed commits and is the backstop.

@@ -41,7 +41,7 @@ It has four parts:
 
 ## Commands
 
-Run from the repo root; each covers every workspace package.
+Run from the repo root; each covers every workspace package. They need the Node major in `.nvmrc` (the Node inside Electron); a shell may start on Node 18, where `vp` fails with a `styleText` error, so put Node 24 from `~/.nvm/versions/node/` first on `PATH`.
 
 | Command | What it does |
 |:--|:--|

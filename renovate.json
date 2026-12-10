@@ -65,6 +65,12 @@
 			"allowedVersions": "<10"
 		},
 		{
+			"description": "Node in .nvmrc stays on the major version Electron runs (Node 24 in Electron 45), because core and its tests run in Electron's Node. Lift this together with an Electron that runs a newer Node",
+			"matchManagers": ["nvm"],
+			"matchDepNames": ["node"],
+			"allowedVersions": "<25"
+		},
+		{
 			"description": "The job image's FROM in images/runner/Dockerfile reads its tag from RUNNER_VERSION; that ARG is updated through GitHub releases of actions/runner instead, because GHCR has no release dates for the 14-day delay",
 			"matchManagers": ["dockerfile"],
 			"matchDepNames": ["ghcr.io/actions/actions-runner"],
