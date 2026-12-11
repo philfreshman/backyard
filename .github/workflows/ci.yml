@@ -51,6 +51,32 @@ jobs:
       - run: bun run format:check
       - run: bun run test
 
+  # The window's Playwright tests (apps/desktop/e2e/): a build of the React
+  # window in Chromium, against the fake core. The hook skips them (see
+  # "Gates" in CLAUDE.md).
+  e2e:
+    name: Window tests in Chromium
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # `./`, not GitHub's newer `$/` form that zizmor asks for: actionlint
+      # 1.7.12 cannot read `$/` yet. Switch once it can.
+      - uses: ./.github/actions/install # zizmor: ignore[self-repository]
+
+      # The headless Chromium of the Playwright version in bun.lock, with the
+      # system libraries it needs, so Renovate moves both together.
+      - name: Install Chromium
+        working-directory: apps/desktop
+        run: bunx playwright install --with-deps --only-shell chromium
+
+      - run: bun run test:e2e
+
   # The Docker adapter against a real Docker, which the hook skips so it never
   # starts containers on the Mac. An arm64 runner, because the job image and
   # the Docker-in-Docker image are published for arm64 only.
@@ -389,7 +415,7 @@ jobs:
   all-checks-passed:
     name: All checks passed
     if: always()
-    needs: [checks, docker, fallow-audit, fallow-full, commits, branch-name, actionlint, shellcheck, zizmor, pick-runner, pick-runner-runs-on, images]
+    needs: [checks, e2e, docker, fallow-audit, fallow-full, commits, branch-name, actionlint, shellcheck, zizmor, pick-runner, pick-runner-runs-on, images]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -399,7 +425,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           NEEDS: ${{ toJSON(needs) }}
           # The number of jobs in `needs` above. Keep the two in step.
-          NEEDED_JOBS: 12
+          NEEDED_JOBS: 13
         run: |
           # Keep in step with the `if:` of each job above.
           case "$EVENT" in
