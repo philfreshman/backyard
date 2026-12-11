@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Points the major tag of a new release at it: v1.2.3 moves v1, and v2.0.0
-# creates v2 and leaves v1 where it was. Other repos use the pick-runner
-# action as `@v1`, so they get every fix and feature of v1 but never a
+# Points the major tag of a new release at it: v0.1.2 moves v0, and v1.0.0
+# creates v1 and leaves v0 where it was. Other repos use the pick-runner
+# action as `@v0`, so they get every fix and feature of v0 but never a
 # breaking change. release.yml runs this after semantic-release has pushed
 # the release tag.
 #

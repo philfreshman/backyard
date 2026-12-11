@@ -1,6 +1,6 @@
 # Backyard — project overview
 
-Status (2026-12-10): the `pick-runner` action is built, with its first release (`v1.0.0`) still to come, and both images are published. The app is being built (milestone 4): its adapters and the job loop are done, and the desktop app runs core without a window: it polls GitHub, runs each waiting job in a fresh container and starts and stops the gates, and it serves the control socket that the `backyard` CLI uses to add repos, pause them and store tokens.
+Status (2026-12-10): the `pick-runner` action is built, with its first release (`v0.1.0`) still to come, and both images are published. The app is being built (milestone 4): its adapters and the job loop are done, and the desktop app runs core without a window: it polls GitHub, runs each waiting job in a fresh container and starts and stops the gates, and it serves the control socket that the `backyard` CLI uses to add repos, pause them and store tokens.
 
 ## Goal
 
@@ -100,7 +100,7 @@ The milestone 2 spike answered these points. Each answer now sits next to what i
 
 1. **Repo setup:** bun workspace, tooling (Vite+, fallow, husky, actionlint, zizmor), CI with "All checks passed", branch-name check, Renovate, CLAUDE.md.
 2. **Spike:** answer "To verify" points 1–9, build the first job image.
-3. **`pick-runner` action and job image publishing:** action with tests, first `v1` release, image published to GHCR, and the rootless Docker-in-Docker image for Docker access next to it (#52).
+3. **`pick-runner` action and job image publishing:** action with tests, first release (`v0.1.0`), image published to GHCR, and the rootless Docker-in-Docker image for Docker access next to it (#52).
 4. **Core and CLI:** add repos, gate runners, polling with the trust check of waiting jobs (a test for each event type, see ["Security"](security.md)), container per job, stopping extra waiting runners, capacity rules, history. Then switch the first two users to the action: fundo, retiring its old `fundo-mac` runner (the old runner keeps working until then, because the action only sees Backyard's gates), and diffpack, which is public and so waits for the end-to-end fork check (see ["Security"](security.md)).
 5. **Electron app:** main window with jobs, live logs, history, repos and settings; drain on quit, keep awake.
 6. **Menu bar icon (optional):** status summary and quick actions.
