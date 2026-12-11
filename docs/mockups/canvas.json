@@ -1,0 +1,77 @@
+{
+  "artboards": [
+    {
+      "file": "Main.dc.html",
+      "x": 0,
+      "y": 0,
+      "w": 1280,
+      "h": 880,
+      "title": "Jobs (dashboard)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    {
+      "file": "JobDetail.dc.html",
+      "x": 1360,
+      "y": 0,
+      "w": 1280,
+      "h": 880,
+      "title": "Job detail with live log",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    {
+      "file": "History.dc.html",
+      "x": 2720,
+      "y": 0,
+      "w": 1280,
+      "h": 880,
+      "title": "History",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    {
+      "file": "Repos.dc.html",
+      "x": 0,
+      "y": 1000,
+      "w": 1280,
+      "h": 800,
+      "title": "Repos",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    {
+      "file": "Settings.dc.html",
+      "x": 1360,
+      "y": 1000,
+      "w": 1280,
+      "h": 1160,
+      "title": "Settings",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    {
+      "file": "MenuBar.dc.html",
+      "x": 2720,
+      "y": 1000,
+      "w": 400,
+      "h": 640,
+      "title": "Optional menu bar icon",
+      "is_interactive": true
+    }
+  ],
+  "annotations": [
+    {
+      "id": "title",
+      "x": 0,
+      "y": -300,
+      "w": 240,
+      "maxW": 4000,
+      "text": "Backyard — app mockups",
+      "kind": "title1"
+    }
+  ],
+  "launch": {
+    "view": "canvas"
+  }
+}

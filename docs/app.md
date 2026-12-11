@@ -72,7 +72,7 @@ Running counts every job container, a runner that has not taken its job yet incl
 
 ## Look
 
-Terminal style: dark background, JetBrains Mono everywhere, prompt-style headings (`$ backyard status`), text glyphs for states (`▶ running`, `◷ waiting`, `✓ passed`, `✕ failed`). Mockups: [Backyard app mockups](https://claude.ai/artifact/UByJPUBme4QdUCdj7PCkin) (private to me).
+Terminal style: dark background, JetBrains Mono everywhere, prompt-style headings (`$ backyard status`), text glyphs for states (`▶ running`, `◷ waiting`, `✓ passed`, `✕ failed`). Mockups: [docs/mockups/](mockups/README.md), one `.dc.html` page per screen (Jobs, Job detail, History, Repos, Settings, menu bar icon). Serve the folder with a local web server to view them; opening a file directly may not run its scripts.
 
 ## Main window
 

@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Backyard — Jobs</title>
+<script src="./_runtime/react.min.js"></script>
+<script src="./_runtime/react-dom.min.js"></script>
+<script src="./_runtime/support.min.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f1110}
+a{color:#8fe388;text-decoration:none}a:hover{color:#c6f5c0}
+.nav{display:flex;justify-content:space-between;padding:8px 12px;border-radius:4px;color:#a3aca6}
+.nav:hover{background:#1c201d;color:#e6ebe7}
+table{border-collapse:collapse;width:100%}
+th{text-align:left;font-weight:500;color:#8a938d;padding:8px 12px;border-bottom:1px solid #262b28;font-size:11px;letter-spacing:.08em}
+td{padding:10px 12px;border-bottom:1px solid #1d211e;white-space:nowrap}
+tr:hover td{background:#141715}
+button{font:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="min-height: 880px; display: flex; flex-direction: column; background: #0f1110; color: #d7dcd8; font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace; font-size: 13px; line-height: 1.5">
+  <div style="height: 38px; display: flex; align-items: center; gap: 8px; padding: 0 14px; border-bottom: 1px solid #262b28; background: #131614">
+    <span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #ff5f57"></span>
+    <span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #febc2e"></span>
+    <span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #28c840"></span>
+    <span style="flex: 1; text-align: center; color: #8a938d">backyard — jobs</span>
+    <span style="color: #8fe388">● accepting</span>
+  </div>
+  <div style="flex: 1; display: flex; flex-wrap: wrap">
+    <nav aria-label="Main" style="flex: 1 1 200px; max-width: 240px; box-sizing: border-box; padding: 20px 12px; border-right: 1px solid #262b28; display: flex; flex-direction: column; gap: 4px; background: #121513">
+      <div style="padding: 0 12px 18px; font-weight: 700; font-size: 15px; color: #e6ebe7">▮ backyard <span style="font-weight: 400; font-size: 11px; color: #8a938d">v0.1.0</span></div>
+      <a class="nav" href="Main.dc.html" style="background: #1c201d; color: #e6ebe7"><span>&gt; jobs</span><span style="color: #8a938d">1</span></a>
+      <a class="nav" href="History.dc.html"><span>  history</span><span style="color: #8a938d">2</span></a>
+      <a class="nav" href="Repos.dc.html"><span>  repos</span><span style="color: #8a938d">3</span></a>
+      <a class="nav" href="Settings.dc.html"><span>  settings</span><span style="color: #8a938d">4</span></a>
+      <div style="flex: 1"></div>
+      <div style="padding: 14px 12px; border-top: 1px solid #262b28; font-size: 12px; color: #8a938d; display: flex; flex-direction: column; gap: 4px">
+        <div>engine <span style="color: #d7dcd8">orbstack</span> <span style="color: #8fe388">✓</span></div>
+        <div>github <span style="color: #d7dcd8">polled 3s ago</span></div>
+        <div>gates&nbsp; <span style="color: #d7dcd8">5/5 online</span></div>
+      </div>
+    </nav>
+    <main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 24px 28px; display: flex; flex-direction: column; gap: 24px">
+      <div>
+        <div style="color: #8a938d">~/backyard <span style="color: #8fe388">$</span> backyard status</div>
+        <h1 style="margin: 6px 0 0; font-size: 22px; font-weight: 700; color: #e6ebe7">Jobs</h1>
+      </div>
+
+      <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+        <div style="border: 1px solid #262b28; border-radius: 6px; padding: 14px 16px; background: #131614">
+          <div style="font-size: 11px; letter-spacing: .08em; color: #8a938d">RUNNING</div>
+          <div style="font-size: 26px; font-weight: 700; color: #8fe388">2<span style="color: #8a938d; font-size: 16px">/3</span></div>
+          <div style="color: #8fe388; letter-spacing: 2px">██ ██ <span style="color: #39413b">░░</span></div>
+        </div>
+        <div style="border: 1px solid #262b28; border-radius: 6px; padding: 14px 16px; background: #131614">
+          <div style="font-size: 11px; letter-spacing: .08em; color: #8a938d">WAITING</div>
+          <div style="font-size: 26px; font-weight: 700; color: #f0b45a">1<span style="color: #8a938d; font-size: 16px">/3</span></div>
+          <div style="color: #f0b45a; letter-spacing: 2px">██ <span style="color: #39413b">░░ ░░</span></div>
+        </div>
+        <div style="border: 1px solid #262b28; border-radius: 6px; padding: 14px 16px; background: #131614">
+          <div style="font-size: 11px; letter-spacing: .08em; color: #8a938d">WHEN FULL</div>
+          <div style="font-size: 20px; font-weight: 700; color: #e6ebe7; padding-top: 4px">queue</div>
+          <div style="color: #8a938d">max total 6 · then offline</div>
+        </div>
+        <div style="border: 1px solid #262b28; border-radius: 6px; padding: 14px 16px; background: #131614">
+          <div style="font-size: 11px; letter-spacing: .08em; color: #8a938d">TODAY</div>
+          <div style="font-size: 20px; font-weight: 700; color: #e6ebe7; padding-top: 4px">14 <span style="font-weight: 400; color: #8a938d; font-size: 13px">on mac</span></div>
+          <div style="color: #7cb7ff">3 sent to github</div>
+        </div>
+      </div>
+
+      <section aria-labelledby="running-h">
+        <h2 id="running-h" style="margin: 0 0 8px; font-size: 13px; font-weight: 500; color: #8a938d">── running ──────────</h2>
+        <div style="overflow-x: auto; border: 1px solid #262b28; border-radius: 6px">
+          <table>
+            <thead><tr><th>STATUS</th><th>REPO</th><th>WORKFLOW › JOB</th><th>BRANCH</th><th>CURRENT STEP</th><th>ELAPSED</th><th></th></tr></thead>
+            <tbody>
+              <tr><td style="color: #8fe388">▶ running</td><td style="color: #e6ebe7">fundo</td><td>Test › e2e</td><td style="color: #8a938d">feat/invoices</td><td>End-to-end tests</td><td>02:41</td><td><a href="JobDetail.dc.html">logs →</a></td></tr>
+              <tr><td style="color: #8fe388">▶ running</td><td style="color: #e6ebe7">diffpack</td><td>Test › unit</td><td style="color: #8a938d">fix/parser</td><td>bun test</td><td>00:37</td><td><a href="JobDetail.dc.html">logs →</a></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="waiting-h">
+        <h2 id="waiting-h" style="margin: 0 0 8px; font-size: 13px; font-weight: 500; color: #8a938d">── waiting for a slot ──</h2>
+        <div style="overflow-x: auto; border: 1px solid #262b28; border-radius: 6px">
+          <table>
+            <thead><tr><th>#</th><th>REPO</th><th>WORKFLOW › JOB</th><th>BRANCH</th><th>WAITING</th><th></th></tr></thead>
+            <tbody>
+              <tr><td style="color: #f0b45a">◷ 1</td><td style="color: #e6ebe7">nightbar</td><td>Test › unit</td><td style="color: #8a938d">PR #42</td><td>00:12</td><td><button type="button" style="background: none; border: 1px solid #39413b; color: #d7dcd8; border-radius: 4px; padding: 4px 10px">send to github</button></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px">
+        <section aria-labelledby="recent-h">
+          <h2 id="recent-h" style="margin: 0 0 8px; font-size: 13px; font-weight: 500; color: #8a938d">── recent ──</h2>
+          <div style="border: 1px solid #262b28; border-radius: 6px; padding: 10px 14px; display: flex; flex-direction: column; gap: 6px">
+            <div><span style="color: #8fe388">✓</span> fundo · Test › unit <span style="color: #8a938d">· mac · 01:12</span></div>
+            <div><span style="color: #8fe388">✓</span> zuverbau · Test › unit <span style="color: #7cb7ff">· github (mac full)</span></div>
+            <div><span style="color: #ff7a6b">✕</span> diffpack · Test › unit <span style="color: #8a938d">· mac · 00:48</span></div>
+            <div><span style="color: #8fe388">✓</span> fundo · Test › e2e <span style="color: #8a938d">· mac · 03:05</span></div>
+            <a href="History.dc.html" style="padding-top: 4px">all history →</a>
+          </div>
+        </section>
+        <section aria-labelledby="events-h">
+          <h2 id="events-h" style="margin: 0 0 8px; font-size: 13px; font-weight: 500; color: #8a938d">── events ──</h2>
+          <div style="border: 1px solid #262b28; border-radius: 6px; padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; background: #0b0d0c">
+            <div><span style="color: #8a938d">12:04:21</span> job queued · nightbar #42</div>
+            <div><span style="color: #8a938d">12:03:58</span> container started · diffpack</div>
+            <div><span style="color: #8a938d">12:01:40</span> container started · fundo</div>
+            <div><span style="color: #8a938d">11:58:40</span> <span style="color: #8fe388">gates online · 5/6</span></div>
+            <div><span style="color: #8a938d">11:58:02</span> <span style="color: #f0b45a">gates offline · limit 6/6</span></div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":880}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>
