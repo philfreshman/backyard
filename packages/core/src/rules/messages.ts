@@ -125,6 +125,9 @@ export const eventLineSchema = z.object({ event: eventSchema });
 
 export type EventLine = z.input<typeof eventLineSchema>;
 
+/** An event of core, as a client reads it with `eventLineSchema`: dates as `Date`. */
+export type ReadEvent = z.output<typeof eventSchema>;
+
 /**
  * A GitHub token, as `set-token` carries it: one word of printable
  * characters. Core keeps it and never answers it.

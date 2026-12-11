@@ -8,8 +8,10 @@ export {
 	answerSchema,
 	type CallRequest,
 	type ErrorCode,
+	eventLineSchema,
 	type JobList,
 	type ReadAnswer,
+	type ReadEvent,
 	type ReadResult,
 	type Status,
 } from "./rules/messages.ts";
