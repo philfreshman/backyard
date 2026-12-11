@@ -124,6 +124,33 @@ describe("the control socket carries each message to core", () => {
 		expect(answer).toEqual({ ok: true, result: { running: [], waiting: [] } });
 	});
 
+	test("job-log answers the whole lines of a job's log from a byte on", async () => {
+		const { jobLogs } = await serve();
+		jobLogs.written.set("backyard-me-app-1", "first\nsecond\nthi");
+
+		const answer = await ask({
+			type: "job-log",
+			container: "backyard-me-app-1",
+			from: 6,
+		});
+
+		expect(answerSchema("job-log").parse(answer)).toEqual({
+			ok: true,
+			result: { lines: ["second"], next: 13 },
+		});
+	});
+
+	test("job-log refuses a container name that is no plain file name", async () => {
+		await serve();
+
+		const answer = await ask({ type: "job-log", container: "../settings" });
+
+		expect(answer).toMatchObject({
+			ok: false,
+			error: { code: "invalid-message" },
+		});
+	});
+
 	test("add-repo adds the repo with its secret and its gate", async () => {
 		const { repos, github, gates } = await serve();
 
@@ -347,7 +374,7 @@ describe("the control socket answers invalid input with an error", () => {
 			error: {
 				code: "unknown-message",
 				message:
-					"Unknown message type. Known: status, list-jobs, add-repo, remove-repo, pause, resume, set-settings, set-token, subscribe",
+					"Unknown message type. Known: status, list-jobs, job-log, add-repo, remove-repo, pause, resume, set-settings, set-token, subscribe",
 			},
 		});
 	});

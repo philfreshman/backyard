@@ -89,6 +89,26 @@ export const jobListSchema = z.object({
 
 export type JobList = z.infer<typeof jobListSchema>;
 
+/**
+ * A job container's name, which also names the job's log file: a plain
+ * file name.
+ */
+const containerNameSchema = z
+	.string()
+	.max(200)
+	.regex(/^[\w.-]+$/, { error: "Must be a container's name" })
+	.refine((name) => !/^\.+$/.test(name), {
+		error: "Must be a container's name",
+	});
+
+/** What `job-log` answers. */
+const jobLogSchema = z.object({
+	/** The whole lines from the byte asked for on, without their line ends. */
+	lines: z.array(z.string()),
+	/** The byte after the last line, where the next `job-log` starts. */
+	next: z.int().nonnegative(),
+});
+
 /** A finished job, as the history holds it. */
 const historyEntrySchema = z.object({
 	id: z.int(),
@@ -163,6 +183,16 @@ const requestSchemas = {
 	/** Answers `jobListSchema`. */
 	"list-jobs": z.strictObject({ type: z.literal("list-jobs") }),
 	/**
+	 * Reads the log of the job a container runs or ran, as Backyard copies
+	 * it, from byte `from` on. Answers `jobLogSchema`.
+	 */
+	"job-log": z.strictObject({
+		type: z.literal("job-log"),
+		container: containerNameSchema,
+		/** The byte to start at: 0, or the `next` of the last answer. */
+		from: z.int().nonnegative().default(0),
+	}),
+	/**
 	 * Adds a repo: sets its `RUNNER_STATUS_TOKEN` secret, registers its gate
 	 * and keeps it in the repo list. Answers the repo.
 	 */
@@ -220,6 +250,7 @@ export type CallRequest = Exclude<ControlRequest, { type: "subscribe" }>;
 const resultSchemas = {
 	status: statusSchema,
 	"list-jobs": jobListSchema,
+	"job-log": jobLogSchema,
 	"add-repo": repoSchema,
 	"remove-repo": z.null(),
 	pause: z.null(),

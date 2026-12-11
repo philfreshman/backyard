@@ -1,6 +1,6 @@
 import type { JobFolders } from "./job-folders.ts";
 import type { LogCopy, LogCopyResult } from "./job-log-copy.ts";
-import type { JobLogs } from "./job-logs.ts";
+import type { JobLogs, LogLines } from "./job-logs.ts";
 import type { Loaded, Store } from "./store.ts";
 import type { TokenName, Tokens } from "./tokens.ts";
 
@@ -113,14 +113,24 @@ export class FakeJobFolders implements JobFolders {
 }
 
 /**
- * Job log files that exist only as paths, for tests of the job loop. A test
- * sets the paths `deleteOlderThan` answers through `old`.
+ * Job log files in memory, for tests of the job loop and the messages. A
+ * test sets the paths `deleteOlderThan` answers through `old`, and the
+ * text `read` reads through `written`.
  */
 export class FakeJobLogs implements JobLogs {
 	old: string[] = [];
+	/** Each job's log so far, by job name. */
+	readonly written = new Map<string, string>();
 
 	async logFile(jobName: string): Promise<string> {
 		return `/data/logs/${jobName}.log`;
+	}
+
+	async read(jobName: string, from: number): Promise<LogLines> {
+		const rest = Buffer.from(this.written.get(jobName) ?? "").subarray(from);
+		const end = rest.lastIndexOf("\n") + 1;
+		const lines = rest.subarray(0, end).toString("utf8").split("\n");
+		return { lines: lines.slice(0, -1), next: from + end };
 	}
 
 	async deleteOlderThan(): Promise<string[]> {

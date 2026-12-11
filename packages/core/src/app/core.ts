@@ -4,6 +4,7 @@ import {
 	RUNNER_VERSION,
 } from "../adapters/gates/gates.ts";
 import type { RepoName } from "../adapters/github/github.ts";
+import type { LogLines } from "../adapters/storage/job-logs.ts";
 import type { RepoList } from "../adapters/storage/repo-list.ts";
 import type { Store } from "../adapters/storage/store.ts";
 import type { TokenName, Tokens } from "../adapters/storage/tokens.ts";
@@ -180,6 +181,15 @@ export class Core {
 	/** The job containers and the jobs waiting for the Mac. */
 	jobs(): JobList {
 		return this.#loop?.jobs() ?? { running: [], waiting: [] };
+	}
+
+	/**
+	 * The whole lines of the log of the job `container` runs or ran, from
+	 * byte `from` on, as far as Backyard has copied it. Answers while core
+	 * starts too: the logs are files of their own.
+	 */
+	jobLog(container: string, from: number): Promise<LogLines> {
+		return this.#adapters.jobLogs.read(container, from);
 	}
 
 	/**
