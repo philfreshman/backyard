@@ -1,9 +1,11 @@
-import type {
-	Answer,
-	CallRequest,
-	EventLine,
-	RequestType,
-	Result,
+import {
+	type Answer,
+	type CallRequest,
+	errorAnswer,
+	type EventLine,
+	parseRequest,
+	type RequestType,
+	type Result,
 } from "../../rules/messages.ts";
 import { type Core, CoreError } from "../core.ts";
 import { messageOf } from "../gate-sync.ts";
@@ -74,6 +76,27 @@ export async function answerRequest(
 		const code = error instanceof CoreError ? error.code : "failed";
 		return { ok: false, error: { code, message: messageOf(error) } };
 	}
+}
+
+/**
+ * Answers a message that comes as a value, as Electron's IPC brings the
+ * window's: reads it with the messages' schemas, then answers it with its
+ * handler. `subscribe` is refused: the window gets core's events without
+ * asking, on a channel of their own.
+ */
+export async function answerMessage(
+	core: ControlledCore,
+	input: unknown,
+): Promise<Answer> {
+	const parsed = parseRequest(input);
+	if (!parsed.ok) return parsed;
+	if (parsed.request.type === "subscribe") {
+		return errorAnswer(
+			"invalid-message",
+			"subscribe is not answered here: core's events come without it",
+		);
+	}
+	return answerRequest(core, parsed.request);
 }
 
 /**
