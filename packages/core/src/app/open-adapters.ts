@@ -1,3 +1,5 @@
+import { statSync } from "node:fs";
+import { homedir } from "node:os";
 import { systemClock } from "../adapters/clock/clock.ts";
 import { DockerEngine } from "../adapters/docker/docker.ts";
 import { dockerodeApi } from "../adapters/docker/dockerode.ts";
@@ -16,6 +18,7 @@ import {
 	type Tokens,
 } from "../adapters/storage/tokens.ts";
 import type { CoreAdapters } from "./core.ts";
+import { dockerConnection } from "./docker-connection.ts";
 
 export interface OpenAdaptersOptions {
 	/** The app's data folder, such as `~/Library/Application Support/backyard`. */
@@ -47,14 +50,23 @@ export function openAdapters(options: OpenAdaptersOptions): CoreAdapters {
 			processes: new NodeProcesses(),
 			releases: new GitHubReleases(),
 		}),
-		// dockerode's default: `DOCKER_HOST`, else the socket in `/var/run`
-		// or `~/.docker/run`, where OrbStack and Docker Desktop serve Docker.
-		engine: new DockerEngine({ docker: dockerodeApi({}) }),
+		engine: new DockerEngine({
+			docker: dockerodeApi(dockerConnection(process.env, homedir(), isSocket)),
+		}),
 		history: openHistory(dataFolder),
 		jobLogs: jobLogs(dataFolder),
 		jobFolders: jobFolders(dataFolder),
 		clock: systemClock,
 	};
+}
+
+/** Whether a path, or the file a link at it points to, is a socket. */
+function isSocket(path: string): boolean {
+	try {
+		return statSync(path).isSocket();
+	} catch {
+		return false;
+	}
 }
 
 /** The app's GitHub token, read before each call so a new one counts at once. */
