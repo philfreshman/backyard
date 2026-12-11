@@ -151,6 +151,43 @@ describe("the control socket carries each message to core", () => {
 		});
 	});
 
+	test("cancel-run cancels a run of a repo Backyard serves on GitHub", async () => {
+		const { github } = await serve([
+			{ name: "me/app", paused: false, dockerAccess: false },
+		]);
+
+		const answer = await ask({
+			type: "cancel-run",
+			repo: "ME/app",
+			runId: 101,
+		});
+
+		expect(answerSchema("cancel-run").parse(answer)).toEqual({
+			ok: true,
+			result: null,
+		});
+		expect(github.calls).toContainEqual({
+			method: "cancelRun",
+			args: ["me/app", 101],
+		});
+	});
+
+	test("cancel-run refuses a run of a repo Backyard does not serve", async () => {
+		const { github } = await serve();
+
+		const answer = await ask({
+			type: "cancel-run",
+			repo: "me/other",
+			runId: 101,
+		});
+
+		expect(answer).toMatchObject({
+			ok: false,
+			error: { code: "unknown-repo" },
+		});
+		expect(github.calls.map((call) => call.method)).not.toContain("cancelRun");
+	});
+
 	test("add-repo adds the repo with its secret and its gate", async () => {
 		const { repos, github, gates } = await serve();
 
@@ -374,7 +411,7 @@ describe("the control socket answers invalid input with an error", () => {
 			error: {
 				code: "unknown-message",
 				message:
-					"Unknown message type. Known: status, list-jobs, job-log, add-repo, remove-repo, pause, resume, set-settings, set-token, subscribe",
+					"Unknown message type. Known: status, list-jobs, job-log, add-repo, remove-repo, pause, resume, cancel-run, set-settings, set-token, subscribe",
 			},
 		});
 	});

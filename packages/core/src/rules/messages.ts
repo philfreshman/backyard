@@ -217,6 +217,16 @@ const requestSchemas = {
 		type: z.literal("resume"),
 		repo: repoNameSchema.optional(),
 	}),
+	/**
+	 * Cancels a workflow run of a repo Backyard serves, every job of it,
+	 * as GitHub cancels only whole runs. Answers `null`.
+	 */
+	"cancel-run": z.strictObject({
+		type: z.literal("cancel-run"),
+		repo: repoNameSchema,
+		/** GitHub's run id, as `list-jobs` names it with each job. */
+		runId: z.int().positive(),
+	}),
 	/** Changes some settings, keeps the others. Answers every setting. */
 	"set-settings": z.strictObject({
 		type: z.literal("set-settings"),
@@ -255,6 +265,7 @@ const resultSchemas = {
 	"remove-repo": z.null(),
 	pause: z.null(),
 	resume: z.null(),
+	"cancel-run": z.null(),
 	"set-settings": settingsSchema,
 	"set-token": z.object({
 		/** The repos whose `RUNNER_STATUS_TOKEN` could not be set, and why. */

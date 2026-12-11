@@ -255,6 +255,17 @@ export class Core {
 	}
 
 	/**
+	 * Cancels the workflow run `runId` of `repo` on GitHub, every job of it:
+	 * GitHub cancels only whole runs. A job of it that runs on the Mac ends,
+	 * and its container with it, as the runner gets the cancel.
+	 */
+	cancelRun(repo: RepoName, runId: number): Promise<void> {
+		return this.#change(() =>
+			this.#adapters.github.cancelRun(this.#served(repo).name, runId),
+		);
+	}
+
+	/**
 	 * Keeps a GitHub token, encrypted: the app's own, or the value it sets
 	 * as `RUNNER_STATUS_TOKEN`. A new `RUNNER_STATUS_TOKEN` goes into every
 	 * repo Backyard serves at once; answers the repos where that failed, so

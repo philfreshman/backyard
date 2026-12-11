@@ -22,6 +22,7 @@ export type ControlledCore = Pick<
 	| "removeRepo"
 	| "pause"
 	| "resume"
+	| "cancelRun"
 	| "changeSettings"
 	| "setToken"
 	| "onEvent"
@@ -53,6 +54,10 @@ const handlers: {
 	},
 	resume: async (core, { repo }) => {
 		await core.resume(repo);
+		return null;
+	},
+	"cancel-run": async (core, { repo, runId }) => {
+		await core.cancelRun(repo, runId);
 		return null;
 	},
 	"set-settings": (core, { settings }) => core.changeSettings(settings),

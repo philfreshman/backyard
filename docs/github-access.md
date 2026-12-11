@@ -18,7 +18,7 @@ Every call and the permission it needs, from [GitHub's list of permissions per e
 | Trust check (event, head repository), run links | `GET /repos/{owner}/{repo}/actions/runs/{run_id}` (also in the runs list) | Actions: read |
 | A job's details and result | `GET /repos/{owner}/{repo}/actions/jobs/{job_id}` | Actions: read |
 | A job's log after it ended, if the copy failed | `GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs` | Actions: read |
-| Cancel an untrusted run; cancel waiting runs on quit | `POST /repos/{owner}/{repo}/actions/runs/{run_id}/cancel` | Actions: write |
+| Cancel an untrusted run; cancel waiting runs on quit; cancel a run from the job detail | `POST /repos/{owner}/{repo}/actions/runs/{run_id}/cancel` | Actions: write |
 | Re-run the drained runs on quit | `POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun` | Actions: write |
 | Gate status, one-time runners that never got a job | `GET /repos/{owner}/{repo}/actions/runners` | Administration: read |
 | One-time runner per job | `POST /repos/{owner}/{repo}/actions/runners/generate-jitconfig` | Administration: write |
@@ -51,7 +51,7 @@ Both tokens are made by hand in GitHub: fine-grained tokens cannot be created th
 
   | Permission | Access | Why |
   |:--|:--|:--|
-  | Actions | Read and write | Read: find the jobs waiting for the Mac (each repo's queued and in-progress runs and their jobs), check that their runs are trusted, and read a job's result and, if the copy failed, its log. Write: cancel an untrusted run; on quit, cancel the runs still waiting for the Mac and re-run them |
+  | Actions | Read and write | Read: find the jobs waiting for the Mac (each repo's queued and in-progress runs and their jobs), check that their runs are trusted, and read a job's result and, if the copy failed, its log. Write: cancel an untrusted run, or a run I cancel in the job detail; on quit, cancel the runs still waiting for the Mac and re-run them |
   | Administration | Read and write | Read: list the repo's runners (gate status, one-time runners that never got a job). Write: create one-time runners, get the tokens that register and remove a gate, delete runner registrations, and turn on "Require approval for all outside collaborators" for a public repo |
   | Secrets | Read and write | Read: the repo's public key, which encrypts a secret before it is sent, and whether `RUNNER_STATUS_TOKEN` is set. Write: set `RUNNER_STATUS_TOKEN` |
   | Metadata | Read-only | Every fine-grained token has it; GitHub selects it by itself. Read the repo itself (whether it exists, whether it is public) |
