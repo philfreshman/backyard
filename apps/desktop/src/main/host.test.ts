@@ -2,9 +2,16 @@ import type { CoreEvent } from "@backyard/core";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { type HostApp, type HostedCore, runHost } from "./host.ts";
 
-/** Stands in for Electron's `app`. */
+/**
+ * Stands in for Electron's `app`. Like Electron, it loses a quit asked for
+ * while a quit it held back is still being handled: Electron marks that quit
+ * cancelled only once its `before-quit` listeners and the promises they
+ * settle at once have run, which cancels the new quit too.
+ */
 class FakeApp implements HostApp {
 	quits = 0;
+	lostQuits = 0;
+	#holding = false;
 	#beforeQuit: Array<(event: { preventDefault(): void }) => void> = [];
 
 	constructor(readonly firstInstance = true) {}
@@ -23,7 +30,8 @@ class FakeApp implements HostApp {
 	}
 
 	quit(): void {
-		this.quits += 1;
+		if (this.#holding) this.lostQuits += 1;
+		else this.quits += 1;
 	}
 
 	/** Asks the app to quit, as the Quit menu item does. Answers whether it was held back. */
@@ -31,6 +39,10 @@ class FakeApp implements HostApp {
 		let prevented = false;
 		const event = { preventDefault: () => (prevented = true) };
 		for (const listener of this.#beforeQuit) listener(event);
+		if (prevented) {
+			this.#holding = true;
+			setImmediate(() => (this.#holding = false));
+		}
 		return prevented;
 	}
 }
@@ -45,6 +57,9 @@ class FakeCore implements HostedCore {
 	/** Makes `start` fail with this error. */
 	startError: Error | undefined;
 
+	/** Makes `stop` end at once, as it does with no repo. */
+	stopsAtOnce = false;
+
 	async start(): Promise<void> {
 		this.calls.push("start");
 		if (this.startError) throw this.startError;
@@ -52,6 +67,7 @@ class FakeCore implements HostedCore {
 
 	stop(): Promise<void> {
 		this.calls.push("stop");
+		if (this.stopsAtOnce) return Promise.resolve();
 		return new Promise((resolve, reject) => {
 			this.#stopped = resolve;
 			this.#failStopping = reject;
@@ -78,9 +94,14 @@ class FakeCore implements HostedCore {
 	}
 }
 
-/** Waits until every promise that can settle now has settled. */
-function settled(): Promise<void> {
-	return new Promise((resolve) => setImmediate(resolve));
+/**
+ * Waits until every promise that can settle now has settled, and the work
+ * they put off to the next turn has run.
+ */
+async function settled(): Promise<void> {
+	for (let turn = 0; turn < 2; turn += 1) {
+		await new Promise((resolve) => setImmediate(resolve));
+	}
 }
 
 async function host(
@@ -144,6 +165,18 @@ describe("runHost", () => {
 		expect(lines.at(-1)).toBe("Backyard has stopped.");
 		expect(app.quits).toBe(1);
 		expect(app.beforeQuit()).toBe(false);
+	});
+
+	test("quits when core stops at once, after Electron has handled the quit it held back", async () => {
+		const core = new FakeCore();
+		core.stopsAtOnce = true;
+		const { app } = await host(new FakeApp(), core);
+
+		app.beforeQuit();
+		await settled();
+
+		expect(app.lostQuits).toBe(0);
+		expect(app.quits).toBe(1);
 	});
 
 	test("quits even when core fails to stop, and says why", async () => {

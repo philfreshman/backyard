@@ -118,7 +118,9 @@ const QUIT_TIME_LIMIT_MS = 30_000;
 /**
  * Holds the app back when it is asked to quit, until `stop` has stopped
  * core and taken the gates offline, or for at most `QUIT_TIME_LIMIT_MS`,
- * then quits it.
+ * then quits it. It quits on the next turn: a quit asked for while Electron
+ * still handles the quit it held back is lost, which happens when core
+ * stops at once.
  */
 function stopBeforeQuit(
 	app: HostApp,
@@ -133,7 +135,7 @@ function stopBeforeQuit(
 		stopping ??= stopWithin(stop, QUIT_TIME_LIMIT_MS).then((outcome) => {
 			log(outcome);
 			stopped = true;
-			app.quit();
+			setImmediate(() => app.quit());
 		});
 	});
 }
