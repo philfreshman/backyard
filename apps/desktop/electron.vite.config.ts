@@ -35,9 +35,11 @@ const NO_NATIVE_MODULE = "\0backyard:no-native-module";
  * `sshcrypto.node` and `cpufeatures.node`, which dockerode brings for
  * Docker over SSH, which Backyard never uses. ssh2 loads them in a `try`
  * and falls back to JavaScript, so a module that throws takes their place,
- * and the app needs no native module built for Electron.
+ * and the app needs no native module built for Electron. The window's test
+ * build (e2e/vite.config.ts) needs it too: its fake core imports core's
+ * message schemas.
  */
-const leaveOutNativeModules = {
+export const leaveOutNativeModules = {
 	name: "backyard:leave-out-native-modules",
 	enforce: "pre" as const,
 	resolveId: (id: string) => (id.endsWith(".node") ? NO_NATIVE_MODULE : null),

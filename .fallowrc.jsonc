@@ -34,8 +34,16 @@
 			// app code either.
 			{
 				"name": "tooling",
-				"patterns": ["**/vite.config.ts", "**/electron.vite.config.ts"],
+				"patterns": [
+					"**/vite.config.ts",
+					"**/electron.vite.config.ts",
+					"**/playwright.config.ts",
+				],
 			},
+			// The window's Playwright tests: the page they open, with the fake
+			// core in place of the preload, and the tests that drive it. Listed
+			// after tooling, so its vite.config.ts stays in tooling.
+			{ "name": "desktop-e2e", "patterns": ["apps/desktop/e2e/**"] },
 			// The app mockups (docs/app.md, "Look"): pages that show the design in
 			// a browser, not code of the app, so they may not import it.
 			{ "name": "mockups", "patterns": ["docs/mockups/**"] },
@@ -50,6 +58,8 @@
 			// The apps see core only through its public entry, never its zones.
 			{ "from": "desktop", "allow": ["core-entry"] },
 			{ "from": "cli", "allow": ["core-entry"] },
+			// The window, its fake core and core's message types.
+			{ "from": "desktop-e2e", "allow": ["desktop", "core-entry"] },
 			{ "from": "actions", "allow": [] },
 			{ "from": "scripts", "allow": [] },
 			{ "from": "tooling", "allow": [] },

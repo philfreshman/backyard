@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<!-- The app's own policy, filled in by electron.vite.config.ts, so the tests see what it blocks. -->
+		<meta
+			http-equiv="Content-Security-Policy"
+			content="%CONTENT_SECURITY_POLICY%"
+		/>
+		<title>backyard</title>
+	</head>
+	<body>
+		<div id="root"></div>
+		<script type="module" src="./browser.ts"></script>
+	</body>
+</html>

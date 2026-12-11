@@ -9,6 +9,12 @@ import {
 } from "@backyard/core";
 import type { BackyardApi } from "../../shared/api.ts";
 
+/** Core's state as a test sets it: changes to its status, and its jobs. */
+export interface CoreState {
+	status?: Partial<Status>;
+	jobs?: JobList;
+}
+
 /**
  * Stands in for the preload's API, and core behind it, in the window's
  * tests: answers `status` and `list-jobs` from the state a test gives it.
@@ -23,6 +29,20 @@ export class FakeApi implements BackyardApi {
 	jobs: JobList = { running: [], waiting: [] };
 
 	constructor(public status: Status) {}
+
+	/**
+	 * Changes the status as `state` says, keeping the rest, and takes its
+	 * jobs. Throws, and changes nothing, when either does not fit core's
+	 * messages, so the test fails where it set them.
+	 */
+	set(state: CoreState): void {
+		const status = { ...this.status, ...state.status };
+		const jobs = state.jobs ?? this.jobs;
+		answerSchema("status").parse({ ok: true, result: status });
+		answerSchema("list-jobs").parse({ ok: true, result: jobs });
+		this.status = status;
+		this.jobs = jobs;
+	}
 
 	async call<Request extends CallRequest>(
 		request: Request,

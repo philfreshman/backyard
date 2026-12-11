@@ -26,6 +26,38 @@ describe("the fake core behind the window's API", () => {
 		});
 	});
 
+	test("takes changes to core's status, keeping the rest, and new jobs", async () => {
+		const api = new FakeApi(statusWith({ paused: true }));
+		const repo = { name: "me/app", paused: false, dockerAccess: false };
+
+		api.set({
+			status: { repos: [{ ...repo, gate: "online" }] },
+			jobs: { running: [], waiting: [waitingJob] },
+		});
+
+		expect(await api.call({ type: "status" })).toEqual({
+			ok: true,
+			result: statusWith({
+				paused: true,
+				repos: [{ ...repo, gate: "online" }],
+			}),
+		});
+		expect(await api.call({ type: "list-jobs" })).toEqual({
+			ok: true,
+			result: { running: [], waiting: [waitingJob] },
+		});
+	});
+
+	test("refuses a state that does not fit core's messages when it is set", () => {
+		const api = new FakeApi(statusWith());
+		// A test's state crosses into the page as JSON, past TypeScript.
+		const notAStatus = JSON.parse('{ "status": { "paused": "yes" } }');
+		const notAJobList = JSON.parse('{ "jobs": { "running": [] } }');
+
+		expect(() => api.set(notAStatus)).toThrow();
+		expect(() => api.set(notAJobList)).toThrow();
+	});
+
 	test("reads a date given as ISO text as a Date, as the preload does", async () => {
 		const api = new FakeApi(statusWith());
 		// A test hands the fake its state as JSON, where a date is text.
