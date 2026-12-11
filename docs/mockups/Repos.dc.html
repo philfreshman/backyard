@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Backyard — Repos</title>
+<script src="./_runtime/react.min.js"></script>
+<script src="./_runtime/react-dom.min.js"></script>
+<script src="./_runtime/support.min.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f1110}
+a{color:#8fe388;text-decoration:none}a:hover{color:#c6f5c0}
+.nav{display:flex;justify-content:space-between;padding:8px 12px;border-radius:4px;color:#a3aca6}
+.nav:hover{background:#1c201d;color:#e6ebe7}
+table{border-collapse:collapse;width:100%}
+th{text-align:left;font-weight:500;color:#8a938d;padding:8px 12px;border-bottom:1px solid #262b28;font-size:11px;letter-spacing:.08em}
+td{padding:10px 12px;border-bottom:1px solid #1d211e;white-space:nowrap}
+tr:hover td{background:#141715}
+.btn{font:inherit;cursor:pointer;background:none;border:1px solid #39413b;color:#d7dcd8;border-radius:4px;padding:4px 10px}
+</style>
+</helmet>
+<div style="min-height: 800px; display: flex; flex-direction: column; background: #0f1110; color: #d7dcd8; font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace; font-size: 13px; line-height: 1.5">
+  <div style="height: 38px; display: flex; align-items: center; gap: 8px; padding: 0 14px; border-bottom: 1px solid #262b28; background: #131614">
+    <span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #ff5f57"></span>
+    <span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #febc2e"></span>
+    <span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #28c840"></span>
+    <span style="flex: 1; text-align: center; color: #8a938d">backyard — repos</span>
+    <span style="color: #8fe388">● accepting</span>
+  </div>
+  <div style="flex: 1; display: flex; flex-wrap: wrap">
+    <nav aria-label="Main" style="flex: 1 1 200px; max-width: 240px; box-sizing: border-box; padding: 20px 12px; border-right: 1px solid #262b28; display: flex; flex-direction: column; gap: 4px; background: #121513">
+      <div style="padding: 0 12px 18px; font-weight: 700; font-size: 15px; color: #e6ebe7">▮ backyard <span style="font-weight: 400; font-size: 11px; color: #8a938d">v0.1.0</span></div>
+      <a class="nav" href="Main.dc.html"><span>  jobs</span><span style="color: #8a938d">1</span></a>
+      <a class="nav" href="History.dc.html"><span>  history</span><span style="color: #8a938d">2</span></a>
+      <a class="nav" href="Repos.dc.html" style="background: #1c201d; color: #e6ebe7"><span>&gt; repos</span><span style="color: #8a938d">3</span></a>
+      <a class="nav" href="Settings.dc.html"><span>  settings</span><span style="color: #8a938d">4</span></a>
+    </nav>
+    <main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 24px 28px; display: flex; flex-direction: column; gap: 20px">
+      <div>
+        <div style="color: #8a938d">~/backyard <span style="color: #8fe388">$</span> backyard repos</div>
+        <h1 style="margin: 6px 0 0; font-size: 22px; font-weight: 700; color: #e6ebe7">Repos</h1>
+      </div>
+
+      <form style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; border: 1px dashed #39413b; border-radius: 6px; padding: 14px 16px">
+        <label for="newrepo" style="color: #8fe388">+ add repo</label>
+        <input id="newrepo" placeholder="owner/name" style="font: inherit; flex: 1; min-width: 200px; background: #131614; border: 1px solid #39413b; color: #d7dcd8; border-radius: 4px; padding: 6px 10px">
+        <button class="btn" type="button" style="border-color: #8fe388; color: #8fe388; padding: 6px 14px">register gate + set secret</button>
+        <div style="flex-basis: 100%; color: #8a938d; font-size: 12px"># registers the repo's gate runner and sets RUNNER_STATUS_TOKEN with gh</div>
+      </form>
+
+      <div style="overflow-x: auto; border: 1px solid #262b28; border-radius: 6px">
+        <table>
+          <thead><tr><th>REPO</th><th>VISIBILITY</th><th>GATE</th><th>STATUS TOKEN</th><th>DOCKER ACCESS</th><th>LAST JOB</th><th></th></tr></thead>
+          <tbody>
+            <tr><td style="color: #e6ebe7">philfreshman/fundo</td><td style="color: #8a938d">private</td><td style="color: #8fe388">● online</td><td style="color: #8fe388">✓ set</td><td><label style="display: flex; gap: 6px; align-items: center"><input type="checkbox" style="accent-color: #8fe388"> off</label></td><td style="color: #8a938d">2 min ago</td><td><button class="btn" type="button">pause</button></td></tr>
+            <tr><td style="color: #e6ebe7">philfreshman/diffpack</td><td style="color: #8a938d">public</td><td style="color: #8fe388">● online</td><td style="color: #8fe388">✓ set</td><td><label style="display: flex; gap: 6px; align-items: center"><input type="checkbox" style="accent-color: #8fe388"> off</label></td><td style="color: #8a938d">4 min ago</td><td><button class="btn" type="button">pause</button></td></tr>
+            <tr><td style="color: #e6ebe7">philfreshman/nightbar</td><td style="color: #8a938d">public</td><td style="color: #8fe388">● online</td><td style="color: #8fe388">✓ set</td><td><label style="display: flex; gap: 6px; align-items: center"><input type="checkbox" style="accent-color: #8fe388"> off</label></td><td style="color: #8a938d">waiting</td><td><button class="btn" type="button">pause</button></td></tr>
+            <tr><td style="color: #e6ebe7">philfreshman/diffpack-engine</td><td style="color: #8a938d">public</td><td style="color: #8fe388">● online</td><td style="color: #8fe388">✓ set</td><td><label style="display: flex; gap: 6px; align-items: center"><input type="checkbox" checked="" style="accent-color: #8fe388"> on</label></td><td style="color: #8a938d">2 h ago</td><td><button class="btn" type="button">pause</button></td></tr>
+            <tr><td style="color: #e6ebe7">philfreshman/zuverbau</td><td style="color: #8a938d">private</td><td style="color: #a3aca6">‖ paused</td><td style="color: #8fe388">✓ set</td><td><label style="display: flex; gap: 6px; align-items: center"><input type="checkbox" style="accent-color: #8fe388"> off</label></td><td style="color: #8a938d">ran on github</td><td><button class="btn" type="button">resume</button></td></tr>
+            <tr><td style="color: #e6ebe7">philfreshman/scheunenhaus</td><td style="color: #8a938d">private</td><td style="color: #ff7a6b">✕ offline</td><td style="color: #f0b45a">! missing</td><td><label style="display: flex; gap: 6px; align-items: center"><input type="checkbox" style="accent-color: #8fe388"> off</label></td><td style="color: #8a938d">never</td><td><button class="btn" type="button" style="border-color: #f0b45a; color: #f0b45a">fix secret</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div style="border: 1px solid #262b28; border-radius: 6px; padding: 12px 16px; background: #131614; color: #a3aca6; display: flex; flex-direction: column; gap: 4px; font-size: 12px">
+        <div><span style="color: #8a938d">#</span> fork pull requests and dependabot always run on github</div>
+        <div><span style="color: #8a938d">#</span> docker access lets jobs use services: and container: — it gives the job control over docker on this mac</div>
+        <div><span style="color: #8a938d">#</span> paused repos keep their gate offline, so their jobs run on github</div>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Backyard — Menu bar icon</title>
+<script src="./_runtime/react.min.js"></script>
+<script src="./_runtime/react-dom.min.js"></script>
+<script src="./_runtime/support.min.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#8fe388;text-decoration:none}a:hover{color:#c6f5c0}
+.mi{display:flex;justify-content:space-between;padding:7px 12px;border-radius:4px;color:#d7dcd8}
+.mi:hover{background:#1f2420}
+</style>
+</helmet>
+<div style="width: 400px; height: 640px; box-sizing: border-box; background: #2a2e2b; font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace; font-size: 13px; line-height: 1.5; color: #d7dcd8; display: flex; flex-direction: column">
+  <div style="height: 28px; display: flex; align-items: center; justify-content: flex-end; gap: 16px; padding: 0 14px; background: #1b1e1c; color: #c9cfcb; font-family: -apple-system, system-ui, sans-serif; font-size: 13px">
+    <span style="padding: 1px 8px; border-radius: 4px; background: #3a403c; color: #ffffff; font-family: 'JetBrains Mono', monospace">▮ 2</span>
+    <span>Fri 5 Dec</span>
+    <span>14:02</span>
+  </div>
+
+  <div style="padding: 6px 16px 0 16px; display: flex; justify-content: flex-end">
+    <div style="width: 330px; background: #131614; border: 1px solid #39413b; border-radius: 8px; padding: 8px; box-shadow: 0 12px 32px rgba(0,0,0,.45)">
+      <div style="padding: 6px 12px 10px; border-bottom: 1px solid #262b28">
+        <div style="display: flex; justify-content: space-between; align-items: baseline">
+          <span style="font-weight: 700; color: #e6ebe7">▮ backyard</span>
+          <span style="color: #8fe388">● accepting</span>
+        </div>
+        <div style="margin-top: 4px; color: #a3aca6">running <span style="color: #8fe388">2/3</span> · waiting <span style="color: #f0b45a">1</span> · queue mode</div>
+      </div>
+      <div style="padding: 8px 0; border-bottom: 1px solid #262b28; display: flex; flex-direction: column">
+        <a class="mi" href="JobDetail.dc.html"><span><span style="color: #8fe388">▶</span> fundo · e2e</span><span style="color: #8a938d">02:41</span></a>
+        <a class="mi" href="JobDetail.dc.html"><span><span style="color: #8fe388">▶</span> diffpack · unit</span><span style="color: #8a938d">00:37</span></a>
+        <a class="mi" href="Main.dc.html"><span><span style="color: #f0b45a">◷</span> nightbar · unit</span><span style="color: #8a938d">waiting</span></a>
+      </div>
+      <div style="padding: 8px 0 2px; display: flex; flex-direction: column">
+        <a class="mi" href="Main.dc.html"><span>open backyard</span><span style="color: #8a938d">⌘O</span></a>
+        <a class="mi" href="Settings.dc.html"><span>pause backyard</span><span style="color: #8a938d">⌘P</span></a>
+        <a class="mi" href="Settings.dc.html"><span>quit · drains queue</span><span style="color: #8a938d">⌘Q</span></a>
+      </div>
+    </div>
+  </div>
+
+  <div style="flex: 1"></div>
+
+  <section aria-labelledby="states-h" style="margin: 0 16px 20px; padding: 14px 16px; border: 1px dashed #4a524c; border-radius: 6px; background: #222623">
+    <h2 id="states-h" style="margin: 0 0 10px; font-size: 12px; font-weight: 500; letter-spacing: .08em; color: #a3aca6">ICON STATES</h2>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px">
+      <div><span style="display: inline-block; min-width: 44px; color: #ffffff">▮</span> <span style="color: #a3aca6">idle</span></div>
+      <div><span style="display: inline-block; min-width: 44px; color: #ffffff">▮ 2</span> <span style="color: #a3aca6">2 jobs running</span></div>
+      <div><span style="display: inline-block; min-width: 44px; color: #ffffff">▮ ‖</span> <span style="color: #a3aca6">paused</span></div>
+      <div><span style="display: inline-block; min-width: 44px; color: #ffffff">▯</span> <span style="color: #a3aca6">offline / error</span></div>
+    </div>
+    <div style="margin-top: 10px; color: #a3aca6; font-size: 12px"># optional, off by default · settings › show menu bar icon</div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":400,"height":640}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Backyard — Settings</title>
+<script src="./_runtime/react.min.js"></script>
+<script src="./_runtime/react-dom.min.js"></script>
+<script src="./_runtime/support.min.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f1110}
+a{color:#8fe388;text-decoration:none}a:hover{color:#c6f5c0}
+.nav{display:flex;justify-content:space-between;padding:8px 12px;border-radius:4px;color:#a3aca6}
+.nav:hover{background:#1c201d;color:#e6ebe7}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:12px 0;border-bottom:1px solid #1d211e}
+.key{flex:0 0 260px;color:#d7dcd8}
+.hint{flex-basis:100%;color:#8a938d;font-size:12px}
+.btn{font:inherit;cursor:pointer;background:none;border:1px solid #39413b;color:#d7dcd8;border-radius:4px;padding:4px 12px;min-height:30px}
+.seg{font:inherit;cursor:pointer;border:0;padding:5px 14px;background:none;color:#a3aca6}
+</style>
+</helmet>
+<div style="min-height: 1160px; display: flex; flex-direction: column; background: #0f1110; color: #d7dcd8; font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace; font-size: 13px; line-height: 1.5">
+  <div style="height: 38px; display: flex; align-items: center; gap: 8px; padding: 0 14px; border-bottom: 1px solid #262b28; background: #131614">
+    <span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #ff5f57"></span>
+    <span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #febc2e"></span>
+    <span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #28c840"></span>
+    <span style="flex: 1; text-align: center; color: #8a938d">backyard — settings</span>
+    <span style="color: #8fe388">● accepting</span>
+  </div>
+  <div style="flex: 1; display: flex; flex-wrap: wrap">
+    <nav aria-label="Main" style="flex: 1 1 200px; max-width: 240px; box-sizing: border-box; padding: 20px 12px; border-right: 1px solid #262b28; display: flex; flex-direction: column; gap: 4px; background: #121513">
+      <div style="padding: 0 12px 18px; font-weight: 700; font-size: 15px; color: #e6ebe7">▮ backyard <span style="font-weight: 400; font-size: 11px; color: #8a938d">v0.1.0</span></div>
+      <a class="nav" href="Main.dc.html"><span>  jobs</span><span style="color: #8a938d">1</span></a>
+      <a class="nav" href="History.dc.html"><span>  history</span><span style="color: #8a938d">2</span></a>
+      <a class="nav" href="Repos.dc.html"><span>  repos</span><span style="color: #8a938d">3</span></a>
+      <a class="nav" href="Settings.dc.html" style="background: #1c201d; color: #e6ebe7"><span>&gt; settings</span><span style="color: #8a938d">4</span></a>
+    </nav>
+    <main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 24px 28px; display: flex; flex-direction: column; gap: 22px; max-width: 900px">
+      <div>
+        <div style="color: #8a938d">~/backyard <span style="color: #8fe388">$</span> backyard config</div>
+        <h1 style="margin: 6px 0 0; font-size: 22px; font-weight: 700; color: #e6ebe7">Settings</h1>
+      </div>
+
+      <section aria-labelledby="cap-h">
+        <h2 id="cap-h" style="margin: 0; font-size: 14px; font-weight: 700; color: #8fe388">[capacity]</h2>
+        <div class="row">
+          <span class="key">max parallel jobs</span>
+          <div style="display: flex; align-items: center; border: 1px solid #39413b; border-radius: 4px">
+            <button class="seg" type="button" aria-label="Fewer parallel jobs" onClick="{{ dec }}">−</button>
+            <span style="min-width: 32px; text-align: center; color: #e6ebe7; font-weight: 700">{{ maxRunning }}</span>
+            <button class="seg" type="button" aria-label="More parallel jobs" onClick="{{ inc }}">+</button>
+          </div>
+          <span class="hint"># each job runs in its own fresh container</span>
+        </div>
+        <div class="row">
+          <span class="key">when all slots are busy</span>
+          <div role="group" aria-label="When full" style="display: flex; border: 1px solid #39413b; border-radius: 4px; overflow: hidden">
+            <button class="seg" type="button" onClick="{{ setOffline }}" style="{{ offlineStyle }}">offline</button>
+            <button class="seg" type="button" onClick="{{ setQueue }}" style="{{ queueStyle }}">queue</button>
+          </div>
+          <sc-if value="{{ isQueue }}" hint-placeholder-val="{{ true }}">
+            <span class="hint"># new jobs wait for a free slot, up to the total below</span>
+          </sc-if>
+          <sc-if value="{{ isOffline }}" hint-placeholder-val="{{ false }}">
+            <span class="hint"># new jobs see the mac as offline and run on github right away</span>
+          </sc-if>
+        </div>
+        <sc-if value="{{ isQueue }}" hint-placeholder-val="{{ true }}">
+          <div class="row">
+            <span class="key">max total jobs</span>
+            <div style="display: flex; align-items: center; border: 1px solid #39413b; border-radius: 4px">
+              <button class="seg" type="button" aria-label="Fewer total jobs" onClick="{{ decTotal }}">−</button>
+              <span style="min-width: 32px; text-align: center; color: #e6ebe7; font-weight: 700">{{ maxTotal }}</span>
+              <button class="seg" type="button" aria-label="More total jobs" onClick="{{ incTotal }}">+</button>
+            </div>
+            <span style="color: #a3aca6">= {{ maxRunning }} running + {{ waiting }} waiting</span>
+            <span class="hint"># anything beyond this sees the mac as offline → github</span>
+          </div>
+        </sc-if>
+      </section>
+
+      <section aria-labelledby="app-h">
+        <h2 id="app-h" style="margin: 0; font-size: 14px; font-weight: 700; color: #8fe388">[app]</h2>
+        <div class="row">
+          <label class="key" for="login">start at login</label>
+          <input id="login" type="checkbox" checked="" style="accent-color: #8fe388; width: 16px; height: 16px">
+        </div>
+        <div class="row">
+          <label class="key" for="menubar">show menu bar icon</label>
+          <input id="menubar" type="checkbox" checked="{{ menuBar }}" onChange="{{ toggleMenuBar }}" style="accent-color: #8fe388; width: 16px; height: 16px">
+          <span style="color: #8a938d">optional · off by default</span>
+          <span class="hint"># a small indicator in the macos menu bar with a summary of what is running</span>
+        </div>
+        <sc-if value="{{ menuBar }}" hint-placeholder-val="{{ false }}">
+          <div class="row" style="padding-left: 24px">
+            <label class="key" for="mbshow" style="flex-basis: 236px">menu bar shows</label>
+            <select id="mbshow" style="font: inherit; background: #131614; border: 1px solid #39413b; color: #d7dcd8; border-radius: 4px; padding: 4px 8px">
+              <option>icon + running count</option>
+              <option>icon only</option>
+              <option>icon + running / waiting</option>
+            </select>
+          </div>
+        </sc-if>
+        <div class="row">
+          <label class="key" for="awake">keep mac awake while jobs are accepted</label>
+          <input id="awake" type="checkbox" checked="" style="accent-color: #8fe388; width: 16px; height: 16px">
+        </div>
+        <div class="row">
+          <label class="key" for="drain">drain on quit</label>
+          <input id="drain" type="checkbox" checked="" style="accent-color: #8fe388; width: 16px; height: 16px">
+          <span class="hint"># cancel jobs still waiting for the mac and re-run them, so they run on github</span>
+        </div>
+      </section>
+
+      <section aria-labelledby="gh-h">
+        <h2 id="gh-h" style="margin: 0; font-size: 14px; font-weight: 700; color: #8fe388">[github]</h2>
+        <div class="row">
+          <span class="key">token</span>
+          <span style="color: #a3aca6">github_pat_••••••••3f9a</span>
+          <span style="color: #8a938d">stored in keychain</span>
+          <button class="btn" type="button">replace</button>
+        </div>
+        <div class="row">
+          <label class="key" for="poll">check for waiting jobs every</label>
+          <select id="poll" style="font: inherit; background: #131614; border: 1px solid #39413b; color: #d7dcd8; border-radius: 4px; padding: 4px 8px">
+            <option>3 s</option>
+            <option selected="">5 s</option>
+            <option>10 s</option>
+          </select>
+          <span class="hint"># unchanged answers don't count against the github api limit</span>
+        </div>
+      </section>
+
+      <section aria-labelledby="dk-h">
+        <h2 id="dk-h" style="margin: 0; font-size: 14px; font-weight: 700; color: #8fe388">[docker]</h2>
+        <div class="row">
+          <span class="key">engine</span>
+          <span style="color: #e6ebe7">orbstack</span>
+          <span style="color: #8fe388">✓ connected</span>
+          <span style="color: #8a938d">unix:///var/run/docker.sock</span>
+        </div>
+        <div class="row">
+          <span class="key">runner image</span>
+          <span style="color: #e6ebe7">backyard-runner:2026.12</span>
+          <span style="color: #8a938d">built 3 days ago · 1.4 GB</span>
+          <button class="btn" type="button">rebuild</button>
+        </div>
+        <div class="row">
+          <span class="key">cache volume</span>
+          <span style="color: #e6ebe7">backyard-cache</span>
+          <span style="color: #8a938d">3.2 GB · bun, playwright</span>
+          <button class="btn" type="button">clear</button>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1160}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { maxRunning: 3, maxTotal: 6, mode: 'queue', menuBar: true };
+  }
+  renderVals() {
+    const s = this.state;
+    const on = 'background: #8fe388; color: #0f1110; font-weight: 700';
+    const off = 'background: none; color: #a3aca6';
+    const clampTotal = (total, running) => Math.max(running, total);
+    return {
+      maxRunning: s.maxRunning,
+      maxTotal: s.maxTotal,
+      waiting: s.maxTotal - s.maxRunning,
+      isQueue: s.mode === 'queue',
+      isOffline: s.mode === 'offline',
+      offlineStyle: s.mode === 'offline' ? on : off,
+      queueStyle: s.mode === 'queue' ? on : off,
+      menuBar: s.menuBar,
+      inc: () => this.setState({ maxRunning: s.maxRunning + 1, maxTotal: clampTotal(s.maxTotal, s.maxRunning + 1) }),
+      dec: () => this.setState({ maxRunning: Math.max(1, s.maxRunning - 1) }),
+      incTotal: () => this.setState({ maxTotal: s.maxTotal + 1 }),
+      decTotal: () => this.setState({ maxTotal: clampTotal(s.maxTotal - 1, s.maxRunning) }),
+      setOffline: () => this.setState({ mode: 'offline' }),
+      setQueue: () => this.setState({ mode: 'queue' }),
+      toggleMenuBar: () => this.setState({ menuBar: !s.menuBar })
+    };
+  }
+}
+</script>
+</body>
+</html>

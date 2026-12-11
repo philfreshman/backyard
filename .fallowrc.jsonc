@@ -36,6 +36,9 @@
 				"name": "tooling",
 				"patterns": ["**/vite.config.ts", "**/electron.vite.config.ts"],
 			},
+			// The app mockups (docs/app.md, "Look"): pages that show the design in
+			// a browser, not code of the app, so they may not import it.
+			{ "name": "mockups", "patterns": ["docs/mockups/**"] },
 		],
 		"rules": [
 			// Pure logic: no I/O, so its tests need no fakes.
@@ -50,6 +53,7 @@
 			{ "from": "actions", "allow": [] },
 			{ "from": "scripts", "allow": [] },
 			{ "from": "tooling", "allow": [] },
+			{ "from": "mockups", "allow": [] },
 		],
 		// Without this, a new folder in core or a new app belongs to no zone,
 		// and files in no zone may import anything.
