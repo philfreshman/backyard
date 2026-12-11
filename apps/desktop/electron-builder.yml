@@ -1,0 +1,28 @@
+# Packs Backyard.app for this Mac (see "Build and install" in docs/app.md).
+# `bun run app:install` runs it after `electron-vite build`. The build bundles
+# everything the app runs, so the app holds `out/` and no node_modules, and
+# needs no native module rebuilt for Electron.
+appId: com.philfreshman.backyard
+productName: Backyard
+directories:
+  output: dist
+files:
+  - out/**/*
+  - package.json
+# The Electron the app is developed with, which the build script's
+# `install-electron` puts there and keeps at the pinned version.
+electronDist: node_modules/electron/dist
+npmRebuild: false
+nodeGypRebuild: false
+buildDependenciesFromSource: false
+# The watchdogs run the app's executable as Node (ELECTRON_RUN_AS_NODE), so
+# the RunAsNode fuse stays on; electron-builder leaves the fuses as they are.
+mac:
+  target:
+    - target: dir
+      arch: arm64
+  category: public.app-category.developer-tools
+  # Signed ad hoc, not with a certificate: the app only runs on this Mac.
+  identity: "-"
+  hardenedRuntime: false
+  gatekeeperAssess: false

@@ -1,0 +1,86 @@
+/* The terminal look (see "Look" in docs/app.md): the colours every screen uses, and JetBrains Mono everywhere. */
+:root {
+	color-scheme: dark;
+
+	--color-bg: #0f1110;
+	--color-bg-sidebar: #121513;
+	--color-bg-raised: #131614;
+	--color-bg-row-hover: #141715;
+	--color-bg-hover: #1c201d;
+	--color-bg-sunken: #0b0d0c;
+
+	--color-border: #262b28;
+	--color-border-faint: #1d211e;
+	--color-border-strong: #39413b;
+
+	--color-text: #d7dcd8;
+	--color-text-strong: #e6ebe7;
+	--color-text-nav: #a3aca6;
+	--color-text-muted: #8a938d;
+
+	/* The states' colours: ▶ running and ✓ passed, ◷ waiting, ✕ failed, and jobs sent to GitHub. */
+	--color-running: #8fe388;
+	--color-running-light: #c6f5c0;
+	--color-waiting: #f0b45a;
+	--color-failed: #ff7a6b;
+	--color-github: #7cb7ff;
+
+	--font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html,
+body,
+body > div {
+	height: 100%;
+	margin: 0;
+}
+
+body {
+	background: var(--color-bg);
+	color: var(--color-text);
+	font: 13px / 1.5 var(--font-mono);
+}
+
+a {
+	color: var(--color-running);
+	text-decoration: none;
+}
+
+a:hover {
+	color: var(--color-running-light);
+}
+
+.shell {
+	display: flex;
+	height: 100%;
+}
+
+.muted {
+	color: var(--color-text-muted);
+}
+
+.strong {
+	color: var(--color-text-strong);
+}
+
+.tone-running {
+	color: var(--color-running);
+}
+
+.tone-waiting {
+	color: var(--color-waiting);
+}
+
+.tone-failed {
+	color: var(--color-failed);
+}
+
+.tone-github {
+	color: var(--color-github);
+}

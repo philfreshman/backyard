@@ -5,14 +5,22 @@
 	"type": "module",
 	"main": "./out/main/index.js",
 	"scripts": {
-		"dev": "install-electron && electron-vite dev"
-	},
-	"dependencies": {
-		"@backyard/core": "workspace:*"
+		"dev": "install-electron && electron-vite dev",
+		"build": "install-electron && electron-vite build && electron-builder --mac dir"
 	},
 	"devDependencies": {
+		"@backyard/core": "workspace:*",
+		"@fontsource/jetbrains-mono": "5.3.0",
+		"@tanstack/react-query": "5.108.4",
+		"@tanstack/react-router": "1.170.46",
 		"@types/node": "catalog:",
+		"@types/react": "19.3.3",
+		"@types/react-dom": "19.3.0",
 		"electron": "45.4.1",
-		"electron-vite": "6.0.0"
+		"electron-builder": "26.18.1",
+		"electron-vite": "6.0.0",
+		"happy-dom": "21.0.4",
+		"react": "19.3.1",
+		"react-dom": "19.3.1"
 	}
 }

@@ -1,6 +1,10 @@
 {
 	"extends": "../../tsconfig.base.json",
 	"compilerOptions": {
+		// The main process and the preload use Node; the window uses the DOM and
+		// React. Core's types, which all three import, need Node's.
+		"lib": ["ES2024", "DOM", "DOM.Iterable"],
+		"jsx": "react-jsx",
 		"types": ["node"]
 	},
 	"include": ["src", "electron.vite.config.ts"]

@@ -1,0 +1,29 @@
+/* A screen: its prompt-style heading, then its content. */
+.screen {
+	flex: 1;
+	min-width: 0;
+	overflow: auto;
+	padding: 24px 28px;
+	display: flex;
+	flex-direction: column;
+	gap: 24px;
+}
+
+.screen h1 {
+	margin: 6px 0 0;
+	font-size: 22px;
+	font-weight: 700;
+	color: var(--color-text-strong);
+}
+
+.screen p {
+	margin: 0;
+}
+
+.prompt {
+	color: var(--color-text-muted);
+}
+
+.prompt-sign {
+	color: var(--color-running);
+}

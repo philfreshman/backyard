@@ -19,6 +19,7 @@
 		"typecheck": "tsc --build",
 		"app:dev": "bun run --cwd apps/desktop dev",
 		"app:check": "bun scripts/app-check/app-check.ts",
+		"app:install": "apps/desktop/install.sh",
 		"cli:install": "apps/cli/install.sh"
 	},
 	"devDependencies": {

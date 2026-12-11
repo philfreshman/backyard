@@ -1,6 +1,6 @@
 # Backyard — project overview
 
-Status (2026-12-10): the `pick-runner` action is built, with its first release (`v0.1.0`) still to come, and both images are published. The app is being built (milestone 4): its adapters and the job loop are done, and the desktop app runs core without a window: it polls GitHub, runs each waiting job in a fresh container and starts and stops the gates, and it serves the control socket that the `backyard` CLI uses to add repos, pause them and store tokens.
+Status (2026-12-11): the `pick-runner` action is built, with its first release (`v0.1.0`) still to come, and both images are published. The app is being built (milestone 4): its adapters and the job loop are done, and the desktop app runs core, with a window that so far shows only core's state (milestone 5): it polls GitHub, runs each waiting job in a fresh container and starts and stops the gates, and it serves the control socket that the `backyard` CLI uses to add repos, pause them and store tokens.
 
 ## Goal
 

@@ -31,6 +31,8 @@ export interface HostOptions<Hosted extends HostedCore = HostedCore> {
 	serveControl: (core: Hosted) => Promise<ControlServer>;
 	/** Sets up the menu with "Quit", once the app is ready. */
 	showMenu: () => void;
+	/** Opens the window on core, and keeps it at hand (see `keepWindow`). */
+	showWindow: (core: Hosted) => void;
 	/** Where the host hears SIGINT and SIGTERM: `process`. */
 	signals: {
 		on(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
@@ -40,8 +42,8 @@ export interface HostOptions<Hosted extends HostedCore = HostedCore> {
 }
 
 /**
- * Runs Backyard's core in the Electron app, without a window: starts it once
- * the app is ready, and stops it before the app quits.
+ * Runs Backyard's core in the Electron app: starts it once the app is
+ * ready, with its window, and stops it before the app quits.
  */
 export async function runHost<Hosted extends HostedCore>(
 	options: HostOptions<Hosted>,
@@ -77,6 +79,8 @@ async function startCore<Hosted extends HostedCore>(
 	const { app, log } = options;
 	const core = options.openCore();
 	core.onEvent((event) => log(describe(event)));
+	// Before core starts, which can take a while: the window shows it starting.
+	options.showWindow(core);
 	const control = options.serveControl(core).catch((error: unknown) => {
 		// The app works without it: only the CLI cannot reach it.
 		log(
@@ -118,7 +122,9 @@ const QUIT_TIME_LIMIT_MS = 30_000;
 /**
  * Holds the app back when it is asked to quit, until `stop` has stopped
  * core and taken the gates offline, or for at most `QUIT_TIME_LIMIT_MS`,
- * then quits it.
+ * then quits it. It quits on the next turn: a quit asked for while Electron
+ * still handles the quit it held back is lost, which happens when core
+ * stops at once.
  */
 function stopBeforeQuit(
 	app: HostApp,
@@ -133,7 +139,7 @@ function stopBeforeQuit(
 		stopping ??= stopWithin(stop, QUIT_TIME_LIMIT_MS).then((outcome) => {
 			log(outcome);
 			stopped = true;
-			app.quit();
+			setImmediate(() => app.quit());
 		});
 	});
 }
