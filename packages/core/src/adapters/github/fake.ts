@@ -3,6 +3,7 @@ import {
 	GitHubError,
 	type JitRunner,
 	type JobDetails,
+	type JobStep,
 	type BackyardJob,
 	type RateLimit,
 	type RepoName,
@@ -67,9 +68,16 @@ export class FakeGitHub implements GitHub {
 		const job = this.#queued.find((each) => each.id === jobId);
 		if (!job) throw new Error(`Job ${jobId} is not queued`);
 		this.#queued = this.#queued.filter((each) => each !== job);
-		this.#running.push({ ...job, runnerName });
+		this.#running.push({ ...job, runnerName, steps: [] });
 		this.#setRun(job.repo, job.runId, "in_progress", null);
 		this.#update(jobId, { status: "in_progress", runnerName, startedAt: at });
+	}
+
+	/** A running job's steps, as the next poll shows them. */
+	setSteps(jobId: number, steps: JobStep[]): void {
+		this.#running = this.#running.map((job) =>
+			job.id === jobId ? { ...job, steps } : job,
+		);
 	}
 
 	/**

@@ -171,6 +171,7 @@ export class JobLoop {
 				repo: runner.repo,
 				since: runner.startedAt,
 				...(seen && { job: withoutRunner(seen.job) }),
+				steps: seen && "steps" in seen.job ? seen.job.steps : [],
 			};
 		});
 		return {
@@ -790,10 +791,13 @@ export class JobLoop {
 	}
 }
 
-/** The job, without the runner that took it, which a list names already. */
+/**
+ * The job, without the runner that took it, which a list names already,
+ * and without its steps, which it lists next to the job.
+ */
 function withoutRunner(job: BackyardJob | RunningJob): BackyardJob {
 	if (!("runnerName" in job)) return job;
-	const { runnerName: _taken, ...rest } = job;
+	const { runnerName: _taken, steps: _listed, ...rest } = job;
 	return rest;
 }
 

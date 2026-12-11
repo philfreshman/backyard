@@ -1,4 +1,8 @@
-import type { BackyardJob, JobDetails } from "../adapters/github/github.ts";
+import type {
+	BackyardJob,
+	JobDetails,
+	RunningJob,
+} from "../adapters/github/github.ts";
 import type {
 	JobResult,
 	NewHistoryEntry,
@@ -7,7 +11,8 @@ import type { EndedCopy } from "./job-runner.ts";
 
 /** A job the app has seen in a poll, queued or running. */
 export interface SeenJob {
-	job: BackyardJob;
+	/** As the latest poll showed it: running, with its runner and steps, once a runner took it. */
+	job: BackyardJob | RunningJob;
 	/** When a poll first showed it; its wait for the Mac counts from here. */
 	firstSeen: Date;
 	lastSeen: Date;

@@ -53,6 +53,19 @@ const jobSchema = z.object({
 	runUrl: z.string(),
 });
 
+/** A step of a running job, as GitHub shows it. */
+const jobStepSchema = z.object({
+	/** Its place in the job, from 1. */
+	number: z.int(),
+	name: z.string(),
+	/** Such as `queued`, `in_progress` or `completed`. */
+	status: z.string(),
+	/** Such as `success`, `failure` or `skipped`; `null` until it ends. */
+	conclusion: z.string().nullable(),
+	startedAt: dateSchema.nullable(),
+	completedAt: dateSchema.nullable(),
+});
+
 /** What `list-jobs` answers. */
 export const jobListSchema = z.object({
 	/**
@@ -66,6 +79,8 @@ export const jobListSchema = z.object({
 			/** When the poll was made that led to the runner's start. */
 			since: dateSchema,
 			job: jobSchema.optional(),
+			/** The job's steps as the latest poll showed them; none before. */
+			steps: z.array(jobStepSchema).default([]),
 		}),
 	),
 	/** The trusted jobs waiting in GitHub's queue for the Mac, oldest first. */

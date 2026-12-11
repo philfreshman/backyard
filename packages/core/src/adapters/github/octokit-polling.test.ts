@@ -149,6 +149,71 @@ describe("poll's running jobs", () => {
 				headRepository: "me/app",
 				runUrl: "https://github.com/me/app/actions/runs/2",
 				runnerName: "runner-21",
+				steps: [],
+			},
+		]);
+	});
+
+	test("lists each running job's steps as GitHub shows them so far", async () => {
+		const { http, github } = setup();
+		http.on("GET", IN_PROGRESS, runs(run(2)));
+		http.on(
+			"GET",
+			jobsOf(2),
+			jobs({
+				...job(21, 2, ["backyard"], "in_progress"),
+				steps: [
+					{
+						number: 1,
+						name: "Set up job",
+						status: "completed",
+						conclusion: "success",
+						started_at: "2026-12-08T10:00:05Z",
+						completed_at: "2026-12-08T10:00:07Z",
+					},
+					{
+						number: 2,
+						name: "Run tests",
+						status: "in_progress",
+						conclusion: null,
+						started_at: "2026-12-08T10:00:07Z",
+						completed_at: null,
+					},
+					{
+						number: 3,
+						name: "Complete job",
+						status: "queued",
+						conclusion: null,
+					},
+				],
+			}),
+		);
+
+		const [running] = (await github.poll("me/app")).running;
+		expect(running?.steps).toEqual([
+			{
+				number: 1,
+				name: "Set up job",
+				status: "completed",
+				conclusion: "success",
+				startedAt: new Date("2026-12-08T10:00:05Z"),
+				completedAt: new Date("2026-12-08T10:00:07Z"),
+			},
+			{
+				number: 2,
+				name: "Run tests",
+				status: "in_progress",
+				conclusion: null,
+				startedAt: new Date("2026-12-08T10:00:07Z"),
+				completedAt: null,
+			},
+			{
+				number: 3,
+				name: "Complete job",
+				status: "queued",
+				conclusion: null,
+				startedAt: null,
+				completedAt: null,
 			},
 		]);
 	});
