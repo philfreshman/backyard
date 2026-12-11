@@ -112,6 +112,8 @@ async function host(
 ) {
 	const lines: string[] = [];
 	const signals = new Map<string, () => void>();
+	/** Each window opened, with the calls its core had had by then. */
+	const windows: Array<{ core: FakeCore; callsBefore: string[] }> = [];
 	await runHost({
 		app,
 		openCore,
@@ -125,10 +127,12 @@ async function host(
 			};
 		},
 		showMenu: () => lines.push("menu"),
+		showWindow: (shown) =>
+			windows.push({ core: shown, callsBefore: [...shown.calls] }),
 		signals: { on: (signal, listener) => signals.set(signal, listener) },
 		log: (line) => lines.push(line),
 	});
-	return { app, core, lines, signals };
+	return { app, core, lines, signals, windows };
 }
 
 afterEach(() => {
@@ -143,11 +147,18 @@ describe("runHost", () => {
 		expect(lines).toEqual(["menu", "Backyard is running."]);
 	});
 
-	test("a second start quits without starting core", async () => {
-		const { app, core, lines } = await host(new FakeApp(false));
+	test("opens the window on core before core starts, so it shows core starting", async () => {
+		const { core, windows } = await host();
+
+		expect(windows).toEqual([{ core, callsBefore: [] }]);
+	});
+
+	test("a second start quits without starting core or opening a window", async () => {
+		const { app, core, lines, windows } = await host(new FakeApp(false));
 
 		expect(app.quits).toBe(1);
 		expect(core.calls).toEqual([]);
+		expect(windows).toEqual([]);
 		expect(lines).toEqual(["Backyard is already running."]);
 	});
 
@@ -314,6 +325,7 @@ describe("runHost", () => {
 				return new Promise((resolve) => (serve = resolve));
 			},
 			showMenu: () => undefined,
+			showWindow: () => undefined,
 			signals: { on: () => undefined },
 			log: () => undefined,
 		});

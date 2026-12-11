@@ -3,6 +3,7 @@
 export { Core, type CoreEvent } from "./app/core.ts";
 export { dataFolder } from "./app/data-folder.ts";
 export { openAdapters } from "./app/open-adapters.ts";
+export { answerMessage } from "./app/control/handlers.ts";
 export { serveControlSocket, socketPath } from "./app/control/socket-server.ts";
 export {
 	answerSchema,

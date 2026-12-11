@@ -31,6 +31,8 @@ export interface HostOptions<Hosted extends HostedCore = HostedCore> {
 	serveControl: (core: Hosted) => Promise<ControlServer>;
 	/** Sets up the menu with "Quit", once the app is ready. */
 	showMenu: () => void;
+	/** Opens the window on core, and keeps it at hand (see `keepWindow`). */
+	showWindow: (core: Hosted) => void;
 	/** Where the host hears SIGINT and SIGTERM: `process`. */
 	signals: {
 		on(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
@@ -40,8 +42,8 @@ export interface HostOptions<Hosted extends HostedCore = HostedCore> {
 }
 
 /**
- * Runs Backyard's core in the Electron app, without a window: starts it once
- * the app is ready, and stops it before the app quits.
+ * Runs Backyard's core in the Electron app: starts it once the app is
+ * ready, with its window, and stops it before the app quits.
  */
 export async function runHost<Hosted extends HostedCore>(
 	options: HostOptions<Hosted>,
@@ -77,6 +79,8 @@ async function startCore<Hosted extends HostedCore>(
 	const { app, log } = options;
 	const core = options.openCore();
 	core.onEvent((event) => log(describe(event)));
+	// Before core starts, which can take a while: the window shows it starting.
+	options.showWindow(core);
 	const control = options.serveControl(core).catch((error: unknown) => {
 		// The app works without it: only the CLI cannot reach it.
 		log(
