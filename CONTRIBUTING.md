@@ -6,7 +6,7 @@ Read ["Rules that are easy to break"](CLAUDE.md#rules-that-are-easy-to-break) be
 
 ## Setup
 
-You need [Bun](https://bun.sh), at the version in `packageManager` in `package.json`, and Node at the version in `.nvmrc` (`nvm install` reads it). Nothing else for the TypeScript code. Changes to workflows or actions also need actionlint, shellcheck and [uv](https://docs.astral.sh/uv/); see the end of ["Commands"](CLAUDE.md#commands).
+You need [Bun](https://bun.sh), at the version in `packageManager` in `package.json`, and Node at the version in `.nvmrc` (`nvm install` reads it). The window's Playwright tests also need Playwright's headless Chromium: run `bunx playwright install --only-shell chromium` in `apps/desktop` once, and again after an update of Playwright. Changes to workflows or actions also need actionlint, shellcheck and [uv](https://docs.astral.sh/uv/); see the end of ["Commands"](CLAUDE.md#commands).
 
 ```bash
 git clone https://github.com/philfreshman/backyard.git
@@ -21,6 +21,7 @@ bun install
 
 ```bash
 bun run test           # unit tests
+bun run test:e2e       # the window's Playwright tests, in Chromium; the pre-commit hook skips them
 bun run typecheck      # TypeScript over every package
 bun run lint           # lint; `bun run lint:fix` applies the safe fixes
 bun run format         # rewrites files in place; `bun run format:check` only checks
@@ -32,7 +33,7 @@ The full list, with fallow and the workflow checks, is in ["Commands"](CLAUDE.md
 
 Two gates check every change:
 
-1. **The pre-commit hook**, on your machine. It runs the same code checks as CI and stops the commit when one fails.
+1. **The pre-commit hook**, on your machine. It runs the same code checks as CI, except the window's Playwright tests, and stops the commit when one fails. Run `bun run test:e2e` yourself when you change the window.
 2. **CI**, on every pull request. It runs those checks again and adds checks for commit messages, branch names and the workflow files, a run of the `pick-runner` action, and a build and smoke test of each image the pull request changes. Its "All checks passed" job must be green before a pull request is merged.
 
 If the hook stops your commit, fix the finding rather than skipping the hook. ["Gates"](CLAUDE.md#gates) says what each step checks.

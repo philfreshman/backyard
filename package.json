@@ -10,6 +10,7 @@
 	"scripts": {
 		"prepare": "husky",
 		"test": "vp test run",
+		"test:e2e": "bun run --cwd apps/desktop test:e2e",
 		"lint": "vp lint --deny-warnings --report-unused-disable-directives",
 		"lint:fix": "vp lint --fix",
 		"format": "vp fmt",

@@ -1,30 +1,66 @@
-import type {
-	CallRequest,
-	ReadAnswer,
-	ReadEvent,
-	Status,
+import {
+	answerSchema,
+	type CallRequest,
+	eventLineSchema,
+	type JobList,
+	type ReadAnswer,
+	type ReadEvent,
+	type Status,
 } from "@backyard/core";
 import type { BackyardApi } from "../../shared/api.ts";
 
-/** Stands in for the preload's API in the window's tests: answers `status` with `status`. */
+/** Core's state as a test sets it: changes to its status, and its jobs. */
+export interface CoreState {
+	status?: Partial<Status>;
+	jobs?: JobList;
+}
+
+/**
+ * Stands in for the preload's API, and core behind it, in the window's
+ * tests: answers `status` and `list-jobs` from the state a test gives it.
+ */
 export class FakeApi implements BackyardApi {
 	/** The messages the window sent, in order. */
 	readonly calls: CallRequest[] = [];
 	readonly #listeners = new Set<(event: ReadEvent) => void>();
 	/** When false, every call fails, as when core is out of reach. */
 	answering = true;
+	/** What `list-jobs` answers. Its dates may be ISO text, as JSON makes them. */
+	jobs: JobList = { running: [], waiting: [] };
 
 	constructor(public status: Status) {}
+
+	/**
+	 * Changes the status as `state` says, keeping the rest, and takes its
+	 * jobs. Throws, and changes nothing, when either does not fit core's
+	 * messages, so the test fails where it set them.
+	 */
+	set(state: CoreState): void {
+		const status = { ...this.status, ...state.status };
+		const jobs = state.jobs ?? this.jobs;
+		answerSchema("status").parse({ ok: true, result: status });
+		answerSchema("list-jobs").parse({ ok: true, result: jobs });
+		this.status = status;
+		this.jobs = jobs;
+	}
 
 	async call<Request extends CallRequest>(
 		request: Request,
 	): Promise<ReadAnswer<Request["type"]>> {
 		this.calls.push(request);
 		if (!this.answering) throw new Error("Core did not answer");
-		if (request.type !== "status") {
-			throw new Error(`The fake answers only status, not ${request.type}`);
-		}
-		return { ok: true, result: this.status } as ReadAnswer<Request["type"]>;
+		// Read with the messages' schemas, as the preload reads core's answers.
+		const answer = answerSchema(request.type).parse({
+			ok: true,
+			result: this.#result(request.type),
+		});
+		return answer as ReadAnswer<Request["type"]>;
+	}
+
+	#result(type: CallRequest["type"]): Status | JobList {
+		if (type === "status") return this.status;
+		if (type === "list-jobs") return this.jobs;
+		throw new Error(`The fake answers only status and list-jobs, not ${type}`);
 	}
 
 	onEvent(listener: (event: ReadEvent) => void): () => void {
@@ -32,9 +68,10 @@ export class FakeApi implements BackyardApi {
 		return () => this.#listeners.delete(listener);
 	}
 
-	/** Core sends `event`. */
+	/** Core sends `event`, read with the messages' schemas as the preload reads it. */
 	emit(event: ReadEvent): void {
-		for (const listener of this.#listeners) listener(event);
+		const line = eventLineSchema.parse({ event });
+		for (const listener of this.#listeners) listener(line.event);
 	}
 }
 
