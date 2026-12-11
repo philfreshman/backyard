@@ -84,15 +84,18 @@ function moveMajorTag({
 }
 
 describe("move-major-tag.sh", () => {
-	test("creates v1 at the first release, v1.0.0", () => {
-		const run = moveMajorTag({ releaseTag: "v1.0.0" });
+	test("creates v0 at the first release, v0.1.0, next to the v0.0.0 starting tag", () => {
+		const run = moveMajorTag({
+			releaseTag: "v0.1.0",
+			existingTags: ["v0.0.0", "v0.1.0"],
+		});
 
 		expect(run.status).toBe(0);
 		expect(run.calls).toEqual([
-			`api repos/${repo}/git/matching-refs/tags/v1`,
-			`api --method POST repos/${repo}/git/refs -f ref=refs/tags/v1 -f sha=${sha}`,
+			`api repos/${repo}/git/matching-refs/tags/v0`,
+			`api --method POST repos/${repo}/git/refs -f ref=refs/tags/v0 -f sha=${sha}`,
 		]);
-		expect(run.log).toBe(`Created v1 at v1.0.0 (${sha}).\n`);
+		expect(run.log).toBe(`Created v0 at v0.1.0 (${sha}).\n`);
 	});
 
 	test("moves v1 to a later release of the same major, such as a fix", () => {
