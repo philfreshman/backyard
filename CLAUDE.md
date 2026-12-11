@@ -11,7 +11,7 @@ Backyard runs the GitHub Actions jobs of my repositories on my Mac (M3 Pro) when
 It has four parts:
 
 - **Backyard app**: an Electron desktop app (TypeScript, React) that runs each job in a fresh Docker container, plus a `backyard` CLI.
-- **`pick-runner` action**: a composite GitHub Action other repos use to send their jobs to the Mac or to GitHub (`philfreshman/backyard/actions/pick-runner@v1`).
+- **`pick-runner` action**: a composite GitHub Action other repos use to send their jobs to the Mac or to GitHub (`philfreshman/backyard/actions/pick-runner@v0`).
 - **Job image**: the Docker image each job runs in, published to `ghcr.io/philfreshman/backyard-runner`.
 - **Docker-in-Docker image**: rootless Docker that the app starts next to each job of a repo with Docker access, published to `ghcr.io/philfreshman/backyard-dind-rootless`.
 
@@ -101,7 +101,7 @@ actionlint does not look inside `action.yml`: composite actions (notably `action
 
 ## Git and GitHub workflow
 
-- `development` is the default branch. Branch off the latest `development` (`feat/…`, `fix/…`, `docs/…`, `ci/…`) and open the PR into `development`. `main` is for releases only: release PRs go from `development` into `main`, and `release.yml` tags a release from each merge and moves the major tag (`v1`). The steps, with the fundo and diffpack canaries, are in `CONTRIBUTING.md`, "Releases". Every commit in the repo counts towards the version, not only the action's, so mark a commit breaking (`!`) only when it breaks the action for the repos that use it.
+- `development` is the default branch. Branch off the latest `development` (`feat/…`, `fix/…`, `docs/…`, `ci/…`) and open the PR into `development`. `main` is for releases only: release PRs go from `development` into `main`, and `release.yml` tags a release from each merge and moves the major tag (`v0`). The steps, with the fundo and diffpack canaries, are in `CONTRIBUTING.md`, "Releases". Every commit in the repo counts towards the version, not only the action's, so mark a commit breaking (`!`) only when it breaks the action for the repos that use it.
 - Conventional Commits. No Claude attribution, such as a `Co-Authored-By:` trailer for Claude or a "Generated with …" line, in commits or PR bodies.
 - Stage files by explicit path, never `git add -A` or `git add .`. Other sessions may have untracked files in the same working tree. Check with `git diff --cached --stat` before committing.
 - Before every commit and push, check `git branch --show-current`. Push with an explicit refspec (`git push origin HEAD:<branch>`), never a bare `git push`: the checkout has been switched to `development` mid-session in other repos, and bare pushes then landed on it.

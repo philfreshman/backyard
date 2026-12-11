@@ -5,7 +5,7 @@ Part of Backyard's design docs; the [index in overview.md](overview.md#index) li
 | Topic | Decision | Why | Alternatives considered |
 |---|---|---|---|
 | Scope | Runner only; the workflow library is a separate project (factory) | Focus on one idea first | Workflow library and runner in one repo |
-| Pick-runner | Composite action in Backyard, `@v1` | One shared file, each repo keeps control of its own jobs | Reusable workflow in Backyard; copying the logic into every repo |
+| Pick-runner | Composite action in Backyard, `@v0` | One shared file, each repo keeps control of its own jobs | Reusable workflow in Backyard; copying the logic into every repo |
 | Repo visibility | Public | Public repos cannot use actions from a private repo | Private with "Accessible from repositories owned by the user" (private repos only) |
 | Where jobs run | Fresh Linux container per job | Clean state every job except the cache volumes (see [Security](security.md)), matches the Ubuntu fallback, isolated from my files, no port clashes between parallel jobs | Native macOS with a separate user; one long-running Ubuntu VM; one VM per repo |
 | Container technology | Docker API (OrbStack, Docker Desktop or Colima) | Familiar, mature, official runner image, path to `services:` support | Apple `container` (stronger separation, but young and Swift-centric); Tart (Tartelet is unmaintained) |

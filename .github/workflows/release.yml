@@ -50,8 +50,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # Other repos use the action as `@v1`: point v1 at the new release, or
-      # create v2 at the first breaking one and leave v1 where it was.
+      # Other repos use the action as `@v0`: point v0 at the new release, or
+      # create v1 at the first breaking one and leave v0 where it was.
       # GITHUB_TOKEN cannot get the `workflows` permission. A test in
       # backyard-test showed that GitHub then refuses it a tag on a commit with
       # other workflow files than this run's commit, but lets it move a tag to

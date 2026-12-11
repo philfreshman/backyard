@@ -14,7 +14,7 @@ jobs:
       runner: ${{ steps.pick.outputs.runner }}
     steps:
       - id: pick
-        uses: philfreshman/backyard/actions/pick-runner@v1
+        uses: philfreshman/backyard/actions/pick-runner@v0
         with:
           token: ${{ secrets.RUNNER_STATUS_TOKEN }}
 
@@ -30,7 +30,7 @@ The action routes the real jobs to the Mac only when **both** are true:
 
 Otherwise the jobs run on `ubuntu-latest`. Checking runner status needs a token with "Administration: read" (`RUNNER_STATUS_TOKEN` secret, as in fundo; see ["GitHub access"](github-access.md)). Without the secret, or once the token has expired, the jobs go to GitHub.
 
-Repos point to a version tag (`@v1`), not `main`, so a change in Backyard cannot break every repo at once.
+Repos point to a version tag (`@v0`), not `main`, so a change in Backyard cannot break every repo at once.
 
 ## Gate runners: the "Mac accepts work" signal
 
