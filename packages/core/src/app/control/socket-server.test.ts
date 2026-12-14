@@ -151,6 +151,35 @@ describe("the control socket carries each message to core", () => {
 		});
 	});
 
+	test("list-history answers the newest finished jobs first, at most limit, and how many there are", async () => {
+		const { history } = await serve();
+		const finished = (job: string, finishedAt: string) => ({
+			repo: "me/app",
+			workflow: "CI",
+			job,
+			branch: "main",
+			jobId: 1,
+			runUrl: "https://github.com/me/app/actions/runs/1",
+			place: "mac" as const,
+			result: "passed" as const,
+			finishedAt: new Date(finishedAt),
+			waitedMs: 1000,
+			durationMs: 60_000,
+		});
+		history.add(finished("lint", "2026-12-01T10:00:00Z"));
+		history.add(finished("test", "2026-12-01T10:05:00Z"));
+		history.add(finished("e2e", "2026-12-01T10:10:00Z"));
+
+		const answer = answerSchema("list-history").parse(
+			await ask({ type: "list-history", limit: 2 }),
+		);
+
+		expect(answer).toMatchObject({
+			ok: true,
+			result: { entries: [{ job: "e2e" }, { job: "test" }], total: 3 },
+		});
+	});
+
 	test("cancel-run cancels a run of a repo Backyard serves on GitHub", async () => {
 		const { github } = await serve([
 			{ name: "me/app", paused: false, dockerAccess: false },
@@ -411,7 +440,7 @@ describe("the control socket answers invalid input with an error", () => {
 			error: {
 				code: "unknown-message",
 				message:
-					"Unknown message type. Known: status, list-jobs, job-log, add-repo, remove-repo, pause, resume, cancel-run, set-settings, set-token, subscribe",
+					"Unknown message type. Known: status, list-jobs, job-log, list-history, add-repo, remove-repo, pause, resume, cancel-run, set-settings, set-token, subscribe",
 			},
 		});
 	});

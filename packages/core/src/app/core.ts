@@ -4,6 +4,7 @@ import {
 	RUNNER_VERSION,
 } from "../adapters/gates/gates.ts";
 import type { RepoName } from "../adapters/github/github.ts";
+import type { HistoryPage } from "../adapters/storage/history.ts";
 import type { LogLines } from "../adapters/storage/job-logs.ts";
 import type { RepoList } from "../adapters/storage/repo-list.ts";
 import type { Store } from "../adapters/storage/store.ts";
@@ -190,6 +191,14 @@ export class Core {
 	 */
 	jobLog(container: string, from: number): Promise<LogLines> {
 		return this.#adapters.jobLogs.read(container, from);
+	}
+
+	/**
+	 * The newest finished jobs, at most `limit`, and how many the history
+	 * holds. Answers while core starts too: the history is a file of its own.
+	 */
+	history(limit: number): HistoryPage {
+		return this.#adapters.history.list({ limit });
 	}
 
 	/**

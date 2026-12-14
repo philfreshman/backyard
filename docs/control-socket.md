@@ -15,6 +15,7 @@ The running app answers the CLI on a Unix socket, `backyard.sock` in its data fo
 | `status` | | Core's state (`starting`, `running`, `failed` with why, `stopping`), whether Backyard is paused, whether Docker is ready, how many jobs run and wait, the settings, and each repo with its gate's state. While `starting`, the settings are the defaults and the repo list is empty until core has read its files |
 | `list-jobs` | | The job containers that run, with their repo, since when, their job once it has one and the job's steps as GitHub's jobs list showed them at the last poll (each with its state, result, start and end), and the waiting jobs in the order they will start: the same jobs `status` counts, so without those of paused repos and those a runner was just started for |
 | `job-log` | `container`, `from` (a byte, default 0) | The whole lines of the log of the job that container runs or ran, as Backyard copies it into `logs/<container>.log`, from byte `from` on, at most about 1 MB of them, and `next`, the byte the next `job-log` starts at. A line still being written comes with a later `job-log`, and a log not written yet, or deleted, has no lines. The window asks again with `next` to follow a running job's log |
+| `list-history` | `limit` (1 to 200, default 50) | The newest finished jobs from the history, at most `limit`, each with its result, where it ran and why, how long it waited and ran, and its log file; and how many finished jobs the history holds. The Jobs screen's recent results ask for it |
 | `add-repo` | `repo` (`owner/name`), `dockerAccess` (default false) | The repo. Sets its `RUNNER_STATUS_TOKEN` secret, registers its gate and adds it to `repos.json`; needs the `RUNNER_STATUS_TOKEN` value set first |
 | `remove-repo` | `repo` | `null`. Stops its runners that have no job, removes its gate and its registration, and drops it from `repos.json`; its running jobs finish |
 | `pause`, `resume` | `repo` (optional) | `null`. With a repo: that repo, kept in `repos.json`. Without: Backyard as a whole, in memory only (open, #76): no new runner starts and every gate goes offline; running jobs finish, and so does a runner started a moment before for a waiting job, which still takes it |
@@ -32,7 +33,7 @@ A message has exactly these fields; a misspelt one is refused. A repo's name mat
 | `unknown-message` | The message has no `type`, or one not in the table above; the answer lists the known ones |
 | `invalid-message` | A field is missing, wrong or unknown; the answer names each, without its value |
 | `timeout` | No whole message came within 10 s |
-| `not-running` | A change while core is still starting, could not start, or is stopping; `status`, `list-jobs` and `job-log` always answer |
+| `not-running` | A change while core is still starting, could not start, or is stopping; `status`, `list-jobs`, `job-log` and `list-history` always answer |
 | `unknown-repo` | The repo is not one Backyard serves |
 | `repo-exists` | `add-repo` for a repo Backyard serves already |
 | `no-runner-status-token` | `add-repo` before the `RUNNER_STATUS_TOKEN` value is set |

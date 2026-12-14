@@ -130,6 +130,13 @@ const historyEntrySchema = z.object({
 	skippedLogPages: z.int().optional(),
 });
 
+/** What `list-history` answers: the newest finished jobs first. */
+const historyPageSchema = z.object({
+	entries: z.array(historyEntrySchema),
+	/** How many finished jobs the history holds. */
+	total: z.int().nonnegative(),
+});
+
 /** An event of core, as `subscribe` sends them. */
 const eventSchema = z.discriminatedUnion("type", [
 	/** A gate's state changed. */
@@ -191,6 +198,11 @@ const requestSchemas = {
 		container: containerNameSchema,
 		/** The byte to start at: 0, or the `next` of the last answer. */
 		from: z.int().nonnegative().default(0),
+	}),
+	/** The newest finished jobs, at most `limit`. Answers `historyPageSchema`. */
+	"list-history": z.strictObject({
+		type: z.literal("list-history"),
+		limit: z.int().min(1).max(200).default(50),
 	}),
 	/**
 	 * Adds a repo: sets its `RUNNER_STATUS_TOKEN` secret, registers its gate
@@ -261,6 +273,7 @@ const resultSchemas = {
 	status: statusSchema,
 	"list-jobs": jobListSchema,
 	"job-log": jobLogSchema,
+	"list-history": historyPageSchema,
 	"add-repo": repoSchema,
 	"remove-repo": z.null(),
 	pause: z.null(),

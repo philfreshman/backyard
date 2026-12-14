@@ -18,6 +18,7 @@ export type ControlledCore = Pick<
 	| "status"
 	| "jobs"
 	| "jobLog"
+	| "history"
 	| "addRepo"
 	| "removeRepo"
 	| "pause"
@@ -42,6 +43,7 @@ const handlers: {
 	status: (core) => core.status(),
 	"list-jobs": (core) => core.jobs(),
 	"job-log": (core, { container, from }) => core.jobLog(container, from),
+	"list-history": (core, { limit }) => core.history(limit),
 	"add-repo": (core, { repo, dockerAccess }) =>
 		core.addRepo(repo, { dockerAccess }),
 	"remove-repo": async (core, { repo }) => {
