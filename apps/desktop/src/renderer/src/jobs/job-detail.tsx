@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import type { BackyardApi } from "../../../shared/api.ts";
 import { formatClockTime, formatDuration, useNow } from "../now.ts";
 import { jobsQuery } from "./jobs-query.ts";
+import { LiveLog } from "./live-log.tsx";
 import { Steps } from "./steps.tsx";
 import "../styles/job-detail.css";
 
@@ -41,6 +42,7 @@ export function JobDetail({ api, container }: JobDetailProps) {
 			</header>
 			<div className="detail-body">
 				<Steps steps={running?.steps ?? []} now={now} />
+				<LiveLog api={api} container={container} />
 			</div>
 		</>
 	);

@@ -1,0 +1,122 @@
+/* A job's live log: numbered lines in a terminal, and the colours of its ANSI codes. */
+.log {
+	flex: 1;
+	min-width: 0;
+	min-height: 360px;
+	display: flex;
+	flex-direction: column;
+	border: 1px solid var(--color-border);
+	border-radius: 6px;
+	background: var(--color-bg-log);
+}
+
+.log-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 14px;
+	align-items: center;
+	padding: 8px 12px;
+	border-bottom: 1px solid var(--color-border);
+}
+
+.log-title {
+	flex: 1;
+	color: var(--color-text-strong);
+}
+
+.log-option {
+	display: flex;
+	gap: 6px;
+	align-items: center;
+	color: var(--color-text-nav);
+}
+
+.log-option input {
+	margin: 0;
+	accent-color: var(--color-running);
+}
+
+.log-scroller {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+	padding: 12px 0;
+	font-size: 12px;
+}
+
+.log-lines {
+	position: relative;
+	width: 100%;
+}
+
+.log-line {
+	position: absolute;
+	top: 0;
+	left: 0;
+	min-width: 100%;
+	display: flex;
+	gap: 14px;
+	padding: 0 14px;
+	line-height: 20px;
+	white-space: pre;
+}
+
+.log-number {
+	flex: 0 0 auto;
+	min-width: 5ch;
+	text-align: right;
+	color: var(--color-text-line-number);
+	user-select: none;
+}
+
+.log-footer {
+	margin: 0;
+	padding: 6px 12px;
+	border-top: 1px solid var(--color-border);
+	font-size: 12px;
+}
+
+/* The ANSI colours, in the terminal's tones. */
+.ansi-bold {
+	font-weight: 700;
+}
+
+.ansi-black,
+.ansi-bright-black {
+	color: var(--color-text-muted);
+}
+
+.ansi-red,
+.ansi-bright-red {
+	color: var(--color-failed);
+}
+
+.ansi-green,
+.ansi-bright-green {
+	color: var(--color-running);
+}
+
+.ansi-yellow,
+.ansi-bright-yellow {
+	color: var(--color-waiting);
+}
+
+.ansi-blue,
+.ansi-bright-blue {
+	color: var(--color-github);
+}
+
+.ansi-magenta,
+.ansi-bright-magenta {
+	color: var(--color-magenta);
+}
+
+.ansi-cyan,
+.ansi-bright-cyan {
+	color: var(--color-cyan);
+}
+
+.ansi-white,
+.ansi-bright-white {
+	color: var(--color-text-strong);
+}

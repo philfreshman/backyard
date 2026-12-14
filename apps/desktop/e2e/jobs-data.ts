@@ -124,3 +124,19 @@ export function finished(
 		durationMs,
 	};
 }
+
+/**
+ * A job's log as core copies it from the runner: each line after the time
+ * the runner wrote it, the first after a byte order mark.
+ */
+export function logOf(lines: string[]): string {
+	const text = lines
+		.map((line) => `2026-12-11T10:00:05.1234567Z ${line}\n`)
+		.join("");
+	return `\uFEFF${text}`;
+}
+
+/** `line 1`, `line 2` and so on up to `line <count>`. */
+export function numberedLines(count: number): string[] {
+	return Array.from({ length: count }, (_, index) => `line ${index + 1}`);
+}

@@ -12,18 +12,24 @@ import type { BackyardApi } from "../../shared/api.ts";
 
 type HistoryPage = ReadResult<"list-history">;
 
-/** Core's state as a test sets it: changes to its status, its jobs and its history. */
+/** Core's state as a test sets it: changes to its status, its jobs, its history and its logs. */
 export interface CoreState {
 	status?: Partial<Status>;
 	jobs?: JobList;
 	/** The finished jobs, newest first, and how many there are. */
 	history?: HistoryPage;
+	/** The log of each job so far, by its container's name, as core copies it. */
+	logs?: Record<string, string>;
 }
+
+/** The most bytes one `job-log` answers, as in core. */
+const MAX_LOG_READ_BYTES = 1024 * 1024;
+const NEWLINE = 0x0a;
 
 /**
  * Stands in for the preload's API, and core behind it, in the window's
- * tests: answers `status`, `list-jobs` and `list-history` from the state a
- * test gives it.
+ * tests: answers `status`, `list-jobs`, `list-history` and `job-log` from
+ * the state a test gives it.
  */
 export class FakeApi implements BackyardApi {
 	/** The messages the window sent, in order. */
@@ -35,13 +41,16 @@ export class FakeApi implements BackyardApi {
 	jobs: JobList = { running: [], waiting: [] };
 	/** What `list-history` answers, up to the limit asked for. */
 	history: HistoryPage = { entries: [], total: 0 };
+	/** What `job-log` reads, by container. */
+	logs: Record<string, string> = {};
 
 	constructor(public status: Status) {}
 
 	/**
 	 * Changes the status as `state` says, keeping the rest, and takes its
-	 * jobs and its history. Throws, and changes nothing, when one does not
-	 * fit core's messages, so the test fails where it set them.
+	 * jobs, its history and the logs it names. Throws, and changes nothing,
+	 * when one does not fit core's messages, so the test fails where it set
+	 * them.
 	 */
 	set(state: CoreState): void {
 		const status = { ...this.status, ...state.status };
@@ -53,6 +62,7 @@ export class FakeApi implements BackyardApi {
 		this.status = status;
 		this.jobs = jobs;
 		this.history = history;
+		this.logs = { ...this.logs, ...state.logs };
 	}
 
 	async call<Request extends CallRequest>(
@@ -79,9 +89,23 @@ export class FakeApi implements BackyardApi {
 					entries: this.history.entries.slice(0, request.limit),
 					total: this.history.total,
 				};
+			case "job-log":
+				return this.#readLog(request.container, request.from);
 			default:
 				throw new Error(`The fake does not answer ${request.type} yet`);
 		}
+	}
+
+	/** The whole lines of a container's log from byte `from` on, as core reads them. */
+	#readLog(container: string, from: number) {
+		const bytes = new TextEncoder()
+			.encode(this.logs[container] ?? "")
+			.subarray(from, from + MAX_LOG_READ_BYTES);
+		const end = bytes.lastIndexOf(NEWLINE) + 1;
+		// Keeps a byte order mark, as core does.
+		const text = new TextDecoder("utf-8", { ignoreBOM: true });
+		const lines = text.decode(bytes.subarray(0, end)).split("\n");
+		return { lines: lines.slice(0, -1), next: from + end };
 	}
 
 	onEvent(listener: (event: ReadEvent) => void): () => void {

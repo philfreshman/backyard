@@ -1,6 +1,8 @@
 import { expect, test } from "./fixtures.ts";
 import {
 	completedStep,
+	logOf,
+	numberedLines,
 	NOW,
 	onlyRunning,
 	queuedStep,
@@ -56,4 +58,73 @@ test("lists the job's steps, each with how long it took or runs", async ({
 		"▶ Run tests02:31",
 		"· Complete job",
 	]);
+});
+
+test("shows the job's log, each line numbered, without the runner's times and codes", async ({
+	page,
+	core,
+}) => {
+	await core.open(`/jobs/${CONTAINER}`, {
+		jobs: onlyRunning(running(1, "10:00:00", { name: "test" })),
+		logs: {
+			[CONTAINER]: logOf([
+				"##[group]Run bun test",
+				"\u001b[32m✓\u001b[0m adds two numbers",
+			]),
+		},
+	});
+
+	const lines = page.getByRole("list", { name: "log" });
+	await expect(lines.getByRole("listitem")).toHaveText([
+		"1##[group]Run bun test",
+		"2✓ adds two numbers",
+	]);
+});
+
+test("follows the log as new lines come, and stops following when you scroll up", async ({
+	page,
+	core,
+}) => {
+	await core.open(`/jobs/${CONTAINER}`, {
+		jobs: onlyRunning(running(1, "10:00:00", { name: "test" })),
+		logs: { [CONTAINER]: logOf(numberedLines(200)) },
+	});
+	const log = page.getByRole("list", { name: "log" });
+	const follow = page.getByRole("checkbox", { name: "follow" });
+	await expect(log.getByText("line 200", { exact: true })).toBeInViewport();
+	await expect(follow).toBeChecked();
+
+	await core.set({ logs: { [CONTAINER]: logOf(numberedLines(210)) } });
+	await expect(log.getByText("line 210", { exact: true })).toBeInViewport();
+
+	await log.hover();
+	await page.mouse.wheel(0, -1000);
+	await expect(follow).not.toBeChecked();
+	await core.set({ logs: { [CONTAINER]: logOf(numberedLines(220)) } });
+	// The window has read the new lines, and stays where it was.
+	await expect(log.getByRole("listitem").first()).toHaveAttribute(
+		"aria-setsize",
+		"220",
+	);
+	await expect(log.getByText("line 220", { exact: true })).not.toBeInViewport();
+});
+
+test("says when the log cannot be read, until core answers again", async ({
+	page,
+	core,
+}) => {
+	await core.open(`/jobs/${CONTAINER}`, {
+		jobs: onlyRunning(running(1, "10:00:00", { name: "test" })),
+		logs: { [CONTAINER]: logOf(["all 48 passed"]) },
+	});
+	await expect(page.getByRole("list", { name: "log" })).toContainText(
+		"all 48 passed",
+	);
+	const failure = page.getByText("Could not read the log");
+
+	await page.evaluate(() => (window.fakeCore.answering = false));
+	await expect(failure).toBeVisible();
+
+	await page.evaluate(() => (window.fakeCore.answering = true));
+	await expect(failure).toBeHidden();
 });
