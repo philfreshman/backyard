@@ -29,6 +29,7 @@ export function LiveLog({ api, container }: LiveLogProps) {
 	const log = useJobLog(api, container);
 	const scroller = useRef<HTMLDivElement>(null);
 	const [following, setFollowing] = useState(true);
+	const [wrapping, setWrapping] = useState(false);
 	const lines = useVirtualizer({
 		count: log.count,
 		getScrollElement: () => scroller.current,
@@ -66,6 +67,21 @@ export function LiveLog({ api, container }: LiveLogProps) {
 					/>
 					follow
 				</label>
+				<label className="log-option">
+					<input
+						type="checkbox"
+						checked={wrapping}
+						onChange={(event) => setWrapping(event.target.checked)}
+					/>
+					wrap
+				</label>
+				<button
+					type="button"
+					className="log-button"
+					onClick={() => void copyLog(log.lines, log.count)}
+				>
+					copy
+				</button>
 				<input
 					type="search"
 					aria-label="search log"
@@ -83,7 +99,11 @@ export function LiveLog({ api, container }: LiveLogProps) {
 					</span>
 				)}
 			</div>
-			<div ref={scroller} className="log-scroller" onScroll={followIfAtEnd}>
+			<div
+				ref={scroller}
+				className={wrapping ? "log-scroller log-wrapping" : "log-scroller"}
+				onScroll={followIfAtEnd}
+			>
 				<div
 					role="list"
 					aria-label="log"
@@ -95,6 +115,8 @@ export function LiveLog({ api, container }: LiveLogProps) {
 						return (
 							<div
 								key={item.index}
+								ref={lines.measureElement}
+								data-index={item.index}
 								role="listitem"
 								aria-setsize={log.count}
 								aria-posinset={item.index + 1}
@@ -150,4 +172,16 @@ function useSearch(lines: readonly LogLine[], count: number) {
 		setCurrent((current + step + matches.length) % matches.length);
 	};
 	return { query, setQuery, matches, current, onKeyDown };
+}
+
+/** Puts the log's text on the clipboard as the window shows it: no times, no terminal codes. */
+async function copyLog(
+	lines: readonly LogLine[],
+	count: number,
+): Promise<void> {
+	const text = lines
+		.slice(0, count)
+		.map((line) => line.text)
+		.join("\n");
+	await navigator.clipboard.writeText(text);
 }

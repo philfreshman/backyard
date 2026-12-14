@@ -152,3 +152,28 @@ test("search finds a line in a 50 000-line log and shows it", async ({
 	await expect(found).toHaveText("41234error: the needle in the haystack");
 	await expect(page.getByText("1/1", { exact: true })).toBeVisible();
 });
+
+test("wraps long lines when you ask, and copies the log as it shows", async ({
+	page,
+	context,
+	core,
+}) => {
+	await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+	const long = `error: ${"x".repeat(400)}`;
+	await core.open(`/jobs/${CONTAINER}`, {
+		jobs: onlyRunning(running(1, "10:00:00", { name: "test" })),
+		logs: { [CONTAINER]: logOf(["\u001b[1mfirst\u001b[0m", long]) },
+	});
+	const line = page.getByRole("listitem").filter({ hasText: "error:" });
+	const oneRow = (await line.boundingBox())?.height ?? 0;
+
+	await page.getByRole("checkbox", { name: "wrap" }).check();
+	await expect
+		.poll(async () => (await line.boundingBox())?.height)
+		.toBeGreaterThan(oneRow * 2);
+
+	await page.getByRole("button", { name: "copy" }).click();
+	await expect
+		.poll(() => page.evaluate(() => navigator.clipboard.readText()))
+		.toBe(`first\n${long}`);
+});

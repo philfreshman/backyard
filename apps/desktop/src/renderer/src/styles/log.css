@@ -46,6 +46,20 @@
 	font: inherit;
 }
 
+.log-button {
+	padding: 3px 10px;
+	border: 1px solid var(--color-border-strong);
+	border-radius: 4px;
+	background: transparent;
+	color: var(--color-text-nav);
+	font: inherit;
+	cursor: pointer;
+}
+
+.log-button:hover {
+	color: var(--color-text-strong);
+}
+
 .log-scroller {
 	flex: 1;
 	min-height: 0;
@@ -69,6 +83,12 @@
 	padding: 0 14px;
 	line-height: 20px;
 	white-space: pre;
+}
+
+.log-wrapping .log-line {
+	width: 100%;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
 }
 
 .log-number {
