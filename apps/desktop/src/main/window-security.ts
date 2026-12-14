@@ -29,17 +29,26 @@ export interface GuardedContents {
 		setPermissionRequestHandler(
 			handler: (
 				contents: unknown,
-				permission: unknown,
+				permission: string,
 				answer: (granted: boolean) => void,
 			) => void,
 		): void;
-		setPermissionCheckHandler(handler: () => boolean): void;
+		setPermissionCheckHandler(
+			handler: (contents: unknown, permission: string) => boolean,
+		): void;
 	};
 }
 
 /**
+ * The one permission the window gets: writing to the clipboard, for the
+ * job log's "copy". Chromium asks it for `navigator.clipboard.writeText`.
+ */
+const CLIPBOARD_WRITE = "clipboard-sanitized-write";
+
+/**
  * Keeps the window on Backyard's own page: it loads no other page, opens no
- * other window and gets no permission. The screens change through the
+ * other window and gets no permission but writing to the clipboard. The
+ * screens change through the
  * URL's hash, which is no navigation. A link to a page on GitHub, such as
  * a job's run, goes to `openInBrowser` instead, and any other link nowhere.
  */
@@ -53,9 +62,11 @@ export function guardWindow(
 		return { action: "deny" };
 	});
 	contents.session.setPermissionRequestHandler(
-		(_contents, _permission, answer) => answer(false),
+		(_contents, permission, answer) => answer(permission === CLIPBOARD_WRITE),
 	);
-	contents.session.setPermissionCheckHandler(() => false);
+	contents.session.setPermissionCheckHandler(
+		(_contents, permission) => permission === CLIPBOARD_WRITE,
+	);
 }
 
 /** Whether `url` is a page on github.com, over https. */

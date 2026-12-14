@@ -121,4 +121,14 @@ describe("guardWindow", () => {
 		expect(contents.requestPermission("media")).toBe(false);
 		expect(contents.checkPermission("notifications")).toBe(false);
 	});
+
+	test("lets the window write to the clipboard, never read it", () => {
+		const contents = new FakeContents();
+		guardWindow(contents, () => {});
+
+		expect(contents.requestPermission("clipboard-sanitized-write")).toBe(true);
+		expect(contents.checkPermission("clipboard-sanitized-write")).toBe(true);
+		expect(contents.requestPermission("clipboard-read")).toBe(false);
+		expect(contents.checkPermission("clipboard-read")).toBe(false);
+	});
 });
