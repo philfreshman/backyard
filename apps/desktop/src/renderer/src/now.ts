@@ -20,6 +20,11 @@ export function formatDuration(ms: number): string {
 	return hours > 0 ? `${hours}:${mmss}` : mmss;
 }
 
+/** `10:02:41`, in the Mac's time zone. */
+export function formatClockTime(at: Date): string {
+	return at.toLocaleTimeString("en-GB", { hour12: false });
+}
+
 function pad(value: number): string {
 	return String(value).padStart(2, "0");
 }

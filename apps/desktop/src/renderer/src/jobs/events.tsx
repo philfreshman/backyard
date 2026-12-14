@@ -1,5 +1,6 @@
 import type { ReadEvent } from "@backyard/core";
 import type { EventLog } from "../event-log.ts";
+import { formatClockTime } from "../now.ts";
 import { SectionHeading } from "../section-heading.tsx";
 
 /** Core's events since the window opened, newest first. */
@@ -16,7 +17,7 @@ export function Events({ log }: { log: EventLog }) {
 							// The newest event comes first, so an index counts from the oldest.
 							<li key={events.length - index}>
 								<time className="muted" dateTime={at.toISOString()}>
-									{clockTime(at)}
+									{formatClockTime(at)}
 								</time>{" "}
 								<span className={tone}>{text}</span>
 							</li>
@@ -72,9 +73,4 @@ const describers: Describers = {
 function describe(event: ReadEvent): Line {
 	const describer = describers[event.type] as (event: ReadEvent) => Line;
 	return describer(event);
-}
-
-/** `10:02:41`, in the Mac's time zone. */
-function clockTime(at: Date): string {
-	return at.toLocaleTimeString("en-GB", { hour12: false });
 }
