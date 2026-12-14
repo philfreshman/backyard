@@ -1,0 +1,7 @@
+# actionlint 1.7.12, its newest release, does not know GitHub's arm64 Ubuntu
+# 26.04 runner yet and reports its label as unknown. The label only extends
+# actionlint's list of known runners; the runner-label check stays on. Remove
+# this file once an actionlint release knows the label.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04-arm
