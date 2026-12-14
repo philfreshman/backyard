@@ -1,6 +1,7 @@
 import { expect, test } from "./fixtures.ts";
 import {
 	completedStep,
+	finished,
 	logOf,
 	numberedLines,
 	NOW,
@@ -215,4 +216,69 @@ test("cancels the job's run once you confirm it", async ({ page, core }) => {
 	expect(await core.sent("cancel-run")).toEqual([
 		{ type: "cancel-run", repo: "me/app", runId: 101 },
 	]);
+});
+
+test("shows how the job ended once it is done, and keeps its steps and log", async ({
+	page,
+	core,
+}) => {
+	await core.open(`/jobs/${CONTAINER}`, {
+		jobs: onlyRunning(
+			running(1, "10:00:00", {
+				name: "test",
+				steps: [completedStep(1, "Set up job", "10:00:05", "10:00:07")],
+			}),
+		),
+		logs: { [CONTAINER]: logOf(["all 48 passed"]) },
+	});
+	await expect(page.getByRole("status")).toHaveText("▶ running 02:41");
+
+	const done = finished(1, "test", "failed", 72_000);
+	await core.set({
+		jobs: { running: [], waiting: [] },
+		history: { entries: [done], total: 1 },
+	});
+	await core.emit({ type: "job-finished", entry: done });
+
+	await expect(page.getByRole("status")).toHaveText("✕ failed 01:12");
+	await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+		"me/app · CI › test",
+	);
+	await expect(page.getByRole("list", { name: "steps" })).toContainText(
+		"Set up job",
+	);
+	await expect(page.getByRole("list", { name: "log" })).toContainText(
+		"all 48 passed",
+	);
+	await expect(page.getByRole("button", { name: "cancel run" })).toBeHidden();
+	await expect(
+		page.getByRole("link", { name: "open on github ↗" }),
+	).toBeVisible();
+});
+
+test("opened after its job ended, shows the job and how it ended from the history", async ({
+	page,
+	core,
+}) => {
+	const done = {
+		...finished(1, "test", "passed", 95_000),
+		logPath: `/data/logs/${CONTAINER}.log`,
+	};
+	await core.open(`/jobs/${CONTAINER}`, {
+		history: { entries: [done], total: 1 },
+		logs: { [CONTAINER]: logOf(["all 48 passed"]) },
+	});
+
+	await expect(page.getByRole("status")).toHaveText("✓ passed 01:35");
+	await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+		"me/app · CI › test",
+	);
+	await expect(page.getByRole("main")).toContainText("branch feat/invoices");
+	await expect(
+		page.getByRole("link", { name: "open on github ↗" }),
+	).toHaveAttribute("href", "https://github.com/me/app/actions/runs/101/job/1");
+	await expect(page.getByRole("button", { name: "cancel run" })).toBeHidden();
+	await expect(page.getByRole("list", { name: "log" })).toContainText(
+		"all 48 passed",
+	);
 });
