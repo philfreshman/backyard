@@ -1,5 +1,6 @@
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
 import type { BackyardApi } from "../../shared/api.ts";
+import { callCore } from "./core-call.ts";
 
 /**
  * How often the window asks core's status again on its own. Core sends no
@@ -12,11 +13,7 @@ const STATUS_REFRESH_MS = 5000;
 export function statusQuery(api: BackyardApi) {
 	return queryOptions({
 		queryKey: ["status"],
-		queryFn: async () => {
-			const answer = await api.call({ type: "status" });
-			if (!answer.ok) throw new Error(answer.error.message);
-			return answer.result;
-		},
+		queryFn: () => callCore(api, { type: "status" }),
 		refetchInterval: STATUS_REFRESH_MS,
 		// A call that failed is not worth repeating at once: the window and core
 		// run in one app, so it fails the same way again.
@@ -25,13 +22,13 @@ export function statusQuery(api: BackyardApi) {
 }
 
 /**
- * Asks core's status again on each event of core, such as a gate going
- * online. Answers a function that stops it.
+ * Asks core again for everything the window shows on each event of core,
+ * such as a gate going online or a job ending. Answers a function that
+ * stops it.
  */
 export function refreshOnEvents(
 	api: BackyardApi,
 	queryClient: QueryClient,
 ): () => void {
-	const { queryKey } = statusQuery(api);
-	return api.onEvent(() => void queryClient.invalidateQueries({ queryKey }));
+	return api.onEvent(() => void queryClient.invalidateQueries());
 }

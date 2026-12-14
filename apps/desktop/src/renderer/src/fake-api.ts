@@ -4,20 +4,26 @@ import {
 	eventLineSchema,
 	type JobList,
 	type ReadAnswer,
+	type ReadResult,
 	type ReadEvent,
 	type Status,
 } from "@backyard/core";
 import type { BackyardApi } from "../../shared/api.ts";
 
-/** Core's state as a test sets it: changes to its status, and its jobs. */
+type HistoryPage = ReadResult<"list-history">;
+
+/** Core's state as a test sets it: changes to its status, its jobs and its history. */
 export interface CoreState {
 	status?: Partial<Status>;
 	jobs?: JobList;
+	/** The finished jobs, newest first, and how many there are. */
+	history?: HistoryPage;
 }
 
 /**
  * Stands in for the preload's API, and core behind it, in the window's
- * tests: answers `status` and `list-jobs` from the state a test gives it.
+ * tests: answers `status`, `list-jobs` and `list-history` from the state a
+ * test gives it.
  */
 export class FakeApi implements BackyardApi {
 	/** The messages the window sent, in order. */
@@ -27,21 +33,26 @@ export class FakeApi implements BackyardApi {
 	answering = true;
 	/** What `list-jobs` answers. Its dates may be ISO text, as JSON makes them. */
 	jobs: JobList = { running: [], waiting: [] };
+	/** What `list-history` answers, up to the limit asked for. */
+	history: HistoryPage = { entries: [], total: 0 };
 
 	constructor(public status: Status) {}
 
 	/**
 	 * Changes the status as `state` says, keeping the rest, and takes its
-	 * jobs. Throws, and changes nothing, when either does not fit core's
-	 * messages, so the test fails where it set them.
+	 * jobs and its history. Throws, and changes nothing, when one does not
+	 * fit core's messages, so the test fails where it set them.
 	 */
 	set(state: CoreState): void {
 		const status = { ...this.status, ...state.status };
 		const jobs = state.jobs ?? this.jobs;
+		const history = state.history ?? this.history;
 		answerSchema("status").parse({ ok: true, result: status });
 		answerSchema("list-jobs").parse({ ok: true, result: jobs });
+		answerSchema("list-history").parse({ ok: true, result: history });
 		this.status = status;
 		this.jobs = jobs;
+		this.history = history;
 	}
 
 	async call<Request extends CallRequest>(
@@ -52,15 +63,25 @@ export class FakeApi implements BackyardApi {
 		// Read with the messages' schemas, as the preload reads core's answers.
 		const answer = answerSchema(request.type).parse({
 			ok: true,
-			result: this.#result(request.type),
+			result: this.#result(request),
 		});
 		return answer as ReadAnswer<Request["type"]>;
 	}
 
-	#result(type: CallRequest["type"]): Status | JobList {
-		if (type === "status") return this.status;
-		if (type === "list-jobs") return this.jobs;
-		throw new Error(`The fake answers only status and list-jobs, not ${type}`);
+	#result(request: CallRequest): unknown {
+		switch (request.type) {
+			case "status":
+				return this.status;
+			case "list-jobs":
+				return this.jobs;
+			case "list-history":
+				return {
+					entries: this.history.entries.slice(0, request.limit),
+					total: this.history.total,
+				};
+			default:
+				throw new Error(`The fake does not answer ${request.type} yet`);
+		}
 	}
 
 	onEvent(listener: (event: ReadEvent) => void): () => void {
