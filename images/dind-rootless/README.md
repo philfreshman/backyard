@@ -19,7 +19,7 @@ docker build -t backyard-dind-rootless:local images/dind-rootless
 images/dind-rootless/smoke-test.sh backyard-dind-rootless:local
 ```
 
-`smoke-test.sh` starts the image with `--privileged` and checks that its Docker answers within 15 s, runs as uid 1001, and that a port a container in it publishes is reachable on `localhost` from a second container that shares its network, as the job container does. It downloads nothing. CI runs it on every pull request that changes this folder. On an Ubuntu 24.04 host (GitHub's runners), run `sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0` first, or rootless Docker cannot start (why: "Docker" in the overview); CI does this before the test.
+`smoke-test.sh` starts the image with `--privileged` and checks that its Docker answers within 15 s, runs as uid 1001, and that a port a container in it publishes is reachable on `localhost` from a second container that shares its network, as the job container does. It downloads nothing. CI runs it on every pull request that changes this folder. On an Ubuntu 24.04 or later host (GitHub's runners), run `sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0` first, or rootless Docker cannot start (why: "Docker" in the overview); CI does this before the test.
 
 ## Tags and publishing
 

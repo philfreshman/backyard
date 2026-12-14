@@ -93,7 +93,7 @@ jobs:
             --tag "ghcr.io/$REPOSITORY:$TAG" \
             "images/$IMAGE"
 
-      # Ubuntu 24.04 gives an unprivileged process outside an AppArmor
+      # Ubuntu 24.04 and later give an unprivileged process outside an AppArmor
       # profile no privileges in a user namespace it creates, so rootlesskit
       # in the dind-rootless image (uid 1001 in a privileged container) fails
       # with "fork/exec /proc/self/exe: operation not permitted". The Mac's

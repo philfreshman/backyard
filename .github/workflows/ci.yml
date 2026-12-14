@@ -95,7 +95,7 @@ jobs:
       # 1.7.12 cannot read `$/` yet. Switch once it can.
       - uses: ./.github/actions/install # zizmor: ignore[self-repository]
 
-      # As in build-image.yml: Ubuntu 24.04 keeps rootlesskit in the
+      # As in build-image.yml: Ubuntu 24.04 and later keep rootlesskit in the
       # Docker-in-Docker image from creating its user namespace. The runner is
       # thrown away after the job.
       - name: Allow user namespaces for rootless Docker
