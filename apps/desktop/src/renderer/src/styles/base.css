@@ -31,6 +31,10 @@
 	--color-magenta: #d99cf0;
 	--color-cyan: #7fd8d0;
 
+	/* What the log's search found, and the place it shows now. */
+	--color-mark: #4a3f1f;
+	--color-mark-current: #f0b45a;
+
 	--font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
 }
 

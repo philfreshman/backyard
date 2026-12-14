@@ -128,3 +128,27 @@ test("says when the log cannot be read, until core answers again", async ({
 	await page.evaluate(() => (window.fakeCore.answering = true));
 	await expect(failure).toBeHidden();
 });
+
+test("search finds a line in a 50 000-line log and shows it", async ({
+	page,
+	core,
+}) => {
+	const lines = numberedLines(50_000);
+	lines[41_233] = "error: the needle in the haystack";
+	await core.open(`/jobs/${CONTAINER}`, {
+		jobs: onlyRunning(running(1, "10:00:00", { name: "test" })),
+		logs: { [CONTAINER]: logOf(lines) },
+	});
+	const log = page.getByRole("list", { name: "log" });
+	await expect(log.getByRole("listitem").first()).toHaveAttribute(
+		"aria-setsize",
+		"50000",
+	);
+
+	await page.getByRole("searchbox", { name: "search log" }).fill("NEEDLE");
+
+	const found = log.getByRole("listitem").filter({ hasText: "needle" });
+	await expect(found).toBeInViewport();
+	await expect(found).toHaveText("41234error: the needle in the haystack");
+	await expect(page.getByText("1/1", { exact: true })).toBeVisible();
+});

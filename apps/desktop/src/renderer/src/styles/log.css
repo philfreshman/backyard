@@ -36,6 +36,16 @@
 	accent-color: var(--color-running);
 }
 
+.log-search {
+	width: 160px;
+	padding: 3px 8px;
+	border: 1px solid var(--color-border-strong);
+	border-radius: 4px;
+	background: var(--color-bg-raised);
+	color: var(--color-text);
+	font: inherit;
+}
+
 .log-scroller {
 	flex: 1;
 	min-height: 0;
@@ -67,6 +77,17 @@
 	text-align: right;
 	color: var(--color-text-line-number);
 	user-select: none;
+}
+
+.log-text mark {
+	border-radius: 2px;
+	background: var(--color-mark);
+	color: inherit;
+}
+
+.log-text-current mark {
+	background: var(--color-mark-current);
+	color: var(--color-bg);
 }
 
 .log-footer {

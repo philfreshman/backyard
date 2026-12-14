@@ -1,7 +1,16 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useLayoutEffect, useRef, useState } from "react";
+import {
+	type KeyboardEvent,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import type { BackyardApi } from "../../../shared/api.ts";
 import { useJobLog } from "./job-log.ts";
+import type { LogLine } from "./log-line.ts";
+import { LogText } from "./log-text.tsx";
 import "../styles/log.css";
 
 /** The height of a line of the log, in pixels, as log.css sets it. */
@@ -30,6 +39,13 @@ export function LiveLog({ api, container }: LiveLogProps) {
 		const element = scroller.current;
 		if (following && element) element.scrollTop = element.scrollHeight;
 	}, [following, log.count]);
+	const search = useSearch(log.lines, log.count);
+	const found = search.matches[search.current];
+	useEffect(() => {
+		if (found === undefined) return;
+		setFollowing(false);
+		lines.scrollToIndex(found, { align: "center" });
+	}, [found, lines]);
 	// Scrolling up stops following the log; scrolling back to its end follows it again.
 	const followIfAtEnd = () => {
 		const element = scroller.current;
@@ -50,6 +66,22 @@ export function LiveLog({ api, container }: LiveLogProps) {
 					/>
 					follow
 				</label>
+				<input
+					type="search"
+					aria-label="search log"
+					placeholder="search log"
+					className="log-search"
+					value={search.query}
+					onChange={(event) => search.setQuery(event.target.value)}
+					onKeyDown={search.onKeyDown}
+				/>
+				{search.query && (
+					<span className="muted" aria-live="polite">
+						{search.matches.length === 0
+							? "no match"
+							: `${search.current + 1}/${search.matches.length}`}
+					</span>
+				)}
 			</div>
 			<div ref={scroller} className="log-scroller" onScroll={followIfAtEnd}>
 				<div
@@ -70,13 +102,13 @@ export function LiveLog({ api, container }: LiveLogProps) {
 								style={{ transform: `translateY(${item.start}px)` }}
 							>
 								<span className="log-number">{item.index + 1}</span>
-								<span className="log-text">
-									{line?.pieces.map((piece, index) => (
-										<span key={index} className={piece.style || undefined}>
-											{piece.text}
-										</span>
-									))}
-								</span>
+								{line && (
+									<LogText
+										line={line}
+										query={search.query}
+										current={item.index === found}
+									/>
+								)}
 							</div>
 						);
 					})}
@@ -89,4 +121,33 @@ export function LiveLog({ api, container }: LiveLogProps) {
 			)}
 		</section>
 	);
+}
+
+/**
+ * Search in the log: the lines whose text holds the query, whatever the
+ * case, and which of them is shown. Enter shows the next, Shift+Enter the
+ * one before.
+ */
+function useSearch(lines: readonly LogLine[], count: number) {
+	const [query, setQueryText] = useState("");
+	const [current, setCurrent] = useState(0);
+	const matches = useMemo(() => {
+		const wanted = query.toLowerCase();
+		if (wanted === "") return [];
+		const found: number[] = [];
+		for (let index = 0; index < count; index++) {
+			if (lines[index]?.text.toLowerCase().includes(wanted)) found.push(index);
+		}
+		return found;
+	}, [lines, count, query]);
+	const setQuery = (text: string) => {
+		setQueryText(text);
+		setCurrent(0);
+	};
+	const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+		if (event.key !== "Enter" || matches.length === 0) return;
+		const step = event.shiftKey ? -1 : 1;
+		setCurrent((current + step + matches.length) % matches.length);
+	};
+	return { query, setQuery, matches, current, onKeyDown };
 }
