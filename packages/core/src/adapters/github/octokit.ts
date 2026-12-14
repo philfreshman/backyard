@@ -6,6 +6,7 @@ import {
 	GitHubError,
 	type JitRunner,
 	type JobDetails,
+	type JobStep,
 	JOB_LABEL,
 	type BackyardJob,
 	type RateLimit,
@@ -95,6 +96,16 @@ interface Job {
 	labels: string[];
 	created_at: string;
 	runner_name: string | null;
+	steps?: Step[];
+}
+
+interface Step {
+	number: number;
+	name: string;
+	status: string;
+	conclusion: string | null;
+	started_at?: string | null;
+	completed_at?: string | null;
 }
 
 export class OctokitGitHub implements GitHub {
@@ -464,7 +475,22 @@ function runningJob(
 	run: Run & { id: number },
 	job: Job,
 ): RunningJob {
-	return { ...backyardJob(repo, run, job), runnerName: job.runner_name };
+	return {
+		...backyardJob(repo, run, job),
+		runnerName: job.runner_name,
+		steps: (job.steps ?? []).map(jobStep),
+	};
+}
+
+function jobStep(step: Step): JobStep {
+	return {
+		number: step.number,
+		name: step.name,
+		status: step.status,
+		conclusion: step.conclusion,
+		startedAt: dateOrNull(step.started_at ?? null),
+		completedAt: dateOrNull(step.completed_at ?? null),
+	};
 }
 
 function dateOrNull(value: string | null): Date | null {

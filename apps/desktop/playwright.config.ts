@@ -17,7 +17,9 @@ export default defineConfig({
 	testMatch: "*.e2e.ts",
 	forbidOnly: Boolean(process.env.CI),
 	reporter: process.env.CI ? [["list"], ["github"]] : "list",
-	use: { baseURL: URL, trace: "retain-on-failure" },
+	// One time zone wherever the tests run, so the times the window shows are
+	// the same on the Mac and in CI.
+	use: { baseURL: URL, timezoneId: "UTC", trace: "retain-on-failure" },
 	projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
 	webServer: {
 		// A build, not Vite's dev server: the dev server loads every module of

@@ -1,0 +1,125 @@
+/* The Jobs screen: its sections, each a heading over a framed table or list. */
+.section-heading {
+	margin: 0 0 8px;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--color-text-muted);
+}
+
+.table-frame {
+	overflow-x: auto;
+	border: 1px solid var(--color-border);
+	border-radius: 6px;
+}
+
+.table-frame table {
+	border-collapse: collapse;
+	width: 100%;
+}
+
+.table-frame th {
+	text-align: left;
+	font-weight: 500;
+	font-size: 11px;
+	letter-spacing: 0.08em;
+	color: var(--color-text-muted);
+	padding: 8px 12px;
+	border-bottom: 1px solid var(--color-border);
+}
+
+.table-frame td {
+	padding: 10px 12px;
+	border-bottom: 1px solid var(--color-border-faint);
+	white-space: nowrap;
+}
+
+.table-frame tr:last-child > td {
+	border-bottom: none;
+}
+
+.table-frame tr:hover > td {
+	background: var(--color-bg-row-hover);
+}
+
+.list-frame {
+	border: 1px solid var(--color-border);
+	border-radius: 6px;
+	padding: 10px 14px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.list-frame ul {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.capacity {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 12px;
+}
+
+.capacity-card {
+	border: 1px solid var(--color-border);
+	border-radius: 6px;
+	padding: 14px 16px;
+	background: var(--color-bg-raised);
+}
+
+.capacity-card p {
+	margin: 0;
+}
+
+.capacity-label {
+	font-size: 11px;
+	letter-spacing: 0.08em;
+	color: var(--color-text-muted);
+}
+
+.capacity-count {
+	font-size: 26px;
+	font-weight: 700;
+}
+
+.capacity-count .muted {
+	font-size: 16px;
+}
+
+.capacity-mode {
+	padding-top: 4px;
+	font-size: 20px;
+	font-weight: 700;
+}
+
+.capacity-slots {
+	display: flex;
+	gap: 8px;
+}
+
+/* A slot of the bar: ██ when taken, ░░ when free. */
+.slot::before {
+	content: "░░";
+	color: var(--color-border-strong);
+}
+
+.slot-used::before {
+	content: "██";
+	color: currentcolor;
+}
+
+.jobs-columns {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 16px;
+}
+
+.events {
+	font-size: 12px;
+	background: var(--color-bg-sunken);
+}

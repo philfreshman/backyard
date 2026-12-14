@@ -8,6 +8,9 @@ import {
 } from "@tanstack/react-router";
 import { useEffect } from "react";
 import type { BackyardApi } from "../../shared/api.ts";
+import { EventLog } from "./event-log.ts";
+import { JobDetail } from "./jobs/job-detail.tsx";
+import { JobsScreen } from "./jobs/jobs-screen.tsx";
 import { Screen } from "./screen.tsx";
 import { Sidebar } from "./sidebar.tsx";
 import { refreshOnEvents, statusQuery } from "./status.ts";
@@ -18,6 +21,8 @@ interface AppContext {
 	queryClient: QueryClient;
 	/** The commit the app was built from. */
 	commit: string;
+	/** Core's events since the window opened. */
+	events: EventLog;
 }
 
 const rootRoute = createRootRouteWithContext<AppContext>()({
@@ -40,25 +45,49 @@ function Shell() {
 	);
 }
 
-/** The four screens of the sidebar, in its order. */
+const jobsRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/",
+	component: function Jobs() {
+		const { api, events } = jobsRoute.useRouteContext();
+		return (
+			<Screen title="Jobs" command="backyard status">
+				<JobsScreen api={api} events={events} />
+			</Screen>
+		);
+	},
+});
+
+const jobDetailRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/jobs/$container",
+	component: function Job() {
+		const { api } = jobDetailRoute.useRouteContext();
+		const { container } = jobDetailRoute.useParams();
+		return <JobDetail api={api} container={container} />;
+	},
+});
+
+/** The other screens of the sidebar, in its order. */
 const screens = [
-	{ path: "/", title: "Jobs", command: "backyard status" },
 	{ path: "/history", title: "History", command: "backyard history" },
 	{ path: "/repos", title: "Repos", command: "backyard repos" },
 	{ path: "/settings", title: "Settings", command: "backyard config" },
 ] as const;
 
-const routeTree = rootRoute.addChildren(
-	screens.map(({ path, title, command }) =>
+const routeTree = rootRoute.addChildren([
+	jobsRoute,
+	jobDetailRoute,
+	...screens.map(({ path, title, command }) =>
 		createRoute({
 			getParentRoute: () => rootRoute,
 			path,
 			component: () => <Screen title={title} command={command} />,
 		}),
 	),
-);
+]);
 
-export interface AppRouterOptions extends AppContext {
+export interface AppRouterOptions extends Omit<AppContext, "events"> {
 	/** Hash history in the app, which loads its page from a file; memory history in tests. */
 	history: RouterHistory;
 }
@@ -68,7 +97,8 @@ export function createAppRouter({ history, ...context }: AppRouterOptions) {
 	return createRouter({
 		routeTree,
 		history,
-		context,
+		// From before the first screen shows, and as long as the window's page.
+		context: { ...context, events: new EventLog(context.api) },
 		Wrap: ({ children }) => (
 			<QueryClientProvider client={context.queryClient}>
 				{children}

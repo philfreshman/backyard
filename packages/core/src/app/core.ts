@@ -4,6 +4,8 @@ import {
 	RUNNER_VERSION,
 } from "../adapters/gates/gates.ts";
 import type { RepoName } from "../adapters/github/github.ts";
+import type { HistoryPage } from "../adapters/storage/history.ts";
+import type { LogLines } from "../adapters/storage/job-logs.ts";
 import type { RepoList } from "../adapters/storage/repo-list.ts";
 import type { Store } from "../adapters/storage/store.ts";
 import type { TokenName, Tokens } from "../adapters/storage/tokens.ts";
@@ -183,6 +185,23 @@ export class Core {
 	}
 
 	/**
+	 * The whole lines of the log of the job `container` runs or ran, from
+	 * byte `from` on, as far as Backyard has copied it. Answers while core
+	 * starts too: the logs are files of their own.
+	 */
+	jobLog(container: string, from: number): Promise<LogLines> {
+		return this.#adapters.jobLogs.read(container, from);
+	}
+
+	/**
+	 * The newest finished jobs, at most `limit`, and how many the history
+	 * holds. Answers while core starts too: the history is a file of its own.
+	 */
+	history(limit: number): HistoryPage {
+		return this.#adapters.history.list({ limit });
+	}
+
+	/**
 	 * Adds `repo`: sets its `RUNNER_STATUS_TOKEN` secret, registers its gate
 	 * and keeps it in the repo list; its gate then comes online as the rules
 	 * say. Answers the repo as the list holds it. When the list cannot be
@@ -242,6 +261,17 @@ export class Core {
 	/** Resumes `repo`, or Backyard as a whole, after `pause`. */
 	resume(repo?: RepoName): Promise<void> {
 		return this.#setPaused(repo, false);
+	}
+
+	/**
+	 * Cancels the workflow run `runId` of `repo` on GitHub, every job of it:
+	 * GitHub cancels only whole runs. A job of it that runs on the Mac ends,
+	 * and its container with it, as the runner gets the cancel.
+	 */
+	cancelRun(repo: RepoName, runId: number): Promise<void> {
+		return this.#change(() =>
+			this.#adapters.github.cancelRun(this.#served(repo).name, runId),
+		);
 	}
 
 	/**

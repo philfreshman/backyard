@@ -8,6 +8,7 @@
 	--color-bg-row-hover: #141715;
 	--color-bg-hover: #1c201d;
 	--color-bg-sunken: #0b0d0c;
+	--color-bg-log: #0a0c0b;
 
 	--color-border: #262b28;
 	--color-border-faint: #1d211e;
@@ -17,13 +18,24 @@
 	--color-text-strong: #e6ebe7;
 	--color-text-nav: #a3aca6;
 	--color-text-muted: #8a938d;
+	--color-text-line-number: #7d8680;
 
 	/* The states' colours: ▶ running and ✓ passed, ◷ waiting, ✕ failed, and jobs sent to GitHub. */
 	--color-running: #8fe388;
 	--color-running-light: #c6f5c0;
 	--color-waiting: #f0b45a;
 	--color-failed: #ff7a6b;
+	--color-failed-light: #ff9a8e;
+	--color-border-failed: #6b3a35;
 	--color-github: #7cb7ff;
+
+	/* The other colours a job's log can ask for with ANSI codes. */
+	--color-magenta: #d99cf0;
+	--color-cyan: #7fd8d0;
+
+	/* What the log's search found, and the place it shows now. */
+	--color-mark: #4a3f1f;
+	--color-mark-current: #f0b45a;
 
 	--font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
 }

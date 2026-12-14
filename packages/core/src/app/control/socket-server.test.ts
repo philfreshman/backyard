@@ -124,6 +124,99 @@ describe("the control socket carries each message to core", () => {
 		expect(answer).toEqual({ ok: true, result: { running: [], waiting: [] } });
 	});
 
+	test("job-log answers the whole lines of a job's log from a byte on", async () => {
+		const { jobLogs } = await serve();
+		jobLogs.written.set("backyard-me-app-1", "first\nsecond\nthi");
+
+		const answer = await ask({
+			type: "job-log",
+			container: "backyard-me-app-1",
+			from: 6,
+		});
+
+		expect(answerSchema("job-log").parse(answer)).toEqual({
+			ok: true,
+			result: { lines: ["second"], next: 13 },
+		});
+	});
+
+	test("job-log refuses a container name that is no plain file name", async () => {
+		await serve();
+
+		const answer = await ask({ type: "job-log", container: "../settings" });
+
+		expect(answer).toMatchObject({
+			ok: false,
+			error: { code: "invalid-message" },
+		});
+	});
+
+	test("list-history answers the newest finished jobs first, at most limit, and how many there are", async () => {
+		const { history } = await serve();
+		const finished = (job: string, finishedAt: string) => ({
+			repo: "me/app",
+			workflow: "CI",
+			job,
+			branch: "main",
+			jobId: 1,
+			runUrl: "https://github.com/me/app/actions/runs/1",
+			place: "mac" as const,
+			result: "passed" as const,
+			finishedAt: new Date(finishedAt),
+			waitedMs: 1000,
+			durationMs: 60_000,
+		});
+		history.add(finished("lint", "2026-12-01T10:00:00Z"));
+		history.add(finished("test", "2026-12-01T10:05:00Z"));
+		history.add(finished("e2e", "2026-12-01T10:10:00Z"));
+
+		const answer = answerSchema("list-history").parse(
+			await ask({ type: "list-history", limit: 2 }),
+		);
+
+		expect(answer).toMatchObject({
+			ok: true,
+			result: { entries: [{ job: "e2e" }, { job: "test" }], total: 3 },
+		});
+	});
+
+	test("cancel-run cancels a run of a repo Backyard serves on GitHub", async () => {
+		const { github } = await serve([
+			{ name: "me/app", paused: false, dockerAccess: false },
+		]);
+
+		const answer = await ask({
+			type: "cancel-run",
+			repo: "ME/app",
+			runId: 101,
+		});
+
+		expect(answerSchema("cancel-run").parse(answer)).toEqual({
+			ok: true,
+			result: null,
+		});
+		expect(github.calls).toContainEqual({
+			method: "cancelRun",
+			args: ["me/app", 101],
+		});
+	});
+
+	test("cancel-run refuses a run of a repo Backyard does not serve", async () => {
+		const { github } = await serve();
+
+		const answer = await ask({
+			type: "cancel-run",
+			repo: "me/other",
+			runId: 101,
+		});
+
+		expect(answer).toMatchObject({
+			ok: false,
+			error: { code: "unknown-repo" },
+		});
+		expect(github.calls.map((call) => call.method)).not.toContain("cancelRun");
+	});
+
 	test("add-repo adds the repo with its secret and its gate", async () => {
 		const { repos, github, gates } = await serve();
 
@@ -347,7 +440,7 @@ describe("the control socket answers invalid input with an error", () => {
 			error: {
 				code: "unknown-message",
 				message:
-					"Unknown message type. Known: status, list-jobs, add-repo, remove-repo, pause, resume, set-settings, set-token, subscribe",
+					"Unknown message type. Known: status, list-jobs, job-log, list-history, add-repo, remove-repo, pause, resume, cancel-run, set-settings, set-token, subscribe",
 			},
 		});
 	});

@@ -1,0 +1,141 @@
+/* A job's detail: what the job is, its steps and its live log. */
+.detail-header {
+	display: flex;
+	flex-direction: column;
+	gap: 18px;
+}
+
+.detail-title {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	align-items: flex-start;
+	gap: 12px;
+}
+
+.detail-title h1 {
+	margin: 0;
+	font-size: 22px;
+	font-weight: 700;
+	color: var(--color-text-strong);
+}
+
+.detail-facts {
+	margin-top: 6px;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 18px;
+}
+
+.detail-body {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	gap: 16px;
+}
+
+.steps {
+	flex: 0 0 260px;
+	align-self: flex-start;
+	border: 1px solid var(--color-border);
+	border-radius: 6px;
+	padding: 8px;
+	background: var(--color-bg-raised);
+}
+
+.steps-heading {
+	margin: 0;
+	padding: 6px 10px 10px;
+	font-size: 11px;
+	font-weight: 400;
+	letter-spacing: 0.08em;
+	color: var(--color-text-muted);
+}
+
+.steps ul {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+.step {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 7px 10px;
+	border-radius: 4px;
+}
+
+.step-current {
+	background: var(--color-bg-hover);
+	color: var(--color-text-strong);
+}
+
+.detail-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px;
+	align-items: center;
+	margin-top: 12px;
+}
+
+.detail-button {
+	padding: 4px 12px;
+	border: 1px solid var(--color-border-strong);
+	border-radius: 4px;
+	background: transparent;
+	color: var(--color-text-nav);
+	font: inherit;
+	text-decoration: none;
+	cursor: pointer;
+}
+
+.detail-button:hover {
+	color: var(--color-text-strong);
+}
+
+/* "cancel run": red, as everything that ends a job. */
+.detail-button-danger {
+	border-color: var(--color-border-failed);
+	color: var(--color-failed);
+}
+
+.detail-button-danger:hover {
+	color: var(--color-failed-light);
+}
+
+/* The confirmation before "cancel run". */
+.dialog-backdrop {
+	position: fixed;
+	inset: 0;
+	background: rgb(0 0 0 / 55%);
+}
+
+.dialog {
+	position: fixed;
+	top: 30%;
+	left: 50%;
+	width: min(460px, calc(100vw - 48px));
+	padding: 18px 20px;
+	border: 1px solid var(--color-border-strong);
+	border-radius: 6px;
+	background: var(--color-bg-raised);
+	transform: translateX(-50%);
+}
+
+.dialog-title {
+	margin: 0 0 8px;
+	font-size: 14px;
+	color: var(--color-text-strong);
+}
+
+.dialog-text {
+	margin: 0 0 16px;
+	color: var(--color-text);
+}
+
+.dialog-actions {
+	display: flex;
+	gap: 10px;
+	justify-content: flex-end;
+}

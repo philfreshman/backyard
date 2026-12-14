@@ -17,10 +17,13 @@ export type ControlledCore = Pick<
 	Core,
 	| "status"
 	| "jobs"
+	| "jobLog"
+	| "history"
 	| "addRepo"
 	| "removeRepo"
 	| "pause"
 	| "resume"
+	| "cancelRun"
 	| "changeSettings"
 	| "setToken"
 	| "onEvent"
@@ -39,6 +42,8 @@ const handlers: {
 } = {
 	status: (core) => core.status(),
 	"list-jobs": (core) => core.jobs(),
+	"job-log": (core, { container, from }) => core.jobLog(container, from),
+	"list-history": (core, { limit }) => core.history(limit),
 	"add-repo": (core, { repo, dockerAccess }) =>
 		core.addRepo(repo, { dockerAccess }),
 	"remove-repo": async (core, { repo }) => {
@@ -51,6 +56,10 @@ const handlers: {
 	},
 	resume: async (core, { repo }) => {
 		await core.resume(repo);
+		return null;
+	},
+	"cancel-run": async (core, { repo, runId }) => {
+		await core.cancelRun(repo, runId);
 		return null;
 	},
 	"set-settings": (core, { settings }) => core.changeSettings(settings),

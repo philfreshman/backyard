@@ -1,5 +1,5 @@
 // What every window test uses: Playwright's `test` with the fake core.
-import type { ReadEvent } from "@backyard/core";
+import type { CallRequest, ReadEvent } from "@backyard/core";
 import { test as base, expect, type Page } from "@playwright/test";
 import type { CoreState } from "../src/renderer/src/fake-api.ts";
 
@@ -29,6 +29,16 @@ class FakeCore {
 	/** Changes core's status as `state` says, keeping the rest, and takes its jobs. */
 	async set(state: CoreState): Promise<void> {
 		await this.page.evaluate((changes) => window.fakeCore.set(changes), state);
+	}
+
+	/** The messages of type `type` the window has sent core, oldest first. */
+	async sent<T extends CallRequest["type"]>(
+		type: T,
+	): Promise<Extract<CallRequest, { type: T }>[]> {
+		const calls = await this.page.evaluate(() => window.fakeCore.calls);
+		return calls.filter(
+			(call): call is Extract<CallRequest, { type: T }> => call.type === type,
+		);
 	}
 
 	/** Core sends `event` to the window. */

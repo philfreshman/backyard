@@ -38,7 +38,9 @@ describe("FakeGitHub", () => {
 		github.startJob(1, "backyard-jit-1");
 		expect(await github.poll("me/a")).toEqual({
 			queued: [job(2, "me/a", 10)],
-			running: [{ ...job(1, "me/a", 10), runnerName: "backyard-jit-1" }],
+			running: [
+				{ ...job(1, "me/a", 10), runnerName: "backyard-jit-1", steps: [] },
+			],
 		});
 		expect(await github.getRun("me/a", 10)).toMatchObject({
 			status: "in_progress",

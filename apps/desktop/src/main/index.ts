@@ -19,6 +19,7 @@ import {
 	Menu,
 	nativeTheme,
 	safeStorage,
+	shell,
 } from "electron";
 import { runHost } from "./host.ts";
 import { forwardEvents, serveCalls } from "./ipc.ts";
@@ -83,7 +84,7 @@ function openWindow(core: Core): BrowserWindow {
 			join(import.meta.dirname, "../preload/index.cjs"),
 		),
 	});
-	guardWindow(window.webContents);
+	guardWindow(window.webContents, (url) => void shell.openExternal(url));
 	forwardEvents(core, window.webContents);
 	window.once("ready-to-show", () => window.show());
 	void window.loadURL(page);

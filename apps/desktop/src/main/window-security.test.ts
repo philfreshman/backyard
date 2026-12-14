@@ -76,23 +76,59 @@ describe("windowPreferences", () => {
 describe("guardWindow", () => {
 	test("keeps the window on Backyard's page", () => {
 		const contents = new FakeContents();
-		guardWindow(contents);
+		guardWindow(contents, () => {});
 
 		expect(contents.navigate()).toBe(true);
 	});
 
 	test("opens no other window", () => {
 		const contents = new FakeContents();
-		guardWindow(contents);
+		guardWindow(contents, () => {});
 
 		expect(contents.openWindow("https://example.com/")).toBe("deny");
 	});
 
+	test("opens a link to GitHub in the browser, not in a window of its own", () => {
+		const contents = new FakeContents();
+		const opened: string[] = [];
+		guardWindow(contents, (url) => opened.push(url));
+
+		const url = "https://github.com/me/app/actions/runs/101";
+		expect(contents.openWindow(url)).toBe("deny");
+		expect(opened).toEqual([url]);
+	});
+
+	test.each([
+		"https://example.com/",
+		"http://github.com/me/app",
+		"https://github.com.example.com/me/app",
+		"https://gist.github.com/me",
+		"file:///etc/hosts",
+		"not a url",
+	])("opens %s nowhere", (url) => {
+		const contents = new FakeContents();
+		const opened: string[] = [];
+		guardWindow(contents, (link) => opened.push(link));
+
+		expect(contents.openWindow(url)).toBe("deny");
+		expect(opened).toEqual([]);
+	});
+
 	test("grants no permission, such as the camera or notifications", () => {
 		const contents = new FakeContents();
-		guardWindow(contents);
+		guardWindow(contents, () => {});
 
 		expect(contents.requestPermission("media")).toBe(false);
 		expect(contents.checkPermission("notifications")).toBe(false);
+	});
+
+	test("lets the window write to the clipboard, never read it", () => {
+		const contents = new FakeContents();
+		guardWindow(contents, () => {});
+
+		expect(contents.requestPermission("clipboard-sanitized-write")).toBe(true);
+		expect(contents.checkPermission("clipboard-sanitized-write")).toBe(true);
+		expect(contents.requestPermission("clipboard-read")).toBe(false);
+		expect(contents.checkPermission("clipboard-read")).toBe(false);
 	});
 });

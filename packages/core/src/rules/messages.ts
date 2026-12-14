@@ -53,6 +53,19 @@ const jobSchema = z.object({
 	runUrl: z.string(),
 });
 
+/** A step of a running job, as GitHub shows it. */
+const jobStepSchema = z.object({
+	/** Its place in the job, from 1. */
+	number: z.int(),
+	name: z.string(),
+	/** Such as `queued`, `in_progress` or `completed`. */
+	status: z.string(),
+	/** Such as `success`, `failure` or `skipped`; `null` until it ends. */
+	conclusion: z.string().nullable(),
+	startedAt: dateSchema.nullable(),
+	completedAt: dateSchema.nullable(),
+});
+
 /** What `list-jobs` answers. */
 export const jobListSchema = z.object({
 	/**
@@ -66,6 +79,8 @@ export const jobListSchema = z.object({
 			/** When the poll was made that led to the runner's start. */
 			since: dateSchema,
 			job: jobSchema.optional(),
+			/** The job's steps as the latest poll showed them; none before. */
+			steps: z.array(jobStepSchema).default([]),
 		}),
 	),
 	/** The trusted jobs waiting in GitHub's queue for the Mac, oldest first. */
@@ -73,6 +88,26 @@ export const jobListSchema = z.object({
 });
 
 export type JobList = z.infer<typeof jobListSchema>;
+
+/**
+ * A job container's name, which also names the job's log file: a plain
+ * file name.
+ */
+const containerNameSchema = z
+	.string()
+	.max(200)
+	.regex(/^[\w.-]+$/, { error: "Must be a container's name" })
+	.refine((name) => !/^\.+$/.test(name), {
+		error: "Must be a container's name",
+	});
+
+/** What `job-log` answers. */
+const jobLogSchema = z.object({
+	/** The whole lines from the byte asked for on, without their line ends. */
+	lines: z.array(z.string()),
+	/** The byte after the last line, where the next `job-log` starts. */
+	next: z.int().nonnegative(),
+});
 
 /** A finished job, as the history holds it. */
 const historyEntrySchema = z.object({
@@ -93,6 +128,13 @@ const historyEntrySchema = z.object({
 	durationMs: z.number(),
 	logPath: z.string().optional(),
 	skippedLogPages: z.int().optional(),
+});
+
+/** What `list-history` answers: the newest finished jobs first. */
+const historyPageSchema = z.object({
+	entries: z.array(historyEntrySchema),
+	/** How many finished jobs the history holds. */
+	total: z.int().nonnegative(),
 });
 
 /** An event of core, as `subscribe` sends them. */
@@ -148,6 +190,21 @@ const requestSchemas = {
 	/** Answers `jobListSchema`. */
 	"list-jobs": z.strictObject({ type: z.literal("list-jobs") }),
 	/**
+	 * Reads the log of the job a container runs or ran, as Backyard copies
+	 * it, from byte `from` on. Answers `jobLogSchema`.
+	 */
+	"job-log": z.strictObject({
+		type: z.literal("job-log"),
+		container: containerNameSchema,
+		/** The byte to start at: 0, or the `next` of the last answer. */
+		from: z.int().nonnegative().default(0),
+	}),
+	/** The newest finished jobs, at most `limit`. Answers `historyPageSchema`. */
+	"list-history": z.strictObject({
+		type: z.literal("list-history"),
+		limit: z.int().min(1).max(200).default(50),
+	}),
+	/**
 	 * Adds a repo: sets its `RUNNER_STATUS_TOKEN` secret, registers its gate
 	 * and keeps it in the repo list. Answers the repo.
 	 */
@@ -171,6 +228,16 @@ const requestSchemas = {
 	resume: z.strictObject({
 		type: z.literal("resume"),
 		repo: repoNameSchema.optional(),
+	}),
+	/**
+	 * Cancels a workflow run of a repo Backyard serves, every job of it,
+	 * as GitHub cancels only whole runs. Answers `null`.
+	 */
+	"cancel-run": z.strictObject({
+		type: z.literal("cancel-run"),
+		repo: repoNameSchema,
+		/** GitHub's run id, as `list-jobs` names it with each job. */
+		runId: z.int().positive(),
 	}),
 	/** Changes some settings, keeps the others. Answers every setting. */
 	"set-settings": z.strictObject({
@@ -205,10 +272,13 @@ export type CallRequest = Exclude<ControlRequest, { type: "subscribe" }>;
 const resultSchemas = {
 	status: statusSchema,
 	"list-jobs": jobListSchema,
+	"job-log": jobLogSchema,
+	"list-history": historyPageSchema,
 	"add-repo": repoSchema,
 	"remove-repo": z.null(),
 	pause: z.null(),
 	resume: z.null(),
+	"cancel-run": z.null(),
 	"set-settings": settingsSchema,
 	"set-token": z.object({
 		/** The repos whose `RUNNER_STATUS_TOKEN` could not be set, and why. */

@@ -129,6 +129,21 @@ export interface RunningJob extends BackyardJob {
 	 * self-hosted runner of the repo can have taken it too.
 	 */
 	runnerName: string | null;
+	/** The job's steps as GitHub shows them so far, in their order. */
+	steps: JobStep[];
+}
+
+/** A step of a running job, as GitHub's jobs list shows it. */
+export interface JobStep {
+	/** Its place in the job, from 1. */
+	number: number;
+	name: string;
+	/** Such as `queued`, `in_progress` or `completed`. */
+	status: string;
+	/** Such as `success`, `failure` or `skipped`; `null` until it ends. */
+	conclusion: string | null;
+	startedAt: Date | null;
+	completedAt: Date | null;
 }
 
 export interface JitRunner {

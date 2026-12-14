@@ -642,10 +642,15 @@ describe("Core status", () => {
 
 	test("the status and the job list read back the same from JSON, dates included", async () => {
 		const github = new FakeGitHub();
-		const { core, engine } = coreWith([repo("me/app")], { github });
+		const { core, engine, clock } = coreWith([repo("me/app")], { github });
 		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
 		await core.start();
 		await until(() => engine.jobs.size === 1);
+		const [container = ""] = engine.jobs.keys();
+		github.startJob(1, container);
+		github.setSteps(1, [setUpStep, testStep]);
+		clock.advance(2_000);
+		await until(() => core.jobs().running[0]?.steps.length === 2);
 
 		const viaJson = (value: unknown) => JSON.parse(JSON.stringify(value));
 		expect(statusSchema.parse(viaJson(core.status()))).toEqual(core.status());
@@ -676,10 +681,30 @@ describe("Core status", () => {
 					repo: "me/app",
 					since: new Date("2026-12-01T10:00:00Z"),
 					job: pushJob(1, "2026-12-01T09:58:00Z"),
+					steps: [],
 				},
 			],
 			waiting: [pushJob(2, "2026-12-01T09:59:00Z")],
 		});
+	});
+
+	test("jobs lists a running job's steps as the latest poll showed them", async () => {
+		const github = new FakeGitHub();
+		const { core, engine, clock } = coreWith([repo("me/app")], { github });
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+		await core.start();
+		await until(() => engine.jobs.size === 1);
+		const [container = ""] = engine.jobs.keys();
+		github.startJob(1, container);
+		github.setSteps(1, [setUpStep]);
+		clock.advance(2_000);
+		await until(() => core.jobs().running[0]?.steps.length === 1);
+
+		github.setSteps(1, [setUpStep, testStep]);
+		clock.advance(2_000);
+		await until(() => core.jobs().running[0]?.steps.length === 2);
+
+		expect(core.jobs().running[0]?.steps).toEqual([setUpStep, testStep]);
 	});
 
 	test("jobs leaves out of the waiting the jobs of paused repos and the jobs a runner was started for, as the load does", async () => {
@@ -700,6 +725,24 @@ describe("Core status", () => {
 		expect(core.status().load).toEqual({ running: 1, waiting: 0 });
 	});
 });
+
+/** A step that has ended, and one that runs. */
+const setUpStep = {
+	number: 1,
+	name: "Set up job",
+	status: "completed",
+	conclusion: "success",
+	startedAt: new Date("2026-12-01T10:00:03Z"),
+	completedAt: new Date("2026-12-01T10:00:05Z"),
+};
+const testStep = {
+	number: 2,
+	name: "Run tests",
+	status: "in_progress",
+	conclusion: null,
+	startedAt: new Date("2026-12-01T10:00:05Z"),
+	completedAt: null,
+};
 
 /** A queued job of a push to me/app. */
 function pushJob(id: number, queuedAt: string) {
