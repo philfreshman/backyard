@@ -25,6 +25,8 @@
 	--color-running-light: #c6f5c0;
 	--color-waiting: #f0b45a;
 	--color-failed: #ff7a6b;
+	--color-failed-light: #ff9a8e;
+	--color-border-failed: #6b3a35;
 	--color-github: #7cb7ff;
 
 	/* The other colours a job's log can ask for with ANSI codes. */

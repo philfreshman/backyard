@@ -12,6 +12,9 @@ import {
 
 const CONTAINER = "backyard-me-app-1";
 
+/** `--color-failed` in base.css, as the browser reports it. */
+const FAILED_RED = "rgb(255, 122, 107)";
+
 test.beforeEach(async ({ page }) => {
 	await page.clock.setFixedTime(NOW);
 });
@@ -176,4 +179,40 @@ test("wraps long lines when you ask, and copies the log as it shows", async ({
 	await expect
 		.poll(() => page.evaluate(() => navigator.clipboard.readText()))
 		.toBe(`first\n${long}`);
+});
+
+test("opens the job on GitHub", async ({ page, core }) => {
+	await core.open(`/jobs/${CONTAINER}`, {
+		jobs: onlyRunning(running(1, "10:00:00", { name: "test" })),
+	});
+
+	await expect(
+		page.getByRole("link", { name: "open on github ↗" }),
+	).toHaveAttribute("href", "https://github.com/me/app/actions/runs/101/job/1");
+});
+
+test("cancels the job's run once you confirm it", async ({ page, core }) => {
+	await core.open(`/jobs/${CONTAINER}`, {
+		jobs: onlyRunning(running(1, "10:00:00", { name: "test" })),
+	});
+	const cancel = page.getByRole("button", { name: "cancel run" });
+	await expect(cancel).toHaveCSS("color", FAILED_RED);
+
+	await cancel.click();
+	const confirm = page.getByRole("alertdialog", { name: "Cancel the run?" });
+	await expect(confirm).toContainText("every job of CI");
+	await expect(confirm.getByRole("button", { name: "cancel run" })).toHaveCSS(
+		"color",
+		FAILED_RED,
+	);
+	await confirm.getByRole("button", { name: "keep running" }).click();
+	await expect(confirm).toBeHidden();
+	expect(await core.sent("cancel-run")).toEqual([]);
+
+	await cancel.click();
+	await confirm.getByRole("button", { name: "cancel run" }).click();
+	await expect(confirm).toBeHidden();
+	expect(await core.sent("cancel-run")).toEqual([
+		{ type: "cancel-run", repo: "me/app", runId: 101 },
+	]);
 });

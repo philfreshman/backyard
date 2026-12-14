@@ -29,7 +29,7 @@ const NEWLINE = 0x0a;
 /**
  * Stands in for the preload's API, and core behind it, in the window's
  * tests: answers `status`, `list-jobs`, `list-history` and `job-log` from
- * the state a test gives it.
+ * the state a test gives it, and takes `cancel-run`, which changes nothing.
  */
 export class FakeApi implements BackyardApi {
 	/** The messages the window sent, in order. */
@@ -91,6 +91,8 @@ export class FakeApi implements BackyardApi {
 				};
 			case "job-log":
 				return this.#readLog(request.container, request.from);
+			case "cancel-run":
+				return null;
 			default:
 				throw new Error(`The fake does not answer ${request.type} yet`);
 		}

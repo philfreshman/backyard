@@ -4,12 +4,14 @@ import { Link } from "@tanstack/react-router";
 import { useEffect } from "react";
 import type { BackyardApi } from "../../../shared/api.ts";
 import { formatClockTime, formatDuration, useNow } from "../now.ts";
+import { CancelRun } from "./cancel-run.tsx";
 import { jobsQuery } from "./jobs-query.ts";
 import { LiveLog } from "./live-log.tsx";
 import { Steps } from "./steps.tsx";
 import "../styles/job-detail.css";
 
 type RunningJob = JobList["running"][number];
+type GitHubJob = NonNullable<RunningJob["job"]>;
 
 interface JobDetailProps {
 	api: BackyardApi;
@@ -39,6 +41,7 @@ export function JobDetail({ api, container }: JobDetailProps) {
 					</div>
 					{running && <State running={running} now={now} />}
 				</div>
+				{running?.job && <Actions api={api} job={running.job} />}
 			</header>
 			<div className="detail-body">
 				<Steps steps={running?.steps ?? []} now={now} />
@@ -69,6 +72,28 @@ function Facts({ running }: { running: RunningJob }) {
 				started <span className="strong">{formatClockTime(running.since)}</span>
 			</span>
 		</p>
+	);
+}
+
+/** What I can do with the job: see it on GitHub, or cancel its run. */
+function Actions({ api, job }: { api: BackyardApi; job: GitHubJob }) {
+	return (
+		<div className="detail-actions">
+			<a
+				className="detail-button"
+				href={`${job.runUrl}/job/${job.id}`}
+				target="_blank"
+				rel="noreferrer"
+			>
+				open on github ↗
+			</a>
+			<CancelRun
+				api={api}
+				repo={job.repo}
+				runId={job.runId}
+				workflowName={job.workflowName}
+			/>
+		</div>
 	);
 }
 
