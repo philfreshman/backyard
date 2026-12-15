@@ -422,6 +422,29 @@ describe("Core changes while it runs", () => {
 		expect(clock.nextWakeAt).toEqual(new Date("2026-12-01T10:00:07Z"));
 	});
 
+	test("changeSettings to fewer parallel jobs while a job runs takes the gates offline at once, and the job goes on", async () => {
+		const github = new FakeGitHub();
+		const { core, engine, gates, clock } = coreWith([repo("me/app")], {
+			github,
+		});
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+		await core.start();
+		await until(() => clock.sleeping === 1);
+		clock.advance(2_000);
+		await until(() => engine.jobs.size === 1);
+		expect(gates.running).toEqual(new Set(["me/app"]));
+
+		await core.changeSettings({ capacity: { maxParallelJobs: 1 } });
+
+		expect(gates.running).toEqual(new Set());
+		expect([...engine.jobs.values()][0]?.exitCode).toBeUndefined();
+		expect(engine.calls.map(({ method }) => method)).not.toContain("stopJob");
+
+		await core.changeSettings({ capacity: { maxParallelJobs: 2 } });
+
+		expect(gates.running).toEqual(new Set(["me/app"]));
+	});
+
 	test("changeSettings refuses settings that do not fit together, and keeps the stored ones", async () => {
 		const settings = new MemoryStore(defaultSettings);
 		const { core } = coreWith([], { settings });
