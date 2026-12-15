@@ -40,3 +40,51 @@
 	flex-basis: 100%;
 	font-size: 12px;
 }
+
+/* A repo's Docker access: its switch, on or off, and why core refused a change. */
+.docker-access {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+}
+
+.switch {
+	position: relative;
+	display: inline-block;
+	width: 28px;
+	height: 16px;
+	border: 1px solid var(--color-border-strong);
+	border-radius: 8px;
+	background: var(--color-bg-raised);
+	cursor: pointer;
+}
+
+.switch[data-checked] {
+	border-color: var(--color-running);
+}
+
+.switch[data-disabled] {
+	cursor: default;
+}
+
+.switch-thumb {
+	position: absolute;
+	top: 2px;
+	left: 2px;
+	width: 10px;
+	height: 10px;
+	border-radius: 50%;
+	background: var(--color-text-muted);
+	transition: translate 0.1s;
+}
+
+.switch-thumb[data-checked] {
+	translate: 12px 0;
+	background: var(--color-running);
+}
+
+/* The Docker access warning: the parts of a workflow it names, as code. */
+.dialog-text code {
+	font: inherit;
+	color: var(--color-text-strong);
+}

@@ -159,6 +159,48 @@ test("shows why core refused to add a repo: a bad name, or one it serves already
 	await expect(rows(page)).toHaveCount(1);
 });
 
+test("turns Docker access on only after its warning, and off at once", async ({
+	page,
+	core,
+}) => {
+	await core.open("/repos", {
+		status: { repos: [{ ...app, gate: "online" }] },
+	});
+	const access = page.getByRole("switch", { name: "Docker access for me/app" });
+	const dialog = page.getByRole("alertdialog", {
+		name: "Turn on Docker access for me/app?",
+	});
+	await expect(access).not.toBeChecked();
+
+	await access.click();
+	await expect(dialog).toContainText(
+		"lets this repo's jobs start their own containers",
+	);
+	await expect(dialog).toContainText(
+		"a job can run any image and any code in it, with this repo's secrets",
+	);
+	await dialog.getByRole("button", { name: "keep it off" }).click();
+
+	await expect(dialog).toBeHidden();
+	await expect(access).not.toBeChecked();
+	expect(await core.sent("set-docker-access")).toEqual([]);
+
+	await access.click();
+	await dialog.getByRole("button", { name: "turn on" }).click();
+
+	await expect(access).toBeChecked();
+	await expect(cells(page, 0).nth(3)).toHaveText("on");
+
+	await access.click();
+
+	await expect(access).not.toBeChecked();
+	await expect(dialog).toBeHidden();
+	expect(await core.sent("set-docker-access")).toEqual([
+		{ type: "set-docker-access", repo: "me/app", dockerAccess: true },
+		{ type: "set-docker-access", repo: "me/app", dockerAccess: false },
+	]);
+});
+
 // An obvious fake: no real token ever goes into a test.
 const token = "github_pat_FAKE_TEST_TOKEN_0123456789";
 

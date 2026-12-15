@@ -55,8 +55,8 @@ const NEWLINE = 0x0a;
 /**
  * Stands in for the preload's API, and core behind it, in the window's
  * tests: answers `status`, `list-jobs`, `list-history` and `job-log` from
- * the state a test gives it, adds, removes, pauses and resumes repos as
- * core does, takes a token and keeps nothing of it, and takes `cancel-run`,
+ * the state a test gives it, adds, removes, pauses and resumes repos and
+ * changes their Docker access as core does, takes a token and keeps nothing of it, and takes `cancel-run`,
  * which changes nothing.
  * It reads each message with core's parser, so a message core would refuse
  * gets core's error answer, and a test can script an error answer.
@@ -146,6 +146,10 @@ export class FakeApi implements BackyardApi {
 		"remove-repo": ({ repo }) => this.#removeRepo(repo),
 		pause: ({ repo }) => this.#setPaused(repo, true),
 		resume: ({ repo }) => this.#setPaused(repo, false),
+		"set-docker-access": ({ repo, dockerAccess }) => {
+			this.#changeRepo(repo, { dockerAccess });
+			return null;
+		},
 		"cancel-run": () => null,
 		"set-token": ({ name }) => this.#setToken(name),
 	};

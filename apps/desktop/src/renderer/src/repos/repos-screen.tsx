@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { BackyardApi } from "../../../shared/api.ts";
 import { statusQuery } from "../status.ts";
 import { AddRepo } from "./add-repo.tsx";
+import { DockerAccess } from "./docker-access.tsx";
 import { RemoveRepo } from "./remove-repo.tsx";
 import { useRepoChange } from "./repo-change.ts";
 import { RunnerStatusToken } from "./runner-status-token.tsx";
@@ -65,7 +66,7 @@ function RepoRow({ api, repo }: RepoProps) {
 			<td className="strong">{repo.name}</td>
 			<Gate repo={repo} />
 			<StatusToken repo={repo} />
-			<td>{repo.dockerAccess ? "on" : "off"}</td>
+			<DockerAccess api={api} repo={repo} />
 			<RepoActions api={api} repo={repo} />
 		</tr>
 	);
