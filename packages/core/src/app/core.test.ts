@@ -6,6 +6,10 @@ import { GateError, RUNNER_VERSION } from "../adapters/gates/gates.ts";
 import { FakeGitHub } from "../adapters/github/fake.ts";
 import { GitHubError } from "../adapters/github/github.ts";
 import {
+	type LoginItem,
+	memoryLoginItem,
+} from "../adapters/login-item/login-item.ts";
+import {
 	FakeJobFolders,
 	FakeJobLogs,
 	MemoryStore,
@@ -67,6 +71,7 @@ interface Fakes {
 	engine: FakeContainerEngine;
 	clock: FakeClock;
 	tokens: MemoryTokens;
+	loginItem: LoginItem;
 }
 
 function coreWith(repos: RepoList["repos"], fakes: Partial<Fakes> = {}) {
@@ -81,6 +86,7 @@ function coreWith(repos: RepoList["repos"], fakes: Partial<Fakes> = {}) {
 		jobFolders: new FakeJobFolders(),
 		clock: new FakeClock(),
 		tokens: new MemoryTokens({ runnerStatus: "status-token" }),
+		loginItem: memoryLoginItem(),
 		...fakes,
 	};
 	const core = new Core(all);
@@ -362,6 +368,38 @@ describe("Core changes while it runs", () => {
 		expect([...engine.jobs.values()][0]?.spec.dockerAccess).toBe(true);
 	});
 
+	test("clearCache clears the cache of a repo it serves, named in any case, and refuses a repo it does not serve", async () => {
+		const { core, engine } = coreWith([repo("me/app")]);
+		await core.start();
+
+		await core.clearCache("Me/App");
+
+		expect(engine.calls).toContainEqual({
+			method: "clearCache",
+			args: ["me/app"],
+		});
+		await expect(core.clearCache("me/other")).rejects.toMatchObject({
+			code: "unknown-repo",
+		});
+	});
+
+	test("clearCache refuses while a job of the repo runs, and says when it can", async () => {
+		const github = new FakeGitHub();
+		const { core, engine, clock } = coreWith([repo("me/app")], { github });
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+		await core.start();
+		await until(() => clock.sleeping === 1);
+		clock.advance(2_000);
+		await until(() => engine.jobs.size === 1);
+
+		await expect(core.clearCache("me/app")).rejects.toEqual(
+			new CoreError(
+				"cache-in-use",
+				"A job of me/app uses its cache: clear it once the job is done",
+			),
+		);
+	});
+
 	test("changeSettings keeps the settings not named, saves them and polls at the new interval", async () => {
 		const settings = new MemoryStore(defaultSettings);
 		const { core, clock, polls } = coreWith([repo("me/app")], { settings });
@@ -382,6 +420,29 @@ describe("Core changes while it runs", () => {
 		clock.advance(2_000);
 		await until(() => polls() === 2 && clock.sleeping === 1);
 		expect(clock.nextWakeAt).toEqual(new Date("2026-12-01T10:00:07Z"));
+	});
+
+	test("changeSettings to fewer parallel jobs while a job runs takes the gates offline at once, and the job goes on", async () => {
+		const github = new FakeGitHub();
+		const { core, engine, gates, clock } = coreWith([repo("me/app")], {
+			github,
+		});
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+		await core.start();
+		await until(() => clock.sleeping === 1);
+		clock.advance(2_000);
+		await until(() => engine.jobs.size === 1);
+		expect(gates.running).toEqual(new Set(["me/app"]));
+
+		await core.changeSettings({ capacity: { maxParallelJobs: 1 } });
+
+		expect(gates.running).toEqual(new Set());
+		expect([...engine.jobs.values()][0]?.exitCode).toBeUndefined();
+		expect(engine.calls.map(({ method }) => method)).not.toContain("stopJob");
+
+		await core.changeSettings({ capacity: { maxParallelJobs: 2 } });
+
+		expect(gates.running).toEqual(new Set(["me/app"]));
 	});
 
 	test("changeSettings refuses settings that do not fit together, and keeps the stored ones", async () => {
@@ -657,8 +718,11 @@ describe("Core status", () => {
 		expect(core.status()).toMatchObject({ state: "starting", repos: [] });
 	});
 
-	test("status names the state, Docker, the capacity in use and each repo with its gate", async () => {
-		const { core, gates } = coreWith([repo("me/app"), repo("me/site", true)]);
+	test("status names the state, Docker and its images, the capacity in use and each repo with its gate", async () => {
+		const { core, gates, engine } = coreWith([
+			repo("me/app"),
+			repo("me/site", true),
+		]);
 		await core.start();
 		await until(() => gates.running.size === 1);
 
@@ -668,11 +732,27 @@ describe("Core status", () => {
 			dockerReady: true,
 			load: { running: 0, waiting: 0 },
 			settings: defaultSettings,
+			startAtLogin: false,
+			images: engine.images,
 			repos: [
 				{ ...repo("me/app"), gate: "online" },
 				{ ...repo("me/site", true), gate: "offline" },
 			],
 		});
+	});
+
+	test("start at login is the app's login item, which a change turns on and off, even while core starts", () => {
+		const loginItem = memoryLoginItem();
+		const { core } = coreWith([], { loginItem });
+
+		core.setStartAtLogin(true);
+
+		expect(loginItem.isOn()).toBe(true);
+		expect(core.status().startAtLogin).toBe(true);
+
+		loginItem.turn(false);
+
+		expect(core.status().startAtLogin).toBe(false);
 	});
 
 	test("status of a core that could not start says why", async () => {

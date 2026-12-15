@@ -1,7 +1,5 @@
-import { type FormEvent, useState } from "react";
 import type { BackyardApi } from "../../../shared/api.ts";
-import { formText } from "./form-text.ts";
-import { useRepoChange } from "./repo-change.ts";
+import { useTokenForm } from "../token-form.ts";
 
 /**
  * Sets or replaces the RUNNER_STATUS_TOKEN value (`set-token`), which core
@@ -10,15 +8,7 @@ import { useRepoChange } from "./repo-change.ts";
  * cleared at once: the window keeps it nowhere, and core never answers it.
  */
 export function RunnerStatusToken({ api }: { api: BackyardApi }) {
-	const { change, error, pending } = useRepoChange(api);
-	const [saved, setSaved] = useState(false);
-	const save = async (event: FormEvent<HTMLFormElement>) => {
-		event.preventDefault();
-		const form = event.currentTarget;
-		const token = formText(form, "token");
-		form.reset();
-		setSaved(await change({ type: "set-token", name: "runnerStatus", token }));
-	};
+	const { save, error, pending, saved } = useTokenForm(api, "runnerStatus");
 	return (
 		<form
 			aria-label="RUNNER_STATUS_TOKEN"

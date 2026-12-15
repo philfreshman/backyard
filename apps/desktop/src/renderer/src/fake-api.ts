@@ -1,6 +1,7 @@
 import {
 	answerSchema,
 	type CallRequest,
+	changeSettings,
 	type ErrorCode,
 	eventLineSchema,
 	type JobList,
@@ -56,8 +57,10 @@ const NEWLINE = 0x0a;
  * Stands in for the preload's API, and core behind it, in the window's
  * tests: answers `status`, `list-jobs`, `list-history` and `job-log` from
  * the state a test gives it, adds, removes, pauses and resumes repos and
- * changes their Docker access as core does, takes a token and keeps nothing of it, and takes `cancel-run`,
- * which changes nothing.
+ * changes their Docker access as core does, changes the settings with
+ * core's own rule, takes a token and keeps nothing of it, turns start at
+ * login on and off, clears a repo's cache unless a job of the repo runs,
+ * and takes `cancel-run`, which changes nothing.
  * It reads each message with core's parser, so a message core would refuse
  * gets core's error answer, and a test can script an error answer.
  */
@@ -151,6 +154,12 @@ export class FakeApi implements BackyardApi {
 			return null;
 		},
 		"cancel-run": () => null,
+		"clear-cache": ({ repo }) => this.#clearCache(repo),
+		"set-settings": ({ settings }) => this.#changeSettings(settings),
+		"set-start-at-login": ({ startAtLogin }) => {
+			this.status = { ...this.status, startAtLogin };
+			return null;
+		},
 		"set-token": ({ name }) => this.#setToken(name),
 	};
 
@@ -216,10 +225,36 @@ export class FakeApi implements BackyardApi {
 		return { failedRepos: [] };
 	}
 
+	/**
+	 * Changes the settings with core's own rule, and refuses, as core does,
+	 * settings that do not fit together.
+	 */
+	#changeSettings(change: Request<"set-settings">["settings"]) {
+		const result = changeSettings(this.status.settings, change);
+		if (!result.ok) throw new Refusal("invalid-settings", result.message);
+		this.status = { ...this.status, settings: result.settings };
+		return result.settings;
+	}
+
 	/** Pauses or resumes one repo, or Backyard as a whole without one, as core does. */
 	#setPaused(repo: string | undefined, paused: boolean): null {
 		if (repo === undefined) this.status = { ...this.status, paused };
 		else this.#changeRepo(repo, { paused });
+		return null;
+	}
+
+	/** Refuses, as core does, while a job container of the repo runs. */
+	#clearCache(name: string): null {
+		const { name: repo } = this.#served(name);
+		const inUse = this.jobs.running.some(
+			(job) => job.repo.toLowerCase() === repo.toLowerCase(),
+		);
+		if (inUse) {
+			throw new Refusal(
+				"cache-in-use",
+				`A job of ${repo} uses its cache: clear it once the job is done`,
+			);
+		}
 		return null;
 	}
 
@@ -280,9 +315,14 @@ export function statusWith(changes: Partial<Status> = {}): Status {
 		state: "running",
 		paused: false,
 		dockerReady: true,
+		images: {
+			job: "ghcr.io/philfreshman/backyard-runner:2.338.2-5",
+			dind: "ghcr.io/philfreshman/backyard-dind-rootless:29.10.1-1",
+		},
 		load: { running: 0, waiting: 0 },
 		settings: {
 			capacity: { maxParallelJobs: 3, whenFull: "offline", maxTotalJobs: 6 },
+			app: { keepAwake: true, drainOnQuit: true, menuBarIcon: false },
 			github: { pollSeconds: 2 },
 			logs: {
 				keepDays: 30,
@@ -290,6 +330,7 @@ export function statusWith(changes: Partial<Status> = {}): Status {
 				maxJobFolderMegabytes: 1024,
 			},
 		},
+		startAtLogin: false,
 		repos: [],
 		...changes,
 	};

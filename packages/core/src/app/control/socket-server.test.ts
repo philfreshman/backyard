@@ -9,6 +9,7 @@ import { FakeContainerEngine } from "../../adapters/docker/fake.ts";
 import { FakeGates } from "../../adapters/gates/fake.ts";
 import { FakeGitHub } from "../../adapters/github/fake.ts";
 import { GitHubError } from "../../adapters/github/github.ts";
+import { memoryLoginItem } from "../../adapters/login-item/login-item.ts";
 import {
 	FakeJobFolders,
 	FakeJobLogs,
@@ -59,6 +60,7 @@ async function serve(repos: RepoList["repos"] = [], idleMs?: number) {
 		jobLogs: new FakeJobLogs(),
 		jobFolders: new FakeJobFolders(),
 		clock: new FakeClock(),
+		loginItem: memoryLoginItem(),
 	};
 	const core = new Core(fakes);
 	await core.start();
@@ -407,6 +409,32 @@ describe("the control socket carries each message to core", () => {
 		expect(settings.value).toEqual(expected);
 	});
 
+	test("clear-cache clears the cache of a repo it serves", async () => {
+		const { engine } = await serve([
+			{ name: "me/app", paused: false, dockerAccess: false },
+		]);
+
+		const answer = await ask({ type: "clear-cache", repo: "me/app" });
+
+		expect(answer).toEqual({ ok: true, result: null });
+		expect(engine.calls).toContainEqual({
+			method: "clearCache",
+			args: ["me/app"],
+		});
+	});
+
+	test("set-start-at-login turns the app's login item on", async () => {
+		const { loginItem } = await serve();
+
+		const answer = await ask({
+			type: "set-start-at-login",
+			startAtLogin: true,
+		});
+
+		expect(answer).toEqual({ ok: true, result: null });
+		expect(loginItem.isOn()).toBe(true);
+	});
+
 	test("set-token keeps the token and never answers it", async () => {
 		const { tokens } = await serve();
 
@@ -570,7 +598,7 @@ describe("the control socket answers invalid input with an error", () => {
 			error: {
 				code: "unknown-message",
 				message:
-					"Unknown message type. Known: status, list-jobs, job-log, list-history, add-repo, remove-repo, pause, resume, set-docker-access, cancel-run, set-settings, set-token, subscribe",
+					"Unknown message type. Known: status, list-jobs, job-log, list-history, add-repo, remove-repo, pause, resume, set-docker-access, cancel-run, clear-cache, set-settings, set-start-at-login, set-token, subscribe",
 			},
 		});
 	});

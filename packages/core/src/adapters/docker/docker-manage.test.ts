@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
-import { dockerEngine, spec } from "./docker-setup.ts";
+import {
+	dockerEngine,
+	spec,
+	TEST_DIND_IMAGE,
+	TEST_JOB_IMAGE,
+} from "./docker-setup.ts";
 import { FakeDocker } from "./fake-docker.ts";
 
 describe("DockerEngine.isReachable", () => {
@@ -239,5 +244,47 @@ describe("DockerEngine.removeLeftovers", () => {
 			"running-socket",
 			"running-docker",
 		]);
+	});
+});
+
+describe("DockerEngine.images", () => {
+	test("names the images it starts jobs from, for the window", () => {
+		expect(dockerEngine(new FakeDocker()).images).toEqual({
+			job: TEST_JOB_IMAGE,
+			dind: TEST_DIND_IMAGE,
+		});
+	});
+});
+
+describe("DockerEngine.clearCache", () => {
+	test("removes the repo's cache volume, named in any case, so its next job starts with an empty one", async () => {
+		const docker = new FakeDocker();
+		const engine = dockerEngine(docker);
+		await engine.startJob(spec());
+		await engine.removeJob("backyard-jit-1");
+
+		await engine.clearCache("Me/App");
+
+		expect(docker.volumes.has("backyard-cache-me.app")).toBe(false);
+		await engine.startJob(spec({ name: "backyard-jit-2" }));
+		expect(docker.volumes.has("backyard-cache-me.app")).toBe(true);
+	});
+
+	test("is no error for a repo whose jobs never ran", async () => {
+		await expect(
+			dockerEngine(new FakeDocker()).clearCache("me/app"),
+		).resolves.toBeUndefined();
+	});
+
+	test("refuses while a job container of the repo mounts it, and keeps it", async () => {
+		const docker = new FakeDocker();
+		const engine = dockerEngine(docker);
+		await engine.startJob(spec());
+
+		await expect(engine.clearCache("me/app")).rejects.toMatchObject({
+			name: "ContainerEngineError",
+			status: 409,
+		});
+		expect(docker.volumes.has("backyard-cache-me.app")).toBe(true);
 	});
 });

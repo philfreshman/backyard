@@ -27,9 +27,13 @@ export const statusSchema = z.object({
 	paused: z.boolean(),
 	/** Docker answers and has the job images. */
 	dockerReady: z.boolean(),
+	/** The images jobs start from, each with its tag. */
+	images: z.object({ job: z.string(), dind: z.string() }),
 	/** The jobs the Mac holds, as the capacity rule counts them. */
 	load: z.object({ running: z.int(), waiting: z.int() }),
 	settings: settingsSchema,
+	/** macOS opens Backyard when I log in. */
+	startAtLogin: z.boolean(),
 	repos: z.array(repoSchema.extend({ gate: gateStateSchema })),
 });
 
@@ -192,6 +196,16 @@ const tokenSchema = z
 	.regex(/^[\x21-\x7e]+$/, { error: "Must be printable, without spaces" });
 
 /**
+ * The app's token is fine-grained (see "Token setup" in
+ * docs/github-access.md): a classic one reaches every repo I can, not only
+ * those my account owns. An organization's fine-grained token starts the
+ * same way, so this keeps out only the classic kinds.
+ */
+function isFineGrainedWhenApp(request: { name: string; token: string }) {
+	return request.name !== "app" || request.token.startsWith("github_pat_");
+}
+
+/**
  * Every message the window and the CLI may send. A field a message does not
  * have is refused, so a misspelt one does not pass unseen.
  */
@@ -271,21 +285,39 @@ const requestSchemas = {
 		/** GitHub's run id, as `list-jobs` names it with each job. */
 		runId: z.int().positive(),
 	}),
+	/**
+	 * Clears the cache volume of a repo Backyard serves, refused while a job
+	 * of the repo runs. Answers `null`.
+	 */
+	"clear-cache": z.strictObject({
+		type: z.literal("clear-cache"),
+		repo: repoNameSchema,
+	}),
 	/** Changes some settings, keeps the others. Answers every setting. */
 	"set-settings": z.strictObject({
 		type: z.literal("set-settings"),
 		settings: settingsChangeSchema,
+	}),
+	/** Has macOS open Backyard when I log in, or not. Answers `null`. */
+	"set-start-at-login": z.strictObject({
+		type: z.literal("set-start-at-login"),
+		startAtLogin: z.boolean(),
 	}),
 	/**
 	 * Keeps the app's GitHub token or the `RUNNER_STATUS_TOKEN` value; a new
 	 * `RUNNER_STATUS_TOKEN` goes into every repo at once. Answers the repos
 	 * where that failed, never a token.
 	 */
-	"set-token": z.strictObject({
-		type: z.literal("set-token"),
-		name: z.enum(["app", "runnerStatus"]),
-		token: tokenSchema,
-	}),
+	"set-token": z
+		.strictObject({
+			type: z.literal("set-token"),
+			name: z.enum(["app", "runnerStatus"]),
+			token: tokenSchema,
+		})
+		.refine(isFineGrainedWhenApp, {
+			path: ["token"],
+			error: "Must be a fine-grained token, which starts with github_pat_",
+		}),
 	/**
 	 * Answers `null`, then every event of core as it comes, one
 	 * `eventLineSchema` each, until the connection closes.
@@ -312,7 +344,9 @@ const resultSchemas = {
 	resume: z.null(),
 	"set-docker-access": z.null(),
 	"cancel-run": z.null(),
+	"clear-cache": z.null(),
 	"set-settings": settingsSchema,
+	"set-start-at-login": z.null(),
 	"set-token": z.object({
 		/** The repos whose `RUNNER_STATUS_TOKEN` could not be set, and why. */
 		failedRepos: z.array(
@@ -349,6 +383,8 @@ const errorCodeSchema = z.enum([
 	"no-runner-status-token",
 	/** The settings would not fit together. */
 	"invalid-settings",
+	/** A job of the repo runs, so its cache cannot be cleared. */
+	"cache-in-use",
 	/** GitHub, Docker, a gate or a file refused; the message says which. */
 	"failed",
 ]);

@@ -1,7 +1,7 @@
 import type { FormEvent } from "react";
 import type { BackyardApi } from "../../../shared/api.ts";
-import { formText } from "./form-text.ts";
-import { useRepoChange } from "./repo-change.ts";
+import { useCoreChange } from "../core-change.ts";
+import { formText } from "../form-text.ts";
 
 /**
  * "+ add repo": core sets the repo's RUNNER_STATUS_TOKEN secret and
@@ -9,7 +9,7 @@ import { useRepoChange } from "./repo-change.ts";
  * access off. The name stays when core refuses it, so I can correct it.
  */
 export function AddRepo({ api }: { api: BackyardApi }) {
-	const { change, error, pending } = useRepoChange(api);
+	const { change, error, pending } = useCoreChange(api);
 	const add = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
 		const form = event.currentTarget;

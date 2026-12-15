@@ -73,8 +73,13 @@ const status = {
 	state: "running",
 	paused: false,
 	dockerReady: true,
+	images: {
+		job: "ghcr.io/philfreshman/backyard-runner:2.338.2-5",
+		dind: "ghcr.io/philfreshman/backyard-dind-rootless:29.10.1-1",
+	},
 	load: { running: 1, waiting: 1 },
 	settings,
+	startAtLogin: false,
 	repos: [
 		{ name: "me/app", paused: false, dockerAccess: false, gate: "online" },
 		{ name: "me/lib", paused: true, dockerAccess: true, gate: "offline" },

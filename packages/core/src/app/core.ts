@@ -1,15 +1,16 @@
+import { ContainerEngineError } from "../adapters/docker/engine.ts";
 import {
 	type GateEvent,
 	type GateState,
 	RUNNER_VERSION,
 } from "../adapters/gates/gates.ts";
 import type { RepoName } from "../adapters/github/github.ts";
+import type { LoginItem } from "../adapters/login-item/login-item.ts";
 import type { HistoryPage, HistoryQuery } from "../adapters/storage/history.ts";
 import type { LogLines } from "../adapters/storage/job-logs.ts";
 import type { RepoList } from "../adapters/storage/repo-list.ts";
 import type { Store } from "../adapters/storage/store.ts";
 import type { TokenName, Tokens } from "../adapters/storage/tokens.ts";
-import { describeIssues } from "../rules/issues.ts";
 import type { JobList, Status } from "../rules/messages.ts";
 import { nextRoundDelay } from "../rules/polling.ts";
 import {
@@ -28,6 +29,7 @@ export interface CoreAdapters extends JobLoopAdapters {
 	settings: Store<Settings>;
 	repos: Store<RepoList>;
 	tokens: Tokens;
+	loginItem: LoginItem;
 }
 
 /** What core reports, for the console now and the window and CLI later. */
@@ -53,7 +55,9 @@ export type CoreErrorCode =
 	/** Adding a repo needs the value of `RUNNER_STATUS_TOKEN`, which is not set. */
 	| "no-runner-status-token"
 	/** The settings would not fit together, or one is out of range. */
-	| "invalid-settings";
+	| "invalid-settings"
+	/** A job of the repo runs, so its cache cannot be cleared. */
+	| "cache-in-use";
 
 /** A change core refused, with a message for me. */
 export class CoreError extends Error {
@@ -170,8 +174,10 @@ export class Core {
 			...(state.name === "failed" && { error: state.message }),
 			paused: loop?.paused ?? false,
 			dockerReady: loop?.dockerReady ?? false,
+			images: this.#adapters.engine.images,
 			load: loop?.load() ?? { running: 0, waiting: 0 },
 			settings: this.#settings,
+			startAtLogin: this.#adapters.loginItem.isOn(),
 			repos: this.#repos.map((repo) => ({
 				...repo,
 				gate: this.#gateStates.get(repo.name) ?? "offline",
@@ -287,6 +293,34 @@ export class Core {
 	}
 
 	/**
+	 * Clears the cache volume of a repo Backyard serves, so its next job
+	 * starts with an empty one. Refused while a job of the repo runs, as its
+	 * container uses the cache: removing it under a job would break the job.
+	 */
+	clearCache(repo: RepoName): Promise<void> {
+		return this.#change(async () => {
+			const { name } = this.#served(repo);
+			await this.#adapters.engine.clearCache(name).catch((error: unknown) => {
+				if (error instanceof ContainerEngineError && error.status === 409) {
+					throw new CoreError(
+						"cache-in-use",
+						`A job of ${name} uses its cache: clear it once the job is done`,
+					);
+				}
+				throw error;
+			});
+		});
+	}
+
+	/**
+	 * Has macOS open Backyard when I log in, or not. Core keeps nothing of it,
+	 * so it may change while core starts too.
+	 */
+	setStartAtLogin(on: boolean): void {
+		this.#adapters.loginItem.turn(on);
+	}
+
+	/**
 	 * Keeps a GitHub token, encrypted: the app's own, or the value it sets
 	 * as `RUNNER_STATUS_TOKEN`. A new `RUNNER_STATUS_TOKEN` goes into every
 	 * repo Backyard serves at once; answers the repos where that failed, so
@@ -319,13 +353,11 @@ export class Core {
 	changeSettings(change: SettingsChange): Promise<Settings> {
 		return this.#change(async (loop) => {
 			const result = changeSettings(this.#settings, change);
-			if (!result.success) {
-				throw new CoreError("invalid-settings", describeIssues(result.error));
-			}
-			await this.#adapters.settings.save(result.data);
-			this.#settings = result.data;
-			await loop.setSettings(result.data);
-			return result.data;
+			if (!result.ok) throw new CoreError("invalid-settings", result.message);
+			await this.#adapters.settings.save(result.settings);
+			this.#settings = result.settings;
+			await loop.setSettings(result.settings);
+			return result.settings;
 		});
 	}
 

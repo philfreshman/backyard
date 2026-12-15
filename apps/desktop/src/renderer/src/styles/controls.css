@@ -1,4 +1,4 @@
-/* The buttons, and the dialog that asks before a change, which every screen may use. */
+/* The buttons, the on/off switch, and the dialog that asks before a change, which every screen may use. */
 .button {
 	padding: 4px 12px;
 	border: 1px solid var(--color-border-strong);
@@ -73,4 +73,40 @@
 .button:disabled {
 	color: var(--color-text-muted);
 	cursor: default;
+}
+
+/* An on/off switch (Base UI Switch), such as a repo's Docker access. */
+.switch {
+	position: relative;
+	display: inline-block;
+	width: 28px;
+	height: 16px;
+	border: 1px solid var(--color-border-strong);
+	border-radius: 8px;
+	background: var(--color-bg-raised);
+	cursor: pointer;
+}
+
+.switch[data-checked] {
+	border-color: var(--color-running);
+}
+
+.switch[data-disabled] {
+	cursor: default;
+}
+
+.switch-thumb {
+	position: absolute;
+	top: 2px;
+	left: 2px;
+	width: 10px;
+	height: 10px;
+	border-radius: 50%;
+	background: var(--color-text-muted);
+	transition: translate 0.1s;
+}
+
+.switch-thumb[data-checked] {
+	translate: 12px 0;
+	background: var(--color-running);
 }
