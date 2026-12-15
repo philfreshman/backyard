@@ -18,11 +18,13 @@ import {
 	ipcMain,
 	Menu,
 	nativeTheme,
+	powerSaveBlocker,
 	safeStorage,
 	shell,
 } from "electron";
 import { runHost } from "./host.ts";
 import { forwardEvents, serveCalls } from "./ipc.ts";
+import { powerSaveKeepAwake } from "./keep-awake.ts";
 import { chooseLoginItem } from "./login-item.ts";
 import { guardWindow, windowPreferences } from "./window-security.ts";
 import { keepWindow } from "./window.ts";
@@ -53,6 +55,7 @@ void runHost({
 				dataFolder: data,
 				encryption: safeStorage,
 				loginItem: chooseLoginItem(app),
+				keepAwake: powerSaveKeepAwake(powerSaveBlocker),
 			}),
 		),
 	serveControl: (core) => serveControlSocket({ path: socketPath(data), core }),

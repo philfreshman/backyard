@@ -11,6 +11,7 @@ import {
 	type RepoPoll,
 	type RunningJob,
 } from "../adapters/github/github.ts";
+import type { KeepAwake } from "../adapters/keep-awake/keep-awake.ts";
 import type { History, HistoryEntry } from "../adapters/storage/history.ts";
 import type { JobFolders } from "../adapters/storage/job-folders.ts";
 import type { JobLogs } from "../adapters/storage/job-logs.ts";
@@ -42,6 +43,7 @@ export interface JobLoopAdapters {
 	jobLogs: JobLogs;
 	jobFolders: JobFolders;
 	clock: Clock;
+	keepAwake: KeepAwake;
 }
 
 export interface JobLoopConfig {
@@ -261,12 +263,13 @@ export class JobLoop {
 	}
 
 	/**
-	 * Stops the loop: waits for the round and the runner starts in flight,
-	 * then stops every gate it started. Job containers that run stay, and
-	 * the next start adopts them.
+	 * Stops the loop: lets the Mac sleep again, waits for the round and the
+	 * runner starts in flight, then stops every gate it started. Job
+	 * containers that run stay, and the next start adopts them.
 	 */
 	async stop(): Promise<void> {
 		this.#stopping = true;
+		this.#adapters.keepAwake.set(false);
 		this.#wakeReadyWaiters();
 		// A failed round has been reported by whoever asked for it.
 		await this.#round?.catch(() => undefined);
@@ -702,9 +705,18 @@ export class JobLoop {
 
 	// Gates
 
-	/** Brings each repo's gate online or offline, as the rules say. */
+	/**
+	 * Brings each repo's gate online or offline, as the rules say, and keeps
+	 * the Mac awake while a job runs or waits for it, when the setting says
+	 * so, until the loop stops.
+	 */
 	#syncGates(): Promise<void> {
 		const load = jobLoad(this.#queueState());
+		this.#adapters.keepAwake.set(
+			!this.#stopping &&
+				this.#config.settings.app.keepAwake &&
+				load.running + load.waiting > 0,
+		);
 		const app = {
 			quitting: this.#stopping,
 			paused: this.#paused,

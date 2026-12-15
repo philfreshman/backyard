@@ -3,6 +3,7 @@
 export { Core, type CoreEvent } from "./app/core.ts";
 export { dataFolder } from "./app/data-folder.ts";
 export { openAdapters } from "./app/open-adapters.ts";
+export type { KeepAwake } from "./adapters/keep-awake/keep-awake.ts";
 export {
 	type LoginItem,
 	memoryLoginItem,

@@ -9,6 +9,7 @@ import { FakeGates } from "../adapters/gates/fake.ts";
 import { GateError } from "../adapters/gates/gates.ts";
 import { FakeGitHub } from "../adapters/github/fake.ts";
 import { type BackyardJob, GitHubError } from "../adapters/github/github.ts";
+import { FakeKeepAwake } from "../adapters/keep-awake/fake.ts";
 import { FakeJobFolders, FakeJobLogs } from "../adapters/storage/fake.ts";
 import { SqliteHistory } from "../adapters/storage/history.ts";
 import type { RepoList } from "../adapters/storage/repo-list.ts";
@@ -63,6 +64,7 @@ interface Setup {
 	jobFolders?: FakeJobFolders;
 	jobLogs?: FakeJobLogs;
 	clock?: FakeClock;
+	app?: Partial<Settings["app"]>;
 }
 
 async function setup(options: Setup = {}) {
@@ -74,12 +76,14 @@ async function setup(options: Setup = {}) {
 	const jobLogs = options.jobLogs ?? new FakeJobLogs();
 	const jobFolders = options.jobFolders ?? new FakeJobFolders();
 	const clock = options.clock ?? new FakeClock();
+	const keepAwake = new FakeKeepAwake();
 	const events: LoopEvent[] = [];
 	const settings = settingsSchema.parse({
 		capacity: options.settings ?? {},
+		app: options.app ?? {},
 	});
 	const loop = new JobLoop(
-		{ github, engine, gates, history, jobLogs, jobFolders, clock },
+		{ github, engine, gates, history, jobLogs, jobFolders, clock, keepAwake },
 		{ settings, repos: options.repos ?? [repo("me/app")] },
 		(event) => events.push(event),
 	);
@@ -91,6 +95,7 @@ async function setup(options: Setup = {}) {
 		jobLogs,
 		jobFolders,
 		clock,
+		keepAwake,
 		events,
 		loop,
 		/** The names of the job containers, oldest first. */
@@ -356,6 +361,38 @@ describe("JobLoop", () => {
 
 		expect(containers()).toHaveLength(2);
 		expect(containers()).not.toContain(first);
+	});
+
+	test("keeps the Mac awake while a job runs, and lets it sleep once the job has ended", async () => {
+		const { github, engine, history, keepAwake, loop, containers } =
+			await setup();
+		await loop.round();
+		expect(keepAwake.held).toBe(false);
+
+		github.queueJob(job(1));
+		await loop.round();
+		const [name = ""] = containers();
+		github.startJob(1, name);
+		await loop.round();
+		expect(keepAwake.held).toBe(true);
+
+		github.finishJob(1, "success");
+		engine.exit(name, 0);
+		await until(() => history.list().total === 1);
+		expect(keepAwake.held).toBe(false);
+	});
+
+	test("keeps the Mac awake while a job waits for it, and lets it sleep at once when keep awake is turned off", async () => {
+		const engine = new FakeContainerEngine();
+		engine.goAway();
+		const { github, keepAwake, loop } = await setup({ engine });
+		github.queueJob(job(1));
+		await loop.round();
+		expect(keepAwake.held).toBe(true);
+
+		await loop.setSettings(settingsSchema.parse({ app: { keepAwake: false } }));
+
+		expect(keepAwake.held).toBe(false);
 	});
 
 	test("in Offline mode, takes the gates offline once every slot is busy", async () => {
@@ -822,6 +859,35 @@ describe("JobLoop", () => {
 		expect(jobFolders.copies.get(name)?.finished).toBe(true);
 	});
 
+	test("a stop lets the Mac sleep again, though a job runs on in its container", async () => {
+		const { github, keepAwake, loop, containers } = await setup();
+		github.queueJob(job(1));
+		await loop.round();
+		github.startJob(1, containers()[0] ?? "");
+		await loop.round();
+
+		await loop.stop();
+
+		expect(keepAwake.held).toBe(false);
+	});
+
+	test("a stop during a round lets the Mac sleep once the round has ended", async () => {
+		const github = new HeldPollGitHub();
+		const { keepAwake, loop, containers } = await setup({ github });
+		github.queueJob(job(1));
+		await loop.round();
+		github.startJob(1, containers()[0] ?? "");
+		github.holdNextPoll();
+		const round = loop.round();
+		await until(() => github.holding);
+
+		const stopped = loop.stop();
+		github.release();
+		await Promise.all([round, stopped]);
+
+		expect(keepAwake.held).toBe(false);
+	});
+
 	test("a stop leaves a running job's container for the next start", async () => {
 		const { github, jobFolders, loop, containers } = await setup();
 		github.queueJob(job(1));
@@ -849,6 +915,30 @@ class HeldGitHub extends FakeGitHub {
 		this.holding = true;
 		await new Promise<void>((resolve) => (this.#release = resolve));
 		return super.createJitRunner(repo, runnerName);
+	}
+}
+
+/** GitHub that, once asked to, answers its next poll only when the test says so. */
+class HeldPollGitHub extends FakeGitHub {
+	holding = false;
+	#hold = false;
+	#release = () => {};
+
+	holdNextPoll(): void {
+		this.#hold = true;
+	}
+
+	release(): void {
+		this.#release();
+	}
+
+	override async poll(repo: string) {
+		if (this.#hold) {
+			this.#hold = false;
+			this.holding = true;
+			await new Promise<void>((resolve) => (this.#release = resolve));
+		}
+		return super.poll(repo);
 	}
 }
 

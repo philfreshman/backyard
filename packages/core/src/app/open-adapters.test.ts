@@ -9,6 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { FakeKeepAwake } from "../adapters/keep-awake/fake.ts";
 import { memoryLoginItem } from "../adapters/login-item/login-item.ts";
 import type { Encryption } from "../adapters/storage/tokens.ts";
 import { openAdapters } from "./open-adapters.ts";
@@ -35,6 +36,7 @@ describe("openAdapters", () => {
 			dataFolder,
 			encryption: reversing,
 			loginItem: memoryLoginItem(),
+			keepAwake: new FakeKeepAwake(),
 		});
 
 		await adapters.repos.save({
@@ -54,6 +56,7 @@ describe("openAdapters", () => {
 			dataFolder,
 			encryption: reversing,
 			loginItem: memoryLoginItem(),
+			keepAwake: new FakeKeepAwake(),
 		});
 
 		await tokens.set("app", "github_pat_secret");
@@ -71,6 +74,7 @@ describe("openAdapters", () => {
 			dataFolder,
 			encryption: reversing,
 			loginItem: memoryLoginItem(),
+			keepAwake: new FakeKeepAwake(),
 		});
 
 		await expect(github.createRegistrationToken("me/app")).rejects.toThrow(
@@ -88,6 +92,7 @@ describe("openAdapters", () => {
 			dataFolder,
 			encryption: reversing,
 			loginItem: memoryLoginItem(),
+			keepAwake: new FakeKeepAwake(),
 		});
 
 		await gates.stopLeftovers();
@@ -100,6 +105,7 @@ describe("openAdapters", () => {
 			dataFolder,
 			encryption: reversing,
 			loginItem: memoryLoginItem(),
+			keepAwake: new FakeKeepAwake(),
 		});
 
 		expect(await jobLogs.logFile("backyard-job-1")).toBe(
@@ -112,6 +118,7 @@ describe("openAdapters", () => {
 			dataFolder,
 			encryption: reversing,
 			loginItem: memoryLoginItem(),
+			keepAwake: new FakeKeepAwake(),
 		});
 
 		expect(await jobFolders.create("backyard-0a1b2c3d")).toBe(

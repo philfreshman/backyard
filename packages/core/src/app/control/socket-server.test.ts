@@ -9,6 +9,7 @@ import { FakeContainerEngine } from "../../adapters/docker/fake.ts";
 import { FakeGates } from "../../adapters/gates/fake.ts";
 import { FakeGitHub } from "../../adapters/github/fake.ts";
 import { GitHubError } from "../../adapters/github/github.ts";
+import { FakeKeepAwake } from "../../adapters/keep-awake/fake.ts";
 import { memoryLoginItem } from "../../adapters/login-item/login-item.ts";
 import {
 	FakeJobFolders,
@@ -61,6 +62,7 @@ async function serve(repos: RepoList["repos"] = [], idleMs?: number) {
 		jobFolders: new FakeJobFolders(),
 		clock: new FakeClock(),
 		loginItem: memoryLoginItem(),
+		keepAwake: new FakeKeepAwake(),
 	};
 	const core = new Core(fakes);
 	await core.start();

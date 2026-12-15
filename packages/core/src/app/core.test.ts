@@ -5,6 +5,7 @@ import { FakeGates } from "../adapters/gates/fake.ts";
 import { GateError, RUNNER_VERSION } from "../adapters/gates/gates.ts";
 import { FakeGitHub } from "../adapters/github/fake.ts";
 import { GitHubError } from "../adapters/github/github.ts";
+import { FakeKeepAwake } from "../adapters/keep-awake/fake.ts";
 import {
 	type LoginItem,
 	memoryLoginItem,
@@ -87,6 +88,7 @@ function coreWith(repos: RepoList["repos"], fakes: Partial<Fakes> = {}) {
 		clock: new FakeClock(),
 		tokens: new MemoryTokens({ runnerStatus: "status-token" }),
 		loginItem: memoryLoginItem(),
+		keepAwake: new FakeKeepAwake(),
 		...fakes,
 	};
 	const core = new Core(all);
