@@ -2,6 +2,7 @@ import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { useState } from "react";
 import type { BackyardApi } from "../../../shared/api.ts";
 import { callCore } from "../core-call.ts";
+import "../styles/controls.css";
 
 interface CancelRunProps {
 	api: BackyardApi;
@@ -26,7 +27,7 @@ export function CancelRun({ api, repo, runId, workflowName }: CancelRunProps) {
 	};
 	return (
 		<AlertDialog.Root>
-			<AlertDialog.Trigger className="detail-button detail-button-danger">
+			<AlertDialog.Trigger className="button button-danger">
 				cancel run
 			</AlertDialog.Trigger>
 			{error && (
@@ -45,11 +46,11 @@ export function CancelRun({ api, repo, runId, workflowName }: CancelRunProps) {
 						in {repo} ends, on the Mac and on GitHub.
 					</AlertDialog.Description>
 					<div className="dialog-actions">
-						<AlertDialog.Close className="detail-button">
+						<AlertDialog.Close className="button">
 							keep running
 						</AlertDialog.Close>
 						<AlertDialog.Close
-							className="detail-button detail-button-danger"
+							className="button button-danger"
 							onClick={() => void cancel()}
 						>
 							cancel run
