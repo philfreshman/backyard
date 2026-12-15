@@ -109,6 +109,35 @@ describe("SqliteHistory", () => {
 			history.list({ repo: "me/site", result: "failed", place: "mac" }),
 		).toEqual({ entries: [siteFailed], total: 1 });
 	});
+
+	test("matches a repo's name in any case, as GitHub does", () => {
+		const history = new SqliteHistory(":memory:");
+		const added = history.add(passed);
+
+		expect(history.list({ repo: "Me/App" })).toEqual({
+			entries: [added],
+			total: 1,
+		});
+	});
+
+	test("finds the job whose log is a container's, and none whose log only looks like it", () => {
+		const history = new SqliteHistory(":memory:");
+		const ofContainer = history.add(
+			later(1, { logPath: "/data/logs/backyard-me-app-1.log" }),
+		);
+		for (const [minutes, name] of [
+			[2, "backyard-me-app-10"],
+			[3, "old-backyard-me-app-1"],
+		] as const) {
+			history.add(later(minutes, { logPath: `/data/logs/${name}.log` }));
+		}
+		history.add(later(4, { logPath: undefined }));
+
+		expect(history.list({ container: "backyard-me-app-1" })).toEqual({
+			entries: [ofContainer],
+			total: 1,
+		});
+	});
 });
 
 describe("SqliteHistory.forgetLogs", () => {

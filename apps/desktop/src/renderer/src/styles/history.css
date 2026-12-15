@@ -1,0 +1,91 @@
+/* The History screen: its filters over the table of finished jobs. */
+.filters {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 14px;
+	align-items: center;
+}
+
+/* The table takes the rows it holds; the screen scrolls, not the table. */
+.history-table {
+	flex-shrink: 0;
+}
+
+.history-table th {
+	white-space: nowrap;
+}
+
+.filter {
+	display: flex;
+	gap: 6px;
+	align-items: center;
+}
+
+.filter-trigger {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+	font: inherit;
+	color: var(--color-text);
+	background: var(--color-bg-raised);
+	border: 1px solid var(--color-border-strong);
+	border-radius: 4px;
+	padding: 4px 8px;
+	cursor: pointer;
+}
+
+.filter-trigger:hover,
+.filter-trigger[data-popup-open] {
+	background: var(--color-bg-hover);
+}
+
+.filter-popup {
+	min-width: var(--anchor-width);
+	padding: 4px;
+	font: 13px / 1.5 var(--font-mono);
+	color: var(--color-text);
+	background: var(--color-bg-raised);
+	border: 1px solid var(--color-border-strong);
+	border-radius: 4px;
+	outline: none;
+}
+
+.filter-option {
+	padding: 4px 8px;
+	border-radius: 3px;
+	cursor: pointer;
+	outline: none;
+}
+
+.filter-option[data-highlighted] {
+	background: var(--color-bg-hover);
+	color: var(--color-text-strong);
+}
+
+.filter-option[data-selected] {
+	color: var(--color-running);
+}
+
+.history-footer {
+	display: flex;
+	justify-content: space-between;
+}
+
+/* A button that looks like the window's links. */
+.link-button {
+	font: inherit;
+	color: var(--color-running);
+	background: none;
+	border: none;
+	padding: 0;
+	cursor: pointer;
+}
+
+.link-button:hover {
+	color: var(--color-running-light);
+}
+
+.link-button:disabled {
+	color: var(--color-text-muted);
+	cursor: default;
+}

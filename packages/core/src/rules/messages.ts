@@ -109,6 +109,12 @@ const jobLogSchema = z.object({
 	next: z.int().nonnegative(),
 });
 
+/** Where a finished job ran. */
+const jobPlaceSchema = z.enum(["mac", "github"]);
+
+/** How a finished job ended. */
+const jobResultSchema = z.enum(["passed", "failed", "cancelled"]);
+
 /** A finished job, as the history holds it. */
 const historyEntrySchema = z.object({
 	id: z.int(),
@@ -119,10 +125,10 @@ const historyEntrySchema = z.object({
 	/** GitHub's job id. */
 	jobId: z.int(),
 	runUrl: z.string(),
-	place: z.enum(["mac", "github"]),
+	place: jobPlaceSchema,
 	/** Why it ran on GitHub, for a job that did. */
 	githubReason: z.enum(["mac-full", "fork-pr", "drained"]).optional(),
-	result: z.enum(["passed", "failed", "cancelled"]),
+	result: jobResultSchema,
 	finishedAt: dateSchema,
 	waitedMs: z.number(),
 	durationMs: z.number(),
@@ -130,11 +136,16 @@ const historyEntrySchema = z.object({
 	skippedLogPages: z.int().optional(),
 });
 
-/** What `list-history` answers: the newest finished jobs first. */
+/** What `list-history` answers: a page of the finished jobs that match, newest first. */
 const historyPageSchema = z.object({
 	entries: z.array(historyEntrySchema),
-	/** How many finished jobs the history holds. */
+	/** How many finished jobs match, on every page. */
 	total: z.int().nonnegative(),
+	/**
+	 * Every repo the history holds jobs of, whatever the filters, for the
+	 * History screen's repo filter.
+	 */
+	repos: z.array(repoNameSchema),
 });
 
 /** An event of core, as `subscribe` sends them. */
@@ -199,10 +210,22 @@ const requestSchemas = {
 		/** The byte to start at: 0, or the `next` of the last answer. */
 		from: z.int().nonnegative().default(0),
 	}),
-	/** The newest finished jobs, at most `limit`. Answers `historyPageSchema`. */
+	/**
+	 * A page of the finished jobs, newest first: those of `repo`, with
+	 * `result`, run in `place` and with the log of `container`; a filter not
+	 * given matches every job.
+	 * Skips the `offset` newest and answers at most `limit`. Answers
+	 * `historyPageSchema`.
+	 */
 	"list-history": z.strictObject({
 		type: z.literal("list-history"),
+		repo: repoNameSchema.optional(),
+		result: jobResultSchema.optional(),
+		place: jobPlaceSchema.optional(),
+		/** The job container whose log is the job's, for the job detail. */
+		container: containerNameSchema.optional(),
 		limit: z.int().min(1).max(200).default(50),
+		offset: z.int().nonnegative().default(0),
 	}),
 	/**
 	 * Adds a repo: sets its `RUNNER_STATUS_TOKEN` secret, registers its gate

@@ -5,7 +5,7 @@ import type { CoreState } from "../src/renderer/src/fake-api.ts";
 type JobList = NonNullable<CoreState["jobs"]>;
 type RunningJob = JobList["running"][number];
 type Step = RunningJob["steps"][number];
-type Finished = NonNullable<CoreState["history"]>["entries"][number];
+type Finished = NonNullable<CoreState["history"]>[number];
 
 /** The time the tests' clock stands at. */
 export const NOW = at("10:02:41");

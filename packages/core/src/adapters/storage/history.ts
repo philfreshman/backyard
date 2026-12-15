@@ -49,6 +49,8 @@ export interface HistoryQuery {
 	repo?: RepoName;
 	result?: JobResult;
 	place?: JobPlace;
+	/** The job container whose log is the job's: `<container>.log`. */
+	container?: string;
 	/** At most this many jobs; 50 when not given. */
 	limit?: number;
 	/** Skips this many of the newest jobs. */
@@ -70,6 +72,8 @@ export interface HistoryPage {
 export interface History {
 	add(entry: NewHistoryEntry): HistoryEntry;
 	list(query?: HistoryQuery): HistoryPage;
+	/** Every repo the history holds jobs of, in alphabetical order. */
+	repos(): RepoName[];
 	/** Forgets the log paths of the jobs whose log file was deleted. */
 	forgetLogs(paths: readonly string[]): void;
 }
@@ -93,10 +97,15 @@ interface JobRow {
 	skipped_log_pages: number;
 }
 
-/** The rows that match the filters `:repo`, `:result` and `:place`; null matches all. */
-const MATCHES = `(:repo IS NULL OR repo = :repo)
+/**
+ * The rows that match the filters `:repo`, `:result`, `:place` and
+ * `:logFile` (the end of a log path, `/<container>.log`); null matches all.
+ * A repo's name matches in any case, as on GitHub.
+ */
+const MATCHES = `(:repo IS NULL OR repo = :repo COLLATE NOCASE)
 	AND (:result IS NULL OR result = :result)
-	AND (:place IS NULL OR place = :place)`;
+	AND (:place IS NULL OR place = :place)
+	AND (:logFile IS NULL OR substr(log_path, -length(:logFile)) = :logFile)`;
 
 /** The `jobs` table and its index, as version 1 made them. */
 const VERSION_1 = `
@@ -212,6 +221,7 @@ export class SqliteHistory implements History {
 			repo: query.repo ?? null,
 			result: query.result ?? null,
 			place: query.place ?? null,
+			logFile: query.container ? `/${query.container}.log` : null,
 		};
 		const rows = this.#database
 			.prepare(
@@ -228,6 +238,13 @@ export class SqliteHistory implements History {
 			.prepare(`SELECT count(*) AS total FROM jobs WHERE ${MATCHES}`)
 			.get(filters) as { total: number };
 		return { entries: rows.map(toEntry), total };
+	}
+
+	repos(): RepoName[] {
+		const rows = this.#database
+			.prepare("SELECT DISTINCT repo FROM jobs ORDER BY repo")
+			.all() as unknown as Array<{ repo: string }>;
+		return rows.map(({ repo }) => repo);
 	}
 
 	forgetLogs(paths: readonly string[]): void {

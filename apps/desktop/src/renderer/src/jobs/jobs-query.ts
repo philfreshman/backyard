@@ -23,7 +23,27 @@ export function jobsQuery(api: BackyardApi) {
 export function historyQuery(api: BackyardApi, limit: number) {
 	return queryOptions({
 		queryKey: ["history", limit],
-		queryFn: () => callCore(api, { type: "list-history", limit }),
+		queryFn: () => callCore(api, { type: "list-history", limit, offset: 0 }),
+		retry: false,
+	});
+}
+
+/**
+ * The finished job whose log is `container`'s, as `list-history` finds it
+ * anywhere in the history; null until the history holds it.
+ */
+export function finishedJobQuery(api: BackyardApi, container: string) {
+	return queryOptions({
+		queryKey: ["history", "job", container],
+		queryFn: async () => {
+			const { entries } = await callCore(api, {
+				type: "list-history",
+				container,
+				limit: 1,
+				offset: 0,
+			});
+			return entries[0] ?? null;
+		},
 		retry: false,
 	});
 }

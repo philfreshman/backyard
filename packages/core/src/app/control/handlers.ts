@@ -43,7 +43,7 @@ const handlers: {
 	status: (core) => core.status(),
 	"list-jobs": (core) => core.jobs(),
 	"job-log": (core, { container, from }) => core.jobLog(container, from),
-	"list-history": (core, { limit }) => core.history(limit),
+	"list-history": (core, { type: _type, ...query }) => core.history(query),
 	"add-repo": (core, { repo, dockerAccess }) =>
 		core.addRepo(repo, { dockerAccess }),
 	"remove-repo": async (core, { repo }) => {
