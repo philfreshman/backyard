@@ -16,6 +16,16 @@ type Finished = ReadResult<"list-history">["entries"][number];
 
 type ErrorAnswer = Extract<ReadAnswer<"status">, { ok: false }>;
 
+type Request<Type extends CallRequest["type"]> = Extract<
+	CallRequest,
+	{ type: Type }
+>;
+
+/** How the fake answers a message of each type it takes. */
+type Answers = {
+	[Type in CallRequest["type"]]?: (request: Request<Type>) => unknown;
+};
+
 /** Core's state as a test sets it: changes to its status, its jobs, its history and its logs. */
 export interface CoreState {
 	status?: Partial<Status>;
@@ -107,37 +117,40 @@ export class FakeApi implements BackyardApi {
 		return { ok: true, result: this.#result(request) };
 	}
 
+	/** What the fake answers to each message it takes. */
+	readonly #answers: Answers = {
+		status: () => this.status,
+		"list-jobs": () => this.jobs,
+		"list-history": (request) => this.#listHistory(request),
+		"job-log": ({ container, from }) => this.#readLog(container, from),
+		"cancel-run": () => null,
+	};
+
 	#result(request: CallRequest): unknown {
-		switch (request.type) {
-			case "status":
-				return this.status;
-			case "list-jobs":
-				return this.jobs;
-			case "list-history": {
-				const matching = this.history.filter(
-					(entry) =>
-						(!request.repo || entry.repo === request.repo) &&
-						(!request.result || entry.result === request.result) &&
-						(!request.place || entry.place === request.place) &&
-						(!request.container ||
-							entry.logPath?.endsWith(`/${request.container}.log`)),
-				);
-				return {
-					entries: matching.slice(
-						request.offset,
-						request.offset + request.limit,
-					),
-					total: matching.length,
-					repos: [...new Set(this.history.map(({ repo }) => repo))].toSorted(),
-				};
-			}
-			case "job-log":
-				return this.#readLog(request.container, request.from);
-			case "cancel-run":
-				return null;
-			default:
-				throw new Error(`The fake does not answer ${request.type} yet`);
+		const answer = this.#answers[request.type] as
+			| ((request: CallRequest) => unknown)
+			| undefined;
+		if (!answer) {
+			throw new Error(`The fake does not answer ${request.type} yet`);
 		}
+		return answer(request);
+	}
+
+	/** A page of the finished jobs that match, as core filters and pages them. */
+	#listHistory(request: Request<"list-history">) {
+		const matching = this.history.filter(
+			(entry) =>
+				(!request.repo || entry.repo === request.repo) &&
+				(!request.result || entry.result === request.result) &&
+				(!request.place || entry.place === request.place) &&
+				(!request.container ||
+					entry.logPath?.endsWith(`/${request.container}.log`)),
+		);
+		return {
+			entries: matching.slice(request.offset, request.offset + request.limit),
+			total: matching.length,
+			repos: [...new Set(this.history.map(({ repo }) => repo))].toSorted(),
+		};
 	}
 
 	/** The whole lines of a container's log from byte `from` on, as core reads them. */
