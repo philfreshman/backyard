@@ -46,6 +46,10 @@ export function ReposScreen({ api }: { api: BackyardApi }) {
 					</tbody>
 				</table>
 			</div>
+			<div className="repo-notes muted">
+				<p># fork pull requests always run on github</p>
+				<p># a paused repo keeps its gate offline, so its jobs run on github</p>
+			</div>
 			<RunnerStatusToken api={api} />
 		</>
 	);

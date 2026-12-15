@@ -6,6 +6,15 @@
 	overflow-wrap: anywhere;
 }
 
+/* The mockup's notes under the repos. */
+.repo-notes {
+	font-size: 12px;
+}
+
+.repo-notes p {
+	margin: 0;
+}
+
 /* What I can do with a repo, and why core refused it. */
 .repo-actions {
 	display: flex;
