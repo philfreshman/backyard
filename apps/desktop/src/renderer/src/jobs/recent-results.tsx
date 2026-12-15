@@ -4,17 +4,10 @@ import type { BackyardApi } from "../../../shared/api.ts";
 import { formatDuration } from "../now.ts";
 import { SectionHeading } from "../section-heading.tsx";
 import { historyQuery } from "./jobs-query.ts";
-import { type Finished, resultLooks } from "./results.ts";
+import { type Finished, githubReasons, resultLooks } from "./results.ts";
 
 /** How many finished jobs the Jobs screen shows. */
 const RECENT_JOBS = 5;
-
-/** Why a job ran on GitHub, as the list says it. */
-const githubReasons: Record<NonNullable<Finished["githubReason"]>, string> = {
-	"mac-full": "mac full",
-	"fork-pr": "fork PR",
-	drained: "drained on quit",
-};
 
 /** The newest finished jobs, with a link to the whole history. */
 export function RecentResults({ api }: { api: BackyardApi }) {

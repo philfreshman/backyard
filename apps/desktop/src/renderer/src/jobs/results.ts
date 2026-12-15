@@ -12,3 +12,13 @@ export const resultLooks: Record<
 	failed: { glyph: "✕", tone: "tone-failed" },
 	cancelled: { glyph: "⊘", tone: "muted" },
 };
+
+/** Why a job ran on GitHub, as the lists say it. */
+export const githubReasons: Record<
+	NonNullable<Finished["githubReason"]>,
+	string
+> = {
+	"mac-full": "mac full",
+	"fork-pr": "fork PR",
+	drained: "drained on quit",
+};
