@@ -2,7 +2,7 @@ import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { Switch } from "@base-ui/react/switch";
 import { useState } from "react";
 import type { BackyardApi } from "../../../shared/api.ts";
-import { useRepoChange } from "../core-change.ts";
+import { useCoreChange } from "../core-change.ts";
 
 interface DockerAccessProps {
 	api: BackyardApi;
@@ -15,7 +15,7 @@ interface DockerAccessProps {
  * turning it off needs none.
  */
 export function DockerAccess({ api, repo }: DockerAccessProps) {
-	const { change, error, pending } = useRepoChange(api);
+	const { change, error, pending } = useCoreChange(api);
 	const [asking, setAsking] = useState(false);
 	const turn = (dockerAccess: boolean) =>
 		void change({ type: "set-docker-access", repo: repo.name, dockerAccess });

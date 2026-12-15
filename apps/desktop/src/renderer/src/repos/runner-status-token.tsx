@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from "react";
 import type { BackyardApi } from "../../../shared/api.ts";
-import { useRepoChange } from "../core-change.ts";
+import { useCoreChange } from "../core-change.ts";
 import { formText } from "../form-text.ts";
 
 /**
@@ -10,7 +10,7 @@ import { formText } from "../form-text.ts";
  * cleared at once: the window keeps it nowhere, and core never answers it.
  */
 export function RunnerStatusToken({ api }: { api: BackyardApi }) {
-	const { change, error, pending } = useRepoChange(api);
+	const { change, error, pending } = useCoreChange(api);
 	const [saved, setSaved] = useState(false);
 	const save = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();

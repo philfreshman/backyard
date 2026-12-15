@@ -1,7 +1,7 @@
 import type { Status } from "@backyard/core";
 import { useQuery } from "@tanstack/react-query";
 import type { BackyardApi } from "../../../shared/api.ts";
-import { useRepoChange } from "../core-change.ts";
+import { useCoreChange } from "../core-change.ts";
 import { statusQuery } from "../status.ts";
 import { AddRepo } from "./add-repo.tsx";
 import { DockerAccess } from "./docker-access.tsx";
@@ -78,7 +78,7 @@ function RepoRow({ api, repo }: RepoProps) {
 
 /** Pause or resume the repo, remove it, and why core refused it. */
 function RepoActions({ api, repo }: RepoProps) {
-	const { change, error, pending } = useRepoChange(api);
+	const { change, error, pending } = useCoreChange(api);
 	const pause = repo.paused ? "resume" : "pause";
 	return (
 		<td>
