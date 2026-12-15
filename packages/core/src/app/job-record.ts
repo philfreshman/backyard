@@ -57,6 +57,32 @@ export function macEntry({
 	};
 }
 
+/** How a job ended, as GitHub tells it. */
+type Ending = Pick<JobDetails, "conclusion" | "startedAt" | "completedAt">;
+
+/**
+ * The history row of a job that ran on GitHub for `reason`, which the app
+ * saw first at `firstSeen`.
+ */
+export function githubEntry(
+	seen: { job: BackyardJob; firstSeen: Date },
+	ending: Ending,
+	reason: GitHubReason,
+	now: Date,
+): NewHistoryEntry {
+	const startedAt = ending.startedAt ?? seen.firstSeen;
+	const finishedAt = ending.completedAt ?? now;
+	return {
+		...jobFields(seen.job),
+		place: "github",
+		githubReason: reason,
+		result: resultOf(ending.conclusion, false),
+		finishedAt,
+		waitedMs: span(seen.firstSeen, startedAt),
+		durationMs: span(startedAt, finishedAt),
+	};
+}
+
 /** The history row of a job whose run the app cancelled as untrusted. */
 export function forkEntry(seen: SeenJob, now: Date): NewHistoryEntry {
 	return cancelledEntry(seen, "fork-pr", now);

@@ -1,15 +1,25 @@
 import type { Clock } from "../adapters/clock/clock.ts";
 import type { Gates } from "../adapters/gates/gates.ts";
 import type { RepoName } from "../adapters/github/github.ts";
+import type { GateDecision, GateOfflineReason } from "../rules/gate.ts";
 
 /** How long a gate that failed to start waits before the next try. */
 const RETRY_MS = 60_000;
 
 /**
+ * Why a gate is not online: the reason the rules last took it offline for,
+ * while it has not been online since, or `not-online` when it has not come
+ * online for another reason, such as a start that failed or the app having
+ * just started.
+ */
+export type GateDown = GateOfflineReason | "not-online";
+
+/**
  * Starts and stops the gates to match what the rules want, one change after
  * the other. It remembers what it made each gate, so it calls the gates
  * adapter only on a change, and a gate that crashed or failed to start is
- * tried again, at most once a minute.
+ * tried again, at most once a minute. It also remembers why each gate is not
+ * online.
  */
 export class GateSync {
 	readonly #gates: Gates;
@@ -19,6 +29,10 @@ export class GateSync {
 	readonly #online = new Set<RepoName>();
 	/** When a gate last failed, by repo. */
 	readonly #failedAt = new Map<RepoName, number>();
+	/** The repos whose gate's last event said it is online. */
+	readonly #seenOnline = new Set<RepoName>();
+	/** Why each gate that is not online went down. */
+	readonly #down = new Map<RepoName, GateDown>();
 	/** The change in flight, which the next one waits for. */
 	#work: Promise<void> = Promise.resolve();
 
@@ -31,15 +45,34 @@ export class GateSync {
 		this.#clock = clock;
 		this.#reportError = reportError;
 		gates.onEvent(({ repo, state }) => {
+			if (state === "online") {
+				this.#seenOnline.add(repo);
+				this.#down.delete(repo);
+				return;
+			}
+			this.#seenOnline.delete(repo);
 			if (state === "error") this.#failed(repo);
 		});
 	}
 
+	/**
+	 * Why the repo's gate is not online, or `undefined` while it is. A gate
+	 * the rules want online again keeps the reason it went offline for until
+	 * it is online.
+	 */
+	whyDown(repo: RepoName): GateDown | undefined {
+		if (this.#seenOnline.has(repo)) return undefined;
+		return this.#down.get(repo) ?? "not-online";
+	}
+
 	/** Brings each repo's gate online or offline, as `wanted` says. */
-	sync(wanted: ReadonlyMap<RepoName, boolean>): Promise<void> {
+	sync(wanted: ReadonlyMap<RepoName, GateDecision>): Promise<void> {
+		for (const [repo, decision] of wanted) {
+			if (!decision.online) this.#down.set(repo, decision.reason);
+		}
 		return this.#queue(async () => {
-			for (const [repo, online] of wanted) {
-				if (online) await this.#bringOnline(repo);
+			for (const [repo, decision] of wanted) {
+				if (decision.online) await this.#bringOnline(repo);
 				else await this.#takeOffline(repo);
 			}
 		});
@@ -53,6 +86,7 @@ export class GateSync {
 		return this.#queue(async () => {
 			this.#online.delete(repo);
 			this.#failedAt.delete(repo);
+			this.#down.delete(repo);
 			await this.#gates.remove(repo);
 		});
 	}
@@ -101,6 +135,7 @@ export class GateSync {
 
 	#failed(repo: RepoName): void {
 		this.#online.delete(repo);
+		this.#down.set(repo, "not-online");
 		this.#failedAt.set(repo, this.#clock.now().getTime());
 	}
 

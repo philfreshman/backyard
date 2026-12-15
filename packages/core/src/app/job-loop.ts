@@ -29,7 +29,8 @@ import { extraRunners } from "../rules/runners.ts";
 import type { Settings } from "../rules/settings.ts";
 import { isTrustedRun } from "../rules/trust.ts";
 import { drainRuns } from "./drain.ts";
-import { GateSync, messageOf } from "./gate-sync.ts";
+import { type GateDown, GateSync, messageOf } from "./gate-sync.ts";
+import { GitHubJobs } from "./github-jobs.ts";
 import {
 	drainedEntry,
 	forkEntry,
@@ -102,6 +103,7 @@ export class JobLoop {
 	#config: JobLoopConfig;
 	readonly #emit: (event: LoopEvent) => void;
 	readonly #gateSync: GateSync;
+	readonly #githubJobs: GitHubJobs;
 	/** The runners, from their registration until their container is gone. */
 	readonly #runners = new Map<string, JobRunner>();
 	/** The last answer of each repo's poll. */
@@ -142,6 +144,13 @@ export class JobLoop {
 		this.#gateSync = new GateSync(adapters.gates, adapters.clock, (message) =>
 			this.#reportError(message),
 		);
+		this.#githubJobs = new GitHubJobs({
+			github: adapters.github,
+			history: adapters.history,
+			clock: adapters.clock,
+			record: (entry) => this.#record(entry),
+			reportError: (message) => this.#reportError(message),
+		});
 	}
 
 	/** When GitHub asked the app to wait until, at the last round. */
@@ -328,11 +337,14 @@ export class JobLoop {
 		if (this.#stopping) return;
 		await this.#checkDocker();
 		const fresh = await this.#poll();
+		// As the pick jobs of the jobs this poll shows found the gates.
+		const gatesDown = this.#gatesDown(fresh);
 		this.#noteRunningJobs();
 		const blocked = await this.#cancelUntrusted(fresh);
 		await this.#stopExtraRunners(fresh, blocked);
 		this.#startJobs(fresh, blocked);
 		await this.#syncGates();
+		await this.#followGitHubJobs(gatesDown);
 		await this.#checkFolders();
 		await this.#retryRemovals();
 		await this.#deleteOldLogs();
@@ -470,6 +482,31 @@ export class JobLoop {
 				this.#cancelledJobs.delete(id);
 			}
 		}
+	}
+
+	/** Why the gate of each repo is not online, by the repos in `fresh`. */
+	#gatesDown(
+		fresh: ReadonlySet<RepoName>,
+	): Map<RepoName, GateDown | undefined> {
+		return new Map(
+			[...fresh].map((repo) => [repo, this.#gateSync.whyDown(repo)]),
+		);
+	}
+
+	/**
+	 * Follows the jobs of the polled runs that went to GitHub while the gate
+	 * was not online, as `gatesDown` says, and records those that ended.
+	 */
+	async #followGitHubJobs(
+		gatesDown: ReadonlyMap<RepoName, GateDown | undefined>,
+	): Promise<void> {
+		const polls = new Map(
+			[...gatesDown.keys()].map((repo) => [
+				repo,
+				this.#polls.get(repo)?.others ?? [],
+			]),
+		);
+		await this.#githubJobs.update(polls, (repo) => gatesDown.get(repo));
 	}
 
 	/** Notes which job each runner took, by the runner name GitHub shows. */
@@ -775,7 +812,7 @@ export class JobLoop {
 					repoPaused: repo.paused,
 					load,
 					capacity: this.#config.settings.capacity,
-				}).online,
+				}),
 			]),
 		);
 		return this.#gateSync.sync(wanted);

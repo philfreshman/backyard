@@ -9,8 +9,9 @@ export interface FakeGatesCall {
 
 /**
  * Gates in memory, for tests of the code that uses the gates adapter. A
- * started gate comes online at once; `crash` ends it with an error, and
- * `failNext` makes a method fail. A test checks what the code under test did
+ * started gate comes online at once, or with `comeOnline` while
+ * `holdStarts` is set; `crash` ends it with an error, and `failNext` makes a
+ * method fail. A test checks what the code under test did
  * through `calls`, `installed`, `added` and `running`.
  */
 export class FakeGates implements Gates {
@@ -23,9 +24,16 @@ export class FakeGates implements Gates {
 
 	/** The runner version `install` was given. */
 	installed: string | undefined;
+	/** A started gate stays `starting` until `comeOnline`. */
+	holdStarts = false;
 
 	readonly #listeners = new Set<(event: GateEvent) => void>();
 	readonly #failures = new Map<keyof Gates, GateError[]>();
+
+	/** The repo's gate, held while starting, comes online. */
+	comeOnline(repo: RepoName): void {
+		this.#emit({ repo, state: "online" });
+	}
 
 	/** The repo's gate ends without the app asking it to. */
 	crash(repo: RepoName, message: string): void {
@@ -57,7 +65,7 @@ export class FakeGates implements Gates {
 		if (this.running.has(repo)) return;
 		this.running.add(repo);
 		this.#emit({ repo, state: "starting" });
-		this.#emit({ repo, state: "online" });
+		if (!this.holdStarts) this.#emit({ repo, state: "online" });
 	}
 
 	async stop(repo: RepoName): Promise<void> {

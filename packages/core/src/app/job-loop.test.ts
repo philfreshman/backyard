@@ -902,6 +902,304 @@ describe("JobLoop", () => {
 	});
 });
 
+describe("JobLoop, jobs that went to GitHub instead of the Mac", () => {
+	/** A row of a job `unit` of the workflow `CI` that ran on the Mac before. */
+	const ranOnMacBefore = {
+		repo: "me/app",
+		workflow: "CI",
+		job: "unit",
+		branch: "main",
+		jobId: 1,
+		runUrl: "https://github.com/me/app/actions/runs/1",
+		place: "mac" as const,
+		result: "passed" as const,
+		finishedAt: new Date("2026-11-30T10:00:00Z"),
+		waitedMs: 14_000,
+		durationMs: 60_000,
+	};
+
+	/** The job `unit` of a later run of `CI`. */
+	function unit(id: number, change: Partial<BackyardJob> = {}): BackyardJob {
+		return job(id, "me/app", { name: "unit", ...change });
+	}
+
+	/** The run of `unit(id)`, for another job of it. */
+	function runOf(id: number) {
+		return { runId: 100 + id, runUrl: unit(id).runUrl };
+	}
+
+	/** The rows of the jobs that ran on GitHub. */
+	function onGitHub(history: SqliteHistory) {
+		return history.list({ place: "github" }).entries;
+	}
+
+	test("records a job that went to GitHub while the Mac was full once it ends", async () => {
+		const { github, history, clock, loop, containers } = await setup({
+			settings: { maxParallelJobs: 1 },
+		});
+		history.add(ranOnMacBefore);
+		github.queueJob(job(2));
+		await loop.round();
+		github.startJob(2, containers()[0] as string);
+		await loop.round();
+
+		github.startHostedJob(unit(3), clock.now());
+		await loop.round();
+		clock.advance(90_000);
+		github.finishJob(3, "success", clock.now());
+		await loop.round();
+
+		expect(onGitHub(history)).toEqual([
+			expect.objectContaining({
+				repo: "me/app",
+				workflow: "CI",
+				job: "unit",
+				jobId: 3,
+				runUrl: "https://github.com/me/app/actions/runs/103",
+				place: "github",
+				githubReason: "mac-full",
+				result: "passed",
+				finishedAt: clock.now(),
+				durationMs: 90_000,
+			}),
+		]);
+	});
+
+	test("counts a job seen while the gate comes back after the Mac was full as sent while the Mac was full", async () => {
+		const { github, engine, gates, history, loop, containers } = await setup({
+			settings: { maxParallelJobs: 1 },
+		});
+		history.add(ranOnMacBefore);
+		github.queueJob(job(2));
+		await loop.round();
+		const [name = ""] = containers();
+		github.startJob(2, name);
+		await loop.round();
+
+		gates.holdStarts = true;
+		github.startHostedJob(unit(3));
+		github.finishJob(2, "success");
+		engine.exit(name, 0);
+		await until(() => history.list({ place: "mac" }).total === 2);
+		await loop.round();
+		gates.comeOnline("me/app");
+		github.finishJob(3, "success");
+		await loop.round();
+
+		expect(onGitHub(history)).toEqual([
+			expect.objectContaining({ jobId: 3, githubReason: "mac-full" }),
+		]);
+	});
+
+	test("counts a job seen before the gate first came online as sent while the Mac was offline", async () => {
+		const { github, gates, history, loop } = await setup();
+		history.add(ranOnMacBefore);
+		gates.failNext("start", new GateError("The runner did not start"));
+		await loop.round();
+
+		github.startHostedJob(unit(3));
+		await loop.round();
+		github.finishJob(3, "success");
+		await loop.round();
+
+		expect(onGitHub(history)).toEqual([
+			expect.objectContaining({ jobId: 3, githubReason: "mac-offline" }),
+		]);
+	});
+
+	test("records a job that went to GitHub while Backyard was paused as sent while the Mac was offline", async () => {
+		const { github, history, loop } = await setup();
+		history.add(ranOnMacBefore);
+		await loop.round();
+		await loop.setPaused(true);
+
+		github.startHostedJob(unit(3));
+		await loop.round();
+		github.finishJob(3, "failure");
+		await loop.round();
+
+		expect(onGitHub(history)).toEqual([
+			expect.objectContaining({
+				jobId: 3,
+				githubReason: "mac-offline",
+				result: "failed",
+			}),
+		]);
+	});
+
+	test("records a job that ends while its run goes on once, from the poll, without asking GitHub about it", async () => {
+		const { github, history, loop } = await setup();
+		history.add(ranOnMacBefore);
+		await loop.setPaused(true);
+		github.startHostedJob(unit(3));
+		github.startHostedJob(unit(4, { name: "e2e", ...runOf(3) }));
+		await loop.round();
+
+		github.finishJob(3, "success");
+		await loop.round();
+		await loop.round();
+
+		expect(onGitHub(history).map(({ jobId }) => jobId)).toEqual([3]);
+		const asked = github.calls.filter(({ method }) => method === "getJob");
+		expect(asked).toEqual([]);
+	});
+
+	test("records no job that had ended when the app first saw it, as after a restart", async () => {
+		const { github, history, loop } = await setup();
+		history.add(ranOnMacBefore);
+		github.startHostedJob(unit(3));
+		github.startHostedJob(unit(4, { name: "e2e", ...runOf(3) }));
+		github.finishJob(3, "success");
+
+		await loop.round();
+		await loop.round();
+
+		expect(onGitHub(history)).toEqual([]);
+	});
+
+	test("asks GitHub again in the next round when it did not say how a job ended", async () => {
+		const { github, history, events, loop } = await setup();
+		history.add(ranOnMacBefore);
+		await loop.setPaused(true);
+		github.startHostedJob(unit(3));
+		await loop.round();
+
+		github.finishJob(3, "success");
+		github.failNext("getJob", new GitHubError("Server Error", 502));
+		await loop.round();
+		expect(onGitHub(history)).toEqual([]);
+		await loop.round();
+
+		expect(onGitHub(history)).toEqual([
+			expect.objectContaining({ jobId: 3, result: "passed" }),
+		]);
+		expect(events).not.toContainEqual(
+			expect.objectContaining({ type: "error" }),
+		);
+	});
+
+	test("gives up on a job after five rounds without GitHub's answer, and reports it", async () => {
+		const { github, history, events, loop } = await setup();
+		history.add(ranOnMacBefore);
+		await loop.setPaused(true);
+		github.startHostedJob(unit(3));
+		await loop.round();
+		github.finishJob(3, "success");
+
+		for (let round = 0; round < 6; round++) {
+			github.failNext("getJob", new GitHubError("Server Error", 502));
+			await loop.round();
+		}
+
+		expect(onGitHub(history)).toEqual([]);
+		expect(events).toContainEqual({
+			type: "error",
+			message:
+				"How job 3 of me/app ended on GitHub could not be read: Server Error; the job has no history row",
+		});
+		const asked = github.calls.filter(({ method }) => method === "getJob");
+		expect(asked).toHaveLength(5);
+	});
+
+	test("keeps following a job whose run leaves the poll for a moment now and then", async () => {
+		const github = new LaggingGitHub();
+		const { history, events, loop } = await setup({ github });
+		history.add(ranOnMacBefore);
+		await loop.setPaused(true);
+		github.startHostedJob(unit(3));
+		await loop.round();
+
+		// GitHub's list of runs in progress leaves the run out for 3 rounds, twice.
+		for (let gap = 0; gap < 2; gap++) {
+			github.lagging.add(runOf(3).runId);
+			for (let round = 0; round < 3; round++) await loop.round();
+			github.lagging.clear();
+			await loop.round();
+		}
+		github.finishJob(3, "success");
+		await loop.round();
+
+		expect(onGitHub(history)).toEqual([
+			expect.objectContaining({ jobId: 3, githubReason: "mac-offline" }),
+		]);
+		expect(events).not.toContainEqual(
+			expect.objectContaining({ type: "error" }),
+		);
+	});
+
+	test("records no job first seen while the gate was online, even once the Mac is offline", async () => {
+		const { github, history, loop } = await setup();
+		history.add(ranOnMacBefore);
+		await loop.round();
+
+		// pick-runner sent it to GitHub for its own reason, such as no token.
+		github.startHostedJob(unit(3));
+		await loop.round();
+		await loop.setPaused(true);
+		await loop.round();
+		github.finishJob(3, "success");
+		await loop.round();
+
+		expect(onGitHub(history)).toEqual([]);
+	});
+
+	test("records no job whose workflow and name never ran on the Mac, such as the pick job", async () => {
+		const { github, history, loop } = await setup({
+			repos: [repo("me/app"), repo("me/site")],
+		});
+		history.add(ranOnMacBefore);
+		await loop.setPaused(true);
+
+		github.startHostedJob(unit(3, { name: "pick" }));
+		github.startHostedJob(unit(4, { workflowName: "Deploy" }));
+		github.startHostedJob(job(5, "me/site", { name: "unit" }));
+		await loop.round();
+		github.finishJob(3, "success");
+		github.finishJob(4, "success");
+		github.finishJob(5, "success");
+		await loop.round();
+
+		expect(onGitHub(history)).toEqual([]);
+	});
+
+	test("records no job of a fork's pull request, which never goes to the Mac", async () => {
+		const { github, history, loop } = await setup();
+		history.add(ranOnMacBefore);
+		await loop.setPaused(true);
+
+		github.startHostedJob(
+			unit(3, { event: "pull_request", headRepository: "fork/app" }),
+		);
+		await loop.round();
+		github.finishJob(3, "success");
+		await loop.round();
+
+		expect(onGitHub(history)).toEqual([]);
+	});
+
+	test("records no job of a run drained on quit, whose jobs have their row already", async () => {
+		const { github, history, loop } = await setup();
+		history.add(ranOnMacBefore);
+		const run = runOf(3);
+		history.add({
+			...ranOnMacBefore,
+			runUrl: run.runUrl,
+			jobId: 3,
+			place: "github",
+			githubReason: "drained",
+			result: "cancelled",
+		});
+
+		// The app starts again while the re-run's jobs run on GitHub.
+		github.startHostedJob(unit(4, run));
+		await loop.round();
+		github.finishJob(4, "success");
+		await loop.round();
+
+		expect(onGitHub(history).map(({ jobId }) => jobId)).toEqual([3]);
+	});
+});
+
 /** GitHub whose next one-time runner is made only when the test says so. */
 class HeldGitHub extends FakeGitHub {
 	holding = false;
@@ -915,6 +1213,17 @@ class HeldGitHub extends FakeGitHub {
 		this.holding = true;
 		await new Promise<void>((resolve) => (this.#release = resolve));
 		return super.createJitRunner(repo, runnerName);
+	}
+}
+
+/** GitHub whose poll leaves out the other jobs of the runs in `lagging`, as its lists of runs can for a moment. */
+class LaggingGitHub extends FakeGitHub {
+	readonly lagging = new Set<number>();
+
+	override async poll(repo: string) {
+		const poll = await super.poll(repo);
+		const others = poll.others.filter(({ runId }) => !this.lagging.has(runId));
+		return { ...poll, others };
 	}
 }
 

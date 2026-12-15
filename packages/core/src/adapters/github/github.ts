@@ -27,8 +27,8 @@ export interface GitHub {
 	 * can take: every label they ask for is one of its labels (`runnerCanTake`),
 	 * so a fork's job on `Backyard` or `self-hosted` is listed for the trust
 	 * check too. Every request is conditional, so a repo whose runs did not
-	 * change costs no API budget and answers the previous result. Needs
-	 * Actions: read.
+	 * change costs no API budget and answers the previous result. The other
+	 * jobs of those runs come with it, at no extra cost. Needs Actions: read.
 	 */
 	poll(repo: RepoName): Promise<RepoPoll>;
 	/**
@@ -98,6 +98,11 @@ export interface RepoPoll {
 	queued: BackyardJob[];
 	/** The jobs a runner has taken, with its name. */
 	running: RunningJob[];
+	/**
+	 * The jobs of the same runs that a Backyard runner cannot take, such as
+	 * those on a GitHub-hosted runner, queued, in progress or completed.
+	 */
+	others: OtherJob[];
 }
 
 /**
@@ -131,6 +136,19 @@ export interface RunningJob extends BackyardJob {
 	runnerName: string | null;
 	/** The job's steps as GitHub shows them so far, in their order. */
 	steps: JobStep[];
+}
+
+/**
+ * A job a Backyard runner cannot take, with the same facts of its run as a
+ * Backyard job and how far it got.
+ */
+export interface OtherJob extends BackyardJob {
+	/** Such as `queued`, `in_progress` or `completed`. */
+	status: string;
+	/** Such as `success`, `failure` or `cancelled`; `null` until it ends. */
+	conclusion: string | null;
+	startedAt: Date | null;
+	completedAt: Date | null;
 }
 
 /** A step of a running job, as GitHub's jobs list shows it. */

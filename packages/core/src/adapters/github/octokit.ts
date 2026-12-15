@@ -9,6 +9,7 @@ import {
 	type JobStep,
 	JOB_LABEL,
 	type BackyardJob,
+	type OtherJob,
 	type RateLimit,
 	type RepoName,
 	type RepoPoll,
@@ -93,8 +94,11 @@ interface Job {
 	id: number | bigint;
 	name: string;
 	status: string;
+	conclusion: string | null;
 	labels: string[];
 	created_at: string;
+	started_at: string | null;
+	completed_at: string | null;
 	runner_name: string | null;
 	steps?: Step[];
 }
@@ -209,9 +213,11 @@ export class OctokitGitHub implements GitHub {
 		if (this.#forgotten.get(repo) === generation) {
 			this.#pages.set(repo, poll.next);
 		}
-		const ours = jobs
-			.flat()
-			.filter(({ job }) => runnerCanTake(job.labels, [...this.#runnerLabels]));
+		const runnerLabels = [...this.#runnerLabels];
+		const all = jobs.flat();
+		const ours = all.filter(({ job }) =>
+			runnerCanTake(job.labels, runnerLabels),
+		);
 		return {
 			queued: ours
 				.filter(({ job }) => job.status === "queued")
@@ -219,6 +225,9 @@ export class OctokitGitHub implements GitHub {
 			running: ours
 				.filter(({ job }) => job.status === "in_progress")
 				.map(({ job, run }) => runningJob(repo, run, job)),
+			others: all
+				.filter(({ job }) => !runnerCanTake(job.labels, runnerLabels))
+				.map(({ job, run }) => otherJob(repo, run, job)),
 		};
 	}
 
@@ -479,6 +488,21 @@ function runningJob(
 		...backyardJob(repo, run, job),
 		runnerName: job.runner_name,
 		steps: (job.steps ?? []).map(jobStep),
+	};
+}
+
+function otherJob(
+	repo: RepoName,
+	run: Run & { id: number },
+	job: Job,
+): OtherJob {
+	return {
+		...backyardJob(repo, run, job),
+		status: job.status,
+		conclusion: job.conclusion,
+		// A queued job has not started, whatever `started_at` says.
+		startedAt: job.status === "queued" ? null : dateOrNull(job.started_at),
+		completedAt: dateOrNull(job.completed_at),
 	};
 }
 
