@@ -1,3 +1,4 @@
+import type { RepoName } from "../github/github.ts";
 import {
 	type ContainerEngine,
 	ContainerEngineError,
@@ -40,6 +41,7 @@ export class FakeContainerEngine implements ContainerEngine {
 	readonly jobs = new Map<string, FakeJob>();
 	/** What `isReachable` answers. */
 	reachable = true;
+	readonly images = { job: "backyard-runner:fake", dind: "backyard-dind:fake" };
 
 	readonly #failures = new Map<keyof ContainerEngine, ContainerEngineError[]>();
 	/** Docker has stopped: every call fails, as without an answer. */
@@ -159,6 +161,16 @@ export class FakeContainerEngine implements ContainerEngine {
 			.map((job) => job.spec.name);
 		for (const name of ended) this.jobs.delete(name);
 		return ended;
+	}
+
+	async clearCache(repo: RepoName): Promise<void> {
+		this.#receive("clearCache", repo);
+		// GitHub compares names without case, and so does the volume's name.
+		const mounted = [...this.jobs.values()].some(
+			({ spec }) => spec.repo.toLowerCase() === repo.toLowerCase(),
+		);
+		if (mounted)
+			throw new ContainerEngineError(`${repo}'s cache is in use`, 409);
 	}
 
 	/** Records a call, and throws the failure set for it, if any. */

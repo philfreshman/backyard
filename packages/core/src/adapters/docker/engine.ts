@@ -15,6 +15,8 @@ import type { RepoName } from "../github/github.ts";
  * engine refuses or cannot be reached.
  */
 export interface ContainerEngine {
+	/** The images jobs start from, as the window shows them. */
+	readonly images: JobImages;
 	/**
 	 * Whether the engine answers within a few seconds. The app takes every
 	 * gate offline while it does not. Never throws.
@@ -69,6 +71,18 @@ export interface ContainerEngine {
 	 * `prepare` or `startJob` still under way.
 	 */
 	removeLeftovers(): Promise<string[]>;
+	/**
+	 * Removes the cache volume of `repo`, so its next job starts with an
+	 * empty one. No cache is no error; one a job container of the repo
+	 * mounts is refused with status 409 and stays.
+	 */
+	clearCache(repo: RepoName): Promise<void>;
+}
+
+/** The job image and the Docker-in-Docker image, each with its tag. */
+export interface JobImages {
+	job: string;
+	dind: string;
 }
 
 /** What a job container is started with. */

@@ -275,4 +275,28 @@ describe.skipIf(!enabled)("DockerEngine with a real Docker", () => {
 		},
 		2 * MINUTE,
 	);
+
+	test(
+		"clears a repo's cache volume only once no container of the repo mounts it",
+		async () => {
+			// A repo of its own, so no other test's job holds the volume.
+			const repo = "backyard-tests/clear-cache";
+			const spec = await job({ repo });
+			await engine.startJob(spec);
+			await engine.waitForExit(spec.name);
+
+			await expect(engine.clearCache(repo)).rejects.toMatchObject({
+				name: "ContainerEngineError",
+				status: 409,
+			});
+			await engine.removeJob(spec.name);
+			await engine.clearCache(repo);
+
+			await expect(
+				raw.getVolume("backyard-cache-backyard-tests.clear-cache").inspect(),
+			).rejects.toMatchObject({ statusCode: 404 });
+			await expect(engine.clearCache(repo)).resolves.toBeUndefined();
+		},
+		2 * MINUTE,
+	);
 });

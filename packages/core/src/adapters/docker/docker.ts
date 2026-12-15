@@ -10,6 +10,7 @@ import {
 	type ContainerEngine,
 	ContainerEngineError,
 	type JobContainer,
+	type JobImages,
 	type JobSpec,
 } from "./engine.ts";
 
@@ -112,6 +113,10 @@ export class DockerEngine implements ContainerEngine {
 		this.#dindTimeoutMs = options.dindTimeoutMs ?? 30_000;
 	}
 
+	get images(): JobImages {
+		return { job: this.#jobImage, dind: this.#dindImage };
+	}
+
 	async isReachable(): Promise<boolean> {
 		return this.#docker.ping(PING_TIMEOUT_MS).then(
 			() => true,
@@ -180,6 +185,10 @@ export class DockerEngine implements ContainerEngine {
 				(role) => () => this.#docker.removeVolume(`${name}-${role}`),
 			),
 		]);
+	}
+
+	async clearCache(repo: RepoName): Promise<void> {
+		await this.#docker.removeVolume(cacheVolume(repo)).catch(ignore(404));
 	}
 
 	async listJobs(): Promise<JobContainer[]> {

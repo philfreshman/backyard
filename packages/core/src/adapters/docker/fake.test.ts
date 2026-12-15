@@ -160,4 +160,21 @@ describe("FakeContainerEngine", () => {
 			]);
 		});
 	});
+
+	test("clears a repo's cache only while no job container of the repo is left, as Docker refuses a mounted volume", async () => {
+		const engine = new FakeContainerEngine();
+		await engine.startJob(spec("backyard-1", { repo: "me/app" }));
+		engine.exit("backyard-1", 0);
+
+		await expect(engine.clearCache("Me/App")).rejects.toMatchObject({
+			status: 409,
+		});
+		await engine.clearCache("me/site");
+		await engine.removeJob("backyard-1");
+		await engine.clearCache("me/app");
+
+		expect(
+			engine.calls.filter(({ method }) => method === "clearCache"),
+		).toHaveLength(3);
+	});
 });
