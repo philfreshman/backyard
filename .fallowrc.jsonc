@@ -5,6 +5,12 @@
 	// warning. With this on, the run fails and names the file instead.
 	"failOnParseError": true,
 
+	// A type exported for an exported function's signature, such as its
+	// options, counts as used when its own file uses it. A type nobody uses at
+	// all is still reported. fallow 3.51 began to report such types; 3.45 did
+	// not.
+	"ignoreExportsUsedInFile": { "type": true, "interface": true },
+
 	// The zones of core, see "Zones inside core" in docs/app.md. A file
 	// belongs to the first zone whose pattern matches it.
 	"boundaries": {

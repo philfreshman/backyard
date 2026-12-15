@@ -142,11 +142,12 @@ jobs:
           echo "fallow audit verdict: pass"
 
   # The audit above never looks at files a pull request does not touch, so
-  # this catches drift that lands any other way: a direct push, or a config
-  # change that makes code elsewhere unused.
+  # this catches what a change does elsewhere: a config change or a new
+  # fallow version (Renovate's pull requests) that makes code elsewhere a
+  # finding. It runs on pull requests too, so such a change fails before the
+  # merge instead of leaving `development` red.
   fallow-full:
     name: fallow (full repo)
-    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -429,7 +430,7 @@ jobs:
         run: |
           # Keep in step with the `if:` of each job above.
           case "$EVENT" in
-            pull_request) skipped_by_design=" fallow-full " ;;
+            pull_request) skipped_by_design=" " ;;
             push) skipped_by_design=" fallow-audit commits branch-name images " ;;
             *) skipped_by_design=" " ;;
           esac
