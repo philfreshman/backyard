@@ -290,22 +290,25 @@ export class Core {
 	 * Keeps a GitHub token, encrypted: the app's own, or the value it sets
 	 * as `RUNNER_STATUS_TOKEN`. A new `RUNNER_STATUS_TOKEN` goes into every
 	 * repo Backyard serves at once; answers the repos where that failed, so
-	 * the window and the CLI can name them. Never answers a token.
+	 * the window and the CLI can name them, and keeps why in the repo list
+	 * until it is set there. Never answers a token.
 	 */
 	setToken(name: TokenName, token: string): Promise<SetTokenResult> {
-		return this.#change(async () => {
-			const { tokens, github } = this.#adapters;
-			await tokens.set(name, token);
-			const failedRepos: SetTokenResult["failedRepos"] = [];
-			if (name !== "runnerStatus") return { failedRepos };
-			for (const { name: repo } of this.#repos) {
-				await github
-					.setRunnerStatusToken(repo, token)
-					.catch((error: unknown) =>
-						failedRepos.push({ repo, message: messageOf(error) }),
-					);
+		return this.#change(async (loop) => {
+			await this.#adapters.tokens.set(name, token);
+			if (name !== "runnerStatus") return { failedRepos: [] };
+			const repos: Repo[] = [];
+			for (const repo of this.#repos) {
+				repos.push(await this.#setRunnerStatusToken(repo, token));
 			}
-			return { failedRepos };
+			await this.#saveRepos(loop, repos);
+			return {
+				failedRepos: repos.flatMap(({ name: repo, runnerStatusTokenError }) =>
+					runnerStatusTokenError === undefined
+						? []
+						: [{ repo, message: runnerStatusTokenError }],
+				),
+			};
 		});
 	}
 
@@ -392,6 +395,17 @@ export class Core {
 			);
 			return this.#saveRepos(loop, repos);
 		});
+	}
+
+	/** Sets `repo`'s `RUNNER_STATUS_TOKEN` secret; answers the repo with why that failed, or without an earlier failure. */
+	async #setRunnerStatusToken(repo: Repo, token: string): Promise<Repo> {
+		const { runnerStatusTokenError: _earlier, ...rest } = repo;
+		try {
+			await this.#adapters.github.setRunnerStatusToken(repo.name, token);
+			return rest;
+		} catch (error) {
+			return { ...rest, runnerStatusTokenError: messageOf(error) };
+		}
 	}
 
 	async #runnerStatusToken(): Promise<string> {
