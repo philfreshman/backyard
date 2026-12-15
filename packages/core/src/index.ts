@@ -17,3 +17,4 @@ export {
 	type ReadResult,
 	type Status,
 } from "./rules/messages.ts";
+export { changeSettings } from "./rules/settings.ts";

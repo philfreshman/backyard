@@ -15,6 +15,7 @@ import { JobDetail } from "./jobs/job-detail.tsx";
 import { JobsScreen } from "./jobs/jobs-screen.tsx";
 import { ReposScreen } from "./repos/repos-screen.tsx";
 import { Screen } from "./screen.tsx";
+import { SettingsScreen } from "./settings/settings-screen.tsx";
 import { Sidebar } from "./sidebar.tsx";
 import { refreshOnEvents, statusQuery } from "./status.ts";
 
@@ -97,23 +98,25 @@ const reposRoute = createRoute({
 	},
 });
 
-/** The other screens of the sidebar, in its order. */
-const screens = [
-	{ path: "/settings", title: "Settings", command: "backyard config" },
-] as const;
+const settingsRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/settings",
+	component: function Settings() {
+		const { api } = settingsRoute.useRouteContext();
+		return (
+			<Screen title="Settings" command="backyard config">
+				<SettingsScreen api={api} />
+			</Screen>
+		);
+	},
+});
 
 const routeTree = rootRoute.addChildren([
 	jobsRoute,
 	jobDetailRoute,
 	historyRoute,
 	reposRoute,
-	...screens.map(({ path, title, command }) =>
-		createRoute({
-			getParentRoute: () => rootRoute,
-			path,
-			component: () => <Screen title={title} command={command} />,
-		}),
-	),
+	settingsRoute,
 ]);
 
 export interface AppRouterOptions extends Omit<AppContext, "events"> {

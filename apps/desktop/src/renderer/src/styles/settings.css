@@ -1,0 +1,84 @@
+/* The Settings screen: its groups of settings, one row each, as in the mockup. */
+.settings-heading {
+	margin: 0;
+	font-size: 14px;
+	font-weight: 700;
+	color: var(--color-running);
+}
+
+.setting-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 16px;
+	align-items: center;
+	padding: 12px 0;
+	border-bottom: 1px solid var(--color-border-faint);
+}
+
+/* The setting's name, in a column of its own. */
+.setting-key {
+	flex: 0 0 260px;
+	color: var(--color-text);
+}
+
+/* A hint, or why core refused a change, on a line of its own. */
+.setting-line {
+	flex-basis: 100%;
+	font-size: 12px;
+}
+
+/* A number as − and + around a field, framed as one control. */
+.number-setting {
+	display: flex;
+	align-items: center;
+	border: 1px solid var(--color-border-strong);
+	border-radius: 4px;
+}
+
+.number-step {
+	padding: 4px 12px;
+	border: 0;
+	background: none;
+	color: var(--color-text-nav);
+	font: inherit;
+	cursor: pointer;
+}
+
+.number-step:disabled {
+	color: var(--color-text-muted);
+	cursor: default;
+}
+
+.number-input {
+	width: 6ch;
+	padding: 4px 0;
+	border: 0;
+	background: none;
+	color: var(--color-text-strong);
+	font: inherit;
+	font-weight: 700;
+	text-align: center;
+}
+
+/* A choice of a few modes, the chosen one filled. */
+.segments {
+	display: flex;
+	overflow: hidden;
+	border: 1px solid var(--color-border-strong);
+	border-radius: 4px;
+}
+
+.segment {
+	padding: 5px 14px;
+	border: 0;
+	background: none;
+	color: var(--color-text-nav);
+	font: inherit;
+	cursor: pointer;
+}
+
+.segment[data-pressed] {
+	background: var(--color-running);
+	color: var(--color-bg);
+	font-weight: 700;
+}

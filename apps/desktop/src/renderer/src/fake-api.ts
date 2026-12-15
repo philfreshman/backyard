@@ -1,6 +1,7 @@
 import {
 	answerSchema,
 	type CallRequest,
+	changeSettings,
 	type ErrorCode,
 	eventLineSchema,
 	type JobList,
@@ -56,8 +57,9 @@ const NEWLINE = 0x0a;
  * Stands in for the preload's API, and core behind it, in the window's
  * tests: answers `status`, `list-jobs`, `list-history` and `job-log` from
  * the state a test gives it, adds, removes, pauses and resumes repos and
- * changes their Docker access as core does, takes a token and keeps nothing of it, and takes `cancel-run`,
- * which changes nothing.
+ * changes their Docker access as core does, changes the settings with
+ * core's own rule, takes a token and keeps nothing of it, and takes
+ * `cancel-run`, which changes nothing.
  * It reads each message with core's parser, so a message core would refuse
  * gets core's error answer, and a test can script an error answer.
  */
@@ -151,6 +153,7 @@ export class FakeApi implements BackyardApi {
 			return null;
 		},
 		"cancel-run": () => null,
+		"set-settings": ({ settings }) => this.#changeSettings(settings),
 		"set-token": ({ name }) => this.#setToken(name),
 	};
 
@@ -214,6 +217,17 @@ export class FakeApi implements BackyardApi {
 			);
 		}
 		return { failedRepos: [] };
+	}
+
+	/**
+	 * Changes the settings with core's own rule, and refuses, as core does,
+	 * settings that do not fit together.
+	 */
+	#changeSettings(change: Request<"set-settings">["settings"]) {
+		const result = changeSettings(this.status.settings, change);
+		if (!result.ok) throw new Refusal("invalid-settings", result.message);
+		this.status = { ...this.status, settings: result.settings };
+		return result.settings;
 	}
 
 	/** Pauses or resumes one repo, or Backyard as a whole without one, as core does. */
