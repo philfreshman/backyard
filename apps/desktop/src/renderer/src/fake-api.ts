@@ -58,8 +58,9 @@ const NEWLINE = 0x0a;
  * tests: answers `status`, `list-jobs`, `list-history` and `job-log` from
  * the state a test gives it, adds, removes, pauses and resumes repos and
  * changes their Docker access as core does, changes the settings with
- * core's own rule, takes a token and keeps nothing of it, and takes
- * `cancel-run`, which changes nothing.
+ * core's own rule, takes a token and keeps nothing of it, turns start at
+ * login on and off, clears a repo's cache unless a job of the repo runs,
+ * and takes `cancel-run`, which changes nothing.
  * It reads each message with core's parser, so a message core would refuse
  * gets core's error answer, and a test can script an error answer.
  */
@@ -153,6 +154,7 @@ export class FakeApi implements BackyardApi {
 			return null;
 		},
 		"cancel-run": () => null,
+		"clear-cache": ({ repo }) => this.#clearCache(repo),
 		"set-settings": ({ settings }) => this.#changeSettings(settings),
 		"set-start-at-login": ({ startAtLogin }) => {
 			this.status = { ...this.status, startAtLogin };
@@ -238,6 +240,21 @@ export class FakeApi implements BackyardApi {
 	#setPaused(repo: string | undefined, paused: boolean): null {
 		if (repo === undefined) this.status = { ...this.status, paused };
 		else this.#changeRepo(repo, { paused });
+		return null;
+	}
+
+	/** Refuses, as core does, while a job container of the repo runs. */
+	#clearCache(name: string): null {
+		const { name: repo } = this.#served(name);
+		const inUse = this.jobs.running.some(
+			(job) => job.repo.toLowerCase() === repo.toLowerCase(),
+		);
+		if (inUse) {
+			throw new Refusal(
+				"cache-in-use",
+				`A job of ${repo} uses its cache: clear it once the job is done`,
+			);
+		}
 		return null;
 	}
 

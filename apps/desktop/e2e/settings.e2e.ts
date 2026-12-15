@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.ts";
+import { onlyRunning, running } from "./jobs-data.ts";
 import { saveToken, token } from "./token-form.ts";
 
 const defaults = {
@@ -207,6 +208,67 @@ test("checks GitHub for waiting jobs as often as core takes", async ({
 	]);
 });
 
+test("shows whether Docker is ready and the images jobs start from, as core knows them", async ({
+	page,
+	core,
+}) => {
+	await core.open("/settings");
+	const docker = section(page, "docker");
+
+	await expect(docker).toContainText("✓ ready");
+	await expect(docker).toContainText(
+		"ghcr.io/philfreshman/backyard-runner:2.338.2-5",
+	);
+	await expect(docker).toContainText(
+		"ghcr.io/philfreshman/backyard-dind-rootless:29.10.1-1",
+	);
+
+	await core.set({ status: { dockerReady: false } });
+	await core.emit({ type: "docker", ready: false });
+
+	await expect(docker).toContainText("✕ not ready");
+});
+
+test("clears a repo's cache once you confirm it, and refuses while a job of the repo runs", async ({
+	page,
+	core,
+}) => {
+	await core.open("/settings", {
+		status: { repos: [{ ...app, gate: "online" }] },
+		jobs: onlyRunning(running(1, "10:01:00")),
+	});
+	const docker = section(page, "docker");
+	const clear = docker.getByRole("button", { name: "clear cache of me/app" });
+	const dialog = page.getByRole("alertdialog", {
+		name: "Clear the cache of me/app?",
+	});
+
+	await clear.click();
+	await dialog.getByRole("button", { name: "keep it" }).click();
+
+	await expect(dialog).toBeHidden();
+	expect(await core.sent("clear-cache")).toEqual([]);
+
+	await clear.click();
+	await dialog.getByRole("button", { name: "clear cache" }).click();
+
+	await expect(docker.getByRole("alert")).toHaveText(
+		"A job of me/app uses its cache: clear it once the job is done",
+	);
+
+	await core.set({ jobs: onlyRunning() });
+	await clear.click();
+	await dialog.getByRole("button", { name: "clear cache" }).click();
+
+	await expect(docker.getByRole("status")).toHaveText("✓ cleared");
+	await expect(docker.getByRole("alert")).toBeHidden();
+	expect(await core.sent("clear-cache")).toEqual([
+		{ type: "clear-cache", repo: "me/app" },
+		{ type: "clear-cache", repo: "me/app" },
+	]);
+});
+
+const app = { name: "me/app", paused: false, dockerAccess: false };
 const classicToken = "ghp_FAKE_TEST_TOKEN_0123456789";
 
 /** A group of settings on the screen, such as `capacity`. */

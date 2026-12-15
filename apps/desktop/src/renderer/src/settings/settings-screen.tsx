@@ -3,6 +3,7 @@ import type { BackyardApi } from "../../../shared/api.ts";
 import { statusQuery } from "../status.ts";
 import { AppSettings } from "./app-settings.tsx";
 import { CapacitySettings } from "./capacity-settings.tsx";
+import { DockerSettings } from "./docker-settings.tsx";
 import { GitHubSettings } from "./github-settings.tsx";
 import { LogsSettings } from "./logs-settings.tsx";
 import "../styles/settings.css";
@@ -25,6 +26,7 @@ export function SettingsScreen({ api }: { api: BackyardApi }) {
 				startAtLogin={status.startAtLogin}
 			/>
 			<GitHubSettings api={api} github={settings.github} />
+			<DockerSettings api={api} status={status} />
 			<LogsSettings api={api} logs={settings.logs} />
 		</>
 	);
