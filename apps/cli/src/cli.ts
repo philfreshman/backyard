@@ -181,6 +181,18 @@ const commands: Record<string, Command> = {
 			context.stdout.write("Stored the app's GitHub token.\n");
 		},
 	},
+	quit: {
+		usage: "quit",
+		summary:
+			"Quit the app, as its Quit menu item does: draining first when that is on",
+		positionals: { min: 0, max: 0 },
+		async run({ call, stdout }) {
+			await call({ type: "quit" });
+			stdout.write(
+				"Backyard is quitting. With drain on quit on, it first sends the jobs waiting for the Mac to GitHub.\n",
+			);
+		},
+	},
 };
 
 /** Every command, its usage and what it does: `backyard help`. */

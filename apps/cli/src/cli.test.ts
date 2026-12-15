@@ -323,6 +323,20 @@ describe("pause and resume", () => {
 	});
 });
 
+describe("quit", () => {
+	test("asks the app to quit, as its Quit menu item does", async () => {
+		const received = await fakeApp(() => ok(null));
+
+		const { code, stdout } = await cli(["quit"]);
+
+		expect(code).toBe(0);
+		expect(received).toEqual([{ type: "quit" }]);
+		expect(stdout).toBe(
+			"Backyard is quitting. With drain on quit on, it first sends the jobs waiting for the Mac to GitHub.\n",
+		);
+	});
+});
+
 describe("token set", () => {
 	test("stores the app's GitHub token, read from stdin", async () => {
 		const received = await fakeApp(() => ok({ failedRepos: [] }));
@@ -459,6 +473,7 @@ describe("usage", () => {
 			"resume",
 			"docker-access",
 			"token set",
+			"quit",
 		]) {
 			expect(stdout).toContain(`backyard ${command}`);
 		}

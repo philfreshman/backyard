@@ -30,6 +30,16 @@ describe("FakeGitHub", () => {
 		expect((await github.poll("me/c")).queued).toEqual([]);
 	});
 
+	test("a queued job's run is queued", async () => {
+		const github = new FakeGitHub();
+		github.queueJob(job(1, "me/a", 10));
+
+		expect(await github.getRun("me/a", 10)).toMatchObject({
+			status: "queued",
+			conclusion: null,
+		});
+	});
+
 	test("a runner takes one job and finishes it", async () => {
 		const github = new FakeGitHub();
 		github.queueJob(job(1, "me/a", 10));
@@ -185,6 +195,19 @@ describe("FakeGitHub", () => {
 		expect(await github.getRun("me/a", 10)).toMatchObject({
 			status: "queued",
 			conclusion: null,
+		});
+	});
+
+	test("refuses to re-run a run that has not completed, as GitHub does", async () => {
+		const github = new FakeGitHub();
+		github.queueJob(job(1, "me/a", 10));
+		github.startJob(1, "backyard-jit-1");
+
+		await expect(github.rerunRun("me/a", 10)).rejects.toMatchObject({
+			status: 403,
+		});
+		expect(await github.getRun("me/a", 10)).toMatchObject({
+			status: "in_progress",
 		});
 	});
 

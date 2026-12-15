@@ -8,6 +8,7 @@ import { NodeFiles } from "../adapters/gates/node-files.ts";
 import { NodeProcesses } from "../adapters/gates/node-processes.ts";
 import { RunnerGates } from "../adapters/gates/runner-gates.ts";
 import { OctokitGitHub } from "../adapters/github/octokit.ts";
+import type { KeepAwake } from "../adapters/keep-awake/keep-awake.ts";
 import type { LoginItem } from "../adapters/login-item/login-item.ts";
 import { openHistory } from "../adapters/storage/history.ts";
 import { jobFolders } from "../adapters/storage/job-folders.ts";
@@ -28,6 +29,10 @@ export interface OpenAdaptersOptions {
 	encryption: Encryption;
 	/** Start at login: the app's login item, which Electron reaches. */
 	loginItem: LoginItem;
+	/** Keeps the Mac awake while there is work: Electron's `powerSaveBlocker`. */
+	keepAwake: KeepAwake;
+	/** Asks the app to quit: Electron's `app.quit`. */
+	quitApp: () => void;
 }
 
 /**
@@ -61,6 +66,8 @@ export function openAdapters(options: OpenAdaptersOptions): CoreAdapters {
 		jobFolders: jobFolders(dataFolder),
 		clock: systemClock,
 		loginItem: options.loginItem,
+		keepAwake: options.keepAwake,
+		quitApp: options.quitApp,
 	};
 }
 

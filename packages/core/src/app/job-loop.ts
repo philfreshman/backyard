@@ -11,6 +11,7 @@ import {
 	type RepoPoll,
 	type RunningJob,
 } from "../adapters/github/github.ts";
+import type { KeepAwake } from "../adapters/keep-awake/keep-awake.ts";
 import type { History, HistoryEntry } from "../adapters/storage/history.ts";
 import type { JobFolders } from "../adapters/storage/job-folders.ts";
 import type { JobLogs } from "../adapters/storage/job-logs.ts";
@@ -27,8 +28,14 @@ import {
 import { extraRunners } from "../rules/runners.ts";
 import type { Settings } from "../rules/settings.ts";
 import { isTrustedRun } from "../rules/trust.ts";
+import { drainRuns } from "./drain.ts";
 import { GateSync, messageOf } from "./gate-sync.ts";
-import { forkEntry, macEntry, type SeenJob } from "./job-record.ts";
+import {
+	drainedEntry,
+	forkEntry,
+	macEntry,
+	type SeenJob,
+} from "./job-record.ts";
 import { type EndedCopy, JobRunner, type RunnerContext } from "./job-runner.ts";
 
 type Repo = RepoList["repos"][number];
@@ -42,6 +49,7 @@ export interface JobLoopAdapters {
 	jobLogs: JobLogs;
 	jobFolders: JobFolders;
 	clock: Clock;
+	keepAwake: KeepAwake;
 }
 
 export interface JobLoopConfig {
@@ -261,12 +269,13 @@ export class JobLoop {
 	}
 
 	/**
-	 * Stops the loop: waits for the round and the runner starts in flight,
-	 * then stops every gate it started. Job containers that run stay, and
-	 * the next start adopts them.
+	 * Stops the loop: lets the Mac sleep again, waits for the round and the
+	 * runner starts in flight, then stops every gate it started. Job
+	 * containers that run stay, and the next start adopts them.
 	 */
 	async stop(): Promise<void> {
 		this.#stopping = true;
+		this.#adapters.keepAwake.set(false);
 		this.#wakeReadyWaiters();
 		// A failed round has been reported by whoever asked for it.
 		await this.#round?.catch(() => undefined);
@@ -274,6 +283,45 @@ export class JobLoop {
 			[...this.#runners.values()].map((runner) => runner.leave()),
 		);
 		await this.#gateSync.stopAll();
+	}
+
+	/**
+	 * Sends the jobs that wait for the Mac to GitHub, once `stop` has taken
+	 * the gates offline: polls every repo once more, cancels the run of each
+	 * trusted queued job, re-runs it once GitHub has finished cancelling it,
+	 * and records the jobs as drained. The re-run's pick job then finds the
+	 * Mac offline. Takes at most 20 s, the poll included, and reports each
+	 * run it could not finish. Jobs that run stay, unless a job of their run
+	 * waits.
+	 */
+	async drain(): Promise<void> {
+		const { github, clock } = this.#adapters;
+		await drainRuns(() => this.#waitingRuns(), {
+			github,
+			clock,
+			record: (jobs) => {
+				for (const job of jobs) {
+					const seen = this.#seen.get(job.id) as SeenJob;
+					this.#record(drainedEntry(seen, clock.now()));
+				}
+			},
+			reportError: (message) => this.#reportError(message),
+		});
+	}
+
+	/**
+	 * Polls every repo once more, and answers the runs with trusted jobs
+	 * waiting for the Mac; a repo whose poll fails counts with its last one.
+	 */
+	async #waitingRuns() {
+		await this.#poll();
+		const waiting = this.#config.repos.flatMap(({ name }) =>
+			this.#trustedQueued(name),
+		);
+		return byRun(waiting).map((jobs) => {
+			const [{ repo, runId, runUrl }] = jobs as [BackyardJob];
+			return { repo, runId, url: runUrl, jobs };
+		});
 	}
 
 	async #runRound(): Promise<void> {
@@ -702,9 +750,18 @@ export class JobLoop {
 
 	// Gates
 
-	/** Brings each repo's gate online or offline, as the rules say. */
+	/**
+	 * Brings each repo's gate online or offline, as the rules say, and keeps
+	 * the Mac awake while a job runs or waits for it, when the setting says
+	 * so, until the loop stops.
+	 */
 	#syncGates(): Promise<void> {
 		const load = jobLoad(this.#queueState());
+		this.#adapters.keepAwake.set(
+			!this.#stopping &&
+				this.#config.settings.app.keepAwake &&
+				load.running + load.waiting > 0,
+		);
 		const app = {
 			quitting: this.#stopping,
 			paused: this.#paused,

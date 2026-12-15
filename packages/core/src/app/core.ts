@@ -30,6 +30,11 @@ export interface CoreAdapters extends JobLoopAdapters {
 	repos: Store<RepoList>;
 	tokens: Tokens;
 	loginItem: LoginItem;
+	/**
+	 * Asks the app to quit, the way its Quit menu item does: Electron's
+	 * `app.quit`, which stops core before the app ends.
+	 */
+	quitApp: () => void;
 }
 
 /** What core reports, for the console now and the window and CLI later. */
@@ -98,6 +103,8 @@ export class Core {
 	readonly #wake = new AbortController();
 	/** `stop` was called: no step of `start` begins any more. */
 	#stopping = false;
+	/** The stop, once `stop` was called. */
+	#stopped: Promise<void> | undefined;
 	/** The last `start`, which `stop` waits for. */
 	#starting: Promise<void> = Promise.resolve();
 	readonly #listeners = new Set<(event: CoreEvent) => void>();
@@ -147,10 +154,17 @@ export class Core {
 	 * step of `start` in flight, such as the runner's download, and for the
 	 * round and the change (such as adding a repo) in flight, so no step is
 	 * cut off when the app quits; no step starts after it was called. Job
-	 * containers that run stay, and the next start adopts them. A gate that cannot stop is an `error` event; its
-	 * watchdog still stops it when the app ends.
+	 * containers that run stay, and the next start adopts them. A gate that
+	 * cannot stop is an `error` event; its watchdog still stops it when the
+	 * app ends. With drain on quit, it then sends the jobs that wait for the
+	 * Mac to GitHub (see `JobLoop.drain`). A second call answers the first.
 	 */
-	async stop(): Promise<void> {
+	stop(): Promise<void> {
+		this.#stopped ??= this.#stop();
+		return this.#stopped;
+	}
+
+	async #stop(): Promise<void> {
 		this.#stopping = true;
 		this.#state = { name: "stopping" };
 		this.#wake.abort();
@@ -160,6 +174,7 @@ export class Core {
 		// A change in flight, such as adding a repo, ends first.
 		await this.#changes;
 		await this.#loop?.stop();
+		if (this.#settings.app.drainOnQuit) await this.#loop?.drain();
 	}
 
 	/**
@@ -359,6 +374,14 @@ export class Core {
 			await loop.setSettings(result.settings);
 			return result.settings;
 		});
+	}
+
+	/**
+	 * Asks the app to quit, as its Quit menu item, the Dock, `Cmd+Q` and
+	 * SIGTERM do: the app then calls `stop`. Works in any state of core.
+	 */
+	quit(): void {
+		this.#adapters.quitApp();
 	}
 
 	/** Calls `listener` with every event. Answers a function that stops the calls. */

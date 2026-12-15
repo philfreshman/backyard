@@ -29,6 +29,7 @@ export type ControlledCore = Pick<
 	| "changeSettings"
 	| "setStartAtLogin"
 	| "setToken"
+	| "quit"
 	| "onEvent"
 >;
 
@@ -79,6 +80,10 @@ const handlers: {
 		return null;
 	},
 	"set-token": (core, { name, token }) => core.setToken(name, token),
+	quit: (core) => {
+		core.quit();
+		return null;
+	},
 };
 
 /**

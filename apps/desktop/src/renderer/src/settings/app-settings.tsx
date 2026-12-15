@@ -11,8 +11,8 @@ interface AppSettingsProps {
 
 /**
  * The app's switches. Start at login is the app's login item, which macOS
- * keeps. Core keeps the others, but keep awake and drain on quit come with
- * #37 and the menu bar icon with #38, so each says so.
+ * keeps. Core keeps the others; keep awake and drain on quit say what they
+ * do, and the menu bar icon, which comes with #38, says so.
  */
 export function AppSettings({ api, app, startAtLogin }: AppSettingsProps) {
 	return (
@@ -31,7 +31,7 @@ export function AppSettings({ api, app, startAtLogin }: AppSettingsProps) {
 					type: "set-settings",
 					settings: { app: { keepAwake } },
 				})}
-				hint="not built yet (#37)"
+				hint="while a job runs or waits for the mac, it does not go to sleep; the display still may"
 			/>
 			<SwitchSetting
 				api={api}
@@ -41,7 +41,7 @@ export function AppSettings({ api, app, startAtLogin }: AppSettingsProps) {
 					type: "set-settings",
 					settings: { app: { drainOnQuit } },
 				})}
-				hint="cancel jobs still waiting for the mac and re-run them, so they run on github · not built yet (#37)"
+				hint="on quit, cancel the jobs still waiting for the mac and re-run their runs, so they run on github"
 			/>
 			<SwitchSetting
 				api={api}

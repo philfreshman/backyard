@@ -25,6 +25,8 @@ jobs:
     runs-on: ${{ needs.pick.outputs.runner }}
 ```
 
+Keep jobs that must not run twice, such as a deploy or a release, out of a workflow that uses the action, in a workflow of their own. When the Backyard app quits while a job of a run waits for the Mac, it cancels that run and re-runs all its jobs, so the job goes to GitHub ("Quitting, sleep and draining" in [docs/app.md](../../docs/app.md#quitting-sleep-and-draining)): the jobs of that run that had already ended run again too.
+
 ## Inputs
 
 | Input | Default | Meaning |

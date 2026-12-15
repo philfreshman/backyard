@@ -60,7 +60,7 @@ test("shows core's message when it refuses fewer total jobs than parallel jobs, 
 	).toHaveValue("3");
 });
 
-test("turns the app's switches on and off, each change reaching core, and names the issue that builds what does nothing yet", async ({
+test("turns the app's switches on and off, each change reaching core, says what keep awake and drain on quit do, and names the issue that builds the menu bar icon", async ({
 	page,
 	core,
 }) => {
@@ -72,7 +72,13 @@ test("turns the app's switches on and off, each change reaching core, and names 
 	await expect(keepAwake).toBeChecked();
 	await expect(drain).toBeChecked();
 	await expect(menuBar).not.toBeChecked();
-	await expect(app).toContainText("not built yet (#37)");
+	await expect(app).toContainText(
+		"while a job runs or waits for the mac, it does not go to sleep; the display still may",
+	);
+	await expect(app).toContainText(
+		"on quit, cancel the jobs still waiting for the mac and re-run their runs, so they run on github",
+	);
+	await expect(app).not.toContainText("#37");
 	await expect(app).toContainText("not built yet (#38)");
 
 	await keepAwake.click();
