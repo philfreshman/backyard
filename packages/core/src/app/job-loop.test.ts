@@ -306,6 +306,35 @@ describe("JobLoop", () => {
 		expect(gates.added).toEqual(new Set(["me/app"]));
 	});
 
+	test("a change of a repo's Docker access stops its runners that have no job, so its next job gets a runner with the new access", async () => {
+		const { github, engine, loop, containers } = await setup({
+			repos: [repo("me/app", { dockerAccess: true }), repo("me/site")],
+		});
+		github.queueJob(job(1));
+		github.queueJob(job(2));
+		github.queueJob(job(3, "me/site"));
+		await loop.round();
+		const [busy = "", idle = "", other = ""] = containers();
+		github.startJob(1, busy);
+		await loop.round();
+
+		await loop.setRepos([repo("me/app"), repo("me/site")]);
+
+		expect(engine.calls).toContainEqual({ method: "stopJob", args: [idle] });
+		for (const kept of [busy, other]) {
+			expect(engine.calls).not.toContainEqual({
+				method: "stopJob",
+				args: [kept],
+			});
+		}
+		await loop.round();
+		const [fresh] = containers().filter(
+			(name) => ![busy, idle, other].includes(name),
+		);
+		expect(engine.jobs.get(fresh ?? "")?.spec.dockerAccess).toBe(false);
+		expect(engine.jobs.get(busy)?.spec.dockerAccess).toBe(true);
+	});
+
 	test("starts no more containers than slots, and the next job once one ends", async () => {
 		const { github, engine, history, loop, containers } = await setup({
 			settings: { maxParallelJobs: 2 },

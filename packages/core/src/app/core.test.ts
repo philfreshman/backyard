@@ -340,6 +340,26 @@ describe("Core changes while it runs", () => {
 		await expect(core.pause("me/other")).rejects.toEqual(
 			new CoreError("unknown-repo", "Backyard does not serve me/other"),
 		);
+		await expect(core.setDockerAccess("me/other", true)).rejects.toEqual(
+			new CoreError("unknown-repo", "Backyard does not serve me/other"),
+		);
+	});
+
+	test("setDockerAccess keeps it in the repo list, and the repo's jobs from then on get their own Docker", async () => {
+		const repos = new MemoryStore<RepoList>({ repos: [repo("me/app")] });
+		const { core, engine, github, clock } = coreWith([], { repos });
+		await core.start();
+
+		await core.setDockerAccess("Me/App", true);
+
+		expect(repos.value.repos).toEqual([
+			{ name: "me/app", paused: false, dockerAccess: true },
+		]);
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+		await until(() => clock.sleeping === 1);
+		clock.advance(2_000);
+		await until(() => engine.jobs.size === 1);
+		expect([...engine.jobs.values()][0]?.spec.dockerAccess).toBe(true);
 	});
 
 	test("changeSettings keeps the settings not named, saves them and polls at the new interval", async () => {

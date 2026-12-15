@@ -191,11 +191,23 @@ export class JobLoop {
 
 	/**
 	 * Serves `repos` from now on, and resolves once their gates are online
-	 * or offline as the rules say.
+	 * or offline as the rules say. A repo whose Docker access changed loses
+	 * its runners that have not taken a job, which were started with the
+	 * old access; its next job gets a runner with the new one. A runner
+	 * with a job keeps what it started with.
 	 */
-	setRepos(repos: readonly Repo[]): Promise<void> {
+	async setRepos(repos: readonly Repo[]): Promise<void> {
+		const before = this.#config.repos;
 		this.#config = { ...this.#config, repos };
-		return this.#syncGates();
+		const changed = repos.filter(({ name, dockerAccess }) =>
+			before.some(
+				(repo) => repo.name === name && repo.dockerAccess !== dockerAccess,
+			),
+		);
+		await Promise.all([
+			...changed.map(({ name }) => this.#stopIdleRunners(name)),
+			this.#syncGates(),
+		]);
 	}
 
 	/**
@@ -214,16 +226,21 @@ export class JobLoop {
 		// untrusted runs, and no job of a repo not served starts.
 		this.#polls.delete(repo);
 		this.#pollErrors.delete(repo);
+		await Promise.all([
+			this.#stopIdleRunners(repo),
+			this.#gateSync.remove(repo),
+		]);
+	}
+
+	/** Stops `repo`'s runners that have not taken a job. */
+	async #stopIdleRunners(repo: RepoName): Promise<void> {
 		const idle = [...this.#runners.values()].filter(
 			(runner) =>
 				runner.repo === repo &&
 				runner.jobId === undefined &&
 				!runner.stopRequested,
 		);
-		await Promise.all([
-			...idle.map((runner) => runner.stop()),
-			this.#gateSync.remove(repo),
-		]);
+		await Promise.all(idle.map((runner) => runner.stop()));
 	}
 
 	/**

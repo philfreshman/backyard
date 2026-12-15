@@ -266,6 +266,16 @@ export class Core {
 	}
 
 	/**
+	 * Turns Docker access of `repo` on or off, and keeps it in the repo list.
+	 * Its jobs that start from then on get their own Docker, or none: its
+	 * runners that have not taken a job stop, as they started with the old
+	 * access. A job that runs keeps what it started with.
+	 */
+	setDockerAccess(repo: RepoName, dockerAccess: boolean): Promise<void> {
+		return this.#changeRepo(repo, { dockerAccess });
+	}
+
+	/**
 	 * Cancels the workflow run `runId` of `repo` on GitHub, every job of it:
 	 * GitHub cancels only whole runs. A job of it that runs on the Mac ends,
 	 * and its container with it, as the runner gets the cancel.
@@ -366,11 +376,19 @@ export class Core {
 	}
 
 	#setPaused(name: RepoName | undefined, paused: boolean): Promise<void> {
+		if (name !== undefined) return this.#changeRepo(name, { paused });
+		return this.#change((loop) => loop.setPaused(paused));
+	}
+
+	/** Makes `change` to the repo Backyard serves by that name, and keeps it in the repo list. */
+	#changeRepo(
+		name: RepoName,
+		change: Partial<Omit<Repo, "name">>,
+	): Promise<void> {
 		return this.#change((loop) => {
-			if (name === undefined) return loop.setPaused(paused);
 			const changed = this.#served(name);
 			const repos = this.#repos.map((repo) =>
-				repo === changed ? { ...repo, paused } : repo,
+				repo === changed ? { ...repo, ...change } : repo,
 			);
 			return this.#saveRepos(loop, repos);
 		});
