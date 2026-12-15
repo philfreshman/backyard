@@ -27,6 +27,8 @@ export const statusSchema = z.object({
 	paused: z.boolean(),
 	/** Docker answers and has the job images. */
 	dockerReady: z.boolean(),
+	/** The images jobs start from, each with its tag. */
+	images: z.object({ job: z.string(), dind: z.string() }),
 	/** The jobs the Mac holds, as the capacity rule counts them. */
 	load: z.object({ running: z.int(), waiting: z.int() }),
 	settings: settingsSchema,
@@ -283,6 +285,14 @@ const requestSchemas = {
 		/** GitHub's run id, as `list-jobs` names it with each job. */
 		runId: z.int().positive(),
 	}),
+	/**
+	 * Clears the cache volume of a repo Backyard serves, refused while a job
+	 * of the repo runs. Answers `null`.
+	 */
+	"clear-cache": z.strictObject({
+		type: z.literal("clear-cache"),
+		repo: repoNameSchema,
+	}),
 	/** Changes some settings, keeps the others. Answers every setting. */
 	"set-settings": z.strictObject({
 		type: z.literal("set-settings"),
@@ -334,6 +344,7 @@ const resultSchemas = {
 	resume: z.null(),
 	"set-docker-access": z.null(),
 	"cancel-run": z.null(),
+	"clear-cache": z.null(),
 	"set-settings": settingsSchema,
 	"set-start-at-login": z.null(),
 	"set-token": z.object({
@@ -372,6 +383,8 @@ const errorCodeSchema = z.enum([
 	"no-runner-status-token",
 	/** The settings would not fit together. */
 	"invalid-settings",
+	/** A job of the repo runs, so its cache cannot be cleared. */
+	"cache-in-use",
 	/** GitHub, Docker, a gate or a file refused; the message says which. */
 	"failed",
 ]);

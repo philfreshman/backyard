@@ -298,6 +298,10 @@ export function statusWith(changes: Partial<Status> = {}): Status {
 		state: "running",
 		paused: false,
 		dockerReady: true,
+		images: {
+			job: "ghcr.io/philfreshman/backyard-runner:2.338.2-5",
+			dind: "ghcr.io/philfreshman/backyard-dind-rootless:29.10.1-1",
+		},
 		load: { running: 0, waiting: 0 },
 		settings: {
 			capacity: { maxParallelJobs: 3, whenFull: "offline", maxTotalJobs: 6 },

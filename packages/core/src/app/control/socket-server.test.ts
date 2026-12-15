@@ -409,6 +409,20 @@ describe("the control socket carries each message to core", () => {
 		expect(settings.value).toEqual(expected);
 	});
 
+	test("clear-cache clears the cache of a repo it serves", async () => {
+		const { engine } = await serve([
+			{ name: "me/app", paused: false, dockerAccess: false },
+		]);
+
+		const answer = await ask({ type: "clear-cache", repo: "me/app" });
+
+		expect(answer).toEqual({ ok: true, result: null });
+		expect(engine.calls).toContainEqual({
+			method: "clearCache",
+			args: ["me/app"],
+		});
+	});
+
 	test("set-start-at-login turns the app's login item on", async () => {
 		const { loginItem } = await serve();
 
@@ -584,7 +598,7 @@ describe("the control socket answers invalid input with an error", () => {
 			error: {
 				code: "unknown-message",
 				message:
-					"Unknown message type. Known: status, list-jobs, job-log, list-history, add-repo, remove-repo, pause, resume, set-docker-access, cancel-run, set-settings, set-start-at-login, set-token, subscribe",
+					"Unknown message type. Known: status, list-jobs, job-log, list-history, add-repo, remove-repo, pause, resume, set-docker-access, cancel-run, clear-cache, set-settings, set-start-at-login, set-token, subscribe",
 			},
 		});
 	});

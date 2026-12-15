@@ -1,3 +1,4 @@
+import { ContainerEngineError } from "../adapters/docker/engine.ts";
 import {
 	type GateEvent,
 	type GateState,
@@ -54,7 +55,9 @@ export type CoreErrorCode =
 	/** Adding a repo needs the value of `RUNNER_STATUS_TOKEN`, which is not set. */
 	| "no-runner-status-token"
 	/** The settings would not fit together, or one is out of range. */
-	| "invalid-settings";
+	| "invalid-settings"
+	/** A job of the repo runs, so its cache cannot be cleared. */
+	| "cache-in-use";
 
 /** A change core refused, with a message for me. */
 export class CoreError extends Error {
@@ -171,6 +174,7 @@ export class Core {
 			...(state.name === "failed" && { error: state.message }),
 			paused: loop?.paused ?? false,
 			dockerReady: loop?.dockerReady ?? false,
+			images: this.#adapters.engine.images,
 			load: loop?.load() ?? { running: 0, waiting: 0 },
 			settings: this.#settings,
 			startAtLogin: this.#adapters.loginItem.isOn(),
@@ -286,6 +290,26 @@ export class Core {
 		return this.#change(() =>
 			this.#adapters.github.cancelRun(this.#served(repo).name, runId),
 		);
+	}
+
+	/**
+	 * Clears the cache volume of a repo Backyard serves, so its next job
+	 * starts with an empty one. Refused while a job of the repo runs, as its
+	 * container uses the cache: removing it under a job would break the job.
+	 */
+	clearCache(repo: RepoName): Promise<void> {
+		return this.#change(async () => {
+			const { name } = this.#served(repo);
+			await this.#adapters.engine.clearCache(name).catch((error: unknown) => {
+				if (error instanceof ContainerEngineError && error.status === 409) {
+					throw new CoreError(
+						"cache-in-use",
+						`A job of ${name} uses its cache: clear it once the job is done`,
+					);
+				}
+				throw error;
+			});
+		});
 	}
 
 	/**

@@ -25,6 +25,7 @@ export type ControlledCore = Pick<
 	| "resume"
 	| "setDockerAccess"
 	| "cancelRun"
+	| "clearCache"
 	| "changeSettings"
 	| "setStartAtLogin"
 	| "setToken"
@@ -66,6 +67,10 @@ const handlers: {
 	},
 	"cancel-run": async (core, { repo, runId }) => {
 		await core.cancelRun(repo, runId);
+		return null;
+	},
+	"clear-cache": async (core, { repo }) => {
+		await core.clearCache(repo);
 		return null;
 	},
 	"set-settings": (core, { settings }) => core.changeSettings(settings),
