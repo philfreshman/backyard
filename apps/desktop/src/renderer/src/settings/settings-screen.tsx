@@ -1,7 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import type { BackyardApi } from "../../../shared/api.ts";
 import { statusQuery } from "../status.ts";
+import { AppSettings } from "./app-settings.tsx";
 import { CapacitySettings } from "./capacity-settings.tsx";
+import { LogsSettings } from "./logs-settings.tsx";
 import "../styles/settings.css";
 
 /**
@@ -13,5 +15,11 @@ export function SettingsScreen({ api }: { api: BackyardApi }) {
 	const { data: status } = useQuery(statusQuery(api));
 	if (!status) return null;
 	const { settings } = status;
-	return <CapacitySettings api={api} capacity={settings.capacity} />;
+	return (
+		<>
+			<CapacitySettings api={api} capacity={settings.capacity} />
+			<AppSettings api={api} app={settings.app} />
+			<LogsSettings api={api} logs={settings.logs} />
+		</>
+	);
 }

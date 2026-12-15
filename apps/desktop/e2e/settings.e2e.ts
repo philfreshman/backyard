@@ -58,6 +58,60 @@ test("shows core's message when it refuses fewer total jobs than parallel jobs, 
 	).toHaveValue("3");
 });
 
+test("turns the app's switches on and off, each change reaching core, and names the issue that builds what does nothing yet", async ({
+	page,
+	core,
+}) => {
+	await core.open("/settings");
+	const app = section(page, "app");
+	const keepAwake = app.getByRole("switch", { name: "keep the mac awake" });
+	const drain = app.getByRole("switch", { name: "drain on quit" });
+	const menuBar = app.getByRole("switch", { name: "show menu bar icon" });
+	await expect(keepAwake).toBeChecked();
+	await expect(drain).toBeChecked();
+	await expect(menuBar).not.toBeChecked();
+	await expect(app).toContainText("not built yet (#37)");
+	await expect(app).toContainText("not built yet (#38)");
+
+	await keepAwake.click();
+	await menuBar.click();
+
+	await expect(keepAwake).not.toBeChecked();
+	await expect(menuBar).toBeChecked();
+	expect(await core.sent("set-settings")).toEqual([
+		{ type: "set-settings", settings: { app: { keepAwake: false } } },
+		{ type: "set-settings", settings: { app: { menuBarIcon: true } } },
+	]);
+});
+
+test("keeps job logs for a number of days core takes, and refuses no day at all with core's message", async ({
+	page,
+	core,
+}) => {
+	await core.open("/settings");
+	const logs = section(page, "logs");
+	const days = logs.getByRole("textbox", { name: "delete job logs after" });
+	await expect(days).toHaveValue("30");
+
+	await days.fill("0");
+	await days.press("Tab");
+
+	await expect(logs.getByRole("alert")).toHaveText(
+		"settings.logs.keepDays: Must be at least 1",
+	);
+	await expect(days).toHaveValue("30");
+
+	await days.fill("7");
+	await days.press("Tab");
+
+	await expect(logs.getByRole("alert")).toBeHidden();
+	await expect(days).toHaveValue("7");
+	expect(await core.sent("set-settings")).toEqual([
+		{ type: "set-settings", settings: { logs: { keepDays: 0 } } },
+		{ type: "set-settings", settings: { logs: { keepDays: 7 } } },
+	]);
+});
+
 /** A group of settings on the screen, such as `capacity`. */
 function section(page: Page, name: string) {
 	return page.getByRole("region", { name });
