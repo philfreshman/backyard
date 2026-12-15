@@ -44,6 +44,9 @@
 			// core in place of the preload, and the tests that drive it. Listed
 			// after tooling, so its vite.config.ts stays in tooling.
 			{ "name": "desktop-e2e", "patterns": ["apps/desktop/e2e/**"] },
+			// The tests of the desktop app's install script, which is shell, like
+			// the scripts' tests: they run it with stand-ins on the PATH.
+			{ "name": "desktop-install", "patterns": ["apps/desktop/test/**"] },
 			// The app mockups (docs/app.md, "Look"): pages that show the design in
 			// a browser, not code of the app, so they may not import it.
 			{ "name": "mockups", "patterns": ["docs/mockups/**"] },
@@ -62,6 +65,7 @@
 			{ "from": "desktop-e2e", "allow": ["desktop", "core-entry"] },
 			{ "from": "actions", "allow": [] },
 			{ "from": "scripts", "allow": [] },
+			{ "from": "desktop-install", "allow": [] },
 			{ "from": "tooling", "allow": [] },
 			{ "from": "mockups", "allow": [] },
 		],
