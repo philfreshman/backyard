@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.ts";
+import { saveToken, token } from "./token-form.ts";
 
 const defaults = {
 	capacity: { maxParallelJobs: 3, whenFull: "offline", maxTotalJobs: 6 },
@@ -151,6 +152,62 @@ test("keeps job logs for a number of days core takes, and refuses no day at all 
 		{ type: "set-settings", settings: { logs: { keepDays: 7 } } },
 	]);
 });
+
+test("keeps a new app token without showing it again, and refuses a classic one with core's message", async ({
+	page,
+	core,
+}) => {
+	await core.open("/settings");
+	const tokenForm = section(page, "github").getByRole("form", {
+		name: "app token",
+	});
+	const field = tokenForm.getByLabel("app token value");
+	await expect(field).toHaveAttribute("type", "password");
+
+	await field.fill(classicToken);
+	await tokenForm.getByRole("button", { name: "save token" }).click();
+
+	await expect(tokenForm.getByRole("alert")).toHaveText(
+		"token: Must be a fine-grained token, which starts with github_pat_",
+	);
+	await expect(field).toHaveValue("");
+
+	await saveToken(tokenForm, token);
+
+	await expect(tokenForm.getByRole("alert")).toBeHidden();
+	expect(await core.sent("set-token")).toEqual([
+		{ type: "set-token", name: "app", token: classicToken },
+		{ type: "set-token", name: "app", token },
+	]);
+	expect(await page.content()).not.toContain("FAKE");
+});
+
+test("checks GitHub for waiting jobs as often as core takes", async ({
+	page,
+	core,
+}) => {
+	await core.open("/settings");
+	const github = section(page, "github");
+	const seconds = github.getByRole("textbox", {
+		name: "check for waiting jobs every",
+	});
+	await expect(seconds).toHaveValue("2");
+
+	await github.getByRole("button", { name: "less often" }).click();
+	await seconds.fill("0");
+	await seconds.press("Tab");
+
+	await expect(github.getByRole("alert")).toHaveText(
+		"settings.github.pollSeconds: Must be at least 1",
+	);
+	await expect(seconds).toHaveValue("3");
+	expect(await core.sent("set-settings")).toEqual([
+		{ type: "set-settings", settings: { github: { pollSeconds: 3 } } },
+		{ type: "set-settings", settings: { github: { pollSeconds: 0 } } },
+	]);
+});
+
+const classicToken = "ghp_FAKE_TEST_TOKEN_0123456789";
 
 /** A group of settings on the screen, such as `capacity`. */
 function section(page: Page, name: string) {
