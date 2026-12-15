@@ -10,14 +10,14 @@ import {
 } from "@backyard/core";
 import type { BackyardApi } from "../../shared/api.ts";
 
-type HistoryPage = ReadResult<"list-history">;
+type Finished = ReadResult<"list-history">["entries"][number];
 
 /** Core's state as a test sets it: changes to its status, its jobs, its history and its logs. */
 export interface CoreState {
 	status?: Partial<Status>;
 	jobs?: JobList;
-	/** The finished jobs, newest first, and how many there are. */
-	history?: HistoryPage;
+	/** Every finished job the history holds, newest first. */
+	history?: Finished[];
 	/** The log of each job so far, by its container's name, as core copies it. */
 	logs?: Record<string, string>;
 }
@@ -39,8 +39,8 @@ export class FakeApi implements BackyardApi {
 	answering = true;
 	/** What `list-jobs` answers. Its dates may be ISO text, as JSON makes them. */
 	jobs: JobList = { running: [], waiting: [] };
-	/** What `list-history` answers, up to the limit asked for. */
-	history: HistoryPage = { entries: [], total: 0 };
+	/** The finished jobs `list-history` answers from, newest first. */
+	history: Finished[] = [];
 	/** What `job-log` reads, by container. */
 	logs: Record<string, string> = {};
 
@@ -58,7 +58,10 @@ export class FakeApi implements BackyardApi {
 		const history = state.history ?? this.history;
 		answerSchema("status").parse({ ok: true, result: status });
 		answerSchema("list-jobs").parse({ ok: true, result: jobs });
-		answerSchema("list-history").parse({ ok: true, result: history });
+		answerSchema("list-history").parse({
+			ok: true,
+			result: { entries: history, total: history.length, repos: [] },
+		});
 		this.status = status;
 		this.jobs = jobs;
 		this.history = history;
@@ -84,11 +87,24 @@ export class FakeApi implements BackyardApi {
 				return this.status;
 			case "list-jobs":
 				return this.jobs;
-			case "list-history":
+			case "list-history": {
+				const matching = this.history.filter(
+					(entry) =>
+						(!request.repo || entry.repo === request.repo) &&
+						(!request.result || entry.result === request.result) &&
+						(!request.place || entry.place === request.place) &&
+						(!request.container ||
+							entry.logPath?.endsWith(`/${request.container}.log`)),
+				);
 				return {
-					entries: this.history.entries.slice(0, request.limit),
-					total: this.history.total,
+					entries: matching.slice(
+						request.offset,
+						request.offset + request.limit,
+					),
+					total: matching.length,
+					repos: [...new Set(this.history.map(({ repo }) => repo))].toSorted(),
 				};
+			}
 			case "job-log":
 				return this.#readLog(request.container, request.from);
 			case "cancel-run":

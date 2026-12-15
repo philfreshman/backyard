@@ -236,7 +236,7 @@ test("shows how the job ended once it is done, and keeps its steps and log", asy
 	const done = finished(1, "test", "failed", 72_000);
 	await core.set({
 		jobs: { running: [], waiting: [] },
-		history: { entries: [done], total: 1 },
+		history: [done],
 	});
 	await core.emit({ type: "job-finished", entry: done });
 
@@ -265,7 +265,7 @@ test("opened after its job ended, shows the job and how it ended from the histor
 		logPath: `/data/logs/${CONTAINER}.log`,
 	};
 	await core.open(`/jobs/${CONTAINER}`, {
-		history: { entries: [done], total: 1 },
+		history: [done],
 		logs: { [CONTAINER]: logOf(["all 48 passed"]) },
 	});
 

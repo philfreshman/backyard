@@ -23,7 +23,7 @@ export function jobsQuery(api: BackyardApi) {
 export function historyQuery(api: BackyardApi, limit: number) {
 	return queryOptions({
 		queryKey: ["history", limit],
-		queryFn: () => callCore(api, { type: "list-history", limit }),
+		queryFn: () => callCore(api, { type: "list-history", limit, offset: 0 }),
 		retry: false,
 	});
 }

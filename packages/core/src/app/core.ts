@@ -4,7 +4,7 @@ import {
 	RUNNER_VERSION,
 } from "../adapters/gates/gates.ts";
 import type { RepoName } from "../adapters/github/github.ts";
-import type { HistoryPage } from "../adapters/storage/history.ts";
+import type { HistoryPage, HistoryQuery } from "../adapters/storage/history.ts";
 import type { LogLines } from "../adapters/storage/job-logs.ts";
 import type { RepoList } from "../adapters/storage/repo-list.ts";
 import type { Store } from "../adapters/storage/store.ts";
@@ -194,11 +194,13 @@ export class Core {
 	}
 
 	/**
-	 * The newest finished jobs, at most `limit`, and how many the history
-	 * holds. Answers while core starts too: the history is a file of its own.
+	 * A page of the finished jobs that match `query`, newest first, how many
+	 * match, and every repo the history holds jobs of. Answers while core
+	 * starts too: the history is a file of its own.
 	 */
-	history(limit: number): HistoryPage {
-		return this.#adapters.history.list({ limit });
+	history(query: HistoryQuery): HistoryPage & { repos: RepoName[] } {
+		const { history } = this.#adapters;
+		return { ...history.list(query), repos: history.repos() };
 	}
 
 	/**

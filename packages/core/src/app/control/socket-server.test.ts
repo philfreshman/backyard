@@ -15,7 +15,10 @@ import {
 	MemoryStore,
 	MemoryTokens,
 } from "../../adapters/storage/fake.ts";
-import { SqliteHistory } from "../../adapters/storage/history.ts";
+import {
+	type NewHistoryEntry,
+	SqliteHistory,
+} from "../../adapters/storage/history.ts";
 import type { RepoList } from "../../adapters/storage/repo-list.ts";
 import { answerSchema, eventLineSchema } from "../../rules/messages.ts";
 import { settingsSchema } from "../../rules/settings.ts";
@@ -97,6 +100,28 @@ async function ask(message: object): Promise<unknown> {
 	return lines[0];
 }
 
+/** Job `job` of me/app's CI, passed on the Mac at `finishedAt`, with `changes`. */
+function finished(
+	job: string,
+	finishedAt: string,
+	changes: Partial<NewHistoryEntry> = {},
+): NewHistoryEntry {
+	return {
+		repo: "me/app",
+		workflow: "CI",
+		job,
+		branch: "main",
+		jobId: 1,
+		runUrl: "https://github.com/me/app/actions/runs/1",
+		place: "mac",
+		result: "passed",
+		finishedAt: new Date(finishedAt),
+		waitedMs: 1000,
+		durationMs: 60_000,
+		...changes,
+	};
+}
+
 describe("the control socket", () => {
 	test("answers status", async () => {
 		await serve([{ name: "me/app", paused: false, dockerAccess: false }]);
@@ -153,19 +178,6 @@ describe("the control socket carries each message to core", () => {
 
 	test("list-history answers the newest finished jobs first, at most limit, and how many there are", async () => {
 		const { history } = await serve();
-		const finished = (job: string, finishedAt: string) => ({
-			repo: "me/app",
-			workflow: "CI",
-			job,
-			branch: "main",
-			jobId: 1,
-			runUrl: "https://github.com/me/app/actions/runs/1",
-			place: "mac" as const,
-			result: "passed" as const,
-			finishedAt: new Date(finishedAt),
-			waitedMs: 1000,
-			durationMs: 60_000,
-		});
 		history.add(finished("lint", "2026-12-01T10:00:00Z"));
 		history.add(finished("test", "2026-12-01T10:05:00Z"));
 		history.add(finished("e2e", "2026-12-01T10:10:00Z"));
@@ -178,6 +190,103 @@ describe("the control socket carries each message to core", () => {
 			ok: true,
 			result: { entries: [{ job: "e2e" }, { job: "test" }], total: 3 },
 		});
+	});
+
+	test("list-history filters by repo, result and place, pages with offset, and counts the jobs that match", async () => {
+		const { history } = await serve();
+		history.add(finished("lint", "2026-12-01T10:00:00Z", { result: "failed" }));
+		history.add(finished("test", "2026-12-01T10:05:00Z", { result: "failed" }));
+		history.add(finished("e2e", "2026-12-01T10:10:00Z", { result: "failed" }));
+		history.add(finished("unit", "2026-12-01T10:15:00Z"));
+		history.add(
+			finished("lint", "2026-12-01T10:20:00Z", {
+				repo: "me/site",
+				result: "failed",
+			}),
+		);
+		history.add(
+			finished("lint", "2026-12-01T10:25:00Z", {
+				result: "failed",
+				place: "github",
+			}),
+		);
+
+		const answer = answerSchema("list-history").parse(
+			await ask({
+				type: "list-history",
+				repo: "me/app",
+				result: "failed",
+				place: "mac",
+				limit: 2,
+				offset: 1,
+			}),
+		);
+
+		expect(answer).toMatchObject({
+			ok: true,
+			result: { entries: [{ job: "test" }, { job: "lint" }], total: 3 },
+		});
+	});
+
+	test("list-history names every repo the history holds jobs of, whatever the filters", async () => {
+		const { history } = await serve();
+		const ofRepo = (repo: string) =>
+			finished("test", "2026-12-01T10:00:00Z", { repo });
+		history.add(ofRepo("me/site"));
+		history.add(ofRepo("me/app"));
+		history.add(ofRepo("me/site"));
+
+		const answer = answerSchema("list-history").parse(
+			await ask({ type: "list-history", repo: "me/app" }),
+		);
+
+		expect(answer).toMatchObject({
+			ok: true,
+			result: { repos: ["me/app", "me/site"] },
+		});
+	});
+
+	test("list-history finds the job whose log is a container's", async () => {
+		const { history } = await serve();
+		history.add(
+			finished("test", "2026-12-01T10:00:00Z", {
+				logPath: "/data/logs/backyard-me-app-1.log",
+			}),
+		);
+		history.add(
+			finished("lint", "2026-12-01T10:05:00Z", {
+				logPath: "/data/logs/backyard-me-app-2.log",
+			}),
+		);
+
+		const answer = answerSchema("list-history").parse(
+			await ask({ type: "list-history", container: "backyard-me-app-1" }),
+		);
+
+		expect(answer).toMatchObject({
+			ok: true,
+			result: { entries: [{ job: "test" }], total: 1 },
+		});
+	});
+
+	test("list-history refuses a filter it does not know, a result or place outside its list, and a page outside its bounds", async () => {
+		await serve();
+
+		for (const fields of [
+			{ workflow: "CI" },
+			{ result: "skipped" },
+			{ place: "cloud" },
+			{ limit: 0 },
+			{ limit: 201 },
+			{ offset: -1 },
+			{ offset: 1.5 },
+			{ container: "../settings" },
+		]) {
+			expect(await ask({ type: "list-history", ...fields })).toMatchObject({
+				ok: false,
+				error: { code: "invalid-message" },
+			});
+		}
 	});
 
 	test("cancel-run cancels a run of a repo Backyard serves on GitHub", async () => {

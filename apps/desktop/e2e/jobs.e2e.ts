@@ -99,7 +99,7 @@ test("a job moves from waiting to running to done", async ({ page, core }) => {
 	const done = finished(1, "test", "passed", 72_000);
 	await core.set({
 		jobs: onlyRunning(),
-		history: { entries: [done], total: 1 },
+		history: [done],
 	});
 	await core.emit({ type: "job-finished", entry: done });
 	await expect(runningJobs).not.toContainText("CI › test", { timeout: 1000 });
