@@ -1,7 +1,7 @@
 import { type FormEvent, useState } from "react";
 import type { BackyardApi } from "../../../shared/api.ts";
-import { formText } from "./form-text.ts";
-import { useRepoChange } from "./repo-change.ts";
+import { useRepoChange } from "../core-change.ts";
+import { formText } from "../form-text.ts";
 
 /**
  * Sets or replaces the RUNNER_STATUS_TOKEN value (`set-token`), which core

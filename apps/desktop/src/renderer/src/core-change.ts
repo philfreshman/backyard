@@ -1,8 +1,8 @@
 import type { CallRequest } from "@backyard/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import type { BackyardApi } from "../../../shared/api.ts";
-import { callCore } from "../core-call.ts";
+import type { BackyardApi } from "../../shared/api.ts";
+import { callCore } from "./core-call.ts";
 
 /**
  * Sends a change to core, such as `pause`, then asks for core's status

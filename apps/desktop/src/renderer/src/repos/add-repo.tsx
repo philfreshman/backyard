@@ -1,7 +1,7 @@
 import type { FormEvent } from "react";
 import type { BackyardApi } from "../../../shared/api.ts";
-import { formText } from "./form-text.ts";
-import { useRepoChange } from "./repo-change.ts";
+import { useRepoChange } from "../core-change.ts";
+import { formText } from "../form-text.ts";
 
 /**
  * "+ add repo": core sets the repo's RUNNER_STATUS_TOKEN secret and

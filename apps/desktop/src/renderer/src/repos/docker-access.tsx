@@ -2,7 +2,7 @@ import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { Switch } from "@base-ui/react/switch";
 import { useState } from "react";
 import type { BackyardApi } from "../../../shared/api.ts";
-import { useRepoChange } from "./repo-change.ts";
+import { useRepoChange } from "../core-change.ts";
 
 interface DockerAccessProps {
 	api: BackyardApi;

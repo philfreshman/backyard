@@ -1,11 +1,11 @@
 import type { Status } from "@backyard/core";
 import { useQuery } from "@tanstack/react-query";
 import type { BackyardApi } from "../../../shared/api.ts";
+import { useRepoChange } from "../core-change.ts";
 import { statusQuery } from "../status.ts";
 import { AddRepo } from "./add-repo.tsx";
 import { DockerAccess } from "./docker-access.tsx";
 import { RemoveRepo } from "./remove-repo.tsx";
-import { useRepoChange } from "./repo-change.ts";
 import { RunnerStatusToken } from "./runner-status-token.tsx";
 import "../styles/controls.css";
 import "../styles/jobs.css";
