@@ -80,6 +80,16 @@ export interface History {
 	repos(): RepoName[];
 	/** Forgets the log paths of the jobs whose log file was deleted. */
 	forgetLogs(paths: readonly string[]): void;
+	/**
+	 * Whether a job of `repo` with this workflow and job name ran on the Mac
+	 * before. A repo's name matches in any case.
+	 */
+	ranOnMac(repo: RepoName, workflow: string, job: string): boolean;
+	/**
+	 * Whether a job of the run at `runUrl` was drained on quit. A re-run
+	 * keeps its run's link.
+	 */
+	wasDrained(runUrl: string): boolean;
 }
 
 /** A row of the `jobs` table. */
@@ -290,6 +300,28 @@ export class SqliteHistory implements History {
 			"UPDATE jobs SET log_path = NULL WHERE log_path = ?",
 		);
 		for (const path of paths) forget.run(path);
+	}
+
+	ranOnMac(repo: RepoName, workflow: string, job: string): boolean {
+		return this.#holds(
+			`repo = :repo COLLATE NOCASE AND workflow = :workflow AND job = :job
+			AND place = 'mac'`,
+			{ repo, workflow, job },
+		);
+	}
+
+	wasDrained(runUrl: string): boolean {
+		return this.#holds("run_url = :runUrl AND github_reason = 'drained'", {
+			runUrl,
+		});
+	}
+
+	/** Whether a job matches `where`, with its named parameters. */
+	#holds(where: string, parameters: Record<string, string>): boolean {
+		const row = this.#database
+			.prepare(`SELECT 1 FROM jobs WHERE ${where} LIMIT 1`)
+			.get(parameters);
+		return row !== undefined;
 	}
 
 	/** Closes the database file. */
