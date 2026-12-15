@@ -399,6 +399,48 @@ describe("a secret as an argument", () => {
 	});
 });
 
+describe("docker-access", () => {
+	test("on turns Docker access of a repo on, for its jobs from now on", async () => {
+		const received = await fakeApp(() => ok(null));
+
+		const { code, stdout } = await cli(["docker-access", "me/app", "on"]);
+
+		expect(code).toBe(0);
+		expect(received).toEqual([
+			{ type: "set-docker-access", repo: "me/app", dockerAccess: true },
+		]);
+		expect(stdout).toBe(
+			"Turned on Docker access for me/app: its jobs from now on get their own Docker, which runs any image and any code with the repo's secrets.\n",
+		);
+	});
+
+	test("off turns it off, for its jobs from now on", async () => {
+		const received = await fakeApp(() => ok(null));
+
+		const { code, stdout } = await cli(["docker-access", "me/app", "off"]);
+
+		expect(code).toBe(0);
+		expect(received).toEqual([
+			{ type: "set-docker-access", repo: "me/app", dockerAccess: false },
+		]);
+		expect(stdout).toBe(
+			"Turned off Docker access for me/app: its jobs from now on get no Docker.\n",
+		);
+	});
+
+	test("anything but on or off is refused, and sends nothing", async () => {
+		const received = await fakeApp(() => ok(null));
+
+		const { code, stderr } = await cli(["docker-access", "me/app", "yes"]);
+
+		expect(code).toBe(2);
+		expect(received).toEqual([]);
+		expect(stderr).toBe(
+			"Say on or off.\nUsage: backyard docker-access owner/name on|off\n",
+		);
+	});
+});
+
 describe("usage", () => {
 	test("help lists every command", async () => {
 		const { code, stdout } = await cli(["help"]);
@@ -410,6 +452,7 @@ describe("usage", () => {
 			"status",
 			"pause",
 			"resume",
+			"docker-access",
 			"token set",
 		]) {
 			expect(stdout).toContain(`backyard ${command}`);

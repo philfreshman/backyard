@@ -140,6 +140,23 @@ const commands: Record<string, Command> = {
 			stdout.write(`Resumed ${repo ?? "Backyard"}.\n`);
 		},
 	},
+	"docker-access": {
+		usage: "docker-access owner/name on|off",
+		summary: "Give a repo's jobs their own Docker, or take it away",
+		positionals: { min: 2, max: 2 },
+		async run({ call, positionals: [repo = "", turn], stdout }) {
+			if (turn !== "on" && turn !== "off") {
+				throw new UsageError("Say on or off.");
+			}
+			const dockerAccess = turn === "on";
+			await call({ type: "set-docker-access", repo, dockerAccess });
+			stdout.write(
+				dockerAccess
+					? `Turned on Docker access for ${repo}: its jobs from now on get their own Docker, which runs any image and any code with the repo's secrets.\n`
+					: `Turned off Docker access for ${repo}: its jobs from now on get no Docker.\n`,
+			);
+		},
+	},
 	token: {
 		usage: "token set [runner-status]",
 		summary:
