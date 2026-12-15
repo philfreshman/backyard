@@ -55,8 +55,8 @@ const NEWLINE = 0x0a;
 /**
  * Stands in for the preload's API, and core behind it, in the window's
  * tests: answers `status`, `list-jobs`, `list-history` and `job-log` from
- * the state a test gives it, pauses and resumes repos as core does, and
- * takes `cancel-run`, which changes nothing.
+ * the state a test gives it, removes, pauses and resumes repos as core
+ * does, and takes `cancel-run`, which changes nothing.
  * It reads each message with core's parser, so a message core would refuse
  * gets core's error answer, and a test can script an error answer.
  */
@@ -141,6 +141,7 @@ export class FakeApi implements BackyardApi {
 		"list-jobs": () => this.jobs,
 		"list-history": (request) => this.#listHistory(request),
 		"job-log": ({ container, from }) => this.#readLog(container, from),
+		"remove-repo": ({ repo }) => this.#removeRepo(repo),
 		pause: ({ repo }) => this.#setPaused(repo, true),
 		resume: ({ repo }) => this.#setPaused(repo, false),
 		"cancel-run": () => null,
@@ -171,6 +172,13 @@ export class FakeApi implements BackyardApi {
 			total: matching.length,
 			repos: [...new Set(this.history.map(({ repo }) => repo))].toSorted(),
 		};
+	}
+
+	/** Removes the repo the fake serves by that name, as core does. */
+	#removeRepo(name: string): null {
+		const removed = this.#served(name);
+		this.#setRepos(this.status.repos.filter((repo) => repo !== removed));
+		return null;
 	}
 
 	/** Pauses or resumes one repo, or Backyard as a whole without one, as core does. */

@@ -2,6 +2,7 @@ import type { Status } from "@backyard/core";
 import { useQuery } from "@tanstack/react-query";
 import type { BackyardApi } from "../../../shared/api.ts";
 import { statusQuery } from "../status.ts";
+import { RemoveRepo } from "./remove-repo.tsx";
 import { useRepoChange } from "./repo-change.ts";
 import "../styles/controls.css";
 import "../styles/jobs.css";
@@ -66,7 +67,7 @@ function RepoRow({ api, repo }: RepoProps) {
 	);
 }
 
-/** Pause or resume the repo, and why core refused it. */
+/** Pause or resume the repo, remove it, and why core refused it. */
 function RepoActions({ api, repo }: RepoProps) {
 	const { change, error, pending } = useRepoChange(api);
 	const pause = repo.paused ? "resume" : "pause";
@@ -81,6 +82,11 @@ function RepoActions({ api, repo }: RepoProps) {
 				>
 					{pause}
 				</button>
+				<RemoveRepo
+					repo={repo.name}
+					disabled={pending}
+					onRemove={() => void change({ type: "remove-repo", repo: repo.name })}
+				/>
 				{error && (
 					<span role="alert" className="tone-failed">
 						{error}

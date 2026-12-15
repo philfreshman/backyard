@@ -82,6 +82,33 @@ test("shows why core refused a change, and leaves the repo as it was", async ({
 	await expect(row.getByRole("cell").nth(1)).toHaveText("● online");
 });
 
+test("removes a repo once you confirm it", async ({ page, core }) => {
+	await core.open("/repos", {
+		status: {
+			repos: [
+				{ ...app, gate: "online" },
+				{ ...app, name: "me/site", gate: "online" },
+			],
+		},
+	});
+	const row = rows(page).first();
+
+	await row.getByRole("button", { name: "remove" }).click();
+	const dialog = page.getByRole("alertdialog", { name: "Remove me/app?" });
+	await dialog.getByRole("button", { name: "keep it" }).click();
+
+	await expect(dialog).toBeHidden();
+	expect(await core.sent("remove-repo")).toEqual([]);
+
+	await row.getByRole("button", { name: "remove" }).click();
+	await dialog.getByRole("button", { name: "remove" }).click();
+
+	await expect(rows(page).getByRole("cell").first()).toHaveText("me/site");
+	expect(await core.sent("remove-repo")).toEqual([
+		{ type: "remove-repo", repo: "me/app" },
+	]);
+});
+
 function rows(page: Page) {
 	return page
 		.getByRole("table", { name: "repos" })
