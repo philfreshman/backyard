@@ -9,7 +9,6 @@ import type { LogLines } from "../adapters/storage/job-logs.ts";
 import type { RepoList } from "../adapters/storage/repo-list.ts";
 import type { Store } from "../adapters/storage/store.ts";
 import type { TokenName, Tokens } from "../adapters/storage/tokens.ts";
-import { describeIssues } from "../rules/issues.ts";
 import type { JobList, Status } from "../rules/messages.ts";
 import { nextRoundDelay } from "../rules/polling.ts";
 import {
@@ -319,13 +318,11 @@ export class Core {
 	changeSettings(change: SettingsChange): Promise<Settings> {
 		return this.#change(async (loop) => {
 			const result = changeSettings(this.#settings, change);
-			if (!result.success) {
-				throw new CoreError("invalid-settings", describeIssues(result.error));
-			}
-			await this.#adapters.settings.save(result.data);
-			this.#settings = result.data;
-			await loop.setSettings(result.data);
-			return result.data;
+			if (!result.ok) throw new CoreError("invalid-settings", result.message);
+			await this.#adapters.settings.save(result.settings);
+			this.#settings = result.settings;
+			await loop.setSettings(result.settings);
+			return result.settings;
 		});
 	}
 

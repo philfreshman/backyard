@@ -8,6 +8,7 @@ import { reposFile, settingsFile } from "./json-file.ts";
 
 const defaults: Settings = {
 	capacity: { maxParallelJobs: 3, whenFull: "offline", maxTotalJobs: 6 },
+	app: { keepAwake: true, drainOnQuit: true, menuBarIcon: false },
 	github: { pollSeconds: 2 },
 	logs: { keepDays: 30, maxCopyMegabytes: 100, maxJobFolderMegabytes: 1024 },
 };
@@ -33,6 +34,7 @@ describe("settingsFile", () => {
 	test("reads back what it saved", async () => {
 		const changed = {
 			capacity: { maxParallelJobs: 2, whenFull: "queue", maxTotalJobs: 4 },
+			app: { keepAwake: false, drainOnQuit: false, menuBarIcon: true },
 			github: { pollSeconds: 5 },
 			logs: { keepDays: 7, maxCopyMegabytes: 10, maxJobFolderMegabytes: 50 },
 		} as const;

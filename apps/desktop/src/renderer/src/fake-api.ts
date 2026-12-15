@@ -283,6 +283,7 @@ export function statusWith(changes: Partial<Status> = {}): Status {
 		load: { running: 0, waiting: 0 },
 		settings: {
 			capacity: { maxParallelJobs: 3, whenFull: "offline", maxTotalJobs: 6 },
+			app: { keepAwake: true, drainOnQuit: true, menuBarIcon: false },
 			github: { pollSeconds: 2 },
 			logs: {
 				keepDays: 30,

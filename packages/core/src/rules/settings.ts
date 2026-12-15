@@ -1,5 +1,19 @@
 import * as z from "zod";
 import { capacitySettingsFields, capacitySettingsSchema } from "./capacity.ts";
+import { describeIssues } from "./issues.ts";
+
+/**
+ * Each app setting on its own, without its default. Start at login is not
+ * one of them: macOS keeps it, as the app's login item.
+ */
+const appFields = z.object({
+	/** Keep the Mac awake while the app has accepted jobs (#37). */
+	keepAwake: z.boolean(),
+	/** Before quitting, send the jobs waiting for the Mac to GitHub (#37). */
+	drainOnQuit: z.boolean(),
+	/** Show the menu bar icon (#38). */
+	menuBarIcon: z.boolean(),
+});
 
 /** Each GitHub setting on its own, without its default. */
 const githubFields = z.object({
@@ -32,6 +46,13 @@ const logsFields = z.object({
  */
 export const settingsSchema = z.object({
 	capacity: capacitySettingsSchema.prefault({}),
+	app: z
+		.object({
+			keepAwake: appFields.shape.keepAwake.default(true),
+			drainOnQuit: appFields.shape.drainOnQuit.default(true),
+			menuBarIcon: appFields.shape.menuBarIcon.default(false),
+		})
+		.prefault({}),
 	github: z
 		.object({ pollSeconds: githubFields.shape.pollSeconds.default(2) })
 		.prefault({}),
@@ -54,6 +75,7 @@ export type Settings = z.infer<typeof settingsSchema>;
  */
 export const settingsChangeSchema = z.strictObject({
 	capacity: capacitySettingsFields.strict().partial().optional(),
+	app: appFields.strict().partial().optional(),
 	github: githubFields.strict().partial().optional(),
 	logs: logsFields.strict().partial().optional(),
 });
@@ -61,16 +83,20 @@ export const settingsChangeSchema = z.strictObject({
 export type SettingsChange = z.infer<typeof settingsChangeSchema>;
 
 /**
- * `settings` with `change` applied, or the issues that make the result
- * invalid, such as max total jobs below max parallel jobs in Queue mode.
+ * `settings` with `change` applied, or why the result is invalid, such as
+ * max total jobs below max parallel jobs in Queue mode, as one line for me.
  */
 export function changeSettings(
 	settings: Settings,
 	change: SettingsChange,
-): z.ZodSafeParseResult<Settings> {
-	return settingsSchema.safeParse({
+): { ok: true; settings: Settings } | { ok: false; message: string } {
+	const result = settingsSchema.safeParse({
 		capacity: { ...settings.capacity, ...change.capacity },
+		app: { ...settings.app, ...change.app },
 		github: { ...settings.github, ...change.github },
 		logs: { ...settings.logs, ...change.logs },
 	});
+	return result.success
+		? { ok: true, settings: result.data }
+		: { ok: false, message: describeIssues(result.error) };
 }
