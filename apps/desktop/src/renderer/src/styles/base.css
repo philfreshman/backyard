@@ -96,3 +96,15 @@ a:hover {
 .tone-github {
 	color: var(--color-github);
 }
+
+/*
+ * What Base UI's own <style> element would set, which the window tells it not
+ * to render (CSPProvider in router.tsx): the policy refuses inline styles.
+ */
+.base-ui-disable-scrollbar {
+	scrollbar-width: none;
+}
+
+.base-ui-disable-scrollbar::-webkit-scrollbar {
+	display: none;
+}

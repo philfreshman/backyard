@@ -1,3 +1,4 @@
+import { CSPProvider } from "@base-ui/react/csp-provider";
 import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	createRootRouteWithContext,
@@ -9,6 +10,7 @@ import {
 import { useEffect } from "react";
 import type { BackyardApi } from "../../shared/api.ts";
 import { EventLog } from "./event-log.ts";
+import { HistoryScreen } from "./history/history-screen.tsx";
 import { JobDetail } from "./jobs/job-detail.tsx";
 import { JobsScreen } from "./jobs/jobs-screen.tsx";
 import { Screen } from "./screen.tsx";
@@ -68,9 +70,21 @@ const jobDetailRoute = createRoute({
 	},
 });
 
+const historyRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/history",
+	component: function History() {
+		const { api } = historyRoute.useRouteContext();
+		return (
+			<Screen title="History" command="backyard history">
+				<HistoryScreen api={api} />
+			</Screen>
+		);
+	},
+});
+
 /** The other screens of the sidebar, in its order. */
 const screens = [
-	{ path: "/history", title: "History", command: "backyard history" },
 	{ path: "/repos", title: "Repos", command: "backyard repos" },
 	{ path: "/settings", title: "Settings", command: "backyard config" },
 ] as const;
@@ -78,6 +92,7 @@ const screens = [
 const routeTree = rootRoute.addChildren([
 	jobsRoute,
 	jobDetailRoute,
+	historyRoute,
 	...screens.map(({ path, title, command }) =>
 		createRoute({
 			getParentRoute: () => rootRoute,
@@ -100,9 +115,13 @@ export function createAppRouter({ history, ...context }: AppRouterOptions) {
 		// From before the first screen shows, and as long as the window's page.
 		context: { ...context, events: new EventLog(context.api) },
 		Wrap: ({ children }) => (
-			<QueryClientProvider client={context.queryClient}>
-				{children}
-			</QueryClientProvider>
+			// The window's Content Security Policy refuses inline styles, so Base UI
+			// renders no <style> element of its own; the window's CSS covers it.
+			<CSPProvider disableStyleElements>
+				<QueryClientProvider client={context.queryClient}>
+					{children}
+				</QueryClientProvider>
+			</CSPProvider>
 		),
 	});
 }

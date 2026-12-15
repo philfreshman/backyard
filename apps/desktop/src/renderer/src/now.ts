@@ -25,6 +25,17 @@ export function formatClockTime(at: Date): string {
 	return at.toLocaleTimeString("en-GB", { hour12: false });
 }
 
+/** `11 Dec, 10:02`, in the Mac's time zone. */
+export function formatDayTime(at: Date): string {
+	return at.toLocaleString("en-GB", {
+		day: "numeric",
+		month: "short",
+		hour: "2-digit",
+		minute: "2-digit",
+		hour12: false,
+	});
+}
+
 function pad(value: number): string {
 	return String(value).padStart(2, "0");
 }
