@@ -6,6 +6,10 @@ import { GateError, RUNNER_VERSION } from "../adapters/gates/gates.ts";
 import { FakeGitHub } from "../adapters/github/fake.ts";
 import { GitHubError } from "../adapters/github/github.ts";
 import {
+	type LoginItem,
+	memoryLoginItem,
+} from "../adapters/login-item/login-item.ts";
+import {
 	FakeJobFolders,
 	FakeJobLogs,
 	MemoryStore,
@@ -67,6 +71,7 @@ interface Fakes {
 	engine: FakeContainerEngine;
 	clock: FakeClock;
 	tokens: MemoryTokens;
+	loginItem: LoginItem;
 }
 
 function coreWith(repos: RepoList["repos"], fakes: Partial<Fakes> = {}) {
@@ -81,6 +86,7 @@ function coreWith(repos: RepoList["repos"], fakes: Partial<Fakes> = {}) {
 		jobFolders: new FakeJobFolders(),
 		clock: new FakeClock(),
 		tokens: new MemoryTokens({ runnerStatus: "status-token" }),
+		loginItem: memoryLoginItem(),
 		...fakes,
 	};
 	const core = new Core(all);
@@ -668,11 +674,26 @@ describe("Core status", () => {
 			dockerReady: true,
 			load: { running: 0, waiting: 0 },
 			settings: defaultSettings,
+			startAtLogin: false,
 			repos: [
 				{ ...repo("me/app"), gate: "online" },
 				{ ...repo("me/site", true), gate: "offline" },
 			],
 		});
+	});
+
+	test("start at login is the app's login item, which a change turns on and off, even while core starts", () => {
+		const loginItem = memoryLoginItem();
+		const { core } = coreWith([], { loginItem });
+
+		core.setStartAtLogin(true);
+
+		expect(loginItem.isOn()).toBe(true);
+		expect(core.status().startAtLogin).toBe(true);
+
+		loginItem.turn(false);
+
+		expect(core.status().startAtLogin).toBe(false);
 	});
 
 	test("status of a core that could not start says why", async () => {

@@ -23,6 +23,7 @@ import {
 } from "electron";
 import { runHost } from "./host.ts";
 import { forwardEvents, serveCalls } from "./ipc.ts";
+import { chooseLoginItem } from "./login-item.ts";
 import { guardWindow, windowPreferences } from "./window-security.ts";
 import { keepWindow } from "./window.ts";
 
@@ -47,7 +48,13 @@ nativeTheme.themeSource = "dark";
 void runHost({
 	app,
 	openCore: () =>
-		new Core(openAdapters({ dataFolder: data, encryption: safeStorage })),
+		new Core(
+			openAdapters({
+				dataFolder: data,
+				encryption: safeStorage,
+				loginItem: chooseLoginItem(app),
+			}),
+		),
 	serveControl: (core) => serveControlSocket({ path: socketPath(data), core }),
 	showMenu: () =>
 		Menu.setApplicationMenu(

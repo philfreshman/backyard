@@ -9,6 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { memoryLoginItem } from "../adapters/login-item/login-item.ts";
 import type { Encryption } from "../adapters/storage/tokens.ts";
 import { openAdapters } from "./open-adapters.ts";
 
@@ -30,7 +31,11 @@ afterEach(async () => {
 
 describe("openAdapters", () => {
 	test("keeps the settings, the repo list and the history in the data folder", async () => {
-		const adapters = openAdapters({ dataFolder, encryption: reversing });
+		const adapters = openAdapters({
+			dataFolder,
+			encryption: reversing,
+			loginItem: memoryLoginItem(),
+		});
 
 		await adapters.repos.save({
 			repos: [{ name: "me/app", paused: false, dockerAccess: false }],
@@ -45,7 +50,11 @@ describe("openAdapters", () => {
 	});
 
 	test("keeps the tokens in the data folder, encrypted with the encryption passed in", async () => {
-		const { tokens } = openAdapters({ dataFolder, encryption: reversing });
+		const { tokens } = openAdapters({
+			dataFolder,
+			encryption: reversing,
+			loginItem: memoryLoginItem(),
+		});
 
 		await tokens.set("app", "github_pat_secret");
 
@@ -58,7 +67,11 @@ describe("openAdapters", () => {
 	});
 
 	test("the GitHub adapter says so when no app token is set, before it calls GitHub", async () => {
-		const { github } = openAdapters({ dataFolder, encryption: reversing });
+		const { github } = openAdapters({
+			dataFolder,
+			encryption: reversing,
+			loginItem: memoryLoginItem(),
+		});
 
 		await expect(github.createRegistrationToken("me/app")).rejects.toThrow(
 			"No GitHub token is set",
@@ -71,7 +84,11 @@ describe("openAdapters", () => {
 		await writeFile(join(gate, ".runner"), "{}");
 		// Above the highest PID of macOS and Linux, so no process has it.
 		await writeFile(join(gate, "listener.pid"), "99999999");
-		const { gates } = openAdapters({ dataFolder, encryption: reversing });
+		const { gates } = openAdapters({
+			dataFolder,
+			encryption: reversing,
+			loginItem: memoryLoginItem(),
+		});
 
 		await gates.stopLeftovers();
 
@@ -79,7 +96,11 @@ describe("openAdapters", () => {
 	});
 
 	test("keeps the job logs in the data folder", async () => {
-		const { jobLogs } = openAdapters({ dataFolder, encryption: reversing });
+		const { jobLogs } = openAdapters({
+			dataFolder,
+			encryption: reversing,
+			loginItem: memoryLoginItem(),
+		});
 
 		expect(await jobLogs.logFile("backyard-job-1")).toBe(
 			join(dataFolder, "logs", "backyard-job-1.log"),
@@ -87,7 +108,11 @@ describe("openAdapters", () => {
 	});
 
 	test("keeps the job folders in the data folder", async () => {
-		const { jobFolders } = openAdapters({ dataFolder, encryption: reversing });
+		const { jobFolders } = openAdapters({
+			dataFolder,
+			encryption: reversing,
+			loginItem: memoryLoginItem(),
+		});
 
 		expect(await jobFolders.create("backyard-0a1b2c3d")).toBe(
 			join(dataFolder, "job-folders", "backyard-0a1b2c3d"),

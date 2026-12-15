@@ -4,6 +4,7 @@ import {
 	RUNNER_VERSION,
 } from "../adapters/gates/gates.ts";
 import type { RepoName } from "../adapters/github/github.ts";
+import type { LoginItem } from "../adapters/login-item/login-item.ts";
 import type { HistoryPage, HistoryQuery } from "../adapters/storage/history.ts";
 import type { LogLines } from "../adapters/storage/job-logs.ts";
 import type { RepoList } from "../adapters/storage/repo-list.ts";
@@ -27,6 +28,7 @@ export interface CoreAdapters extends JobLoopAdapters {
 	settings: Store<Settings>;
 	repos: Store<RepoList>;
 	tokens: Tokens;
+	loginItem: LoginItem;
 }
 
 /** What core reports, for the console now and the window and CLI later. */
@@ -171,6 +173,7 @@ export class Core {
 			dockerReady: loop?.dockerReady ?? false,
 			load: loop?.load() ?? { running: 0, waiting: 0 },
 			settings: this.#settings,
+			startAtLogin: this.#adapters.loginItem.isOn(),
 			repos: this.#repos.map((repo) => ({
 				...repo,
 				gate: this.#gateStates.get(repo.name) ?? "offline",
@@ -283,6 +286,14 @@ export class Core {
 		return this.#change(() =>
 			this.#adapters.github.cancelRun(this.#served(repo).name, runId),
 		);
+	}
+
+	/**
+	 * Has macOS open Backyard when I log in, or not. Core keeps nothing of it,
+	 * so it may change while core starts too.
+	 */
+	setStartAtLogin(on: boolean): void {
+		this.#adapters.loginItem.turn(on);
 	}
 
 	/**

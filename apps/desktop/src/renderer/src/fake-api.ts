@@ -305,6 +305,7 @@ export function statusWith(changes: Partial<Status> = {}): Status {
 				maxJobFolderMegabytes: 1024,
 			},
 		},
+		startAtLogin: false,
 		repos: [],
 		...changes,
 	};

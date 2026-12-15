@@ -75,6 +75,7 @@ const status = {
 	dockerReady: true,
 	load: { running: 1, waiting: 1 },
 	settings,
+	startAtLogin: false,
 	repos: [
 		{ name: "me/app", paused: false, dockerAccess: false, gate: "online" },
 		{ name: "me/lib", paused: true, dockerAccess: true, gate: "offline" },

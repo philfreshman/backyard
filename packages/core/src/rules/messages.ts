@@ -30,6 +30,8 @@ export const statusSchema = z.object({
 	/** The jobs the Mac holds, as the capacity rule counts them. */
 	load: z.object({ running: z.int(), waiting: z.int() }),
 	settings: settingsSchema,
+	/** macOS opens Backyard when I log in. */
+	startAtLogin: z.boolean(),
 	repos: z.array(repoSchema.extend({ gate: gateStateSchema })),
 });
 
@@ -276,6 +278,11 @@ const requestSchemas = {
 		type: z.literal("set-settings"),
 		settings: settingsChangeSchema,
 	}),
+	/** Has macOS open Backyard when I log in, or not. Answers `null`. */
+	"set-start-at-login": z.strictObject({
+		type: z.literal("set-start-at-login"),
+		startAtLogin: z.boolean(),
+	}),
 	/**
 	 * Keeps the app's GitHub token or the `RUNNER_STATUS_TOKEN` value; a new
 	 * `RUNNER_STATUS_TOKEN` goes into every repo at once. Answers the repos
@@ -313,6 +320,7 @@ const resultSchemas = {
 	"set-docker-access": z.null(),
 	"cancel-run": z.null(),
 	"set-settings": settingsSchema,
+	"set-start-at-login": z.null(),
 	"set-token": z.object({
 		/** The repos whose `RUNNER_STATUS_TOKEN` could not be set, and why. */
 		failedRepos: z.array(

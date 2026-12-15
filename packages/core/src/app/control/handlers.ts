@@ -26,6 +26,7 @@ export type ControlledCore = Pick<
 	| "setDockerAccess"
 	| "cancelRun"
 	| "changeSettings"
+	| "setStartAtLogin"
 	| "setToken"
 	| "onEvent"
 >;
@@ -68,6 +69,10 @@ const handlers: {
 		return null;
 	},
 	"set-settings": (core, { settings }) => core.changeSettings(settings),
+	"set-start-at-login": (core, { startAtLogin }) => {
+		core.setStartAtLogin(startAtLogin);
+		return null;
+	},
 	"set-token": (core, { name, token }) => core.setToken(name, token),
 };
 

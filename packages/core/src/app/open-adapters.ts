@@ -8,6 +8,7 @@ import { NodeFiles } from "../adapters/gates/node-files.ts";
 import { NodeProcesses } from "../adapters/gates/node-processes.ts";
 import { RunnerGates } from "../adapters/gates/runner-gates.ts";
 import { OctokitGitHub } from "../adapters/github/octokit.ts";
+import type { LoginItem } from "../adapters/login-item/login-item.ts";
 import { openHistory } from "../adapters/storage/history.ts";
 import { jobFolders } from "../adapters/storage/job-folders.ts";
 import { jobLogs } from "../adapters/storage/job-logs.ts";
@@ -25,6 +26,8 @@ export interface OpenAdaptersOptions {
 	dataFolder: string;
 	/** Encrypts the GitHub tokens: Electron's `safeStorage` in the desktop app. */
 	encryption: Encryption;
+	/** Start at login: the app's login item, which Electron reaches. */
+	loginItem: LoginItem;
 }
 
 /**
@@ -57,6 +60,7 @@ export function openAdapters(options: OpenAdaptersOptions): CoreAdapters {
 		jobLogs: jobLogs(dataFolder),
 		jobFolders: jobFolders(dataFolder),
 		clock: systemClock,
+		loginItem: options.loginItem,
 	};
 }
 
