@@ -11,6 +11,7 @@ export {
 	type ErrorCode,
 	eventLineSchema,
 	type JobList,
+	parseRequest,
 	type ReadAnswer,
 	type ReadEvent,
 	type ReadResult,

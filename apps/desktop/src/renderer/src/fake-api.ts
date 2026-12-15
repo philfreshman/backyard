@@ -1,8 +1,10 @@
 import {
 	answerSchema,
 	type CallRequest,
+	type ErrorCode,
 	eventLineSchema,
 	type JobList,
+	parseRequest,
 	type ReadAnswer,
 	type ReadResult,
 	type ReadEvent,
@@ -11,6 +13,8 @@ import {
 import type { BackyardApi } from "../../shared/api.ts";
 
 type Finished = ReadResult<"list-history">["entries"][number];
+
+type ErrorAnswer = Extract<ReadAnswer<"status">, { ok: false }>;
 
 /** Core's state as a test sets it: changes to its status, its jobs, its history and its logs. */
 export interface CoreState {
@@ -30,6 +34,8 @@ const NEWLINE = 0x0a;
  * Stands in for the preload's API, and core behind it, in the window's
  * tests: answers `status`, `list-jobs`, `list-history` and `job-log` from
  * the state a test gives it, and takes `cancel-run`, which changes nothing.
+ * It reads each message with core's parser, so a message core would refuse
+ * gets core's error answer, and a test can script an error answer.
  */
 export class FakeApi implements BackyardApi {
 	/** The messages the window sent, in order. */
@@ -43,6 +49,8 @@ export class FakeApi implements BackyardApi {
 	history: Finished[] = [];
 	/** What `job-log` reads, by container. */
 	logs: Record<string, string> = {};
+	/** The error answers a test scripted, for the next message of each type. */
+	readonly #failures = new Map<CallRequest["type"], ErrorAnswer>();
 
 	constructor(public status: Status) {}
 
@@ -74,11 +82,29 @@ export class FakeApi implements BackyardApi {
 		this.calls.push(request);
 		if (!this.answering) throw new Error("Core did not answer");
 		// Read with the messages' schemas, as the preload reads core's answers.
-		const answer = answerSchema(request.type).parse({
-			ok: true,
-			result: this.#result(request),
-		});
+		const answer = answerSchema(request.type).parse(this.#answer(request));
 		return answer as ReadAnswer<Request["type"]>;
+	}
+
+	/** Answers the next message of type `type` with the error `code`, once. */
+	failNext(type: CallRequest["type"], code: ErrorCode, message: string): void {
+		this.#failures.set(type, { ok: false, error: { code, message } });
+	}
+
+	/** Core's answer to `input`: an error when core would refuse it. */
+	#answer(input: CallRequest): unknown {
+		const parsed = parseRequest(input);
+		if (!parsed.ok) return parsed;
+		const { request } = parsed;
+		if (request.type === "subscribe") {
+			throw new Error("The window gets core's events without subscribe");
+		}
+		const failure = this.#failures.get(request.type);
+		if (failure) {
+			this.#failures.delete(request.type);
+			return failure;
+		}
+		return { ok: true, result: this.#result(request) };
 	}
 
 	#result(request: CallRequest): unknown {
