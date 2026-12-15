@@ -17,4 +17,9 @@ export const repoSchema = z.object({
 	paused: z.boolean(),
 	/** Its jobs get their own Docker (see "Docker" in docs/docker.md). */
 	dockerAccess: z.boolean(),
+	/**
+	 * Why its `RUNNER_STATUS_TOKEN` secret could not be set to the value
+	 * Backyard holds, the last time Backyard tried; none once it is set.
+	 */
+	runnerStatusTokenError: z.string().optional(),
 });

@@ -18,7 +18,7 @@ Everything lives in the app's data folder (`~/Library/Application Support/backya
 | Data | Where | Why |
 |---|---|---|
 | Settings (capacity, how often to poll GitHub, how long logs are kept, how large a log copy and a job's folder may grow; later menu bar…) | `settings.json` | Small, rarely changes |
-| Repo list: name, paused, Docker access | `repos.json` | Small |
+| Repo list: name, paused, Docker access, why its `RUNNER_STATUS_TOKEN` could not be set (when it could not) | `repos.json` | Small |
 | GitHub tokens: the app's and `RUNNER_STATUS_TOKEN` | `tokens.json`, encrypted with Electron's `safeStorage`, whose key the macOS keychain holds | Secret. The app needs `RUNNER_STATUS_TOKEN`'s value to set it in each repo it adds |
 | Runner program for the gates, and one folder per gate | `runner/<version>/` and `gates/<owner>/<repo>/` | A gate folder holds the gate's registration, including its private key, so it stays on the Mac and out of any repo. The app deletes it when it removes the gate |
 | Running and waiting jobs, gate status | Memory only | Live state. GitHub is the source of truth, so after a restart the app asks again |

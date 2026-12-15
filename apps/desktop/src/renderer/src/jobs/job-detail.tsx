@@ -9,6 +9,7 @@ import { finishedJobQuery, jobsQuery } from "./jobs-query.ts";
 import { LiveLog } from "./live-log.tsx";
 import { type Finished, resultLooks } from "./results.ts";
 import { Steps } from "./steps.tsx";
+import "../styles/controls.css";
 import "../styles/job-detail.css";
 
 type RunningJob = JobList["running"][number];
@@ -164,7 +165,7 @@ function Actions({ api, job, result, cancellable }: ActionsProps) {
 	if (!page) return null;
 	return (
 		<div className="detail-actions">
-			<a className="detail-button" href={page} target="_blank" rel="noreferrer">
+			<a className="button" href={page} target="_blank" rel="noreferrer">
 				open on github ↗
 			</a>
 			{job && cancellable && (

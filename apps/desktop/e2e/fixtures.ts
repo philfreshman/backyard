@@ -1,5 +1,5 @@
 // What every window test uses: Playwright's `test` with the fake core.
-import type { CallRequest, ReadEvent } from "@backyard/core";
+import type { CallRequest, ErrorCode, ReadEvent } from "@backyard/core";
 import { test as base, expect, type Page } from "@playwright/test";
 import type { CoreState } from "../src/renderer/src/fake-api.ts";
 
@@ -38,6 +38,18 @@ class FakeCore {
 		const calls = await this.page.evaluate(() => window.fakeCore.calls);
 		return calls.filter(
 			(call): call is Extract<CallRequest, { type: T }> => call.type === type,
+		);
+	}
+
+	/** Core answers the next message of type `type` with the error `code`. */
+	async failNext(
+		type: CallRequest["type"],
+		code: ErrorCode,
+		message: string,
+	): Promise<void> {
+		await this.page.evaluate(
+			([failed, error, why]) => window.fakeCore.failNext(failed, error, why),
+			[type, code, message] as const,
 		);
 	}
 

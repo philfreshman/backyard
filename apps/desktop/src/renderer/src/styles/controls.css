@@ -1,0 +1,76 @@
+/* The buttons, and the dialog that asks before a change, which every screen may use. */
+.button {
+	padding: 4px 12px;
+	border: 1px solid var(--color-border-strong);
+	border-radius: 4px;
+	background: transparent;
+	color: var(--color-text-nav);
+	font: inherit;
+	text-decoration: none;
+	cursor: pointer;
+}
+
+.button:hover {
+	color: var(--color-text-strong);
+}
+
+/* Red, for what ends or removes something, such as "cancel run". */
+.button-danger {
+	border-color: var(--color-border-failed);
+	color: var(--color-failed);
+}
+
+.button-danger:hover {
+	color: var(--color-failed-light);
+}
+
+/* The confirmation before a change, such as "cancel run". */
+.dialog-backdrop {
+	position: fixed;
+	inset: 0;
+	background: rgb(0 0 0 / 55%);
+}
+
+.dialog {
+	position: fixed;
+	top: 30%;
+	left: 50%;
+	width: min(460px, calc(100vw - 48px));
+	padding: 18px 20px;
+	border: 1px solid var(--color-border-strong);
+	border-radius: 6px;
+	background: var(--color-bg-raised);
+	transform: translateX(-50%);
+}
+
+.dialog-title {
+	margin: 0 0 8px;
+	font-size: 14px;
+	color: var(--color-text-strong);
+}
+
+.dialog-text {
+	margin: 0 0 16px;
+	color: var(--color-text);
+}
+
+.dialog-actions {
+	display: flex;
+	gap: 10px;
+	justify-content: flex-end;
+}
+
+/* Green, for the one thing a form is for, such as adding a repo. */
+.button-primary {
+	border-color: var(--color-running);
+	color: var(--color-running);
+}
+
+.button-primary:hover {
+	color: var(--color-running-light);
+}
+
+.button:disabled {
+	color: var(--color-text-muted);
+	cursor: default;
+}

@@ -23,6 +23,7 @@ export type ControlledCore = Pick<
 	| "removeRepo"
 	| "pause"
 	| "resume"
+	| "setDockerAccess"
 	| "cancelRun"
 	| "changeSettings"
 	| "setToken"
@@ -56,6 +57,10 @@ const handlers: {
 	},
 	resume: async (core, { repo }) => {
 		await core.resume(repo);
+		return null;
+	},
+	"set-docker-access": async (core, { repo, dockerAccess }) => {
+		await core.setDockerAccess(repo, dockerAccess);
 		return null;
 	},
 	"cancel-run": async (core, { repo, runId }) => {

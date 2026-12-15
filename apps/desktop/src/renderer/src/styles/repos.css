@@ -1,0 +1,99 @@
+/* The Repos screen: the repos Backyard serves, and the forms to add one and to set RUNNER_STATUS_TOKEN. */
+
+/* Why a repo's RUNNER_STATUS_TOKEN could not be set: GitHub's answer, which may be long. */
+.table-frame td.repo-token-error {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+/* The mockup's notes under the repos. */
+.repo-notes {
+	font-size: 12px;
+}
+
+.repo-notes p {
+	margin: 0;
+}
+
+/* What I can do with a repo, and why core refused it. */
+.repo-actions {
+	display: flex;
+	gap: 10px;
+	align-items: center;
+}
+
+/* The forms to add a repo and to set RUNNER_STATUS_TOKEN, dashed as in the mockup. */
+.repo-form {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px;
+	align-items: center;
+	padding: 14px 16px;
+	border: 1px dashed var(--color-border-strong);
+	border-radius: 6px;
+}
+
+.repo-input {
+	flex: 1;
+	min-width: 200px;
+	padding: 6px 10px;
+	border: 1px solid var(--color-border-strong);
+	border-radius: 4px;
+	background: var(--color-bg-raised);
+	color: var(--color-text);
+	font: inherit;
+}
+
+/* A note or an error under a form's fields, on a line of its own. */
+.repo-form-line {
+	flex-basis: 100%;
+	font-size: 12px;
+}
+
+/* A repo's Docker access: its switch, on or off, and why core refused a change. */
+.docker-access {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+}
+
+.switch {
+	position: relative;
+	display: inline-block;
+	width: 28px;
+	height: 16px;
+	border: 1px solid var(--color-border-strong);
+	border-radius: 8px;
+	background: var(--color-bg-raised);
+	cursor: pointer;
+}
+
+.switch[data-checked] {
+	border-color: var(--color-running);
+}
+
+.switch[data-disabled] {
+	cursor: default;
+}
+
+.switch-thumb {
+	position: absolute;
+	top: 2px;
+	left: 2px;
+	width: 10px;
+	height: 10px;
+	border-radius: 50%;
+	background: var(--color-text-muted);
+	transition: translate 0.1s;
+}
+
+.switch-thumb[data-checked] {
+	translate: 12px 0;
+	background: var(--color-running);
+}
+
+/* The Docker access warning: the parts of a workflow it names, as code. */
+.dialog-text code {
+	font: inherit;
+	color: var(--color-text-strong);
+}

@@ -266,6 +266,16 @@ export class Core {
 	}
 
 	/**
+	 * Turns Docker access of `repo` on or off, and keeps it in the repo list.
+	 * Its jobs that start from then on get their own Docker, or none: its
+	 * runners that have not taken a job stop, as they started with the old
+	 * access. A job that runs keeps what it started with.
+	 */
+	setDockerAccess(repo: RepoName, dockerAccess: boolean): Promise<void> {
+		return this.#changeRepo(repo, { dockerAccess });
+	}
+
+	/**
 	 * Cancels the workflow run `runId` of `repo` on GitHub, every job of it:
 	 * GitHub cancels only whole runs. A job of it that runs on the Mac ends,
 	 * and its container with it, as the runner gets the cancel.
@@ -280,22 +290,25 @@ export class Core {
 	 * Keeps a GitHub token, encrypted: the app's own, or the value it sets
 	 * as `RUNNER_STATUS_TOKEN`. A new `RUNNER_STATUS_TOKEN` goes into every
 	 * repo Backyard serves at once; answers the repos where that failed, so
-	 * the window and the CLI can name them. Never answers a token.
+	 * the window and the CLI can name them, and keeps why in the repo list
+	 * until it is set there. Never answers a token.
 	 */
 	setToken(name: TokenName, token: string): Promise<SetTokenResult> {
-		return this.#change(async () => {
-			const { tokens, github } = this.#adapters;
-			await tokens.set(name, token);
-			const failedRepos: SetTokenResult["failedRepos"] = [];
-			if (name !== "runnerStatus") return { failedRepos };
-			for (const { name: repo } of this.#repos) {
-				await github
-					.setRunnerStatusToken(repo, token)
-					.catch((error: unknown) =>
-						failedRepos.push({ repo, message: messageOf(error) }),
-					);
+		return this.#change(async (loop) => {
+			await this.#adapters.tokens.set(name, token);
+			if (name !== "runnerStatus") return { failedRepos: [] };
+			const repos: Repo[] = [];
+			for (const repo of this.#repos) {
+				repos.push(await this.#setRunnerStatusToken(repo, token));
 			}
-			return { failedRepos };
+			await this.#saveRepos(loop, repos);
+			return {
+				failedRepos: repos.flatMap(({ name: repo, runnerStatusTokenError }) =>
+					runnerStatusTokenError === undefined
+						? []
+						: [{ repo, message: runnerStatusTokenError }],
+				),
+			};
 		});
 	}
 
@@ -366,14 +379,33 @@ export class Core {
 	}
 
 	#setPaused(name: RepoName | undefined, paused: boolean): Promise<void> {
+		if (name !== undefined) return this.#changeRepo(name, { paused });
+		return this.#change((loop) => loop.setPaused(paused));
+	}
+
+	/** Makes `change` to the repo Backyard serves by that name, and keeps it in the repo list. */
+	#changeRepo(
+		name: RepoName,
+		change: Partial<Omit<Repo, "name">>,
+	): Promise<void> {
 		return this.#change((loop) => {
-			if (name === undefined) return loop.setPaused(paused);
 			const changed = this.#served(name);
 			const repos = this.#repos.map((repo) =>
-				repo === changed ? { ...repo, paused } : repo,
+				repo === changed ? { ...repo, ...change } : repo,
 			);
 			return this.#saveRepos(loop, repos);
 		});
+	}
+
+	/** Sets `repo`'s `RUNNER_STATUS_TOKEN` secret; answers the repo with why that failed, or without an earlier failure. */
+	async #setRunnerStatusToken(repo: Repo, token: string): Promise<Repo> {
+		const { runnerStatusTokenError: _earlier, ...rest } = repo;
+		try {
+			await this.#adapters.github.setRunnerStatusToken(repo.name, token);
+			return rest;
+		} catch (error) {
+			return { ...rest, runnerStatusTokenError: messageOf(error) };
+		}
 	}
 
 	async #runnerStatusToken(): Promise<string> {

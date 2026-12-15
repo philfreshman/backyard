@@ -97,4 +97,27 @@ describe("the fake core behind the window's API", () => {
 
 		expect(events).toEqual([{ type: "job-finished", entry: finished }]);
 	});
+
+	test("refuses a message with a misspelt field, as core does", async () => {
+		const api = new FakeApi(statusWith());
+		// The window's messages cross into core as values, past TypeScript.
+		const misspelt = JSON.parse('{ "type": "list-jobs", "all": true }');
+
+		expect(await api.call(misspelt)).toMatchObject({
+			ok: false,
+			error: { code: "invalid-message" },
+		});
+	});
+
+	test("answers the next message of a type with the error a test scripts", async () => {
+		const api = new FakeApi(statusWith());
+
+		api.failNext("list-jobs", "failed", "GitHub refused");
+
+		expect(await api.call({ type: "list-jobs" })).toEqual({
+			ok: false,
+			error: { code: "failed", message: "GitHub refused" },
+		});
+		expect(await api.call({ type: "list-jobs" })).toMatchObject({ ok: true });
+	});
 });

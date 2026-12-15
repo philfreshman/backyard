@@ -370,6 +370,27 @@ describe("the control socket carries each message to core", () => {
 		expect(core.status().paused).toBe(false);
 	});
 
+	test("set-docker-access turns Docker access of a repo on and off", async () => {
+		const { repos } = await serve([
+			{ name: "me/app", paused: false, dockerAccess: false },
+		]);
+
+		expect(
+			await ask({
+				type: "set-docker-access",
+				repo: "me/app",
+				dockerAccess: true,
+			}),
+		).toEqual({ ok: true, result: null });
+		expect(repos.value.repos[0]?.dockerAccess).toBe(true);
+		await ask({
+			type: "set-docker-access",
+			repo: "me/app",
+			dockerAccess: false,
+		});
+		expect(repos.value.repos[0]?.dockerAccess).toBe(false);
+	});
+
 	test("set-settings answers every setting", async () => {
 		const { settings } = await serve();
 
@@ -549,7 +570,7 @@ describe("the control socket answers invalid input with an error", () => {
 			error: {
 				code: "unknown-message",
 				message:
-					"Unknown message type. Known: status, list-jobs, job-log, list-history, add-repo, remove-repo, pause, resume, cancel-run, set-settings, set-token, subscribe",
+					"Unknown message type. Known: status, list-jobs, job-log, list-history, add-repo, remove-repo, pause, resume, set-docker-access, cancel-run, set-settings, set-token, subscribe",
 			},
 		});
 	});

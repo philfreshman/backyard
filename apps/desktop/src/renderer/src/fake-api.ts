@@ -1,8 +1,10 @@
 import {
 	answerSchema,
 	type CallRequest,
+	type ErrorCode,
 	eventLineSchema,
 	type JobList,
+	parseRequest,
 	type ReadAnswer,
 	type ReadResult,
 	type ReadEvent,
@@ -11,6 +13,30 @@ import {
 import type { BackyardApi } from "../../shared/api.ts";
 
 type Finished = ReadResult<"list-history">["entries"][number];
+
+type ErrorAnswer = Extract<ReadAnswer<"status">, { ok: false }>;
+
+type Request<Type extends CallRequest["type"]> = Extract<
+	CallRequest,
+	{ type: Type }
+>;
+
+/** How the fake answers a message of each type it takes. */
+type Answers = {
+	[Type in CallRequest["type"]]?: (request: Request<Type>) => unknown;
+};
+
+type Repo = Status["repos"][number];
+
+/** A change the fake core refuses, as core does, with core's code. */
+class Refusal extends Error {
+	constructor(
+		readonly code: ErrorCode,
+		message: string,
+	) {
+		super(message);
+	}
+}
 
 /** Core's state as a test sets it: changes to its status, its jobs, its history and its logs. */
 export interface CoreState {
@@ -29,7 +55,11 @@ const NEWLINE = 0x0a;
 /**
  * Stands in for the preload's API, and core behind it, in the window's
  * tests: answers `status`, `list-jobs`, `list-history` and `job-log` from
- * the state a test gives it, and takes `cancel-run`, which changes nothing.
+ * the state a test gives it, adds, removes, pauses and resumes repos and
+ * changes their Docker access as core does, takes a token and keeps nothing of it, and takes `cancel-run`,
+ * which changes nothing.
+ * It reads each message with core's parser, so a message core would refuse
+ * gets core's error answer, and a test can script an error answer.
  */
 export class FakeApi implements BackyardApi {
 	/** The messages the window sent, in order. */
@@ -43,6 +73,8 @@ export class FakeApi implements BackyardApi {
 	history: Finished[] = [];
 	/** What `job-log` reads, by container. */
 	logs: Record<string, string> = {};
+	/** The error answers a test scripted, for the next message of each type. */
+	readonly #failures = new Map<CallRequest["type"], ErrorAnswer>();
 
 	constructor(public status: Status) {}
 
@@ -74,44 +106,148 @@ export class FakeApi implements BackyardApi {
 		this.calls.push(request);
 		if (!this.answering) throw new Error("Core did not answer");
 		// Read with the messages' schemas, as the preload reads core's answers.
-		const answer = answerSchema(request.type).parse({
-			ok: true,
-			result: this.#result(request),
-		});
+		const answer = answerSchema(request.type).parse(this.#answer(request));
 		return answer as ReadAnswer<Request["type"]>;
 	}
 
-	#result(request: CallRequest): unknown {
-		switch (request.type) {
-			case "status":
-				return this.status;
-			case "list-jobs":
-				return this.jobs;
-			case "list-history": {
-				const matching = this.history.filter(
-					(entry) =>
-						(!request.repo || entry.repo === request.repo) &&
-						(!request.result || entry.result === request.result) &&
-						(!request.place || entry.place === request.place) &&
-						(!request.container ||
-							entry.logPath?.endsWith(`/${request.container}.log`)),
-				);
-				return {
-					entries: matching.slice(
-						request.offset,
-						request.offset + request.limit,
-					),
-					total: matching.length,
-					repos: [...new Set(this.history.map(({ repo }) => repo))].toSorted(),
-				};
-			}
-			case "job-log":
-				return this.#readLog(request.container, request.from);
-			case "cancel-run":
-				return null;
-			default:
-				throw new Error(`The fake does not answer ${request.type} yet`);
+	/** Answers the next message of type `type` with the error `code`, once. */
+	failNext(type: CallRequest["type"], code: ErrorCode, message: string): void {
+		this.#failures.set(type, { ok: false, error: { code, message } });
+	}
+
+	/** Core's answer to `input`: an error when core would refuse it. */
+	#answer(input: CallRequest): unknown {
+		const parsed = parseRequest(input);
+		if (!parsed.ok) return parsed;
+		const { request } = parsed;
+		if (request.type === "subscribe") {
+			throw new Error("The window gets core's events without subscribe");
 		}
+		const failure = this.#failures.get(request.type);
+		if (failure) {
+			this.#failures.delete(request.type);
+			return failure;
+		}
+		try {
+			return { ok: true, result: this.#result(request) };
+		} catch (error) {
+			if (!(error instanceof Refusal)) throw error;
+			return { ok: false, error: { code: error.code, message: error.message } };
+		}
+	}
+
+	/** What the fake answers to each message it takes. */
+	readonly #answers: Answers = {
+		status: () => this.status,
+		"list-jobs": () => this.jobs,
+		"list-history": (request) => this.#listHistory(request),
+		"job-log": ({ container, from }) => this.#readLog(container, from),
+		"add-repo": ({ repo, dockerAccess }) => this.#addRepo(repo, dockerAccess),
+		"remove-repo": ({ repo }) => this.#removeRepo(repo),
+		pause: ({ repo }) => this.#setPaused(repo, true),
+		resume: ({ repo }) => this.#setPaused(repo, false),
+		"set-docker-access": ({ repo, dockerAccess }) => {
+			this.#changeRepo(repo, { dockerAccess });
+			return null;
+		},
+		"cancel-run": () => null,
+		"set-token": ({ name }) => this.#setToken(name),
+	};
+
+	#result(request: CallRequest): unknown {
+		const answer = this.#answers[request.type] as
+			| ((request: CallRequest) => unknown)
+			| undefined;
+		if (!answer) {
+			throw new Error(`The fake does not answer ${request.type} yet`);
+		}
+		return answer(request);
+	}
+
+	/** A page of the finished jobs that match, as core filters and pages them. */
+	#listHistory(request: Request<"list-history">) {
+		const matching = this.history.filter(
+			(entry) =>
+				(!request.repo || entry.repo === request.repo) &&
+				(!request.result || entry.result === request.result) &&
+				(!request.place || entry.place === request.place) &&
+				(!request.container ||
+					entry.logPath?.endsWith(`/${request.container}.log`)),
+		);
+		return {
+			entries: matching.slice(request.offset, request.offset + request.limit),
+			total: matching.length,
+			repos: [...new Set(this.history.map(({ repo }) => repo))].toSorted(),
+		};
+	}
+
+	/**
+	 * Adds a repo, its gate starting, as core does once it has set its secret
+	 * and registered its gate; refuses one it serves already, in any case.
+	 */
+	#addRepo(name: string, dockerAccess: boolean) {
+		if (this.#find(name)) {
+			throw new Refusal("repo-exists", `Backyard serves ${name} already`);
+		}
+		const added = { name, paused: false, dockerAccess };
+		this.#setRepos([...this.status.repos, { ...added, gate: "starting" }]);
+		return added;
+	}
+
+	/** Removes the repo the fake serves by that name, as core does. */
+	#removeRepo(name: string): null {
+		const removed = this.#served(name);
+		this.#setRepos(this.status.repos.filter((repo) => repo !== removed));
+		return null;
+	}
+
+	/**
+	 * Takes a token and keeps nothing of it. A new `RUNNER_STATUS_TOKEN` value
+	 * goes into every repo, as core sets it there when GitHub takes it.
+	 */
+	#setToken(name: Request<"set-token">["name"]) {
+		if (name === "runnerStatus") {
+			this.#setRepos(
+				this.status.repos.map(
+					({ runnerStatusTokenError: _set, ...repo }) => repo,
+				),
+			);
+		}
+		return { failedRepos: [] };
+	}
+
+	/** Pauses or resumes one repo, or Backyard as a whole without one, as core does. */
+	#setPaused(repo: string | undefined, paused: boolean): null {
+		if (repo === undefined) this.status = { ...this.status, paused };
+		else this.#changeRepo(repo, { paused });
+		return null;
+	}
+
+	/** Makes `change` to the repo the fake serves by that name, in any case, as core does. */
+	#changeRepo(name: string, change: Partial<Repo>): void {
+		const changed = this.#served(name);
+		this.#setRepos(
+			this.status.repos.map((repo) =>
+				repo === changed ? { ...repo, ...change } : repo,
+			),
+		);
+	}
+
+	#setRepos(repos: Repo[]): void {
+		this.status = { ...this.status, repos };
+	}
+
+	/** The repo the fake serves by that name, in any case; refused, as core does, when there is none. */
+	#served(name: string): Repo {
+		const served = this.#find(name);
+		if (served) return served;
+		throw new Refusal("unknown-repo", `Backyard does not serve ${name}`);
+	}
+
+	#find(name: string): Repo | undefined {
+		return this.status.repos.find(
+			(repo) => repo.name.toLowerCase() === name.toLowerCase(),
+		);
 	}
 
 	/** The whole lines of a container's log from byte `from` on, as core reads them. */

@@ -253,6 +253,15 @@ const requestSchemas = {
 		repo: repoNameSchema.optional(),
 	}),
 	/**
+	 * Turns Docker access of a repo Backyard serves on or off, for its jobs
+	 * that start from then on. Answers `null`.
+	 */
+	"set-docker-access": z.strictObject({
+		type: z.literal("set-docker-access"),
+		repo: repoNameSchema,
+		dockerAccess: z.boolean(),
+	}),
+	/**
 	 * Cancels a workflow run of a repo Backyard serves, every job of it,
 	 * as GitHub cancels only whole runs. Answers `null`.
 	 */
@@ -301,6 +310,7 @@ const resultSchemas = {
 	"remove-repo": z.null(),
 	pause: z.null(),
 	resume: z.null(),
+	"set-docker-access": z.null(),
 	"cancel-run": z.null(),
 	"set-settings": settingsSchema,
 	"set-token": z.object({
