@@ -194,6 +194,16 @@ const tokenSchema = z
 	.regex(/^[\x21-\x7e]+$/, { error: "Must be printable, without spaces" });
 
 /**
+ * The app's token is fine-grained (see "Token setup" in
+ * docs/github-access.md): a classic one reaches every repo I can, not only
+ * those my account owns. An organization's fine-grained token starts the
+ * same way, so this keeps out only the classic kinds.
+ */
+function isFineGrainedWhenApp(request: { name: string; token: string }) {
+	return request.name !== "app" || request.token.startsWith("github_pat_");
+}
+
+/**
  * Every message the window and the CLI may send. A field a message does not
  * have is refused, so a misspelt one does not pass unseen.
  */
@@ -288,11 +298,16 @@ const requestSchemas = {
 	 * `RUNNER_STATUS_TOKEN` goes into every repo at once. Answers the repos
 	 * where that failed, never a token.
 	 */
-	"set-token": z.strictObject({
-		type: z.literal("set-token"),
-		name: z.enum(["app", "runnerStatus"]),
-		token: tokenSchema,
-	}),
+	"set-token": z
+		.strictObject({
+			type: z.literal("set-token"),
+			name: z.enum(["app", "runnerStatus"]),
+			token: tokenSchema,
+		})
+		.refine(isFineGrainedWhenApp, {
+			path: ["token"],
+			error: "Must be a fine-grained token, which starts with github_pat_",
+		}),
 	/**
 	 * Answers `null`, then every event of core as it comes, one
 	 * `eventLineSchema` each, until the connection closes.

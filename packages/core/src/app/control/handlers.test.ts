@@ -29,6 +29,23 @@ describe("answerMessage", () => {
 		expect(JSON.stringify(answer)).not.toContain("ghp_secret");
 	});
 
+	test("refuses an app token that is not fine-grained, saying why without repeating it", async () => {
+		const answer = await answerMessage(coreAnswering("running"), {
+			type: "set-token",
+			name: "app",
+			token: "ghp_classicSecret",
+		});
+
+		expect(answer).toEqual({
+			ok: false,
+			error: {
+				code: "invalid-message",
+				message:
+					"token: Must be a fine-grained token, which starts with github_pat_",
+			},
+		});
+	});
+
 	test("refuses subscribe: core's events reach the window without it", async () => {
 		const answer = await answerMessage(coreAnswering("running"), {
 			type: "subscribe",
