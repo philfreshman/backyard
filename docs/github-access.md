@@ -15,7 +15,7 @@ Every call and the permission it needs, from [GitHub's list of permissions per e
 |:--|:--|:--|
 | Polling: waiting runs | `GET /repos/{owner}/{repo}/actions/runs?status=queued` and `?status=in_progress` | Actions: read |
 | Polling: their jobs (status, labels, the runner that took a job) | `GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs` | Actions: read |
-| Trust check (event, head repository), run links | `GET /repos/{owner}/{repo}/actions/runs/{run_id}` (also in the runs list) | Actions: read |
+| Trust check (event, head repository), run links; whether a run cancelled on quit has completed, so it can be re-run | `GET /repos/{owner}/{repo}/actions/runs/{run_id}` (also in the runs list) | Actions: read |
 | A job's details and result | `GET /repos/{owner}/{repo}/actions/jobs/{job_id}` | Actions: read |
 | A job's log after it ended, if the copy failed | `GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs` | Actions: read |
 | Cancel an untrusted run; cancel waiting runs on quit; cancel a run from the job detail | `POST /repos/{owner}/{repo}/actions/runs/{run_id}/cancel` | Actions: write |
