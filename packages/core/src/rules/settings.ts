@@ -1,5 +1,6 @@
 import * as z from "zod";
 import { capacitySettingsFields, capacitySettingsSchema } from "./capacity.ts";
+import { countSchema } from "./counts.ts";
 import { describeIssues } from "./issues.ts";
 
 /**
@@ -21,20 +22,20 @@ const githubFields = z.object({
 	 * Seconds between two polls of GitHub for waiting jobs; longer while the
 	 * API budget runs low (`nextRoundDelay`).
 	 */
-	pollSeconds: z.int().min(1),
+	pollSeconds: countSchema(),
 });
 
 /** Each log setting on its own, without its default. */
 const logsFields = z.object({
 	/** Job logs older than this many days are deleted. */
-	keepDays: z.int().min(1),
+	keepDays: countSchema(),
 	/** The copy of a job's log stops at this size. */
-	maxCopyMegabytes: z.int().min(1),
+	maxCopyMegabytes: countSchema(),
 	/**
 	 * A job whose `_diag` folder grows beyond this is stopped: the job writes
 	 * that folder on the Mac's disk.
 	 */
-	maxJobFolderMegabytes: z.int().min(1),
+	maxJobFolderMegabytes: countSchema(),
 });
 
 /**

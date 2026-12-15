@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { countSchema } from "./counts.ts";
 
 /**
  * Each capacity setting on its own, without defaults or the check across
@@ -9,14 +10,14 @@ import * as z from "zod";
  */
 export const capacitySettingsFields = z.object({
 	/** At most this many job containers run at once. */
-	maxParallelJobs: z.int().min(1),
+	maxParallelJobs: countSchema(),
 	/**
 	 * What happens when every slot is busy: `offline` sends new work to
 	 * GitHub, `queue` lets it wait for the Mac up to `maxTotalJobs`.
 	 */
 	whenFull: z.enum(["offline", "queue"]),
 	/** Running plus waiting jobs, in Queue mode only. */
-	maxTotalJobs: z.int().min(1),
+	maxTotalJobs: countSchema(),
 });
 
 const { maxParallelJobs, whenFull, maxTotalJobs } =

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
+import { describeIssues } from "./issues.ts";
 import {
 	changeSettings,
 	settingsChangeSchema,
@@ -63,6 +64,24 @@ describe("settingsChangeSchema", () => {
 		["a switch that is not on or off", { app: { keepAwake: "yes" } }],
 	])("refuses %s", (_name, change) => {
 		expect(settingsChangeSchema.safeParse(change).success).toBe(false);
+	});
+});
+
+describe("settingsChangeSchema says plainly what a number must be", () => {
+	test.each([
+		[
+			{ capacity: { maxParallelJobs: 0 } },
+			"capacity.maxParallelJobs: Must be at least 1",
+		],
+		[{ logs: { keepDays: -3 } }, "logs.keepDays: Must be at least 1"],
+		[
+			{ github: { pollSeconds: 1.5 } },
+			"github.pollSeconds: Must be a whole number",
+		],
+	])("%j", (change, message) => {
+		const { error } = settingsChangeSchema.safeParse(change);
+
+		expect(error && describeIssues(error)).toBe(message);
 	});
 });
 
