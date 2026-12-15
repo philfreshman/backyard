@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import type { BackyardApi } from "../../../shared/api.ts";
 import { formatClockTime, formatDuration, useNow } from "../now.ts";
 import { CancelRun } from "./cancel-run.tsx";
-import { historyQuery, jobsQuery } from "./jobs-query.ts";
+import { finishedJobQuery, jobsQuery } from "./jobs-query.ts";
 import { LiveLog } from "./live-log.tsx";
 import { type Finished, resultLooks } from "./results.ts";
 import { Steps } from "./steps.tsx";
@@ -21,12 +21,6 @@ interface JobDetailProps {
 }
 
 /**
- * How many of the newest finished jobs the detail looks through for its
- * job's result, once the job is done.
- */
-const RESULT_SEARCH_DEPTH = 50;
-
-/**
  * A job's detail: what the job is, its steps and its live log. Once the job
  * is done, it keeps what it last saw of it and shows how it ended. Opened
  * after the job ended, it shows the job as the history holds it.
@@ -37,7 +31,7 @@ export function JobDetail({ api, container }: JobDetailProps) {
 	const runningNow = jobs?.running.find((each) => each.container === container);
 	const running = useLastSeen(runningNow);
 	const ended = jobs !== undefined && runningNow === undefined;
-	const result = useResult(api, container, ended, running?.job?.id);
+	const result = useResult(api, container, ended);
 	const title = jobTitle(running, result) ?? container;
 	useEffect(() => {
 		document.title = `backyard — ${title}`;
@@ -80,23 +74,14 @@ function useLastSeen<T>(value: T | undefined): T | undefined {
 
 /**
  * How the job of `container` ended, once it has and the history holds it:
- * the entry of GitHub's job `jobId`, when the detail saw it, or else the
- * entry whose log is the container's.
+ * the entry whose log is the container's, however old.
  */
-function useResult(
-	api: BackyardApi,
-	container: string,
-	ended: boolean,
-	jobId: number | undefined,
-) {
-	const { data: history } = useQuery({
-		...historyQuery(api, RESULT_SEARCH_DEPTH),
+function useResult(api: BackyardApi, container: string, ended: boolean) {
+	const { data: result } = useQuery({
+		...finishedJobQuery(api, container),
 		enabled: ended,
 	});
-	return history?.entries.find(
-		(entry) =>
-			entry.jobId === jobId || entry.logPath?.endsWith(`/${container}.log`),
-	);
+	return result ?? undefined;
 }
 
 /** `✕ failed 01:12`: how the job ended and how long it ran. */

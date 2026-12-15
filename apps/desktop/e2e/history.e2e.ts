@@ -161,6 +161,31 @@ test("a job that finishes comes in at the top, with no job shown twice on the pa
 	await expect(jobNames(page).last()).toHaveText("CI › job 1");
 });
 
+test("the log link of a job far down the history opens its detail with how it ended", async ({
+	page,
+	core,
+}) => {
+	const history = jobsDownFrom(60).map((entry) => ({
+		...entry,
+		logPath: `/data/logs/backyard-me-app-${entry.id}.log`,
+	}));
+	await core.open("/history", { history });
+	await page.getByRole("button", { name: "load more ↓" }).click();
+	const oldJob = rows(page).filter({
+		has: page.getByRole("cell", { name: "CI › job 5", exact: true }),
+	});
+
+	await oldJob.getByRole("link", { name: "logs →" }).click();
+
+	await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+		"me/app · CI › job 5",
+	);
+	await expect(page.getByRole("status")).toHaveText("✓ passed 00:01");
+	await expect(
+		page.getByRole("link", { name: "open on github ↗" }),
+	).toHaveAttribute("href", "https://github.com/me/app/actions/runs/105/job/5");
+});
+
 /** Jobs `job <count>` down to `job 1`, newest first, all passed. */
 function jobsDownFrom(count: number) {
 	return Array.from({ length: count }, (_, index) =>

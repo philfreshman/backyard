@@ -233,7 +233,10 @@ test("shows how the job ended once it is done, and keeps its steps and log", asy
 	});
 	await expect(page.getByRole("status")).toHaveText("▶ running 02:41");
 
-	const done = finished(1, "test", "failed", 72_000);
+	const done = {
+		...finished(1, "test", "failed", 72_000),
+		logPath: `/data/logs/${CONTAINER}.log`,
+	};
 	await core.set({
 		jobs: { running: [], waiting: [] },
 		history: [done],
