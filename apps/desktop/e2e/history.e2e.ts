@@ -57,6 +57,24 @@ test("lists the finished jobs, newest first, with where they ran, how long they 
 	);
 });
 
+test("says why each job ran on GitHub", async ({ page, core }) => {
+	const onGitHub = (reason: "mac-full" | "mac-offline" | "drained") => ({
+		place: "github" as const,
+		githubReason: reason,
+	});
+	await core.open("/history", {
+		history: [
+			{ ...finished(3, "e2e", "passed", 30_000), ...onGitHub("mac-full") },
+			{ ...finished(2, "lint", "passed", 20_000), ...onGitHub("mac-offline") },
+			{ ...finished(1, "test", "cancelled", 0), ...onGitHub("drained") },
+		],
+	});
+
+	await expect(rows(page).getByRole("cell", { name: /^github · / })).toHaveText(
+		["github · mac full", "github · mac offline", "github · drained on quit"],
+	);
+});
+
 test("filters the jobs by result", async ({ page, core }) => {
 	await core.open("/history", {
 		history: [

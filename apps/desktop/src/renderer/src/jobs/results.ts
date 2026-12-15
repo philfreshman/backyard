@@ -19,6 +19,7 @@ export const githubReasons: Record<
 	string
 > = {
 	"mac-full": "mac full",
+	"mac-offline": "mac offline",
 	"fork-pr": "fork PR",
 	drained: "drained on quit",
 };

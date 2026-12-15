@@ -201,15 +201,15 @@ describe("SqliteHistory, the table's version", () => {
 		return user_version;
 	}
 
-	test("marks a new database with the table's version, 2", () => {
+	test("marks a new database with the table's version, 3", () => {
 		const path = join(folder, "history.sqlite");
 
 		new SqliteHistory(path).close();
 
-		expect(versionOf(path)).toBe(2);
+		expect(versionOf(path)).toBe(3);
 	});
 
-	test("moves a version 1 history to version 2 and keeps its jobs", () => {
+	test("moves a version 1 history to version 3 and keeps its jobs", () => {
 		const path = join(folder, "history.sqlite");
 		const old = new DatabaseSync(path);
 		old.exec(`${VERSION_1_TABLE} PRAGMA user_version = 1;`);
@@ -224,16 +224,48 @@ describe("SqliteHistory, the table's version", () => {
 		const history = new SqliteHistory(path);
 		expect(history.list().entries).toEqual([{ id: 1, ...passed }]);
 		history.close();
-		expect(versionOf(path)).toBe(2);
+		expect(versionOf(path)).toBe(3);
+	});
+
+	test("moves a version 2 history to version 3, keeps its jobs and takes jobs sent to GitHub while the Mac was offline", () => {
+		const path = join(folder, "history.sqlite");
+		const old = new DatabaseSync(path);
+		old.exec(`${VERSION_1_TABLE}
+			ALTER TABLE jobs ADD COLUMN skipped_log_pages INTEGER NOT NULL DEFAULT 0;
+			PRAGMA user_version = 2;`);
+		old.exec(`INSERT INTO jobs (repo, workflow, job, branch, job_id, run_url,
+			place, github_reason, result, finished_at, waited_ms, duration_ms,
+			log_path, skipped_log_pages)
+			VALUES ('me/app', 'Test', 'unit', 'main', 101,
+			'https://github.com/me/app/actions/runs/1', 'mac', NULL, 'passed',
+			${passed.finishedAt.getTime()}, 14000, 35000,
+			'/data/logs/backyard-job-1.log', 3)`);
+		old.close();
+		const offline = later(1, {
+			jobId: 102,
+			place: "github",
+			githubReason: "mac-offline",
+			logPath: undefined,
+		});
+
+		const history = new SqliteHistory(path);
+		history.add(offline);
+
+		expect(history.list().entries).toEqual([
+			{ id: 2, ...offline },
+			{ id: 1, ...passed, skippedLogPages: 3 },
+		]);
+		history.close();
+		expect(versionOf(path)).toBe(3);
 	});
 
 	test("refuses a history from a newer Backyard, and leaves it as it is", () => {
 		const path = join(folder, "history.sqlite");
 		const newer = new DatabaseSync(path);
-		newer.exec("PRAGMA user_version = 3");
+		newer.exec("PRAGMA user_version = 4");
 		newer.close();
 
 		expect(() => new SqliteHistory(path)).toThrow(/newer Backyard/);
-		expect(versionOf(path)).toBe(3);
+		expect(versionOf(path)).toBe(4);
 	});
 });

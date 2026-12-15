@@ -5,8 +5,12 @@ import type { RepoName } from "../github/github.ts";
 /** Where a job ran. */
 export type JobPlace = "mac" | "github";
 
-/** Why a job ran on GitHub instead of the Mac. */
-export type GitHubReason = "mac-full" | "fork-pr" | "drained";
+/**
+ * Why a job ran on GitHub instead of the Mac: the Mac was full, it took no
+ * work for another reason (paused, Docker gone, its gate not online), the
+ * run was untrusted, or the job was drained on quit.
+ */
+export type GitHubReason = "mac-full" | "mac-offline" | "fork-pr" | "drained";
 
 export type JobResult = "passed" | "failed" | "cancelled";
 
@@ -140,6 +144,40 @@ const MIGRATIONS = [
 	VERSION_1,
 	// Version 2: how many pages of a job's log the copy ignored (#26).
 	"ALTER TABLE jobs ADD COLUMN skipped_log_pages INTEGER NOT NULL DEFAULT 0;",
+	// Version 3: the reason `mac-offline` (#100). SQLite cannot change a
+	// CHECK, so the table is made again with the jobs copied over.
+	`
+	CREATE TABLE jobs_3 (
+		id INTEGER PRIMARY KEY,
+		repo TEXT NOT NULL,
+		workflow TEXT NOT NULL,
+		job TEXT NOT NULL,
+		branch TEXT NOT NULL,
+		job_id INTEGER NOT NULL,
+		run_url TEXT NOT NULL,
+		place TEXT NOT NULL CHECK (place IN ('mac', 'github')),
+		github_reason TEXT CHECK (
+			github_reason IN ('mac-full', 'mac-offline', 'fork-pr', 'drained')
+		),
+		result TEXT NOT NULL
+			CHECK (result IN ('passed', 'failed', 'cancelled')),
+		finished_at INTEGER NOT NULL,
+		waited_ms INTEGER NOT NULL,
+		duration_ms INTEGER NOT NULL,
+		log_path TEXT,
+		skipped_log_pages INTEGER NOT NULL DEFAULT 0
+	);
+	INSERT INTO jobs_3 (id, repo, workflow, job, branch, job_id, run_url,
+		place, github_reason, result, finished_at, waited_ms, duration_ms,
+		log_path, skipped_log_pages)
+	SELECT id, repo, workflow, job, branch, job_id, run_url, place,
+		github_reason, result, finished_at, waited_ms, duration_ms, log_path,
+		skipped_log_pages
+	FROM jobs;
+	DROP TABLE jobs;
+	ALTER TABLE jobs_3 RENAME TO jobs;
+	CREATE INDEX jobs_newest_first ON jobs (finished_at DESC, id DESC);
+	`,
 ];
 
 /**

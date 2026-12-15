@@ -131,7 +131,9 @@ const historyEntrySchema = z.object({
 	runUrl: z.string(),
 	place: jobPlaceSchema,
 	/** Why it ran on GitHub, for a job that did. */
-	githubReason: z.enum(["mac-full", "fork-pr", "drained"]).optional(),
+	githubReason: z
+		.enum(["mac-full", "mac-offline", "fork-pr", "drained"])
+		.optional(),
 	result: jobResultSchema,
 	finishedAt: dateSchema,
 	waitedMs: z.number(),
