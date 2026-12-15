@@ -28,6 +28,7 @@ function repo(name: string, paused = false) {
 }
 
 const defaultSettings = settingsSchema.parse({});
+const drainOff = settingsSchema.parse({ app: { drainOnQuit: false } });
 
 /** A store whose stored value could not be read and was kept as `backup`. */
 function unreadable<Value>(defaults: Value, backup: string): Store<Value> {
@@ -51,6 +52,29 @@ class SlowGates extends FakeGates {
 
 	finishInstalling(): void {
 		this.#finish();
+	}
+}
+
+/**
+ * GitHub that takes a moment to cancel a run, as GitHub does: the run stays
+ * as it was until the test calls `finishCancelling`.
+ */
+class SlowCancelGitHub extends FakeGitHub {
+	/** The runs asked to be cancelled and not cancelled yet, with their repo. */
+	readonly cancelling = new Map<number, string>();
+	/** How often a cancel was asked for. */
+	cancelsAsked = 0;
+
+	override async cancelRun(repoName: string, runId: number): Promise<void> {
+		this.cancelsAsked += 1;
+		this.cancelling.set(runId, repoName);
+	}
+
+	async finishCancelling(): Promise<void> {
+		for (const [runId, repoName] of this.cancelling) {
+			await super.cancelRun(repoName, runId);
+		}
+		this.cancelling.clear();
 	}
 }
 
@@ -176,10 +200,11 @@ describe("Core", () => {
 	});
 
 	test("stop stops every gate, and no round comes after it", async () => {
-		const { core, gates, clock, polls } = coreWith([
-			repo("me/app"),
-			repo("me/site"),
-		]);
+		const { core, gates, clock, polls } = coreWith(
+			[repo("me/app"), repo("me/site")],
+			// Draining polls once more; that is no round.
+			{ settings: new MemoryStore(drainOff) },
+		);
 		await core.start();
 		await until(() => gates.running.size === 2);
 
@@ -287,6 +312,289 @@ describe("Core", () => {
 			"install",
 		]);
 		expect(github.calls).toEqual([]);
+	});
+});
+
+describe("Core quitting with drain on quit", () => {
+	test("cancels and re-runs the run of each job waiting for the Mac, and records the jobs as drained", async () => {
+		const { core, github, history, clock } = coreWith([repo("me/app")]);
+		await core.start();
+		await until(() => clock.sleeping === 1);
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+		github.queueJob(pushJob(2, "2026-12-01T09:59:00Z"));
+
+		await core.stop();
+
+		// The fake re-runs a run only once it has completed, as GitHub does.
+		expect(github.calls).toEqual(
+			expect.arrayContaining([
+				{ method: "cancelRun", args: ["me/app", 101] },
+				{ method: "cancelRun", args: ["me/app", 102] },
+			]),
+		);
+		for (const run of [101, 102]) {
+			expect(github.runs.get(run)).toMatchObject({
+				status: "queued",
+				conclusion: null,
+			});
+		}
+		expect(history.list().entries).toEqual([
+			expect.objectContaining({
+				jobId: 2,
+				place: "github",
+				githubReason: "drained",
+				result: "cancelled",
+			}),
+			expect.objectContaining({
+				jobId: 1,
+				place: "github",
+				githubReason: "drained",
+				result: "cancelled",
+			}),
+		]);
+	});
+	test("cancels and re-runs a run with two waiting jobs once, and records both jobs", async () => {
+		const { core, github, history, clock } = coreWith([repo("me/app")]);
+		await core.start();
+		await until(() => clock.sleeping === 1);
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+		github.queueJob({ ...pushJob(2, "2026-12-01T09:58:00Z"), runId: 101 });
+
+		await core.stop();
+
+		const methods = github.calls.map(({ method }) => method);
+		expect(methods.filter((method) => method === "cancelRun")).toHaveLength(1);
+		expect(methods.filter((method) => method === "rerunRun")).toHaveLength(1);
+		expect(history.list().total).toBe(2);
+	});
+
+	test("drains the jobs of a paused repo too, and those the last poll saw when GitHub cannot be polled again", async () => {
+		const engine = new FakeContainerEngine();
+		engine.goAway();
+		const github = new FakeGitHub();
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+		github.queueJob({
+			...pushJob(2, "2026-12-01T09:58:00Z"),
+			repo: "me/paused",
+			runUrl: "https://github.com/me/paused/actions/runs/102",
+		});
+		const { core, clock } = coreWith(
+			[repo("me/app"), repo("me/paused", true)],
+			{ engine, github },
+		);
+		await core.start();
+		await until(() => clock.sleeping === 1);
+		github.failNext("poll", new GitHubError("GitHub could not be reached", 0));
+
+		await core.stop();
+
+		for (const run of [101, 102]) {
+			expect(github.runs.get(run)?.status).toBe("queued");
+		}
+		expect(github.calls).toEqual(
+			expect.arrayContaining([
+				{ method: "cancelRun", args: ["me/app", 101] },
+				{ method: "cancelRun", args: ["me/paused", 102] },
+			]),
+		);
+	});
+
+	test("re-runs only once every gate is offline, so the re-run's pick job finds the Mac offline", async () => {
+		const gates = new FakeGates();
+		const github = new FakeGitHub();
+		const gatesAtRerun: number[] = [];
+		const rerun = github.rerunRun.bind(github);
+		github.rerunRun = (repoName, runId) => {
+			gatesAtRerun.push(gates.running.size);
+			return rerun(repoName, runId);
+		};
+		const { core, clock } = coreWith([repo("me/app"), repo("me/site")], {
+			gates,
+			github,
+		});
+		await core.start();
+		await until(() => gates.running.size === 2 && clock.sleeping === 1);
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+
+		await core.stop();
+
+		expect(gatesAtRerun).toEqual([0]);
+	});
+
+	test("re-runs a run once GitHub has finished cancelling it, which takes a moment", async () => {
+		const github = new SlowCancelGitHub();
+		const { core, clock } = coreWith([repo("me/app")], { github });
+		await core.start();
+		await until(() => clock.sleeping === 1);
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+
+		const stopped = core.stop();
+		// The drain's time limit sleeps, and so does the wait for the cancel.
+		await until(() => github.cancelling.size === 1 && clock.sleeping === 2);
+		clock.advance(1_000);
+		await until(() => clock.sleeping === 2);
+		expect(github.calls.map(({ method }) => method)).not.toContain("rerunRun");
+
+		await github.finishCancelling();
+		clock.advance(1_000);
+		await stopped;
+
+		expect(github.runs.get(101)).toMatchObject({
+			status: "queued",
+			conclusion: null,
+		});
+		expect(github.calls.map(({ method }) => method)).toContain("rerunRun");
+	});
+
+	test("a run GitHub does not cancel is reported and left waiting, and the other runs are still drained", async () => {
+		const { core, github, history, clock, events } = coreWith([repo("me/app")]);
+		await core.start();
+		await until(() => clock.sleeping === 1);
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+		github.queueJob(pushJob(2, "2026-12-01T09:59:00Z"));
+		github.failNext(
+			"cancelRun",
+			new GitHubError("GitHub could not be reached", 0),
+		);
+
+		await core.stop();
+
+		expect(events).toContainEqual({
+			type: "error",
+			message:
+				"The run https://github.com/me/app/actions/runs/101 could not be cancelled, so its jobs still wait for the Mac: GitHub could not be reached",
+		});
+		expect(history.list().entries.map(({ jobId }) => jobId)).toEqual([2]);
+		expect(github.runs.get(102)?.status).toBe("queued");
+	});
+
+	test("a run that was cancelled but could not be re-run is reported, so I can re-run it by hand", async () => {
+		const { core, github, history, clock, events } = coreWith([repo("me/app")]);
+		await core.start();
+		await until(() => clock.sleeping === 1);
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+		github.failNext("rerunRun", new GitHubError("Server error", 502));
+
+		await core.stop();
+
+		expect(events).toContainEqual({
+			type: "error",
+			message:
+				"The run https://github.com/me/app/actions/runs/101 was cancelled but could not be re-run; re-run it on GitHub: Server error",
+		});
+		expect(history.list().entries.map(({ jobId }) => jobId)).toEqual([1]);
+	});
+
+	test("gives up after 20 s on a run GitHub has not finished cancelling, and says to re-run it by hand", async () => {
+		const github = new SlowCancelGitHub();
+		const { core, gates, clock, events } = coreWith([repo("me/app")], {
+			github,
+		});
+		await core.start();
+		await until(() => clock.sleeping === 1);
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+
+		const stopped = core.stop();
+		await until(() => github.cancelling.size === 1 && clock.sleeping === 2);
+		clock.advance(20_000);
+		await stopped;
+
+		expect(events).toContainEqual({
+			type: "error",
+			message:
+				"GitHub had not finished cancelling the run https://github.com/me/app/actions/runs/101 within 20 s, so it was not re-run; re-run it on GitHub",
+		});
+		expect(gates.running).toEqual(new Set());
+	});
+
+	test("a GitHub call that does not answer holds the quit for at most 20 s", async () => {
+		const github = new FakeGitHub();
+		github.cancelRun = () => new Promise(() => {});
+		const { core, clock, events } = coreWith([repo("me/app")], { github });
+		await core.start();
+		await until(() => clock.sleeping === 1);
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+
+		const stopped = core.stop();
+		await until(() => clock.sleeping === 1);
+		clock.advance(20_000);
+		await stopped;
+
+		expect(events).toContainEqual({
+			type: "error",
+			message:
+				"The run https://github.com/me/app/actions/runs/101 was not cancelled within 20 s, so its jobs may still wait for the Mac",
+		});
+	});
+
+	test("a last poll that does not answer holds the quit for at most 20 s too", async () => {
+		const github = new FakeGitHub();
+		const { core, clock, events } = coreWith([repo("me/app")], { github });
+		await core.start();
+		await until(() => clock.sleeping === 1);
+		github.poll = () => new Promise(() => {});
+
+		const stopped = core.stop();
+		await until(() => clock.sleeping === 1);
+		clock.advance(20_000);
+		await stopped;
+
+		expect(events).toContainEqual({
+			type: "error",
+			message:
+				"GitHub did not list the jobs waiting for the Mac within 20 s, so none were sent to GitHub; they wait for the Mac until the app is back",
+		});
+	});
+
+	test("leaves a fork's waiting job alone: its run is neither cancelled nor re-run", async () => {
+		const { core, github, history, clock } = coreWith([repo("me/app")]);
+		await core.start();
+		await until(() => clock.sleeping === 1);
+		github.queueJob({
+			...pushJob(1, "2026-12-01T09:58:00Z"),
+			event: "pull_request",
+			headRepository: "stranger/app",
+		});
+
+		await core.stop();
+
+		const methods = github.calls.map(({ method }) => method);
+		expect(methods).not.toContain("cancelRun");
+		expect(methods).not.toContain("rerunRun");
+		expect(history.list().total).toBe(0);
+	});
+
+	test("a second quit while draining waits for the same drain", async () => {
+		const github = new SlowCancelGitHub();
+		const { core, clock } = coreWith([repo("me/app")], { github });
+		await core.start();
+		await until(() => clock.sleeping === 1);
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+
+		const first = core.stop();
+		await until(() => github.cancelling.size === 1 && clock.sleeping === 2);
+		const second = core.stop();
+		// Time for a second drain to ask for a cancel too, were there one.
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		await github.finishCancelling();
+		clock.advance(1_000);
+		await Promise.all([first, second]);
+
+		expect(github.cancelsAsked).toBe(1);
+	});
+
+	test("with drain on quit off, leaves the jobs waiting for the Mac alone", async () => {
+		const { core, github, history, clock } = coreWith([repo("me/app")], {
+			settings: new MemoryStore(drainOff),
+		});
+		await core.start();
+		await until(() => clock.sleeping === 1);
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+
+		await core.stop();
+
+		expect((await github.poll("me/app")).queued).toHaveLength(1);
+		expect(history.list().total).toBe(0);
 	});
 });
 

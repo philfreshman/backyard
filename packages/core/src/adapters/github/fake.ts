@@ -47,9 +47,15 @@ export class FakeGitHub implements GitHub {
 	readonly #failures = new Map<keyof GitHub, GitHubError[]>();
 	#lastId = 0;
 
-	/** Puts a job in GitHub's queue, as if its workflow had just started. */
+	/**
+	 * Puts a job in GitHub's queue, as if its workflow had just started. Its
+	 * run is queued too, unless the run is known already.
+	 */
 	queueJob(job: BackyardJob): void {
 		this.#queued.push(job);
+		if (!this.runs.has(job.runId)) {
+			this.#setRun(job.repo, job.runId, "queued", null);
+		}
 		this.#details.set(job.id, {
 			id: job.id,
 			status: "queued",
@@ -152,8 +158,13 @@ export class FakeGitHub implements GitHub {
 		this.#setRun(repo, runId, "completed", "cancelled");
 	}
 
+	/** Like GitHub, re-runs only a run that has completed, such as one cancelled. */
 	async rerunRun(repo: RepoName, runId: number): Promise<void> {
 		this.#receive("rerunRun", repo, runId);
+		const run = this.runs.get(runId);
+		if (run && run.status !== "completed") {
+			throw new GitHubError("The run has not completed yet", 403);
+		}
 		this.#setRun(repo, runId, "queued", null);
 	}
 

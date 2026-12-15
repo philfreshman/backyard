@@ -98,6 +98,8 @@ export class Core {
 	readonly #wake = new AbortController();
 	/** `stop` was called: no step of `start` begins any more. */
 	#stopping = false;
+	/** The stop, once `stop` was called. */
+	#stopped: Promise<void> | undefined;
 	/** The last `start`, which `stop` waits for. */
 	#starting: Promise<void> = Promise.resolve();
 	readonly #listeners = new Set<(event: CoreEvent) => void>();
@@ -147,10 +149,17 @@ export class Core {
 	 * step of `start` in flight, such as the runner's download, and for the
 	 * round and the change (such as adding a repo) in flight, so no step is
 	 * cut off when the app quits; no step starts after it was called. Job
-	 * containers that run stay, and the next start adopts them. A gate that cannot stop is an `error` event; its
-	 * watchdog still stops it when the app ends.
+	 * containers that run stay, and the next start adopts them. A gate that
+	 * cannot stop is an `error` event; its watchdog still stops it when the
+	 * app ends. With drain on quit, it then sends the jobs that wait for the
+	 * Mac to GitHub (see `JobLoop.drain`). A second call answers the first.
 	 */
-	async stop(): Promise<void> {
+	stop(): Promise<void> {
+		this.#stopped ??= this.#stop();
+		return this.#stopped;
+	}
+
+	async #stop(): Promise<void> {
 		this.#stopping = true;
 		this.#state = { name: "stopping" };
 		this.#wake.abort();
@@ -160,6 +169,7 @@ export class Core {
 		// A change in flight, such as adding a repo, ends first.
 		await this.#changes;
 		await this.#loop?.stop();
+		if (this.#settings.app.drainOnQuit) await this.#loop?.drain();
 	}
 
 	/**

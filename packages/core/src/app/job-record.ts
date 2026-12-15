@@ -4,6 +4,7 @@ import type {
 	RunningJob,
 } from "../adapters/github/github.ts";
 import type {
+	GitHubReason,
 	JobResult,
 	NewHistoryEntry,
 } from "../adapters/storage/history.ts";
@@ -58,10 +59,27 @@ export function macEntry({
 
 /** The history row of a job whose run the app cancelled as untrusted. */
 export function forkEntry(seen: SeenJob, now: Date): NewHistoryEntry {
+	return cancelledEntry(seen, "fork-pr", now);
+}
+
+/**
+ * The history row of a job that waited for the Mac when the app quit, and
+ * whose run the app cancelled to re-run it on GitHub.
+ */
+export function drainedEntry(seen: SeenJob, now: Date): NewHistoryEntry {
+	return cancelledEntry(seen, "drained", now);
+}
+
+/** The history row of a queued job whose run the app cancelled, for `reason`. */
+function cancelledEntry(
+	seen: SeenJob,
+	reason: GitHubReason,
+	now: Date,
+): NewHistoryEntry {
 	return {
 		...jobFields(seen.job),
 		place: "github",
-		githubReason: "fork-pr",
+		githubReason: reason,
 		result: "cancelled",
 		finishedAt: now,
 		waitedMs: span(seen.firstSeen, now),

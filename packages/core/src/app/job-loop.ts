@@ -28,8 +28,14 @@ import {
 import { extraRunners } from "../rules/runners.ts";
 import type { Settings } from "../rules/settings.ts";
 import { isTrustedRun } from "../rules/trust.ts";
+import { drainRuns } from "./drain.ts";
 import { GateSync, messageOf } from "./gate-sync.ts";
-import { forkEntry, macEntry, type SeenJob } from "./job-record.ts";
+import {
+	drainedEntry,
+	forkEntry,
+	macEntry,
+	type SeenJob,
+} from "./job-record.ts";
 import { type EndedCopy, JobRunner, type RunnerContext } from "./job-runner.ts";
 
 type Repo = RepoList["repos"][number];
@@ -277,6 +283,45 @@ export class JobLoop {
 			[...this.#runners.values()].map((runner) => runner.leave()),
 		);
 		await this.#gateSync.stopAll();
+	}
+
+	/**
+	 * Sends the jobs that wait for the Mac to GitHub, once `stop` has taken
+	 * the gates offline: polls every repo once more, cancels the run of each
+	 * trusted queued job, re-runs it once GitHub has finished cancelling it,
+	 * and records the jobs as drained. The re-run's pick job then finds the
+	 * Mac offline. Takes at most 20 s, the poll included, and reports each
+	 * run it could not finish. Jobs that run stay, unless a job of their run
+	 * waits.
+	 */
+	async drain(): Promise<void> {
+		const { github, clock } = this.#adapters;
+		await drainRuns(() => this.#waitingRuns(), {
+			github,
+			clock,
+			record: (jobs) => {
+				for (const job of jobs) {
+					const seen = this.#seen.get(job.id) as SeenJob;
+					this.#record(drainedEntry(seen, clock.now()));
+				}
+			},
+			reportError: (message) => this.#reportError(message),
+		});
+	}
+
+	/**
+	 * Polls every repo once more, and answers the runs with trusted jobs
+	 * waiting for the Mac; a repo whose poll fails counts with its last one.
+	 */
+	async #waitingRuns() {
+		await this.#poll();
+		const waiting = this.#config.repos.flatMap(({ name }) =>
+			this.#trustedQueued(name),
+		);
+		return byRun(waiting).map((jobs) => {
+			const [{ repo, runId, runUrl }] = jobs as [BackyardJob];
+			return { repo, runId, url: runUrl, jobs };
+		});
 	}
 
 	async #runRound(): Promise<void> {
