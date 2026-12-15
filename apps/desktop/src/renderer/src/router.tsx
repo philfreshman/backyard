@@ -13,6 +13,7 @@ import { EventLog } from "./event-log.ts";
 import { HistoryScreen } from "./history/history-screen.tsx";
 import { JobDetail } from "./jobs/job-detail.tsx";
 import { JobsScreen } from "./jobs/jobs-screen.tsx";
+import { ReposScreen } from "./repos/repos-screen.tsx";
 import { Screen } from "./screen.tsx";
 import { Sidebar } from "./sidebar.tsx";
 import { refreshOnEvents, statusQuery } from "./status.ts";
@@ -83,9 +84,21 @@ const historyRoute = createRoute({
 	},
 });
 
+const reposRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/repos",
+	component: function Repos() {
+		const { api } = reposRoute.useRouteContext();
+		return (
+			<Screen title="Repos" command="backyard repos">
+				<ReposScreen api={api} />
+			</Screen>
+		);
+	},
+});
+
 /** The other screens of the sidebar, in its order. */
 const screens = [
-	{ path: "/repos", title: "Repos", command: "backyard repos" },
 	{ path: "/settings", title: "Settings", command: "backyard config" },
 ] as const;
 
@@ -93,6 +106,7 @@ const routeTree = rootRoute.addChildren([
 	jobsRoute,
 	jobDetailRoute,
 	historyRoute,
+	reposRoute,
 	...screens.map(({ path, title, command }) =>
 		createRoute({
 			getParentRoute: () => rootRoute,

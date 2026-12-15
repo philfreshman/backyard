@@ -1,0 +1,14 @@
+/* The Repos screen: the repos Backyard serves, and the forms to add one and to set RUNNER_STATUS_TOKEN. */
+
+/* Why a repo's RUNNER_STATUS_TOKEN could not be set: GitHub's answer, which may be long. */
+.table-frame td.repo-token-error {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+/* What I can do with a repo, and why core refused it. */
+.repo-actions {
+	display: flex;
+	gap: 10px;
+	align-items: center;
+}

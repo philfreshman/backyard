@@ -26,6 +26,18 @@ type Answers = {
 	[Type in CallRequest["type"]]?: (request: Request<Type>) => unknown;
 };
 
+type Repo = Status["repos"][number];
+
+/** A change the fake core refuses, as core does, with core's code. */
+class Refusal extends Error {
+	constructor(
+		readonly code: ErrorCode,
+		message: string,
+	) {
+		super(message);
+	}
+}
+
 /** Core's state as a test sets it: changes to its status, its jobs, its history and its logs. */
 export interface CoreState {
 	status?: Partial<Status>;
@@ -43,7 +55,8 @@ const NEWLINE = 0x0a;
 /**
  * Stands in for the preload's API, and core behind it, in the window's
  * tests: answers `status`, `list-jobs`, `list-history` and `job-log` from
- * the state a test gives it, and takes `cancel-run`, which changes nothing.
+ * the state a test gives it, pauses and resumes repos as core does, and
+ * takes `cancel-run`, which changes nothing.
  * It reads each message with core's parser, so a message core would refuse
  * gets core's error answer, and a test can script an error answer.
  */
@@ -114,7 +127,12 @@ export class FakeApi implements BackyardApi {
 			this.#failures.delete(request.type);
 			return failure;
 		}
-		return { ok: true, result: this.#result(request) };
+		try {
+			return { ok: true, result: this.#result(request) };
+		} catch (error) {
+			if (!(error instanceof Refusal)) throw error;
+			return { ok: false, error: { code: error.code, message: error.message } };
+		}
 	}
 
 	/** What the fake answers to each message it takes. */
@@ -123,6 +141,8 @@ export class FakeApi implements BackyardApi {
 		"list-jobs": () => this.jobs,
 		"list-history": (request) => this.#listHistory(request),
 		"job-log": ({ container, from }) => this.#readLog(container, from),
+		pause: ({ repo }) => this.#setPaused(repo, true),
+		resume: ({ repo }) => this.#setPaused(repo, false),
 		"cancel-run": () => null,
 	};
 
@@ -151,6 +171,40 @@ export class FakeApi implements BackyardApi {
 			total: matching.length,
 			repos: [...new Set(this.history.map(({ repo }) => repo))].toSorted(),
 		};
+	}
+
+	/** Pauses or resumes one repo, or Backyard as a whole without one, as core does. */
+	#setPaused(repo: string | undefined, paused: boolean): null {
+		if (repo === undefined) this.status = { ...this.status, paused };
+		else this.#changeRepo(repo, { paused });
+		return null;
+	}
+
+	/** Makes `change` to the repo the fake serves by that name, in any case, as core does. */
+	#changeRepo(name: string, change: Partial<Repo>): void {
+		const changed = this.#served(name);
+		this.#setRepos(
+			this.status.repos.map((repo) =>
+				repo === changed ? { ...repo, ...change } : repo,
+			),
+		);
+	}
+
+	#setRepos(repos: Repo[]): void {
+		this.status = { ...this.status, repos };
+	}
+
+	/** The repo the fake serves by that name, in any case; refused, as core does, when there is none. */
+	#served(name: string): Repo {
+		const served = this.#find(name);
+		if (served) return served;
+		throw new Refusal("unknown-repo", `Backyard does not serve ${name}`);
+	}
+
+	#find(name: string): Repo | undefined {
+		return this.status.repos.find(
+			(repo) => repo.name.toLowerCase() === name.toLowerCase(),
+		);
 	}
 
 	/** The whole lines of a container's log from byte `from` on, as core reads them. */
