@@ -119,6 +119,69 @@ describe("poll", () => {
 	});
 });
 
+describe("poll's other jobs", () => {
+	test("lists the jobs of the same runs that a Backyard runner cannot take, with how far they got", async () => {
+		const { http, github } = setup();
+		http.on("GET", IN_PROGRESS, runs(run(2)));
+		http.on(
+			"GET",
+			jobsOf(2),
+			jobs(
+				job(21, 2, ["backyard"], "in_progress"),
+				{
+					...job(22, 2, ["ubuntu-latest"], "queued"),
+					conclusion: null,
+					started_at: "2026-12-08T10:00:00Z",
+					completed_at: null,
+				},
+				{
+					...job(23, 2, ["ubuntu-latest"], "completed"),
+					conclusion: "success",
+					started_at: "2026-12-08T10:00:05Z",
+					completed_at: "2026-12-08T10:01:05Z",
+				},
+			),
+		);
+
+		const { others } = await github.poll("me/app");
+
+		expect(others).toEqual([
+			{
+				id: 22,
+				repo: "me/app",
+				name: "job 22",
+				queuedAt: new Date("2026-12-08T10:00:00Z"),
+				runId: 2,
+				workflowName: "CI",
+				headBranch: "main",
+				event: "push",
+				headRepository: "me/app",
+				runUrl: "https://github.com/me/app/actions/runs/2",
+				status: "queued",
+				conclusion: null,
+				startedAt: null,
+				completedAt: null,
+			},
+			{
+				id: 23,
+				repo: "me/app",
+				name: "job 23",
+				queuedAt: new Date("2026-12-08T10:00:00Z"),
+				runId: 2,
+				workflowName: "CI",
+				headBranch: "main",
+				event: "push",
+				headRepository: "me/app",
+				runUrl: "https://github.com/me/app/actions/runs/2",
+				status: "completed",
+				conclusion: "success",
+				startedAt: new Date("2026-12-08T10:00:05Z"),
+				completedAt: new Date("2026-12-08T10:01:05Z"),
+			},
+		]);
+	});
+});
+
 describe("poll's running jobs", () => {
 	test("lists the in-progress jobs a Backyard runner can take, with the runner's name", async () => {
 		const { http, github } = setup();

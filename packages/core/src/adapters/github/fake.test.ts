@@ -26,6 +26,7 @@ describe("FakeGitHub", () => {
 		expect(await github.poll("me/a")).toEqual({
 			queued: [job(1, "me/a", 10)],
 			running: [],
+			others: [],
 		});
 		expect((await github.poll("me/c")).queued).toEqual([]);
 	});
@@ -51,6 +52,7 @@ describe("FakeGitHub", () => {
 			running: [
 				{ ...job(1, "me/a", 10), runnerName: "backyard-jit-1", steps: [] },
 			],
+			others: [],
 		});
 		expect(await github.getRun("me/a", 10)).toMatchObject({
 			status: "in_progress",
@@ -61,9 +63,40 @@ describe("FakeGitHub", () => {
 		expect(await github.poll("me/a")).toEqual({
 			queued: [job(2, "me/a", 10)],
 			running: [],
+			others: [],
 		});
 		expect(await github.getRun("me/a", 10)).toMatchObject({
 			status: "in_progress",
+		});
+	});
+
+	test("lists a job on a GitHub-hosted runner with the other jobs while its run has not completed", async () => {
+		const github = new FakeGitHub();
+		const started = new Date("2026-12-08T10:00:10Z");
+		const finished = new Date("2026-12-08T10:01:10Z");
+		github.queueJob(job(1, "me/a", 10));
+		github.startHostedJob(job(2, "me/a", 10), started);
+
+		github.finishJob(2, "success", finished);
+		expect((await github.poll("me/a")).others).toEqual([
+			{
+				...job(2, "me/a", 10),
+				status: "completed",
+				conclusion: "success",
+				startedAt: started,
+				completedAt: finished,
+			},
+		]);
+		expect(await github.getJob("me/a", 2)).toMatchObject({
+			status: "completed",
+			conclusion: "success",
+		});
+
+		github.startJob(1, "backyard-jit-1");
+		github.finishJob(1, "success");
+		expect((await github.poll("me/a")).others).toEqual([]);
+		expect(await github.getRun("me/a", 10)).toMatchObject({
+			status: "completed",
 		});
 	});
 
@@ -179,6 +212,7 @@ describe("FakeGitHub", () => {
 		expect(await github.poll("me/a")).toEqual({
 			queued: [job(2, "me/a", 11)],
 			running: [],
+			others: [],
 		});
 		expect(await github.getRun("me/a", 10)).toEqual({
 			id: 10,

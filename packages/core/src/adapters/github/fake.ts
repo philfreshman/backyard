@@ -5,6 +5,7 @@ import {
 	type JobDetails,
 	type JobStep,
 	type BackyardJob,
+	type OtherJob,
 	type RateLimit,
 	type RepoName,
 	type RepoPoll,
@@ -42,6 +43,8 @@ export class FakeGitHub implements GitHub {
 
 	#queued: BackyardJob[] = [];
 	#running: RunningJob[] = [];
+	/** Jobs on GitHub-hosted runners, listed while their run has not completed. */
+	#others: OtherJob[] = [];
 	/** What `getJob` answers, for every job queued so far. */
 	readonly #details = new Map<number, JobDetails>();
 	readonly #failures = new Map<keyof GitHub, GitHubError[]>();
@@ -79,6 +82,29 @@ export class FakeGitHub implements GitHub {
 		this.#update(jobId, { status: "in_progress", runnerName, startedAt: at });
 	}
 
+	/**
+	 * A job starts on a GitHub-hosted runner, as when `pick-runner` sent it
+	 * there. Its run is in progress.
+	 */
+	startHostedJob(job: BackyardJob, at = new Date()): void {
+		this.#others.push({
+			...job,
+			status: "in_progress",
+			conclusion: null,
+			startedAt: at,
+			completedAt: null,
+		});
+		this.#setRun(job.repo, job.runId, "in_progress", null);
+		this.#details.set(job.id, {
+			id: job.id,
+			status: "in_progress",
+			conclusion: null,
+			runnerName: "GitHub Actions 1",
+			startedAt: at,
+			completedAt: null,
+		});
+	}
+
 	/** A running job's steps, as the next poll shows them. */
 	setSteps(jobId: number, steps: JobStep[]): void {
 		this.#running = this.#running.map((job) =>
@@ -87,22 +113,48 @@ export class FakeGitHub implements GitHub {
 	}
 
 	/**
-	 * A running job ends. When it was the last job of its run, the run is
-	 * completed with the job's conclusion. GitHub deletes the registration
-	 * of the one-time runner that ran it.
+	 * A running job ends, on a Backyard runner or a GitHub-hosted one. When it
+	 * was the last job of its run, the run is completed with the job's
+	 * conclusion. GitHub deletes the registration of the one-time runner that
+	 * ran it.
 	 */
 	finishJob(jobId: number, conclusion: string, at = new Date()): void {
-		const job = this.#running.find((each) => each.id === jobId);
-		if (!job) throw new Error(`Job ${jobId} is not running`);
-		this.#running = this.#running.filter((each) => each !== job);
-		this.#update(jobId, { status: "completed", conclusion, completedAt: at });
-		for (const [id, runner] of this.runners) {
-			if (runner.name === job.runnerName) this.runners.delete(id);
-		}
-		const left = [...this.#queued, ...this.#running];
+		const job = this.#finish(jobId, conclusion, at);
+		const left = [
+			...this.#queued,
+			...this.#running,
+			...this.#others.filter(({ status }) => status !== "completed"),
+		];
 		if (!left.some((each) => each.runId === job.runId)) {
 			this.#setRun(job.repo, job.runId, "completed", conclusion);
 		}
+	}
+
+	/** Ends a running job, and answers it. */
+	#finish(jobId: number, conclusion: string, at: Date): BackyardJob {
+		this.#update(jobId, { status: "completed", conclusion, completedAt: at });
+		const hosted = this.#others.find(
+			(each) => each.id === jobId && each.status !== "completed",
+		);
+		if (hosted) {
+			const ended = {
+				...hosted,
+				status: "completed",
+				conclusion,
+				completedAt: at,
+			};
+			this.#others = this.#others.map((each) =>
+				each === hosted ? ended : each,
+			);
+			return ended;
+		}
+		const job = this.#running.find((each) => each.id === jobId);
+		if (!job) throw new Error(`Job ${jobId} is not running`);
+		this.#running = this.#running.filter((each) => each !== job);
+		for (const [id, runner] of this.runners) {
+			if (runner.name === job.runnerName) this.runners.delete(id);
+		}
+		return job;
 	}
 
 	/** Makes the next call of `method` throw `error`. */
@@ -115,6 +167,10 @@ export class FakeGitHub implements GitHub {
 		return {
 			queued: this.#queued.filter((job) => job.repo === repo),
 			running: this.#running.filter((job) => job.repo === repo),
+			others: this.#others.filter(
+				(job) =>
+					job.repo === repo && this.runs.get(job.runId)?.status !== "completed",
+			),
 		};
 	}
 
