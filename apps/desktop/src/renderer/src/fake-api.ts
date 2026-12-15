@@ -154,6 +154,10 @@ export class FakeApi implements BackyardApi {
 		},
 		"cancel-run": () => null,
 		"set-settings": ({ settings }) => this.#changeSettings(settings),
+		"set-start-at-login": ({ startAtLogin }) => {
+			this.status = { ...this.status, startAtLogin };
+			return null;
+		},
 		"set-token": ({ name }) => this.#setToken(name),
 	};
 

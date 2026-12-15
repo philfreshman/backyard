@@ -84,6 +84,46 @@ test("turns the app's switches on and off, each change reaching core, and names 
 	]);
 });
 
+test("starts the app at login through core, which keeps it as the app's login item", async ({
+	page,
+	core,
+}) => {
+	await core.open("/settings");
+	const startAtLogin = section(page, "app").getByRole("switch", {
+		name: "start at login",
+	});
+	await expect(startAtLogin).not.toBeChecked();
+
+	await startAtLogin.click();
+
+	await expect(startAtLogin).toBeChecked();
+	expect(await core.sent("set-start-at-login")).toEqual([
+		{ type: "set-start-at-login", startAtLogin: true },
+	]);
+	expect(await core.sent("set-settings")).toEqual([]);
+});
+
+test("shows why start at login stayed off when macOS refuses it", async ({
+	page,
+	core,
+}) => {
+	await core.open("/settings");
+	const app = section(page, "app");
+	const startAtLogin = app.getByRole("switch", { name: "start at login" });
+	await core.failNext(
+		"set-start-at-login",
+		"failed",
+		"macOS asks you to allow Backyard first: turn it on in System Settings → General → Login Items",
+	);
+
+	await startAtLogin.click();
+
+	await expect(app.getByRole("alert")).toHaveText(
+		"macOS asks you to allow Backyard first: turn it on in System Settings → General → Login Items",
+	);
+	await expect(startAtLogin).not.toBeChecked();
+});
+
 test("keeps job logs for a number of days core takes, and refuses no day at all with core's message", async ({
 	page,
 	core,

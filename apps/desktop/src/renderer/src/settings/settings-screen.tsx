@@ -18,7 +18,11 @@ export function SettingsScreen({ api }: { api: BackyardApi }) {
 	return (
 		<>
 			<CapacitySettings api={api} capacity={settings.capacity} />
-			<AppSettings api={api} app={settings.app} />
+			<AppSettings
+				api={api}
+				app={settings.app}
+				startAtLogin={status.startAtLogin}
+			/>
 			<LogsSettings api={api} logs={settings.logs} />
 		</>
 	);

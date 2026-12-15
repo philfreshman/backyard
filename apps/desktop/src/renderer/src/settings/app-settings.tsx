@@ -6,15 +6,23 @@ import { SwitchSetting } from "./switch-setting.tsx";
 interface AppSettingsProps {
 	api: BackyardApi;
 	app: Status["settings"]["app"];
+	startAtLogin: boolean;
 }
 
 /**
- * The app's switches. Core keeps them, but keep awake and drain on quit
- * come with #37 and the menu bar icon with #38, so each says so.
+ * The app's switches. Start at login is the app's login item, which macOS
+ * keeps. Core keeps the others, but keep awake and drain on quit come with
+ * #37 and the menu bar icon with #38, so each says so.
  */
-export function AppSettings({ api, app }: AppSettingsProps) {
+export function AppSettings({ api, app, startAtLogin }: AppSettingsProps) {
 	return (
 		<SettingsSection id="settings-app" title="app">
+			<SwitchSetting
+				api={api}
+				label="start at login"
+				on={startAtLogin}
+				toRequest={(on) => ({ type: "set-start-at-login", startAtLogin: on })}
+			/>
 			<SwitchSetting
 				api={api}
 				label="keep the mac awake while it has accepted jobs"
