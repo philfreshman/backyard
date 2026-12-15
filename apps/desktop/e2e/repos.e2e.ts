@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.ts";
+import { saveToken, token } from "./token-form.ts";
 
 const app = { name: "me/app", paused: false, dockerAccess: false };
 
@@ -201,9 +202,6 @@ test("turns Docker access on only after its warning, and off at once", async ({
 	]);
 });
 
-// An obvious fake: no real token ever goes into a test.
-const token = "github_pat_FAKE_TEST_TOKEN_0123456789";
-
 test("asks for the RUNNER_STATUS_TOKEN value core lacks in a password field, and never shows it once saved", async ({
 	page,
 	core,
@@ -226,11 +224,8 @@ test("asks for the RUNNER_STATUS_TOKEN value core lacks in a password field, and
 	const tokenForm = page.getByRole("form", { name: "RUNNER_STATUS_TOKEN" });
 	const field = tokenForm.getByLabel("RUNNER_STATUS_TOKEN value");
 	await expect(field).toHaveAttribute("type", "password");
-	await field.fill(token);
-	await tokenForm.getByRole("button", { name: "save token" }).click();
+	await saveToken(tokenForm, token);
 
-	await expect(tokenForm.getByRole("status")).toHaveText("✓ saved");
-	await expect(field).toHaveValue("");
 	expect(await core.sent("set-token")).toEqual([
 		{ type: "set-token", name: "runnerStatus", token },
 	]);
