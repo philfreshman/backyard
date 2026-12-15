@@ -17,12 +17,28 @@ nodeGypRebuild: false
 buildDependenciesFromSource: false
 # The watchdogs run the app's executable as Node (ELECTRON_RUN_AS_NODE), so
 # the RunAsNode fuse stays on; electron-builder leaves the fuses as they are.
+# A build that finds no identity to sign with fails, instead of making an
+# app that is not signed at all.
+forceCodeSigning: true
 mac:
   target:
     - target: dir
       arch: arm64
   category: public.app-category.developer-tools
-  # Signed ad hoc, not with a certificate: the app only runs on this Mac.
-  identity: "-"
-  hardenedRuntime: false
+  # Signed with the Developer ID Application certificate electron-builder
+  # finds in the keychain, or the one CSC_NAME names; no file in the repo
+  # names it. install.sh signs ad hoc instead, with the hardened runtime off,
+  # when there is none (see "App signing" in docs/decisions.md).
+  hardenedRuntime: true
+  # The same entitlements for the app and its helpers: only allow-jit, which
+  # V8 needs under the hardened runtime.
+  entitlements: entitlements.mac.plist
+  entitlementsInherit: entitlements.mac.plist
   gatekeeperAssess: false
+  # The app is built on the Mac it runs on, so it has no quarantine flag and
+  # starts without notarization. Off even when Apple credentials are in the
+  # environment.
+  notarize: false
+  # No secure timestamp: only notarization needs one, and Apple's timestamp
+  # server takes about a second for each of the app's ~260 signed files.
+  timestamp: none
