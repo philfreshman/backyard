@@ -319,6 +319,11 @@ const requestSchemas = {
 			error: "Must be a fine-grained token, which starts with github_pat_",
 		}),
 	/**
+	 * Asks the app to quit, the way its Quit menu item does: it drains first
+	 * when drain on quit is on. Answers `null` at once, before the app stops.
+	 */
+	quit: z.strictObject({ type: z.literal("quit") }),
+	/**
 	 * Answers `null`, then every event of core as it comes, one
 	 * `eventLineSchema` each, until the connection closes.
 	 */
@@ -353,6 +358,7 @@ const resultSchemas = {
 			z.object({ repo: repoNameSchema, message: z.string() }),
 		),
 	}),
+	quit: z.null(),
 	subscribe: z.null(),
 } satisfies Record<RequestType, z.ZodType>;
 

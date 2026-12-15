@@ -37,6 +37,7 @@ describe("openAdapters", () => {
 			encryption: reversing,
 			loginItem: memoryLoginItem(),
 			keepAwake: new FakeKeepAwake(),
+			quitApp: () => undefined,
 		});
 
 		await adapters.repos.save({
@@ -57,6 +58,7 @@ describe("openAdapters", () => {
 			encryption: reversing,
 			loginItem: memoryLoginItem(),
 			keepAwake: new FakeKeepAwake(),
+			quitApp: () => undefined,
 		});
 
 		await tokens.set("app", "github_pat_secret");
@@ -75,6 +77,7 @@ describe("openAdapters", () => {
 			encryption: reversing,
 			loginItem: memoryLoginItem(),
 			keepAwake: new FakeKeepAwake(),
+			quitApp: () => undefined,
 		});
 
 		await expect(github.createRegistrationToken("me/app")).rejects.toThrow(
@@ -93,6 +96,7 @@ describe("openAdapters", () => {
 			encryption: reversing,
 			loginItem: memoryLoginItem(),
 			keepAwake: new FakeKeepAwake(),
+			quitApp: () => undefined,
 		});
 
 		await gates.stopLeftovers();
@@ -106,6 +110,7 @@ describe("openAdapters", () => {
 			encryption: reversing,
 			loginItem: memoryLoginItem(),
 			keepAwake: new FakeKeepAwake(),
+			quitApp: () => undefined,
 		});
 
 		expect(await jobLogs.logFile("backyard-job-1")).toBe(
@@ -119,6 +124,7 @@ describe("openAdapters", () => {
 			encryption: reversing,
 			loginItem: memoryLoginItem(),
 			keepAwake: new FakeKeepAwake(),
+			quitApp: () => undefined,
 		});
 
 		expect(await jobFolders.create("backyard-0a1b2c3d")).toBe(

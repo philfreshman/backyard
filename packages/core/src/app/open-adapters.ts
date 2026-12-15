@@ -31,6 +31,8 @@ export interface OpenAdaptersOptions {
 	loginItem: LoginItem;
 	/** Keeps the Mac awake while there is work: Electron's `powerSaveBlocker`. */
 	keepAwake: KeepAwake;
+	/** Asks the app to quit: Electron's `app.quit`. */
+	quitApp: () => void;
 }
 
 /**
@@ -65,6 +67,7 @@ export function openAdapters(options: OpenAdaptersOptions): CoreAdapters {
 		clock: systemClock,
 		loginItem: options.loginItem,
 		keepAwake: options.keepAwake,
+		quitApp: options.quitApp,
 	};
 }
 

@@ -113,6 +113,7 @@ function coreWith(repos: RepoList["repos"], fakes: Partial<Fakes> = {}) {
 		tokens: new MemoryTokens({ runnerStatus: "status-token" }),
 		loginItem: memoryLoginItem(),
 		keepAwake: new FakeKeepAwake(),
+		quitApp: () => undefined,
 		...fakes,
 	};
 	const core = new Core(all);

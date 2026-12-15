@@ -30,6 +30,11 @@ export interface CoreAdapters extends JobLoopAdapters {
 	repos: Store<RepoList>;
 	tokens: Tokens;
 	loginItem: LoginItem;
+	/**
+	 * Asks the app to quit, the way its Quit menu item does: Electron's
+	 * `app.quit`, which stops core before the app ends.
+	 */
+	quitApp: () => void;
 }
 
 /** What core reports, for the console now and the window and CLI later. */
@@ -369,6 +374,14 @@ export class Core {
 			await loop.setSettings(result.settings);
 			return result.settings;
 		});
+	}
+
+	/**
+	 * Asks the app to quit, as its Quit menu item, the Dock, `Cmd+Q` and
+	 * SIGTERM do: the app then calls `stop`. Works in any state of core.
+	 */
+	quit(): void {
+		this.#adapters.quitApp();
 	}
 
 	/** Calls `listener` with every event. Answers a function that stops the calls. */

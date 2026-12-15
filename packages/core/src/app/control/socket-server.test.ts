@@ -63,6 +63,10 @@ async function serve(repos: RepoList["repos"] = [], idleMs?: number) {
 		clock: new FakeClock(),
 		loginItem: memoryLoginItem(),
 		keepAwake: new FakeKeepAwake(),
+		quits: { asked: 0 },
+		quitApp: () => {
+			fakes.quits.asked += 1;
+		},
 	};
 	const core = new Core(fakes);
 	await core.start();
@@ -437,6 +441,15 @@ describe("the control socket carries each message to core", () => {
 		expect(loginItem.isOn()).toBe(true);
 	});
 
+	test("quit asks the app to quit, the way its Quit menu item does", async () => {
+		const { quits } = await serve();
+
+		const answer = await ask({ type: "quit" });
+
+		expect(answer).toEqual({ ok: true, result: null });
+		expect(quits.asked).toBe(1);
+	});
+
 	test("set-token keeps the token and never answers it", async () => {
 		const { tokens } = await serve();
 
@@ -600,7 +613,7 @@ describe("the control socket answers invalid input with an error", () => {
 			error: {
 				code: "unknown-message",
 				message:
-					"Unknown message type. Known: status, list-jobs, job-log, list-history, add-repo, remove-repo, pause, resume, set-docker-access, cancel-run, clear-cache, set-settings, set-start-at-login, set-token, subscribe",
+					"Unknown message type. Known: status, list-jobs, job-log, list-history, add-repo, remove-repo, pause, resume, set-docker-access, cancel-run, clear-cache, set-settings, set-start-at-login, set-token, quit, subscribe",
 			},
 		});
 	});

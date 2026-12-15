@@ -56,6 +56,8 @@ void runHost({
 				encryption: safeStorage,
 				loginItem: chooseLoginItem(app),
 				keepAwake: powerSaveKeepAwake(powerSaveBlocker),
+				// `backyard quit` comes this way, and stops core like the menu.
+				quitApp: () => app.quit(),
 			}),
 		),
 	serveControl: (core) => serveControlSocket({ path: socketPath(data), core }),
