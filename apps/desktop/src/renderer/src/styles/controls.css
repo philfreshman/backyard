@@ -59,3 +59,18 @@
 	gap: 10px;
 	justify-content: flex-end;
 }
+
+/* Green, for the one thing a form is for, such as adding a repo. */
+.button-primary {
+	border-color: var(--color-running);
+	color: var(--color-running);
+}
+
+.button-primary:hover {
+	color: var(--color-running-light);
+}
+
+.button:disabled {
+	color: var(--color-text-muted);
+	cursor: default;
+}

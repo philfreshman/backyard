@@ -109,6 +109,56 @@ test("removes a repo once you confirm it", async ({ page, core }) => {
 	]);
 });
 
+test("adds a repo: core sets its secret and registers its gate", async ({
+	page,
+	core,
+}) => {
+	await core.open("/repos");
+	const name = page.getByRole("textbox", { name: "+ add repo" });
+
+	await name.fill("me/new");
+	await page
+		.getByRole("button", { name: "register gate + set secret" })
+		.click();
+
+	await expect(cells(page, 0)).toHaveText([
+		"me/new",
+		"◷ starting",
+		"✓ set",
+		"off",
+	]);
+	await expect(name).toHaveValue("");
+	expect(await core.sent("add-repo")).toEqual([
+		{ type: "add-repo", repo: "me/new", dockerAccess: false },
+	]);
+});
+
+test("shows why core refused to add a repo: a bad name, or one it serves already", async ({
+	page,
+	core,
+}) => {
+	await core.open("/repos", {
+		status: { repos: [{ ...app, gate: "online" }] },
+	});
+	const form = page.getByRole("form", { name: "add repo" });
+	const name = form.getByRole("textbox", { name: "+ add repo" });
+	const add = form.getByRole("button", { name: "register gate + set secret" });
+
+	await name.fill("not a repo");
+	await add.click();
+
+	await expect(form.getByRole("alert")).toHaveText("repo: Must be owner/name");
+	await expect(name).toHaveValue("not a repo");
+
+	await name.fill("Me/App");
+	await add.click();
+
+	await expect(form.getByRole("alert")).toHaveText(
+		"Backyard serves Me/App already",
+	);
+	await expect(rows(page)).toHaveCount(1);
+});
+
 function rows(page: Page) {
 	return page
 		.getByRole("table", { name: "repos" })

@@ -2,6 +2,7 @@ import type { Status } from "@backyard/core";
 import { useQuery } from "@tanstack/react-query";
 import type { BackyardApi } from "../../../shared/api.ts";
 import { statusQuery } from "../status.ts";
+import { AddRepo } from "./add-repo.tsx";
 import { RemoveRepo } from "./remove-repo.tsx";
 import { useRepoChange } from "./repo-change.ts";
 import "../styles/controls.css";
@@ -24,6 +25,7 @@ export function ReposScreen({ api }: { api: BackyardApi }) {
 	const repos = status?.repos ?? [];
 	return (
 		<>
+			<AddRepo api={api} />
 			<div className="table-frame">
 				<table aria-label="repos">
 					<thead>
