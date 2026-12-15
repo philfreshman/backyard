@@ -56,7 +56,8 @@ const NEWLINE = 0x0a;
  * Stands in for the preload's API, and core behind it, in the window's
  * tests: answers `status`, `list-jobs`, `list-history` and `job-log` from
  * the state a test gives it, adds, removes, pauses and resumes repos as
- * core does, and takes `cancel-run`, which changes nothing.
+ * core does, takes a token and keeps nothing of it, and takes `cancel-run`,
+ * which changes nothing.
  * It reads each message with core's parser, so a message core would refuse
  * gets core's error answer, and a test can script an error answer.
  */
@@ -146,6 +147,7 @@ export class FakeApi implements BackyardApi {
 		pause: ({ repo }) => this.#setPaused(repo, true),
 		resume: ({ repo }) => this.#setPaused(repo, false),
 		"cancel-run": () => null,
+		"set-token": ({ name }) => this.#setToken(name),
 	};
 
 	#result(request: CallRequest): unknown {
@@ -193,6 +195,21 @@ export class FakeApi implements BackyardApi {
 		const removed = this.#served(name);
 		this.#setRepos(this.status.repos.filter((repo) => repo !== removed));
 		return null;
+	}
+
+	/**
+	 * Takes a token and keeps nothing of it. A new `RUNNER_STATUS_TOKEN` value
+	 * goes into every repo, as core sets it there when GitHub takes it.
+	 */
+	#setToken(name: Request<"set-token">["name"]) {
+		if (name === "runnerStatus") {
+			this.#setRepos(
+				this.status.repos.map(
+					({ runnerStatusTokenError: _set, ...repo }) => repo,
+				),
+			);
+		}
+		return { failedRepos: [] };
 	}
 
 	/** Pauses or resumes one repo, or Backyard as a whole without one, as core does. */

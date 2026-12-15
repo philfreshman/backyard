@@ -5,6 +5,7 @@ import { statusQuery } from "../status.ts";
 import { AddRepo } from "./add-repo.tsx";
 import { RemoveRepo } from "./remove-repo.tsx";
 import { useRepoChange } from "./repo-change.ts";
+import { RunnerStatusToken } from "./runner-status-token.tsx";
 import "../styles/controls.css";
 import "../styles/jobs.css";
 import "../styles/repos.css";
@@ -44,6 +45,7 @@ export function ReposScreen({ api }: { api: BackyardApi }) {
 					</tbody>
 				</table>
 			</div>
+			<RunnerStatusToken api={api} />
 		</>
 	);
 }

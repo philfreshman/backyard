@@ -159,6 +159,80 @@ test("shows why core refused to add a repo: a bad name, or one it serves already
 	await expect(rows(page)).toHaveCount(1);
 });
 
+// An obvious fake: no real token ever goes into a test.
+const token = "github_pat_FAKE_TEST_TOKEN_0123456789";
+
+test("asks for the RUNNER_STATUS_TOKEN value core lacks in a password field, and never shows it once saved", async ({
+	page,
+	core,
+}) => {
+	await core.open("/repos");
+	await core.failNext(
+		"add-repo",
+		"no-runner-status-token",
+		"Give Backyard the RUNNER_STATUS_TOKEN value first: it sets it as a secret in every repo it serves",
+	);
+	const addForm = page.getByRole("form", { name: "add repo" });
+	await addForm.getByRole("textbox", { name: "+ add repo" }).fill("me/new");
+	await addForm
+		.getByRole("button", { name: "register gate + set secret" })
+		.click();
+	await expect(addForm.getByRole("alert")).toContainText(
+		"Give Backyard the RUNNER_STATUS_TOKEN value first",
+	);
+
+	const tokenForm = page.getByRole("form", { name: "RUNNER_STATUS_TOKEN" });
+	const field = tokenForm.getByLabel("RUNNER_STATUS_TOKEN value");
+	await expect(field).toHaveAttribute("type", "password");
+	await field.fill(token);
+	await tokenForm.getByRole("button", { name: "save token" }).click();
+
+	await expect(tokenForm.getByRole("status")).toHaveText("✓ saved");
+	await expect(field).toHaveValue("");
+	expect(await core.sent("set-token")).toEqual([
+		{ type: "set-token", name: "runnerStatus", token },
+	]);
+	await addForm
+		.getByRole("button", { name: "register gate + set secret" })
+		.click();
+	await expect(cells(page, 0)).toHaveText([
+		"me/new",
+		"◷ starting",
+		"✓ set",
+		"off",
+	]);
+	await expectNoToken(page);
+});
+
+test("a token core refuses is not shown back either", async ({
+	page,
+	core,
+}) => {
+	await core.open("/repos");
+	const tokenForm = page.getByRole("form", { name: "RUNNER_STATUS_TOKEN" });
+	const field = tokenForm.getByLabel("RUNNER_STATUS_TOKEN value");
+
+	await field.fill("github_pat FAKE");
+	await tokenForm.getByRole("button", { name: "save token" }).click();
+
+	await expect(tokenForm.getByRole("alert")).toHaveText(
+		"token: Must be printable, without spaces",
+	);
+	await expect(field).toHaveValue("");
+	expect(await page.content()).not.toContain("FAKE");
+});
+
+/** The token is in no field and nowhere in the page. */
+async function expectNoToken(page: Page) {
+	const values = await page
+		.locator("input")
+		.evaluateAll((inputs) =>
+			inputs.map((input) => (input as HTMLInputElement).value),
+		);
+	expect(values.join(" ")).not.toContain(token);
+	expect(await page.content()).not.toContain(token);
+}
+
 function rows(page: Page) {
 	return page
 		.getByRole("table", { name: "repos" })
