@@ -16,7 +16,7 @@
 </p>
 
 > [!WARNING]
-> **⚠️ Work in progress.** Backyard is still being built, for my own repos and my own Mac first. There is no release yet, setup is manual, and anything may change.
+> **Work in progress.** Backyard is still being built, for my own repos and my own Mac first. There is no release yet, setup is manual, and anything may change.
 
 ## Why Backyard
 
