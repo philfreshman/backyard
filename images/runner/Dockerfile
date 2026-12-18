@@ -9,7 +9,7 @@
 # dates for Renovate's 14-day delay (GHCR tags have none). Release tags have a
 # `v`, image tags do not. See "Repo tooling" in docs/overview.md.
 # renovate: datasource=github-releases depName=actions/runner extractVersion=^v(?<version>.+)$
-ARG RUNNER_VERSION=2.338.2
+ARG RUNNER_VERSION=2.339.1
 FROM ghcr.io/actions/actions-runner:${RUNNER_VERSION}
 
 # renovate: datasource=node-version depName=node
