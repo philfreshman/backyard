@@ -38,7 +38,7 @@ export interface DockerEngineOptions {
  * The job image, published from `images/runner/` (tag scheme: "Versions and
  * releases" in docs/releases-and-tooling.md).
  */
-export const JOB_IMAGE = "ghcr.io/philfreshman/backyard-runner:2.338.2-5";
+export const JOB_IMAGE = "ghcr.io/philfreshman/backyard-runner:2.339.1-8";
 
 /** The rootless Docker-in-Docker image, published from `images/dind-rootless/`. */
 const DIND_IMAGE = "ghcr.io/philfreshman/backyard-dind-rootless:29.10.1-1";
