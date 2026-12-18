@@ -23,6 +23,16 @@
 				"patterns": ["packages/core/src/index.ts"],
 				"publicFiles": ["packages/core/src/index.ts"],
 			},
+			// core's test-support entry: a real core on in-memory adapters, for
+			// the apps' tests. Only test files may import it.
+			{
+				"name": "core-testing",
+				"patterns": [
+					"packages/core/src/testing.ts",
+					"packages/core/src/testing.test.ts",
+				],
+				"publicFiles": ["packages/core/src/testing.ts"],
+			},
 			{ "name": "rules", "patterns": ["packages/core/src/rules/**"] },
 			{ "name": "adapters", "patterns": ["packages/core/src/adapters/**"] },
 			{ "name": "app", "patterns": ["packages/core/src/app/**"] },
@@ -64,6 +74,7 @@
 			{ "from": "app", "allow": ["rules", "adapters"] },
 			// The entry re-exports what the apps may use, from any zone.
 			{ "from": "core-entry", "allow": ["rules", "adapters", "app"] },
+			{ "from": "core-testing", "allow": ["rules", "adapters", "app"] },
 			// The apps see core only through its public entry, never its zones.
 			{ "from": "desktop", "allow": ["core-entry"] },
 			{ "from": "cli", "allow": ["core-entry"] },
