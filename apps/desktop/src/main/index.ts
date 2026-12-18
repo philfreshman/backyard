@@ -128,7 +128,7 @@ function openWindow(core: Core, path?: string): AppWindow {
 		minWidth: 900,
 		minHeight: 560,
 		// The page's background, so no white shows before it has loaded.
-		backgroundColor: "#0f1110",
+		backgroundColor: "#111113",
 		show: false,
 		webPreferences: windowPreferences(
 			join(import.meta.dirname, "../preload/index.cjs"),

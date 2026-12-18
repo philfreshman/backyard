@@ -1,4 +1,4 @@
-/* The sidebar: Backyard's name and commit, the four screens, and core at a glance. */
+/* The sidebar: the app icon's mark, Backyard's name and commit, the four screens, and core at a glance. */
 .sidebar {
 	flex: 0 0 220px;
 	display: flex;
@@ -16,6 +16,28 @@
 	font-weight: 700;
 	color: var(--color-text-strong);
 	white-space: nowrap;
+}
+
+/* The app icon's mark, a little taller than the name's letters and lined up with them. */
+.app-mark {
+	width: 18px;
+	height: 18px;
+	margin-right: 2px;
+	vertical-align: -3px;
+}
+
+.app-mark-tile {
+	fill: var(--color-bg-raised);
+	stroke: var(--color-border-strong);
+}
+
+.app-mark-prompt {
+	fill: none;
+	stroke: var(--color-running);
+}
+
+.app-mark-bar {
+	fill: var(--color-running);
 }
 
 .sidebar-commit {

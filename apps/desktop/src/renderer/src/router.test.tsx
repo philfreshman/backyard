@@ -94,6 +94,16 @@ describe("the window", () => {
 
 		expect(text(page.querySelector("nav"))).toContain("backyard 413aee5-dirty");
 	});
+
+	test("the sidebar starts with the app icon's mark, hidden from screen readers", async () => {
+		const page = await render("/");
+
+		const mark = page.querySelector("nav .sidebar-name svg");
+		expect(mark?.getAttribute("aria-hidden")).toBe("true");
+		expect(text(page.querySelector("nav .sidebar-name"))).toBe(
+			"backyard 413aee5",
+		);
+	});
 });
 
 describe("the sidebar shows core at a glance", () => {
