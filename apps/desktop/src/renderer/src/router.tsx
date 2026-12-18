@@ -49,8 +49,11 @@ function Shell() {
 	return (
 		<div className="shell">
 			<Sidebar api={api} commit={commit} />
-			<main className="screen">
-				<Outlet />
+			<main className="main">
+				<div className="top-bar" />
+				<div className="screen">
+					<Outlet />
+				</div>
 			</main>
 		</div>
 	);
