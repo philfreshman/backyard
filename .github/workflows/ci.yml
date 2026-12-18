@@ -101,10 +101,12 @@ jobs:
       - name: Allow user namespaces for rootless Docker
         run: sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
 
-      - name: Integration tests
+      # The integration and contract tests one file after the other: each
+      # removes the jobs that have ended, the other's too.
+      - name: Integration and contract tests
         env:
           BACKYARD_DOCKER_TESTS: "1"
-        run: bun run test packages/core/src/adapters/docker/docker.integration.test.ts
+        run: bun run test packages/core/src/adapters/docker --no-file-parallelism
 
   # The hook's last step for the whole pull request: only findings the pull
   # request brings fail it, and a warning fails it as well as an error.
