@@ -1,5 +1,5 @@
 import type { JobList } from "@backyard/core";
-import { formatDuration } from "../now.ts";
+import { formatDuration } from "../../../shared/duration.ts";
 
 type Step = JobList["running"][number]["steps"][number];
 
