@@ -123,31 +123,53 @@ const jobLogSchema = z.object({
 });
 
 /** Where a finished job ran. */
-const jobPlaceSchema = z.enum(["mac", "github"]);
+export const jobPlaceSchema = z.enum(["mac", "github"]);
+
+/**
+ * Why a job ran on GitHub instead of the Mac: the Mac was full, it took no
+ * work for another reason (paused, Docker gone, its gate not online), the
+ * run was untrusted, or the job was drained on quit.
+ */
+export const githubReasonSchema = z.enum([
+	"mac-full",
+	"mac-offline",
+	"fork-pr",
+	"drained",
+]);
 
 /** How a finished job ended. */
-const jobResultSchema = z.enum(["passed", "failed", "cancelled"]);
+export const jobResultSchema = z.enum(["passed", "failed", "cancelled"]);
 
-/** A finished job, as the history holds it. */
-const historyEntrySchema = z.object({
+/**
+ * A finished job, as the history holds it, with what GitHub does not know
+ * about it: where it ran, why it went to GitHub, and how long it waited for
+ * the Mac.
+ */
+export const historyEntrySchema = z.object({
 	id: z.int(),
 	repo: repoNameSchema,
 	workflow: z.string(),
 	job: z.string(),
+	/** The branch the run is for. */
 	branch: z.string(),
 	/** GitHub's job id. */
 	jobId: z.int(),
 	runUrl: z.string(),
 	place: jobPlaceSchema,
 	/** Why it ran on GitHub, for a job that did. */
-	githubReason: z
-		.enum(["mac-full", "mac-offline", "fork-pr", "drained"])
-		.optional(),
+	githubReason: githubReasonSchema.optional(),
 	result: jobResultSchema,
 	finishedAt: dateSchema,
+	/** From when GitHub queued the job to when it started. */
 	waitedMs: z.number(),
 	durationMs: z.number(),
+	/** The job's log file; none when it ran on GitHub or its log was deleted. */
 	logPath: z.string().optional(),
+	/**
+	 * How many pages of the job's log the copy ignored, beyond its cap of
+	 * pages a job may open (see "Security" in docs/security.md). Only set
+	 * when it ignored any.
+	 */
 	skippedLogPages: z.int().optional(),
 });
 
