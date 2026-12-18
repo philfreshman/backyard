@@ -5,8 +5,9 @@ import type {
 	History,
 	NewHistoryEntry,
 } from "../adapters/storage/history.ts";
+import { messageOf } from "../rules/errors.ts";
 import { isTrustedRun } from "../rules/trust.ts";
-import { type GateDown, messageOf } from "./gate-sync.ts";
+import type { GateDown } from "./gate-sync.ts";
 import { githubEntry } from "./job-record.ts";
 
 /** What `GitHubJobs` works with. */

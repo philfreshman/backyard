@@ -15,7 +15,27 @@ const dateSchema = z.union([
 ]);
 
 /** A gate's state, as its last event said; `offline` before any event. */
-const gateStateSchema = z.enum(["starting", "online", "offline", "error"]);
+export const gateStateSchema = z.enum([
+	/** Its runner program started and is connecting to GitHub. */
+	"starting",
+	/** It listens for jobs: GitHub shows it online. */
+	"online",
+	/** The app stopped it: GitHub shows it offline. */
+	"offline",
+	/** It ended without the app asking it to: GitHub shows it offline. */
+	"error",
+]);
+
+/** A change of a gate's state, as the gates report it. */
+export const gateEventSchema = z.object({
+	repo: repoNameSchema,
+	state: gateStateSchema,
+	/**
+	 * For `error`, what happened, such as the runner's exit code; for a
+	 * `starting` after a retryable error, that error.
+	 */
+	message: z.string().optional(),
+});
 
 /** What `status` answers. */
 export const statusSchema = z.object({
@@ -123,31 +143,53 @@ const jobLogSchema = z.object({
 });
 
 /** Where a finished job ran. */
-const jobPlaceSchema = z.enum(["mac", "github"]);
+export const jobPlaceSchema = z.enum(["mac", "github"]);
+
+/**
+ * Why a job ran on GitHub instead of the Mac: the Mac was full, it took no
+ * work for another reason (paused, Docker gone, its gate not online), the
+ * run was untrusted, or the job was drained on quit.
+ */
+export const githubReasonSchema = z.enum([
+	"mac-full",
+	"mac-offline",
+	"fork-pr",
+	"drained",
+]);
 
 /** How a finished job ended. */
-const jobResultSchema = z.enum(["passed", "failed", "cancelled"]);
+export const jobResultSchema = z.enum(["passed", "failed", "cancelled"]);
 
-/** A finished job, as the history holds it. */
-const historyEntrySchema = z.object({
+/**
+ * A finished job, as the history holds it, with what GitHub does not know
+ * about it: where it ran, why it went to GitHub, and how long it waited for
+ * the Mac.
+ */
+export const historyEntrySchema = z.object({
 	id: z.int(),
 	repo: repoNameSchema,
 	workflow: z.string(),
 	job: z.string(),
+	/** The branch the run is for. */
 	branch: z.string(),
 	/** GitHub's job id. */
 	jobId: z.int(),
 	runUrl: z.string(),
 	place: jobPlaceSchema,
 	/** Why it ran on GitHub, for a job that did. */
-	githubReason: z
-		.enum(["mac-full", "mac-offline", "fork-pr", "drained"])
-		.optional(),
+	githubReason: githubReasonSchema.optional(),
 	result: jobResultSchema,
 	finishedAt: dateSchema,
+	/** From when GitHub queued the job to when it started. */
 	waitedMs: z.number(),
 	durationMs: z.number(),
+	/** The job's log file; none when it ran on GitHub or its log was deleted. */
 	logPath: z.string().optional(),
+	/**
+	 * How many pages of the job's log the copy ignored, beyond its cap of
+	 * pages a job may open (see "Security" in docs/security.md). Only set
+	 * when it ignored any.
+	 */
 	skippedLogPages: z.int().optional(),
 });
 
@@ -166,17 +208,18 @@ const historyPageSchema = z.object({
 /** An event of core, as `subscribe` sends them. */
 const eventSchema = z.discriminatedUnion("type", [
 	/** A gate's state changed. */
-	z.object({
-		type: z.literal("gate"),
-		repo: repoNameSchema,
-		state: gateStateSchema,
-		message: z.string().optional(),
-	}),
-	/** A stored file could not be read and was moved to `backup`. */
+	z.object({ type: z.literal("gate"), ...gateEventSchema.shape }),
+	/**
+	 * A stored file could not be read, because it is broken or in an old
+	 * format: core runs with the defaults, and the file was moved to `backup`.
+	 */
 	z.object({ type: z.literal("unreadable-file"), backup: z.string() }),
-	/** Docker became ready for jobs, or not. */
+	/**
+	 * Docker became ready for jobs, or not: it stopped answering, or the job
+	 * images could not be got.
+	 */
 	z.object({ type: z.literal("docker"), ready: z.boolean() }),
-	/** A job container started. */
+	/** A job container started, with a one-time runner of `repo`. */
 	z.object({
 		type: z.literal("container-started"),
 		name: z.string(),
@@ -378,6 +421,24 @@ export type Result<Type extends RequestType> = z.input<
 	(typeof resultSchemas)[Type]
 >;
 
+/** Why core refused a change. */
+const coreErrorCodeSchema = z.enum([
+	/** Core is still starting, could not start, or is stopping. */
+	"not-running",
+	/** The repo is not one Backyard serves. */
+	"unknown-repo",
+	/** The repo is one Backyard serves already. */
+	"repo-exists",
+	/** Adding a repo needs the `RUNNER_STATUS_TOKEN` value, which is not set. */
+	"no-runner-status-token",
+	/** The settings would not fit together, or one is out of range. */
+	"invalid-settings",
+	/** A job of the repo runs, so its cache cannot be cleared. */
+	"cache-in-use",
+]);
+
+export type CoreErrorCode = z.infer<typeof coreErrorCodeSchema>;
+
 /** Why a message got an error answer. */
 const errorCodeSchema = z.enum([
 	/** The line is not JSON. */
@@ -390,18 +451,7 @@ const errorCodeSchema = z.enum([
 	"invalid-message",
 	/** No whole message came within the time limit. */
 	"timeout",
-	/** Core is still starting, could not start, or is stopping. */
-	"not-running",
-	/** The repo is not one Backyard serves. */
-	"unknown-repo",
-	/** The repo is one Backyard serves already. */
-	"repo-exists",
-	/** Adding a repo needs the `RUNNER_STATUS_TOKEN` value, which is not set. */
-	"no-runner-status-token",
-	/** The settings would not fit together. */
-	"invalid-settings",
-	/** A job of the repo runs, so its cache cannot be cleared. */
-	"cache-in-use",
+	...coreErrorCodeSchema.options,
 	/** GitHub, Docker, a gate or a file refused; the message says which. */
 	"failed",
 ]);

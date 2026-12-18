@@ -1,3 +1,4 @@
+import { messageOf } from "../../rules/errors.ts";
 import {
 	type Answer,
 	type CallRequest,
@@ -8,7 +9,6 @@ import {
 	type Result,
 } from "../../rules/messages.ts";
 import { type Core, CoreError } from "../core.ts";
-import { messageOf } from "../gate-sync.ts";
 
 type Call = Exclude<RequestType, "subscribe">;
 

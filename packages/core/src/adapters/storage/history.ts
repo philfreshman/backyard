@@ -1,50 +1,23 @@
 import { mkdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import type * as z from "zod";
+import type {
+	githubReasonSchema,
+	historyEntrySchema,
+	jobPlaceSchema,
+	jobResultSchema,
+} from "../../rules/messages.ts";
 import type { RepoName } from "../github/github.ts";
 
 /** Where a job ran. */
-export type JobPlace = "mac" | "github";
+export type JobPlace = z.infer<typeof jobPlaceSchema>;
 
-/**
- * Why a job ran on GitHub instead of the Mac: the Mac was full, it took no
- * work for another reason (paused, Docker gone, its gate not online), the
- * run was untrusted, or the job was drained on quit.
- */
-export type GitHubReason = "mac-full" | "mac-offline" | "fork-pr" | "drained";
+export type GitHubReason = z.infer<typeof githubReasonSchema>;
 
-export type JobResult = "passed" | "failed" | "cancelled";
+export type JobResult = z.infer<typeof jobResultSchema>;
 
-/**
- * A finished job, with what GitHub does not know about it: where it ran,
- * why it went to GitHub, and how long it waited for the Mac.
- */
-export interface HistoryEntry {
-	id: number;
-	repo: RepoName;
-	workflow: string;
-	job: string;
-	/** The branch the run is for. */
-	branch: string;
-	/** GitHub's job id. */
-	jobId: number;
-	runUrl: string;
-	place: JobPlace;
-	/** Only for a job that ran on GitHub. */
-	githubReason?: GitHubReason;
-	result: JobResult;
-	finishedAt: Date;
-	/** From when GitHub queued the job to when it started. */
-	waitedMs: number;
-	durationMs: number;
-	/** The job's log file; none when it ran on GitHub or its log was deleted. */
-	logPath?: string;
-	/**
-	 * How many pages of the job's log the copy ignored, beyond its cap of
-	 * pages a job may open (see "Security" in docs/security.md). Only set
-	 * when it ignored any.
-	 */
-	skippedLogPages?: number;
-}
+/** A finished job, as the history holds it in memory: its date a `Date`. */
+export type HistoryEntry = z.output<typeof historyEntrySchema>;
 
 export type NewHistoryEntry = Omit<HistoryEntry, "id">;
 

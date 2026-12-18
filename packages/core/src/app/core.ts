@@ -1,9 +1,5 @@
 import { ContainerEngineError } from "../adapters/docker/engine.ts";
-import {
-	type GateEvent,
-	type GateState,
-	RUNNER_VERSION,
-} from "../adapters/gates/gates.ts";
+import { type GateState, RUNNER_VERSION } from "../adapters/gates/gates.ts";
 import type { RepoName } from "../adapters/github/github.ts";
 import type { LoginItem } from "../adapters/login-item/login-item.ts";
 import type { HistoryPage, HistoryQuery } from "../adapters/storage/history.ts";
@@ -11,7 +7,13 @@ import type { LogLines } from "../adapters/storage/job-logs.ts";
 import type { RepoList } from "../adapters/storage/repo-list.ts";
 import type { Store } from "../adapters/storage/store.ts";
 import type { TokenName, Tokens } from "../adapters/storage/tokens.ts";
-import type { JobList, Status } from "../rules/messages.ts";
+import { messageOf } from "../rules/errors.ts";
+import type {
+	CoreErrorCode,
+	JobList,
+	ReadEvent,
+	Status,
+} from "../rules/messages.ts";
 import { nextRoundDelay } from "../rules/polling.ts";
 import { type RunnerUpdate, runnerUpdate } from "../rules/runner-update.ts";
 import {
@@ -20,8 +22,7 @@ import {
 	type Settings,
 	type SettingsChange,
 } from "../rules/settings.ts";
-import { messageOf } from "./gate-sync.ts";
-import { JobLoop, type JobLoopAdapters, type LoopEvent } from "./job-loop.ts";
+import { JobLoop, type JobLoopAdapters } from "./job-loop.ts";
 
 type Repo = RepoList["repos"][number];
 
@@ -38,32 +39,11 @@ export interface CoreAdapters extends JobLoopAdapters {
 	quitApp: () => void;
 }
 
-/** What core reports, for the console now and the window and CLI later. */
-export type CoreEvent =
-	/** A gate's state changed. */
-	| ({ type: "gate" } & GateEvent)
-	/**
-	 * A stored file could not be read, because it is broken or in an old
-	 * format: core runs with the defaults, and the file was moved to `backup`.
-	 */
-	| { type: "unreadable-file"; backup: string }
-	/** Docker, a container or a job changed, or something went wrong. */
-	| LoopEvent;
-
-/** Why core refused a change, for the window and the CLI. */
-export type CoreErrorCode =
-	/** Core is still starting, could not start, or is stopping. */
-	| "not-running"
-	/** The repo is not one Backyard serves. */
-	| "unknown-repo"
-	/** The repo is one Backyard serves already. */
-	| "repo-exists"
-	/** Adding a repo needs the value of `RUNNER_STATUS_TOKEN`, which is not set. */
-	| "no-runner-status-token"
-	/** The settings would not fit together, or one is out of range. */
-	| "invalid-settings"
-	/** A job of the repo runs, so its cache cannot be cleared. */
-	| "cache-in-use";
+/**
+ * What core reports, for the console, the window and the CLI: its events as
+ * `subscribe` sends them, with dates as `Date`.
+ */
+export type CoreEvent = ReadEvent;
 
 /** A change core refused, with a message for me. */
 export class CoreError extends Error {

@@ -1,4 +1,9 @@
-import type { CoreEvent, JobList, Status } from "@backyard/core";
+import {
+	type CoreEvent,
+	type JobList,
+	messageOf,
+	type Status,
+} from "@backyard/core";
 import {
 	type MenuBarIcon,
 	type MenuBarItem,
@@ -146,8 +151,4 @@ function labelsOf(items: MenuBarItem[]): string {
 				: "---",
 		)
 		.join("\n");
-}
-
-function messageOf(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
