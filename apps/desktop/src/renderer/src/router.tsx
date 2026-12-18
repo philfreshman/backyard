@@ -62,7 +62,7 @@ const jobsRoute = createRoute({
 	component: function Jobs() {
 		const { api, events } = jobsRoute.useRouteContext();
 		return (
-			<Screen title="Jobs" command="backyard status">
+			<Screen title="Jobs">
 				<JobsScreen api={api} events={events} />
 			</Screen>
 		);
@@ -85,7 +85,7 @@ const historyRoute = createRoute({
 	component: function History() {
 		const { api } = historyRoute.useRouteContext();
 		return (
-			<Screen title="History" command="backyard history">
+			<Screen title="History">
 				<HistoryScreen api={api} />
 			</Screen>
 		);
@@ -98,7 +98,7 @@ const reposRoute = createRoute({
 	component: function Repos() {
 		const { api } = reposRoute.useRouteContext();
 		return (
-			<Screen title="Repos" command="backyard repos">
+			<Screen title="Repos">
 				<ReposScreen api={api} />
 			</Screen>
 		);
@@ -111,7 +111,7 @@ const settingsRoute = createRoute({
 	component: function Settings() {
 		const { api } = settingsRoute.useRouteContext();
 		return (
-			<Screen title="Settings" command="backyard config">
+			<Screen title="Settings">
 				<SettingsScreen api={api} />
 			</Screen>
 		);
