@@ -25,6 +25,9 @@ mac:
     - target: dir
       arch: arm64
   category: public.app-category.developer-tools
+  # Drawn in build/icon.svg and rendered to this 1024 px PNG, which
+  # electron-builder turns into the app's .icns.
+  icon: build/icon.png
   # Signed with the Developer ID Application certificate electron-builder
   # finds in the keychain, or the one CSC_NAME names; no file in the repo
   # names it. install.sh signs ad hoc instead, with the hardened runtime off,
