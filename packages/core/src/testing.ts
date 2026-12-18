@@ -25,6 +25,8 @@ import {
 	settingsSchema,
 } from "./rules/settings.ts";
 
+export { GateError } from "./adapters/gates/gates.ts";
+
 /** How long `start` and `nextRound` wait for a round to end, in real time. */
 const ROUND_TIMEOUT_MS = 2000;
 
@@ -50,13 +52,15 @@ export class MemoryCore {
 	readonly history = new SqliteHistory(":memory:");
 	readonly jobLogs = new FakeJobLogs();
 	readonly clock = new FakeClock();
+	/** The tokens core keeps, the `RUNNER_STATUS_TOKEN` value among them. */
+	readonly tokens = new MemoryTokens({ runnerStatus: "runner-status-token" });
 	readonly #core: Core;
 
 	constructor(setup: MemoryCoreSetup = {}) {
 		this.#core = new Core({
 			settings: new MemoryStore(settingsWith(setup.settings ?? {})),
 			repos: new MemoryStore<RepoList>({ repos: setup.repos ?? [] }),
-			tokens: new MemoryTokens({ runnerStatus: "runner-status-token" }),
+			tokens: this.tokens,
 			loginItem: memoryLoginItem(),
 			keepAwake: new FakeKeepAwake(),
 			jobFolders: new FakeJobFolders(),

@@ -10,7 +10,8 @@ const URL = `http://127.0.0.1:${PORT}`;
 
 /**
  * The window's tests: the React window in Chromium, the browser inside
- * Electron, with the fake core in place of the preload and core.
+ * Electron, with the preload's API reaching the real core on in-memory
+ * adapters in the tests' own process (see e2e/fixtures.ts).
  */
 export default defineConfig({
 	testDir: "e2e",
@@ -24,7 +25,7 @@ export default defineConfig({
 	webServer: {
 		// A build, not Vite's dev server: the dev server loads every module of
 		// core's entry in the browser, Node adapters included, where the build
-		// keeps only the message schemas the fake core uses, as the preload's
+		// keeps only the message schemas the preload's API uses, as the preload's
 		// build does.
 		//
 		// Playwright stops the server when it ends on its own or on Ctrl+C, but

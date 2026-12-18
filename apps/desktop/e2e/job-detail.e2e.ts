@@ -98,13 +98,13 @@ test("follows the log as new lines come, and stops following when you scroll up"
 	await expect(log.getByText("line 200", { exact: true })).toBeInViewport();
 	await expect(follow).toBeChecked();
 
-	await core.set({ logs: { [CONTAINER]: logOf(numberedLines(210)) } });
+	core.writeLog(CONTAINER, logOf(numberedLines(210)));
 	await expect(log.getByText("line 210", { exact: true })).toBeInViewport();
 
 	await log.hover();
 	await page.mouse.wheel(0, -1000);
 	await expect(follow).not.toBeChecked();
-	await core.set({ logs: { [CONTAINER]: logOf(numberedLines(220)) } });
+	core.writeLog(CONTAINER, logOf(numberedLines(220)));
 	// The window has read the new lines, and stays where it was.
 	await expect(log.getByRole("listitem").first()).toHaveAttribute(
 		"aria-setsize",
@@ -126,10 +126,10 @@ test("says when the log cannot be read, until core answers again", async ({
 	);
 	const failure = page.getByText("Could not read the log");
 
-	await page.evaluate(() => (window.fakeCore.answering = false));
+	core.setAnswering(false);
 	await expect(failure).toBeVisible();
 
-	await page.evaluate(() => (window.fakeCore.answering = true));
+	core.setAnswering(true);
 	await expect(failure).toBeHidden();
 });
 
@@ -194,6 +194,7 @@ test("opens the job on GitHub", async ({ page, core }) => {
 
 test("cancels the job's run once you confirm it", async ({ page, core }) => {
 	await core.open(`/jobs/${CONTAINER}`, {
+		repos: [{ name: "me/app", paused: false, dockerAccess: false }],
 		jobs: onlyRunning(running(1, "10:00:00", { name: "test" })),
 	});
 	const cancel = page.getByRole("button", { name: "cancel run" });
@@ -208,12 +209,12 @@ test("cancels the job's run once you confirm it", async ({ page, core }) => {
 	);
 	await confirm.getByRole("button", { name: "keep running" }).click();
 	await expect(confirm).toBeHidden();
-	expect(await core.sent("cancel-run")).toEqual([]);
+	expect(core.sent("cancel-run")).toEqual([]);
 
 	await cancel.click();
 	await confirm.getByRole("button", { name: "cancel run" }).click();
 	await expect(confirm).toBeHidden();
-	expect(await core.sent("cancel-run")).toEqual([
+	expect(core.sent("cancel-run")).toEqual([
 		{ type: "cancel-run", repo: "me/app", runId: 101 },
 	]);
 });
@@ -237,11 +238,9 @@ test("shows how the job ended once it is done, and keeps its steps and log", asy
 		...finished(1, "test", "failed", 72_000),
 		logPath: `/data/logs/${CONTAINER}.log`,
 	};
-	await core.set({
-		jobs: { running: [], waiting: [] },
-		history: [done],
-	});
-	await core.emit({ type: "job-finished", entry: done });
+	core.setJobs({ running: [], waiting: [] });
+	core.addHistory(done);
+	core.emit({ type: "job-finished", entry: done });
 
 	await expect(page.getByRole("status")).toHaveText("✕ failed 01:12");
 	await expect(page.getByRole("heading", { level: 1 })).toHaveText(

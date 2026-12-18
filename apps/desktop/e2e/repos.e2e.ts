@@ -1,29 +1,30 @@
+import type { MemoryCore } from "@backyard/core/testing";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.ts";
 import { saveToken, token } from "./token-form.ts";
 
 const app = { name: "me/app", paused: false, dockerAccess: false };
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 test("lists each repo with its gate, its token status and its Docker access", async ({
 	page,
 	core,
 }) => {
 	await core.open("/repos", {
-		status: {
-			repos: [
-				{ ...app, gate: "online" },
-				{
-					name: "me/site",
-					paused: true,
-					dockerAccess: true,
-					runnerStatusTokenError:
-						"PUT /repos/me/site/actions/secrets/RUNNER_STATUS_TOKEN: 403 Forbidden",
-					gate: "offline",
-				},
-				{ name: "me/docs", paused: false, dockerAccess: false, gate: "error" },
-			],
-		},
+		repos: [
+			app,
+			{
+				name: "me/site",
+				paused: true,
+				dockerAccess: true,
+				runnerStatusTokenError:
+					"PUT /repos/me/site/actions/secrets/RUNNER_STATUS_TOKEN: 403 Forbidden",
+			},
+			{ name: "me/docs", paused: false, dockerAccess: false },
+		],
 	});
+	core.backyard.gates.crash("me/docs", "The gate's runner ended");
 
 	await expect(rows(page)).toHaveCount(3);
 	await expect(cells(page, 0)).toHaveText([
@@ -48,11 +49,13 @@ test("lists each repo with its gate, its token status and its Docker access", as
 
 test.describe("the runner update", () => {
 	const NOW = new Date("2026-12-11T10:00:00Z");
-	const update = (deadline: string) => ({
-		pinned: "2.338.2",
-		latest: "2.340.0",
-		deadline: new Date(deadline),
-	});
+	/** GitHub lists runner 9.0.0, released 30 days before `deadline`. */
+	const released = (deadline: string) => (backyard: MemoryCore) => {
+		const publishedAt = new Date(deadline).getTime() - 30 * DAY_MS;
+		backyard.github.releases = [
+			{ version: "9.0.0", publishedAt: new Date(publishedAt) },
+		];
+	};
 
 	test.beforeEach(async ({ page }) => {
 		await page.clock.setFixedTime(NOW);
@@ -63,16 +66,15 @@ test.describe("the runner update", () => {
 		core,
 	}) => {
 		await core.open("/repos", {
-			status: {
-				repos: [{ ...app, gate: "online" }],
-				runnerUpdate: update("2026-12-20T10:00:00Z"),
-			},
+			repos: [app],
+			before: released("2026-12-20T10:00:00Z"),
 		});
+		const pinned = core.backyard.status().runnerUpdate?.pinned;
 
 		const warning = page.getByRole("status", { name: "runner update" });
 		await expect(warning).toHaveText(
 			[
-				"! runner 2.340.0 is out; the gates run 2.338.2",
+				`! runner 9.0.0 is out; the gates run ${pinned}`,
 				"they must run it by 2026-12-20 (9 days left), or jobs may all go to github",
 				"# move the job image to it (JOB_IMAGE in docker.ts), then: bun run app:install",
 			].join(""),
@@ -85,7 +87,8 @@ test.describe("the runner update", () => {
 		core,
 	}) => {
 		await core.open("/repos", {
-			status: { runnerUpdate: update("2026-12-09T10:00:00Z") },
+			repos: [app],
+			before: released("2026-12-09T10:00:00Z"),
 		});
 
 		const warning = page.getByRole("status", { name: "runner update" });
@@ -99,9 +102,7 @@ test.describe("the runner update", () => {
 		page,
 		core,
 	}) => {
-		await core.open("/repos", {
-			status: { repos: [{ ...app, gate: "online" }] },
-		});
+		await core.open("/repos", { repos: [app] });
 
 		await expect(rows(page)).toHaveCount(1);
 		await expect(
@@ -112,21 +113,19 @@ test.describe("the runner update", () => {
 
 test("pauses a repo, and resumes it", async ({ page, core }) => {
 	await core.open("/repos", {
-		status: { repos: [{ ...app, gate: "online" }] },
+		repos: [app],
 	});
 	const row = rows(page).first();
 
 	await row.getByRole("button", { name: "pause" }).click();
 
 	await expect(row.getByRole("cell").nth(1)).toHaveText("‖ paused");
-	expect(await core.sent("pause")).toEqual([{ type: "pause", repo: "me/app" }]);
+	expect(core.sent("pause")).toEqual([{ type: "pause", repo: "me/app" }]);
 
 	await row.getByRole("button", { name: "resume" }).click();
 
 	await expect(row.getByRole("cell").nth(1)).toHaveText("● online");
-	expect(await core.sent("resume")).toEqual([
-		{ type: "resume", repo: "me/app" },
-	]);
+	expect(core.sent("resume")).toEqual([{ type: "resume", repo: "me/app" }]);
 });
 
 test("shows why core refused a change, and leaves the repo as it was", async ({
@@ -134,9 +133,9 @@ test("shows why core refused a change, and leaves the repo as it was", async ({
 	core,
 }) => {
 	await core.open("/repos", {
-		status: { repos: [{ ...app, gate: "online" }] },
+		repos: [app],
 	});
-	await core.failNext("pause", "failed", "repos.json could not be saved");
+	core.failNext("pause", "failed", "repos.json could not be saved");
 	const row = rows(page).first();
 
 	await row.getByRole("button", { name: "pause" }).click();
@@ -148,14 +147,7 @@ test("shows why core refused a change, and leaves the repo as it was", async ({
 });
 
 test("removes a repo once you confirm it", async ({ page, core }) => {
-	await core.open("/repos", {
-		status: {
-			repos: [
-				{ ...app, gate: "online" },
-				{ ...app, name: "me/site", gate: "online" },
-			],
-		},
-	});
+	await core.open("/repos", { repos: [app, { ...app, name: "me/site" }] });
 	const row = rows(page).first();
 
 	await row.getByRole("button", { name: "remove" }).click();
@@ -163,13 +155,13 @@ test("removes a repo once you confirm it", async ({ page, core }) => {
 	await dialog.getByRole("button", { name: "keep it" }).click();
 
 	await expect(dialog).toBeHidden();
-	expect(await core.sent("remove-repo")).toEqual([]);
+	expect(core.sent("remove-repo")).toEqual([]);
 
 	await row.getByRole("button", { name: "remove" }).click();
 	await dialog.getByRole("button", { name: "remove" }).click();
 
 	await expect(rows(page).getByRole("cell").first()).toHaveText("me/site");
-	expect(await core.sent("remove-repo")).toEqual([
+	expect(core.sent("remove-repo")).toEqual([
 		{ type: "remove-repo", repo: "me/app" },
 	]);
 });
@@ -179,6 +171,7 @@ test("adds a repo: core sets its secret and registers its gate", async ({
 	core,
 }) => {
 	await core.open("/repos");
+	core.backyard.gates.holdStarts = true;
 	const name = page.getByRole("textbox", { name: "+ add repo" });
 
 	await name.fill("me/new");
@@ -193,7 +186,7 @@ test("adds a repo: core sets its secret and registers its gate", async ({
 		"off",
 	]);
 	await expect(name).toHaveValue("");
-	expect(await core.sent("add-repo")).toEqual([
+	expect(core.sent("add-repo")).toEqual([
 		{ type: "add-repo", repo: "me/new", dockerAccess: false },
 	]);
 });
@@ -203,7 +196,7 @@ test("shows why core refused to add a repo: a bad name, or one it serves already
 	core,
 }) => {
 	await core.open("/repos", {
-		status: { repos: [{ ...app, gate: "online" }] },
+		repos: [app],
 	});
 	const form = page.getByRole("form", { name: "add repo" });
 	const name = form.getByRole("textbox", { name: "+ add repo" });
@@ -229,7 +222,7 @@ test("turns Docker access on only after its warning, and off at once", async ({
 	core,
 }) => {
 	await core.open("/repos", {
-		status: { repos: [{ ...app, gate: "online" }] },
+		repos: [app],
 	});
 	const access = page.getByRole("switch", { name: "Docker access for me/app" });
 	const dialog = page.getByRole("alertdialog", {
@@ -248,7 +241,7 @@ test("turns Docker access on only after its warning, and off at once", async ({
 
 	await expect(dialog).toBeHidden();
 	await expect(access).not.toBeChecked();
-	expect(await core.sent("set-docker-access")).toEqual([]);
+	expect(core.sent("set-docker-access")).toEqual([]);
 
 	await access.click();
 	await dialog.getByRole("button", { name: "turn on" }).click();
@@ -260,7 +253,7 @@ test("turns Docker access on only after its warning, and off at once", async ({
 
 	await expect(access).not.toBeChecked();
 	await expect(dialog).toBeHidden();
-	expect(await core.sent("set-docker-access")).toEqual([
+	expect(core.sent("set-docker-access")).toEqual([
 		{ type: "set-docker-access", repo: "me/app", dockerAccess: true },
 		{ type: "set-docker-access", repo: "me/app", dockerAccess: false },
 	]);
@@ -271,11 +264,9 @@ test("asks for the RUNNER_STATUS_TOKEN value core lacks in a password field, and
 	core,
 }) => {
 	await core.open("/repos");
-	await core.failNext(
-		"add-repo",
-		"no-runner-status-token",
-		"Give Backyard the RUNNER_STATUS_TOKEN value first: it sets it as a secret in every repo it serves",
-	);
+	const { gates, tokens } = core.backyard;
+	await tokens.delete("runnerStatus");
+	gates.holdStarts = true;
 	const addForm = page.getByRole("form", { name: "add repo" });
 	await addForm.getByRole("textbox", { name: "+ add repo" }).fill("me/new");
 	await addForm
@@ -290,7 +281,7 @@ test("asks for the RUNNER_STATUS_TOKEN value core lacks in a password field, and
 	await expect(field).toHaveAttribute("type", "password");
 	await saveToken(tokenForm, token);
 
-	expect(await core.sent("set-token")).toEqual([
+	expect(core.sent("set-token")).toEqual([
 		{ type: "set-token", name: "runnerStatus", token },
 	]);
 	await addForm

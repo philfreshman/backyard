@@ -1,19 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.ts";
-import { onlyRunning, running } from "./jobs-data.ts";
 import { saveToken, token } from "./token-form.ts";
-
-const defaults = {
-	capacity: { maxParallelJobs: 3, whenFull: "offline", maxTotalJobs: 6 },
-	app: {
-		keepAwake: true,
-		drainOnQuit: true,
-		menuBarIcon: false,
-		menuBarShows: "running",
-	},
-	github: { pollSeconds: 2 },
-	logs: { keepDays: 30, maxCopyMegabytes: 100, maxJobFolderMegabytes: 1024 },
-} as const;
 
 test("changes the capacity: each change reaches core, and max total jobs shows only in Queue mode", async ({
 	page,
@@ -35,7 +22,7 @@ test("changes the capacity: each change reaches core, and max total jobs shows o
 	).toBeVisible();
 	await expect(total).toHaveValue("6");
 	await expect(capacity).toContainText("= 4 running + 2 waiting");
-	expect(await core.sent("set-settings")).toEqual([
+	expect(core.sent("set-settings")).toEqual([
 		{ type: "set-settings", settings: { capacity: { maxParallelJobs: 4 } } },
 		{ type: "set-settings", settings: { capacity: { whenFull: "queue" } } },
 	]);
@@ -46,12 +33,7 @@ test("shows core's message when it refuses fewer total jobs than parallel jobs, 
 	core,
 }) => {
 	await core.open("/settings", {
-		status: {
-			settings: {
-				...defaults,
-				capacity: { maxParallelJobs: 3, whenFull: "queue", maxTotalJobs: 3 },
-			},
-		},
+		settings: { capacity: { whenFull: "queue", maxTotalJobs: 3 } },
 	});
 	const capacity = section(page, "capacity");
 
@@ -105,7 +87,7 @@ test("turns the app's switches on and off, each change reaching core, says what 
 	await expect(app).toContainText(
 		"how many jobs run and wait, as 2/1, next to the icon",
 	);
-	expect(await core.sent("set-settings")).toEqual([
+	expect(core.sent("set-settings")).toEqual([
 		{ type: "set-settings", settings: { app: { keepAwake: false } } },
 		{ type: "set-settings", settings: { app: { menuBarIcon: true } } },
 		{
@@ -128,10 +110,10 @@ test("starts the app at login through core, which keeps it as the app's login it
 	await startAtLogin.click();
 
 	await expect(startAtLogin).toBeChecked();
-	expect(await core.sent("set-start-at-login")).toEqual([
+	expect(core.sent("set-start-at-login")).toEqual([
 		{ type: "set-start-at-login", startAtLogin: true },
 	]);
-	expect(await core.sent("set-settings")).toEqual([]);
+	expect(core.sent("set-settings")).toEqual([]);
 });
 
 test("shows why start at login stayed off when macOS refuses it", async ({
@@ -141,7 +123,7 @@ test("shows why start at login stayed off when macOS refuses it", async ({
 	await core.open("/settings");
 	const app = section(page, "app");
 	const startAtLogin = app.getByRole("switch", { name: "start at login" });
-	await core.failNext(
+	core.failNext(
 		"set-start-at-login",
 		"failed",
 		"macOS asks you to allow Backyard first: turn it on in System Settings → General → Login Items",
@@ -177,7 +159,7 @@ test("keeps job logs for a number of days core takes, and refuses no day at all 
 
 	await expect(logs.getByRole("alert")).toBeHidden();
 	await expect(days).toHaveValue("7");
-	expect(await core.sent("set-settings")).toEqual([
+	expect(core.sent("set-settings")).toEqual([
 		{ type: "set-settings", settings: { logs: { keepDays: 0 } } },
 		{ type: "set-settings", settings: { logs: { keepDays: 7 } } },
 	]);
@@ -205,7 +187,7 @@ test("keeps a new app token without showing it again, and refuses a classic one 
 	await saveToken(tokenForm, token);
 
 	await expect(tokenForm.getByRole("alert")).toBeHidden();
-	expect(await core.sent("set-token")).toEqual([
+	expect(core.sent("set-token")).toEqual([
 		{ type: "set-token", name: "app", token: classicToken },
 		{ type: "set-token", name: "app", token },
 	]);
@@ -231,7 +213,7 @@ test("checks GitHub for waiting jobs as often as core takes", async ({
 		"settings.github.pollSeconds: Must be at least 1",
 	);
 	await expect(seconds).toHaveValue("3");
-	expect(await core.sent("set-settings")).toEqual([
+	expect(core.sent("set-settings")).toEqual([
 		{ type: "set-settings", settings: { github: { pollSeconds: 3 } } },
 		{ type: "set-settings", settings: { github: { pollSeconds: 0 } } },
 	]);
@@ -243,17 +225,14 @@ test("shows whether Docker is ready and the images jobs start from, as core know
 }) => {
 	await core.open("/settings");
 	const docker = section(page, "docker");
+	const { engine } = core.backyard;
 
 	await expect(docker).toContainText("✓ ready");
-	await expect(docker).toContainText(
-		"ghcr.io/philfreshman/backyard-runner:2.338.2-5",
-	);
-	await expect(docker).toContainText(
-		"ghcr.io/philfreshman/backyard-dind-rootless:29.10.1-1",
-	);
+	await expect(docker).toContainText(engine.images.job);
+	await expect(docker).toContainText(engine.images.dind);
 
-	await core.set({ status: { dockerReady: false } });
-	await core.emit({ type: "docker", ready: false });
+	engine.goAway();
+	await core.backyard.nextRound();
 
 	await expect(docker).toContainText("✕ not ready");
 });
@@ -262,10 +241,9 @@ test("clears a repo's cache once you confirm it, and refuses while a job of the 
 	page,
 	core,
 }) => {
-	await core.open("/settings", {
-		status: { repos: [{ ...app, gate: "online" }] },
-		jobs: onlyRunning(running(1, "10:01:00")),
-	});
+	await core.open("/settings", { repos: [app] });
+	const { engine } = core.backyard;
+	await engine.startJob(jobContainer);
 	const docker = section(page, "docker");
 	const clear = docker.getByRole("button", { name: "clear cache of me/app" });
 	const dialog = page.getByRole("alertdialog", {
@@ -276,7 +254,7 @@ test("clears a repo's cache once you confirm it, and refuses while a job of the 
 	await dialog.getByRole("button", { name: "keep it" }).click();
 
 	await expect(dialog).toBeHidden();
-	expect(await core.sent("clear-cache")).toEqual([]);
+	expect(core.sent("clear-cache")).toEqual([]);
 
 	await clear.click();
 	await dialog.getByRole("button", { name: "clear cache" }).click();
@@ -285,19 +263,29 @@ test("clears a repo's cache once you confirm it, and refuses while a job of the 
 		"A job of me/app uses its cache: clear it once the job is done",
 	);
 
-	await core.set({ jobs: onlyRunning() });
+	await engine.removeJob(jobContainer.name);
 	await clear.click();
 	await dialog.getByRole("button", { name: "clear cache" }).click();
 
 	await expect(docker.getByRole("status")).toHaveText("✓ cleared");
 	await expect(docker.getByRole("alert")).toBeHidden();
-	expect(await core.sent("clear-cache")).toEqual([
+	expect(core.sent("clear-cache")).toEqual([
 		{ type: "clear-cache", repo: "me/app" },
 		{ type: "clear-cache", repo: "me/app" },
 	]);
 });
 
 const app = { name: "me/app", paused: false, dockerAccess: false };
+
+/** A job container of me/app, which mounts its cache. */
+const jobContainer = {
+	name: "backyard-me-app-1",
+	repo: "me/app",
+	runnerId: 1,
+	encodedJitConfig: "jit-config-1",
+	diagFolder: "/data/job-folders/backyard-me-app-1",
+	dockerAccess: false,
+};
 const classicToken = "ghp_FAKE_TEST_TOKEN_0123456789";
 
 /** A group of settings on the screen, such as `capacity`. */

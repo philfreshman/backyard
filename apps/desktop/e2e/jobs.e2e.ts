@@ -79,15 +79,15 @@ test("a job moves from waiting to running to done", async ({ page, core }) => {
 	const recent = page.getByRole("region", { name: "recent" });
 	await expect(waiting).toContainText("CI › test");
 
-	await core.set({
-		jobs: onlyRunning(
+	core.setJobs(
+		onlyRunning(
 			running(1, "10:01:00", {
 				name: "test",
 				steps: [runningStep(1, "Set up job", "10:01:05")],
 			}),
 		),
-	});
-	await core.emit({
+	);
+	core.emit({
 		type: "container-started",
 		name: "backyard-me-app-1",
 		repo: "me/app",
@@ -97,11 +97,9 @@ test("a job moves from waiting to running to done", async ({ page, core }) => {
 	await expect(waiting).not.toContainText("CI › test");
 
 	const done = finished(1, "test", "passed", 72_000);
-	await core.set({
-		jobs: onlyRunning(),
-		history: [done],
-	});
-	await core.emit({ type: "job-finished", entry: done });
+	core.setJobs(onlyRunning());
+	core.addHistory(done);
+	core.emit({ type: "job-finished", entry: done });
 	await expect(runningJobs).not.toContainText("CI › test", { timeout: 1000 });
 	await expect(recent.getByRole("listitem")).toHaveText([
 		"✓ me/app · CI › test · mac · 01:12",
@@ -113,24 +111,8 @@ test("shows the capacity at a glance: what runs and waits against the limits", a
 	core,
 }) => {
 	await core.open("/", {
-		status: {
-			load: { running: 2, waiting: 1 },
-			settings: {
-				capacity: { maxParallelJobs: 3, whenFull: "queue", maxTotalJobs: 6 },
-				app: {
-					keepAwake: true,
-					drainOnQuit: true,
-					menuBarIcon: false,
-					menuBarShows: "running",
-				},
-				github: { pollSeconds: 2 },
-				logs: {
-					keepDays: 30,
-					maxCopyMegabytes: 100,
-					maxJobFolderMegabytes: 1024,
-				},
-			},
-		},
+		load: { running: 2, waiting: 1 },
+		settings: { capacity: { whenFull: "queue" } },
 	});
 
 	const capacity = page.getByRole("region", { name: "capacity" });
@@ -145,7 +127,7 @@ test("in offline mode, shows the jobs that wait without a limit of their own", a
 	page,
 	core,
 }) => {
-	await core.open("/", { status: { load: { running: 3, waiting: 2 } } });
+	await core.open("/", { load: { running: 3, waiting: 2 } });
 
 	const capacity = page.getByRole("region", { name: "capacity" });
 	await expect(capacity.getByRole("group")).toHaveText([
@@ -164,19 +146,19 @@ test("logs core's events as they come, newest first", async ({
 	// The window keeps the events that come once it has started.
 	await expect(events).toBeVisible();
 
-	await core.emit({ type: "docker", ready: true });
-	await core.emit({ type: "gate", repo: "me/app", state: "online" });
-	await core.emit({
+	core.emit({ type: "docker", ready: true });
+	core.emit({ type: "gate", repo: "me/app", state: "online" });
+	core.emit({
 		type: "container-started",
 		name: "backyard-me-app-1",
 		repo: "me/app",
 	});
-	await core.emit({
+	core.emit({
 		type: "job-finished",
 		entry: finished(1, "test", "failed", 1000),
 	});
-	await core.emit({ type: "gate", repo: "me/app", state: "offline" });
-	await core.emit({ type: "error", message: "GitHub did not answer" });
+	core.emit({ type: "gate", repo: "me/app", state: "offline" });
+	core.emit({ type: "error", message: "GitHub did not answer" });
 
 	await expect(events.getByRole("listitem")).toHaveText([
 		"10:02:41 GitHub did not answer",

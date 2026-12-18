@@ -1,10 +1,11 @@
+import { GateError, MemoryCore } from "@backyard/core/testing";
 // @vitest-environment happy-dom
 import { QueryClient } from "@tanstack/react-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
-import { FakeApi, statusWith } from "./fake-api.ts";
+import { FakeApi } from "./fake-api.ts";
 import { createAppRouter } from "./router.tsx";
 
 // Tells React that `act` waits for its updates here, as in a test runner.
@@ -16,14 +17,25 @@ afterEach(() => {
 	for (const root of mounted.splice(0)) act(() => root.unmount());
 });
 
+/** The window's API on a core that has started with `repos`. */
+async function startedApi(
+	repos: Array<{ name: string; paused: boolean }> = [],
+): Promise<FakeApi> {
+	const core = new MemoryCore({
+		repos: repos.map((repo) => ({ ...repo, dockerAccess: false })),
+	});
+	await core.start();
+	return new FakeApi(core);
+}
+
 /** Renders the window at `path`, as it looks once its data is in. */
 async function render(
 	path: string,
-	{ api = new FakeApi(statusWith()), commit = "413aee5" } = {},
+	{ api = undefined as FakeApi | undefined, commit = "413aee5" } = {},
 ) {
 	const router = createAppRouter({
 		history: createMemoryHistory({ initialEntries: [path] }),
-		api,
+		api: api ?? (await startedApi()),
 		queryClient: new QueryClient(),
 		commit,
 	});
@@ -67,7 +79,7 @@ describe("the window", () => {
 	);
 
 	test("shows the screen main asks for, as the menu bar icon does", async () => {
-		const api = new FakeApi(statusWith());
+		const api = await startedApi();
 		const page = await render("/", { api });
 
 		await act(async () => api.open("/history"));
@@ -107,17 +119,11 @@ describe("the window", () => {
 });
 
 describe("the sidebar shows core at a glance", () => {
-	const repo = { paused: false, dockerAccess: false };
-
 	test("running, with Docker and its gates", async () => {
-		const api = new FakeApi(
-			statusWith({
-				repos: [
-					{ ...repo, name: "me/app", gate: "online" },
-					{ ...repo, name: "me/lib", gate: "offline" },
-				],
-			}),
-		);
+		const api = await startedApi([
+			{ name: "me/app", paused: false },
+			{ name: "me/lib", paused: true },
+		]);
 
 		expect(await summary(api)).toEqual([
 			"core ▶ running",
@@ -127,9 +133,7 @@ describe("the sidebar shows core at a glance", () => {
 	});
 
 	test("starting, without Docker", async () => {
-		const api = new FakeApi(
-			statusWith({ state: "starting", dockerReady: false }),
-		);
+		const api = new FakeApi(new MemoryCore());
 
 		expect(await summary(api)).toEqual([
 			"core ◷ starting",
@@ -139,27 +143,28 @@ describe("the sidebar shows core at a glance", () => {
 	});
 
 	test("why core could not start", async () => {
-		const api = new FakeApi(
-			statusWith({
-				state: "failed",
-				error: "history.sqlite is from a newer Backyard",
-			}),
+		const core = new MemoryCore();
+		core.gates.failNext(
+			"install",
+			new GateError("The runner's download was cut off"),
 		);
+		await core.start();
 
-		expect((await summary(api)).slice(0, 2)).toEqual([
+		expect((await summary(new FakeApi(core))).slice(0, 2)).toEqual([
 			"core ✕ failed",
-			"history.sqlite is from a newer Backyard",
+			"The runner's download was cut off",
 		]);
 	});
 
 	test("that Backyard is paused", async () => {
-		const api = new FakeApi(statusWith({ paused: true }));
+		const api = await startedApi();
+		await api.call({ type: "pause" });
 
 		expect((await summary(api))[0]).toBe("core ▶ running, paused");
 	});
 
 	test("that core does not answer", async () => {
-		const api = new FakeApi(statusWith());
+		const api = await startedApi();
 		api.answering = false;
 
 		const page = await render("/", { api });
@@ -173,14 +178,15 @@ describe("the sidebar shows core at a glance", () => {
 	});
 
 	test("again at once when core sends an event", async () => {
-		const gate = { name: "me/app", paused: false, dockerAccess: false };
-		const api = new FakeApi(
-			statusWith({ repos: [{ ...gate, gate: "starting" }] }),
-		);
-		const page = await render("/", { api });
+		const core = new MemoryCore({
+			repos: [{ name: "me/app", paused: false, dockerAccess: false }],
+		});
+		core.gates.holdStarts = true;
+		await core.start();
+		const page = await render("/", { api: new FakeApi(core) });
+		expect(footerLines(page)).toContain("gates 0/1 online");
 
-		api.status = statusWith({ repos: [{ ...gate, gate: "online" }] });
-		act(() => api.emit({ type: "gate", repo: "me/app", state: "online" }));
+		act(() => core.gates.comeOnline("me/app"));
 
 		// Well before the window asks again on its own, after 5 s.
 		await act(() =>
