@@ -6,7 +6,6 @@ import {
 	type BackyardJob,
 	type GitHub,
 	GitHubError,
-	type JobDetails,
 	type RepoName,
 	type RepoPoll,
 	type RunningJob,
@@ -32,13 +31,9 @@ import { isTrustedRun } from "../rules/trust.ts";
 import { drainRuns } from "./drain.ts";
 import { type GateDown, GateSync } from "./gate-sync.ts";
 import { GitHubJobs } from "./github-jobs.ts";
-import {
-	drainedEntry,
-	forkEntry,
-	macEntry,
-	type SeenJob,
-} from "./job-record.ts";
+import { drainedEntry, forkEntry, type SeenJob } from "./job-record.ts";
 import { type EndedCopy, JobRunner, type RunnerContext } from "./job-runner.ts";
+import { MacJobs } from "./mac-jobs.ts";
 
 type Repo = RepoList["repos"][number];
 
@@ -73,13 +68,6 @@ const FOLDER_CHECK_MS = 10_000;
 const CLEANUP_MS = 60 * 60 * 1000;
 /** How long after a failed `prepare` the next one is tried. */
 const PREPARE_RETRY_MS = 60_000;
-/** How long a job seen in no poll is still remembered. */
-const FORGET_JOB_MS = 60 * 60 * 1000;
-/** Jobs asked about for a runner that no poll showed with a job. */
-const MAX_CANDIDATES = 10;
-/** Tries, 2 s apart, to see a job completed after its container ended. */
-const DETAIL_TRIES = 5;
-const DETAIL_RETRY_MS = 2_000;
 const MEGABYTE = 1024 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -98,12 +86,11 @@ export class JobLoop {
 	readonly #emit: (event: LoopEvent) => void;
 	readonly #gateSync: GateSync;
 	readonly #githubJobs: GitHubJobs;
+	readonly #macJobs: MacJobs;
 	/** The runners, from their registration until their container is gone. */
 	readonly #runners = new Map<string, JobRunner>();
 	/** The last answer of each repo's poll. */
 	readonly #polls = new Map<RepoName, RepoPoll>();
-	/** The jobs the polls showed, by job id. */
-	readonly #seen = new Map<number, SeenJob>();
 	/** The untrusted jobs whose run was cancelled. */
 	readonly #cancelledJobs = new Set<number>();
 	/** The last error of each repo's poll, so it is reported once. */
@@ -145,6 +132,14 @@ export class JobLoop {
 			record: (entry) => this.#record(entry),
 			reportError: (message) => this.#reportError(message),
 		});
+		this.#macJobs = new MacJobs({
+			github: adapters.github,
+			clock: adapters.clock,
+			runners: () => this.#runners.values(),
+			stopping: () => this.#stopping,
+			record: (entry) => this.#record(entry),
+			reportError: (message) => this.#reportError(message),
+		});
 	}
 
 	/** When GitHub asked the app to wait until, at the last round. */
@@ -176,7 +171,9 @@ export class JobLoop {
 	jobs(): JobList {
 		const running = [...this.#runners.values()].map((runner) => {
 			const seen =
-				runner.jobId === undefined ? undefined : this.#seen.get(runner.jobId);
+				runner.jobId === undefined
+					? undefined
+					: this.#macJobs.seen(runner.jobId);
 			return {
 				container: runner.name,
 				repo: runner.repo,
@@ -304,7 +301,7 @@ export class JobLoop {
 			clock,
 			record: (jobs) => {
 				for (const job of jobs) {
-					const seen = this.#seen.get(job.id) as SeenJob;
+					const seen = this.#macJobs.seen(job.id) as SeenJob;
 					this.#record(drainedEntry(seen, clock.now()));
 				}
 			},
@@ -333,7 +330,7 @@ export class JobLoop {
 		const fresh = await this.#poll();
 		// As the pick jobs of the jobs this poll shows found the gates.
 		const gatesDown = this.#gatesDown(fresh);
-		this.#noteRunningJobs();
+		this.#macJobs.noteTaken(this.#polls.values());
 		const blocked = await this.#cancelUntrusted(fresh);
 		await this.#stopExtraRunners(fresh, blocked);
 		this.#startJobs(fresh, blocked);
@@ -454,27 +451,19 @@ export class JobLoop {
 		this.#reportError(`The jobs of ${repo} could not be read: ${message}`);
 	}
 
-	/** Remembers when each job was first seen, and forgets old ones. */
+	/**
+	 * Remembers when each job of the fresh polls was first seen, and forgets
+	 * old ones, with whether their run was cancelled.
+	 */
 	#noteSeenJobs(fresh: ReadonlySet<RepoName>): void {
 		const now = this.#adapters.clock.now();
+		// A runner started for a job of these polls counts from the very time
+		// the job was seen, so that job is among those it may have run.
 		this.#polledAt = now;
-		for (const repo of fresh) {
-			const { queued, running } = this.#polls.get(repo) as RepoPoll;
-			for (const job of [...queued, ...running]) {
-				const seen = this.#seen.get(job.id);
-				if (seen) Object.assign(seen, { job, lastSeen: now });
-				else this.#seen.set(job.id, { job, firstSeen: now, lastSeen: now });
-			}
-		}
-		const jobsOfRunners = new Set(
-			[...this.#runners.values()].map((runner) => runner.jobId),
-		);
-		for (const [id, seen] of this.#seen) {
-			const age = now.getTime() - seen.lastSeen.getTime();
-			if (age > FORGET_JOB_MS && !jobsOfRunners.has(id)) {
-				this.#seen.delete(id);
-				this.#cancelledJobs.delete(id);
-			}
+		const polls = [...fresh].map((repo) => this.#polls.get(repo) as RepoPoll);
+		this.#macJobs.noteSeen(polls, now);
+		for (const id of this.#cancelledJobs) {
+			if (this.#macJobs.seen(id) === undefined) this.#cancelledJobs.delete(id);
 		}
 	}
 
@@ -501,16 +490,6 @@ export class JobLoop {
 			]),
 		);
 		await this.#githubJobs.update(polls, (repo) => gatesDown.get(repo));
-	}
-
-	/** Notes which job each runner took, by the runner name GitHub shows. */
-	#noteRunningJobs(): void {
-		for (const { running } of this.#polls.values()) {
-			for (const job of running) {
-				const runner = job.runnerName && this.#runners.get(job.runnerName);
-				if (runner) runner.jobId = job.id;
-			}
-		}
 	}
 
 	/**
@@ -581,7 +560,9 @@ export class JobLoop {
 		for (const job of fresh) {
 			this.#cancelledJobs.add(job.id);
 			if (isQueued(job)) {
-				this.#record(forkEntry(this.#seen.get(job.id) as SeenJob, clock.now()));
+				this.#record(
+					forkEntry(this.#macJobs.seen(job.id) as SeenJob, clock.now()),
+				);
 			}
 		}
 	}
@@ -677,95 +658,16 @@ export class JobLoop {
 
 	/**
 	 * A runner's container is gone: frees its slot at once, then records its
-	 * job, which can take GitHub a few seconds to show completed.
+	 * job, which can take GitHub a few seconds to show completed. A runner
+	 * that ran none has its registration deleted, which GitHub keeps for it.
 	 */
 	async #ended(runner: JobRunner, copy: EndedCopy | undefined): Promise<void> {
 		this.#runners.delete(runner.name);
 		const gatesSynced = this.#stopping ? undefined : this.#syncGates();
-		if (runner.started) await this.#recordJob(runner, copy);
+		if (runner.started && !(await this.#macJobs.recordEnded(runner, copy))) {
+			await runner.deleteRegistration();
+		}
 		await gatesSynced;
-	}
-
-	/**
-	 * Writes the history row of the job the runner ran. A runner that ran
-	 * none has its registration deleted, which GitHub keeps for it.
-	 */
-	async #recordJob(
-		runner: JobRunner,
-		copy: EndedCopy | undefined,
-	): Promise<void> {
-		const job = await this.#findJob(runner);
-		if (job) {
-			this.#record(
-				macEntry({
-					...job,
-					stopped: runner.stopRequested,
-					copy,
-					now: this.#adapters.clock.now(),
-				}),
-			);
-			return;
-		}
-		if (runner.jobId !== undefined) {
-			this.#reportError(
-				`The result of job ${runner.jobId} of ${runner.repo}, which ${runner.name} ran, could not be read from GitHub; the job has no history row`,
-			);
-		}
-		await runner.deleteRegistration();
-	}
-
-	/**
-	 * The job the runner ran, with GitHub's details: the one a poll showed
-	 * with the runner, or else the one of the jobs of its repo seen since it
-	 * started that GitHub says the runner took.
-	 */
-	async #findJob(
-		runner: JobRunner,
-	): Promise<{ seen: SeenJob; details: JobDetails } | undefined> {
-		const candidates =
-			runner.jobId === undefined
-				? this.#candidates(runner)
-				: [this.#seen.get(runner.jobId)].filter((seen) => seen !== undefined);
-		for (const seen of candidates) {
-			const details = await this.#detailsIfRanBy(runner, seen.job.id);
-			if (details) return { seen, details };
-		}
-		return undefined;
-	}
-
-	#candidates(runner: JobRunner): SeenJob[] {
-		const taken = new Set(
-			[...this.#runners.values()].map((other) => other.jobId),
-		);
-		return [...this.#seen.values()]
-			.filter(
-				(seen) =>
-					seen.job.repo === runner.repo &&
-					seen.lastSeen >= runner.startedAt &&
-					!taken.has(seen.job.id),
-			)
-			.toSorted((a, b) => b.lastSeen.getTime() - a.lastSeen.getTime())
-			.slice(0, MAX_CANDIDATES);
-	}
-
-	/**
-	 * GitHub's details of a job, if the runner ran it. Right after the
-	 * container ended, GitHub may not show the job completed yet, so it asks
-	 * again a few times; after that the details are as they are.
-	 */
-	async #detailsIfRanBy(
-		runner: JobRunner,
-		jobId: number,
-	): Promise<JobDetails | undefined> {
-		for (let tries = 1; ; tries++) {
-			const details = await this.#adapters.github
-				.getJob(runner.repo, jobId)
-				.catch(() => undefined);
-			if (details && details.runnerName !== runner.name) return undefined;
-			const last = tries >= DETAIL_TRIES || this.#stopping;
-			if (last || details?.status === "completed") return details;
-			await this.#adapters.clock.sleep(DETAIL_RETRY_MS);
-		}
 	}
 
 	#record(entry: Parameters<History["add"]>[0]): void {
