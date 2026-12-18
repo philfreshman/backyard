@@ -36,10 +36,25 @@ export function LiveLog({ api, container }: LiveLogProps) {
 		estimateSize: () => LINE_HEIGHT,
 		overscan: 20,
 	});
+	/** Where the window last scrolled the log to itself, to follow it. */
+	const followedTo = useRef<number | undefined>(undefined);
+	const scrollToEnd = (element: HTMLDivElement) => {
+		element.scrollTop = element.scrollHeight;
+		followedTo.current = element.scrollTop;
+	};
 	useLayoutEffect(() => {
 		const element = scroller.current;
-		if (following && element) element.scrollTop = element.scrollHeight;
+		if (following && element) scrollToEnd(element);
 	}, [following, log.count]);
+	// The log's box shrinks as the rest of the screen fills in, which would
+	// hide its last lines while it follows.
+	useEffect(() => {
+		const element = scroller.current;
+		if (!following || !element) return;
+		const observer = new ResizeObserver(() => scrollToEnd(element));
+		observer.observe(element);
+		return () => observer.disconnect();
+	}, [following]);
 	const search = useSearch(log.lines, log.count);
 	const found = search.matches[search.current];
 	useEffect(() => {
@@ -50,7 +65,9 @@ export function LiveLog({ api, container }: LiveLogProps) {
 	// Scrolling up stops following the log; scrolling back to its end follows it again.
 	const followIfAtEnd = () => {
 		const element = scroller.current;
-		if (!element) return;
+		// The window's own scroll to the end, which may only reach the page
+		// once the box has shrunk below it.
+		if (!element || element.scrollTop === followedTo.current) return;
 		const below =
 			element.scrollHeight - element.scrollTop - element.clientHeight;
 		setFollowing(below < LINE_HEIGHT);

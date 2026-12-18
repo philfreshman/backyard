@@ -152,7 +152,7 @@ test("pages through the jobs: core answers 50 at a time, and load more asks for 
 	await expect(page.getByText("60 of 60 jobs")).toBeVisible();
 	await expect(page.getByRole("button", { name: "load more ↓" })).toBeHidden();
 	// The window asks core for one page at a time, never for every job.
-	const asked = await core.sent("list-history");
+	const asked = core.sent("list-history");
 	expect(asked).toContainEqual(
 		expect.objectContaining({ offset: 50, limit: 50 }),
 	);
@@ -169,8 +169,8 @@ test("a job that finishes comes in at the top, with no job shown twice on the pa
 	await expect(rows(page)).toHaveCount(60);
 
 	const newest = finished(61, "job 61", "failed", 1000);
-	await core.set({ history: [newest, ...history] });
-	await core.emit({ type: "job-finished", entry: newest });
+	core.addHistory(newest);
+	core.emit({ type: "job-finished", entry: newest });
 
 	await expect(page.getByText("61 of 61 jobs")).toBeVisible();
 	await expect(rows(page)).toHaveCount(61);

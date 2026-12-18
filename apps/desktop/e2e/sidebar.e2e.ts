@@ -23,12 +23,16 @@ test("the sidebar leads to each screen", async ({ page, core }) => {
 
 test("the sidebar shows a gate coming online", async ({ page, core }) => {
 	const repo = { name: "me/app", paused: false, dockerAccess: false };
-	await core.open("/", { status: { repos: [{ ...repo, gate: "starting" }] } });
+	await core.open("/", {
+		repos: [repo],
+		before: ({ gates }) => {
+			gates.holdStarts = true;
+		},
+	});
 	const sidebar = page.getByRole("navigation", { name: "Main" });
 	await expect(sidebar).toContainText("gates 0/1 online");
 
-	await core.set({ status: { repos: [{ ...repo, gate: "online" }] } });
-	await core.emit({ type: "gate", repo: "me/app", state: "online" });
+	core.backyard.gates.comeOnline("me/app");
 
 	// Well before the window asks again on its own, after 5 s.
 	await expect(sidebar).toContainText("gates 1/1 online", { timeout: 1000 });

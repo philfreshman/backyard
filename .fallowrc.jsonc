@@ -23,9 +23,30 @@
 				"patterns": ["packages/core/src/index.ts"],
 				"publicFiles": ["packages/core/src/index.ts"],
 			},
+			// core's test-support entry: a real core on in-memory adapters, for
+			// the apps' tests. Only test files may import it.
+			{
+				"name": "core-testing",
+				"patterns": [
+					"packages/core/src/testing.ts",
+					"packages/core/src/testing.test.ts",
+				],
+				"publicFiles": ["packages/core/src/testing.ts"],
+			},
 			{ "name": "rules", "patterns": ["packages/core/src/rules/**"] },
 			{ "name": "adapters", "patterns": ["packages/core/src/adapters/**"] },
 			{ "name": "app", "patterns": ["packages/core/src/app/**"] },
+			// The desktop app's unit tests and the fake API they and the window's
+			// Playwright tests share: the only files of the app that may import
+			// core's test-support entry. Listed before desktop, so the app itself
+			// cannot import them.
+			{
+				"name": "desktop-tests",
+				"patterns": [
+					"apps/desktop/src/**/*.test.{ts,tsx}",
+					"apps/desktop/src/renderer/src/fake-api.ts",
+				],
+			},
 			// One zone per app, so the window and the CLI cannot import each other.
 			{ "name": "desktop", "patterns": ["apps/desktop/src/**"] },
 			{ "name": "cli", "patterns": ["apps/cli/src/**"] },
@@ -64,11 +85,20 @@
 			{ "from": "app", "allow": ["rules", "adapters"] },
 			// The entry re-exports what the apps may use, from any zone.
 			{ "from": "core-entry", "allow": ["rules", "adapters", "app"] },
+			{ "from": "core-testing", "allow": ["rules", "adapters", "app"] },
 			// The apps see core only through its public entry, never its zones.
 			{ "from": "desktop", "allow": ["core-entry"] },
+			{
+				"from": "desktop-tests",
+				"allow": ["desktop", "core-entry", "core-testing"],
+			},
 			{ "from": "cli", "allow": ["core-entry"] },
-			// The window, its fake core and core's message types.
-			{ "from": "desktop-e2e", "allow": ["desktop", "core-entry"] },
+			// The window, the fake API it shares with the unit tests, core's
+			// message types and core's test-support entry.
+			{
+				"from": "desktop-e2e",
+				"allow": ["desktop", "desktop-tests", "core-entry", "core-testing"],
+			},
 			{ "from": "actions", "allow": [] },
 			{ "from": "scripts", "allow": [] },
 			{ "from": "desktop-install", "allow": [] },

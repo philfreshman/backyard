@@ -1,6 +1,6 @@
 import type { JobList, Status } from "@backyard/core";
+import { statusWith } from "@backyard/core/testing";
 import { describe, expect, test } from "vite-plus/test";
-import { statusWith } from "../renderer/src/fake-api.ts";
 import { drawIcon } from "./menu-bar-icon.ts";
 import {
 	type MenuBarActions,

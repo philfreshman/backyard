@@ -52,8 +52,8 @@ jobs:
       - run: bun run test
 
   # The window's Playwright tests (apps/desktop/e2e/): a build of the React
-  # window in Chromium, against the fake core. The hook skips them (see
-  # "Gates" in CLAUDE.md).
+  # window in Chromium, against the real core on in-memory adapters. The
+  # hook skips them (see "Gates" in CLAUDE.md).
   e2e:
     name: Window tests in Chromium
     runs-on: ubuntu-latest

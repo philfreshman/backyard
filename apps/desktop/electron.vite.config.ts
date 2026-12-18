@@ -36,8 +36,8 @@ const NO_NATIVE_MODULE = "\0backyard:no-native-module";
  * Docker over SSH, which Backyard never uses. ssh2 loads them in a `try`
  * and falls back to JavaScript, so a module that throws takes their place,
  * and the app needs no native module built for Electron. The window's test
- * build (e2e/vite.config.ts) needs it too: its fake core imports core's
- * message schemas.
+ * build (e2e/vite.config.ts) needs it too: the preload's API it puts in
+ * the page imports core's message schemas.
  */
 export const leaveOutNativeModules = {
 	name: "backyard:leave-out-native-modules",

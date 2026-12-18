@@ -1,6 +1,6 @@
 // Core's jobs as the window tests set them: all of me/app's CI, on
 // 2026-12-11, when the tests' clock says 10:02:41.
-import type { CoreState } from "../src/renderer/src/fake-api.ts";
+import type { CoreState } from "./fixtures.ts";
 
 type JobList = NonNullable<CoreState["jobs"]>;
 type RunningJob = JobList["running"][number];

@@ -33,10 +33,13 @@ export interface LogLines {
 	next: number;
 }
 
-interface JobLogsOptions {
+export interface JobLogsOptions {
 	/** The most bytes one `read` answers. Default 1 MB. */
 	maxReadBytes?: number;
 }
+
+/** The most bytes one `read` answers, unless the options say otherwise. */
+export const MAX_READ_BYTES = 1024 * 1024;
 
 const NEWLINE = 0x0a;
 
@@ -45,7 +48,10 @@ class FolderJobLogs implements JobLogs {
 	readonly #folder: string;
 	readonly #maxReadBytes: number;
 
-	constructor(folder: string, { maxReadBytes = 1024 * 1024 }: JobLogsOptions) {
+	constructor(
+		folder: string,
+		{ maxReadBytes = MAX_READ_BYTES }: JobLogsOptions,
+	) {
 		this.#folder = folder;
 		this.#maxReadBytes = maxReadBytes;
 	}
@@ -113,7 +119,11 @@ export function jobLogs(
  * `maxBytes` holds no line end, it is a piece of a long line: it counts as
  * a line, up to its last whole character, so the next read gets on.
  */
-function wholeLines(bytes: Buffer, from: number, maxBytes: number): LogLines {
+export function wholeLines(
+	bytes: Buffer,
+	from: number,
+	maxBytes: number,
+): LogLines {
 	const end = bytes.lastIndexOf(NEWLINE) + 1;
 	if (end === 0 && bytes.length === maxBytes) {
 		const piece = bytes.subarray(0, wholeCharactersEnd(bytes));

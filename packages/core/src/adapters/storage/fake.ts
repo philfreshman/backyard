@@ -1,6 +1,12 @@
 import type { JobFolders } from "./job-folders.ts";
 import type { LogCopy, LogCopyResult } from "./job-log-copy.ts";
-import type { JobLogs, LogLines } from "./job-logs.ts";
+import {
+	type JobLogs,
+	type JobLogsOptions,
+	type LogLines,
+	MAX_READ_BYTES,
+	wholeLines,
+} from "./job-logs.ts";
 import type { Loaded, Store } from "./store.ts";
 import type { TokenName, Tokens } from "./tokens.ts";
 
@@ -115,22 +121,27 @@ export class FakeJobFolders implements JobFolders {
 /**
  * Job log files in memory, for tests of the job loop and the messages. A
  * test sets the paths `deleteOlderThan` answers through `old`, and the
- * text `read` reads through `written`.
+ * text `read` reads through `written`, which it reads as the real job logs
+ * read their files.
  */
 export class FakeJobLogs implements JobLogs {
 	old: string[] = [];
 	/** Each job's log so far, by job name. */
 	readonly written = new Map<string, string>();
+	readonly #maxReadBytes: number;
+
+	constructor({ maxReadBytes = MAX_READ_BYTES }: JobLogsOptions = {}) {
+		this.#maxReadBytes = maxReadBytes;
+	}
 
 	async logFile(jobName: string): Promise<string> {
 		return `/data/logs/${jobName}.log`;
 	}
 
 	async read(jobName: string, from: number): Promise<LogLines> {
-		const rest = Buffer.from(this.written.get(jobName) ?? "").subarray(from);
-		const end = rest.lastIndexOf("\n") + 1;
-		const lines = rest.subarray(0, end).toString("utf8").split("\n");
-		return { lines: lines.slice(0, -1), next: from + end };
+		const max = this.#maxReadBytes;
+		const log = Buffer.from(this.written.get(jobName) ?? "");
+		return wholeLines(log.subarray(from, from + max), from, max);
 	}
 
 	async deleteOlderThan(): Promise<string[]> {
