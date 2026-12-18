@@ -134,7 +134,7 @@
 
 .ansi-green,
 .ansi-bright-green {
-	color: var(--color-running);
+	color: var(--color-green);
 }
 
 .ansi-yellow,
@@ -144,7 +144,7 @@
 
 .ansi-blue,
 .ansi-bright-blue {
-	color: var(--color-github);
+	color: var(--color-blue);
 }
 
 .ansi-magenta,

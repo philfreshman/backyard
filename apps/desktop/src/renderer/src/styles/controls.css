@@ -60,7 +60,7 @@
 	justify-content: flex-end;
 }
 
-/* Green, for the one thing a form is for, such as adding a repo. */
+/* The accent, for the one thing a form is for, such as adding a repo. */
 .button-primary {
 	border-color: var(--color-running);
 	color: var(--color-running);

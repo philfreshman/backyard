@@ -14,7 +14,7 @@ import {
 const CONTAINER = "backyard-me-app-1";
 
 /** `--color-failed` in base.css, as the browser reports it. */
-const FAILED_RED = "rgb(255, 122, 107)";
+const FAILED_RED = "rgb(255, 107, 107)";
 
 test.beforeEach(async ({ page }) => {
 	await page.clock.setFixedTime(NOW);
