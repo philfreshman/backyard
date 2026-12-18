@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import type { BackyardApi } from "../../shared/api.ts";
+import { AppMark } from "./app-mark.tsx";
 import { CoreSummary } from "./core-summary.tsx";
 import "./styles/sidebar.css";
 
@@ -16,12 +17,12 @@ interface SidebarProps {
 	commit: string;
 }
 
-/** The sidebar: Backyard's name and commit, the four screens, and core at a glance. */
+/** The sidebar: the app icon's mark, Backyard's name and commit, the four screens, and core at a glance. */
 export function Sidebar({ api, commit }: SidebarProps) {
 	return (
 		<nav className="sidebar" aria-label="Main">
 			<p className="sidebar-name">
-				▮ backyard <span className="sidebar-commit">{commit}</span>
+				<AppMark /> backyard <span className="sidebar-commit">{commit}</span>
 			</p>
 			{links.map(({ to, label }) => (
 				<Link key={to} to={to} className="sidebar-link">
