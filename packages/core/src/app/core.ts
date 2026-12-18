@@ -13,6 +13,7 @@ import type { Store } from "../adapters/storage/store.ts";
 import type { TokenName, Tokens } from "../adapters/storage/tokens.ts";
 import type { JobList, Status } from "../rules/messages.ts";
 import { nextRoundDelay } from "../rules/polling.ts";
+import { type RunnerUpdate, runnerUpdate } from "../rules/runner-update.ts";
 import {
 	changeSettings,
 	settingsSchema,
@@ -82,6 +83,12 @@ export interface SetTokenResult {
 	failedRepos: Array<{ repo: RepoName; message: string }>;
 }
 
+/** How often core asks GitHub for the runner's releases. */
+const RUNNER_CHECK_MS = 12 * 60 * 60 * 1000;
+
+/** When to ask again after a check failed. */
+const RUNNER_RETRY_MS = 60 * 60 * 1000;
+
 /** Where core is in its life. */
 type CoreState =
 	| { name: "starting" }
@@ -117,6 +124,10 @@ export class Core {
 	#repos: Repo[] = [];
 	/** Each gate's state, as its last event said. */
 	readonly #gateStates = new Map<RepoName, GateState>();
+	/** The runner update the gates need, as the last check found. */
+	#runnerUpdate: RunnerUpdate | undefined;
+	/** When to ask GitHub for the runner's releases next, in ms since 1970. */
+	#runnerCheckAt = 0;
 
 	constructor(adapters: CoreAdapters) {
 		this.#adapters = adapters;
@@ -197,6 +208,8 @@ export class Core {
 				...repo,
 				gate: this.#gateStates.get(repo.name) ?? "offline",
 			})),
+			// With no repo there are no gates to update.
+			runnerUpdate: (this.#repos.length > 0 && this.#runnerUpdate) || null,
 		};
 	}
 
@@ -423,6 +436,7 @@ export class Core {
 					message: `A round of the job loop failed: ${messageOf(error)}`,
 				}),
 			);
+			await this.#checkRunner();
 			const delay = nextRoundDelay({
 				intervalMs: this.#settings.github.pollSeconds * 1000,
 				rateLimit: github.rateLimit(),
@@ -430,6 +444,33 @@ export class Core {
 				now: clock.now(),
 			});
 			await clock.sleep(delay, this.#wake.signal);
+		}
+	}
+
+	/**
+	 * Asks GitHub for the runner's releases every `RUNNER_CHECK_MS`, an hour
+	 * after a failed check, while Backyard serves a repo: the gates need a
+	 * newer runner within 30 days of its release (see "Updating the runner"
+	 * in docs/job-flow.md). A failed check keeps what the last one found.
+	 * Starts no call once `stop` was called, nor while the API budget is
+	 * spent: the round waits for its reset then.
+	 */
+	async #checkRunner(): Promise<void> {
+		const { github, clock } = this.#adapters;
+		const now = clock.now().getTime();
+		if (this.#stopping || this.#repos.length === 0) return;
+		if (now < this.#runnerCheckAt || github.rateLimit()?.remaining === 0)
+			return;
+		try {
+			const releases = await github.runnerReleases();
+			this.#runnerUpdate = runnerUpdate(RUNNER_VERSION, releases);
+			this.#runnerCheckAt = now + RUNNER_CHECK_MS;
+		} catch (error) {
+			this.#runnerCheckAt = now + RUNNER_RETRY_MS;
+			this.#emit({
+				type: "error",
+				message: `Could not check for a newer runner: ${messageOf(error)}`,
+			});
 		}
 	}
 

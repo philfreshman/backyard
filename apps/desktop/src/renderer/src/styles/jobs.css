@@ -7,6 +7,8 @@
 }
 
 .table-frame {
+	/* The screen scrolls when it is too short; a table never shrinks to clip its rows. */
+	flex-shrink: 0;
 	overflow-x: auto;
 	border: 1px solid var(--color-border);
 	border-radius: 6px;

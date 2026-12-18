@@ -25,6 +25,7 @@ Every call and the permission it needs, from [GitHub's list of permissions per e
 | Register a gate (`config.sh --token`) | `POST /repos/{owner}/{repo}/actions/runners/registration-token` | Administration: write |
 | Remove a gate (`config.sh remove --token`) | `POST /repos/{owner}/{repo}/actions/runners/remove-token` | Administration: write |
 | Delete a registration (a one-time runner without a job, a gate whose folder is gone) | `DELETE /repos/{owner}/{repo}/actions/runners/{runner_id}` | Administration: write |
+| Whether the gates need a newer runner, every 12 hours (see ["Updating the runner"](job-flow.md#gate-runners-the-mac-accepts-work-signal)) | `GET /repos/actions/runner/releases` | None: `actions/runner` is public, and a fine-grained token reads every public repo |
 | "Require approval for all outside collaborators" (optional, public repos only; a private repo answers 422) | `PUT /repos/{owner}/{repo}/actions/permissions/fork-pr-contributor-approval` | Administration: write |
 | Set `RUNNER_STATUS_TOKEN`: the repo's key to encrypt it with | `GET /repos/{owner}/{repo}/actions/secrets/public-key` | Secrets: read |
 | Token status on the Repos screen: is the secret set | `GET /repos/{owner}/{repo}/actions/secrets/RUNNER_STATUS_TOKEN` | Secrets: read |

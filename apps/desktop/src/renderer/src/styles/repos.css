@@ -6,6 +6,21 @@
 	overflow-wrap: anywhere;
 }
 
+/* The gates need a newer runner: amber before the deadline, red after it. */
+.runner-update {
+	padding: 12px 16px;
+	border: 1px solid currentcolor;
+	border-radius: 6px;
+}
+
+.runner-update p {
+	margin: 0;
+}
+
+.runner-update .muted {
+	margin-top: 6px;
+}
+
 /* The mockup's notes under the repos. */
 .repo-notes {
 	font-size: 12px;

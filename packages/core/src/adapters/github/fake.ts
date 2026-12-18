@@ -1,3 +1,4 @@
+import type { RunnerRelease } from "../../rules/runner-update.ts";
 import {
 	type GitHub,
 	GitHubError,
@@ -40,6 +41,8 @@ export class FakeGitHub implements GitHub {
 	readonly secrets = new Map<RepoName, string>();
 	/** What `rateLimit` answers. */
 	budget: RateLimit | undefined;
+	/** What `runnerReleases` answers. */
+	releases: RunnerRelease[] = [];
 
 	#queued: BackyardJob[] = [];
 	#running: RunningJob[] = [];
@@ -222,6 +225,11 @@ export class FakeGitHub implements GitHub {
 			throw new GitHubError("The run has not completed yet", 403);
 		}
 		this.#setRun(repo, runId, "queued", null);
+	}
+
+	async runnerReleases(): Promise<RunnerRelease[]> {
+		this.#receive("runnerReleases");
+		return this.releases;
 	}
 
 	async getRun(repo: RepoName, runId: number): Promise<RunResult> {

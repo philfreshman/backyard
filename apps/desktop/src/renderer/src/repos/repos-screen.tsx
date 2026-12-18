@@ -7,6 +7,7 @@ import { AddRepo } from "./add-repo.tsx";
 import { DockerAccess } from "./docker-access.tsx";
 import { RemoveRepo } from "./remove-repo.tsx";
 import { RunnerStatusToken } from "./runner-status-token.tsx";
+import { RunnerUpdate } from "./runner-update.tsx";
 import "../styles/controls.css";
 import "../styles/jobs.css";
 import "../styles/repos.css";
@@ -27,6 +28,9 @@ export function ReposScreen({ api }: { api: BackyardApi }) {
 	const repos = status?.repos ?? [];
 	return (
 		<>
+			{status?.runnerUpdate && (
+				<RunnerUpdate update={status.runnerUpdate} now={Date.now()} />
+			)}
 			<AddRepo api={api} />
 			<div className="table-frame">
 				<table aria-label="repos">

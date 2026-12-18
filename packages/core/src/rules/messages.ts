@@ -35,6 +35,15 @@ export const statusSchema = z.object({
 	/** macOS opens Backyard when I log in. */
 	startAtLogin: z.boolean(),
 	repos: z.array(repoSchema.extend({ gate: gateStateSchema })),
+	/**
+	 * A runner release newer than the gates' runner, and by when the gates
+	 * must run it; `null` while they run the newest, or before core could ask
+	 * GitHub.
+	 */
+	runnerUpdate: z
+		.object({ pinned: z.string(), latest: z.string(), deadline: dateSchema })
+		.nullable()
+		.default(null),
 });
 
 export type Status = z.infer<typeof statusSchema>;
