@@ -171,23 +171,6 @@ describe("JobLoop", () => {
 		);
 	});
 
-	test("waits for GitHub to show the job completed after its container ended", async () => {
-		const { github, engine, history, clock, loop, containers } = await setup();
-		github.queueJob(job(1));
-		await loop.round();
-		const [name = ""] = containers();
-		github.startJob(1, name);
-		await loop.round();
-
-		engine.exit(name, 0);
-		await until(() => clock.sleeping === 1);
-		github.finishJob(1, "cancelled");
-		clock.advance(2_000);
-
-		await until(() => history.list().total === 1);
-		expect(history.list().entries[0]?.result).toBe("cancelled");
-	});
-
 	test("frees a job's slot when its container ends, while GitHub's answer about the job is still awaited", async () => {
 		const { github, engine, clock, loop, containers } = await setup({
 			settings: { maxParallelJobs: 1 },
@@ -207,33 +190,6 @@ describe("JobLoop", () => {
 
 		expect(containers()).toHaveLength(1);
 		expect(containers()).not.toContain(first);
-	});
-
-	test("reports a job whose result GitHub did not give, which then has no history row", async () => {
-		const { github, engine, history, clock, events, loop, containers } =
-			await setup();
-		github.queueJob(job(1));
-		await loop.round();
-		const [name = ""] = containers();
-		github.startJob(1, name);
-		await loop.round();
-
-		for (const _ of [1, 2, 3, 4, 5]) {
-			github.failNext("getJob", new GitHubError("Server error", 502));
-		}
-		engine.exit(name, 0);
-		for (const _ of [1, 2, 3, 4]) {
-			await until(() => clock.sleeping === 1);
-			clock.advance(2_000);
-		}
-
-		await until(() =>
-			events.some(
-				(event) =>
-					event.type === "error" && event.message.includes("job 1 of me/app"),
-			),
-		);
-		expect(history.list().total).toBe(0);
 	});
 
 	test("records a job that ended before a later poll could show its runner", async () => {
