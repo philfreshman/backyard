@@ -28,11 +28,12 @@ import {
 import { extraRunners } from "../rules/runners.ts";
 import type { Settings } from "../rules/settings.ts";
 import { isTrustedRun } from "../rules/trust.ts";
+import { DockerReadiness } from "./docker-readiness.ts";
 import { drainRuns } from "./drain.ts";
 import { type GateDown, GateSync } from "./gate-sync.ts";
 import { GitHubJobs } from "./github-jobs.ts";
 import { drainedEntry, forkEntry, type SeenJob } from "./job-record.ts";
-import { type EndedCopy, JobRunner, type RunnerContext } from "./job-runner.ts";
+import { JobRunner, type RunnerContext, type RunnerEnd } from "./job-runner.ts";
 import { MacJobs } from "./mac-jobs.ts";
 
 type Repo = RepoList["repos"][number];
@@ -66,8 +67,6 @@ const IDLE_GRACE_MS = 60_000;
 const FOLDER_CHECK_MS = 10_000;
 /** How often old job logs are deleted. */
 const CLEANUP_MS = 60 * 60 * 1000;
-/** How long after a failed `prepare` the next one is tried. */
-const PREPARE_RETRY_MS = 60_000;
 const MEGABYTE = 1024 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -97,19 +96,14 @@ export class JobLoop {
 	readonly #pollErrors = new Map<RepoName, string>();
 	/** Containers whose removal failed, tried again each round. */
 	readonly #toRemove = new Set<string>();
-	/** Resolved at the next round that finds Docker ready. */
-	#readyWaiters: Array<() => void> = [];
-	#dockerReady: boolean | undefined;
-	/** The leftovers were removed and the running containers adopted. */
-	#adopted = false;
-	#prepared = false;
-	#preparedFailedAt = Number.NEGATIVE_INFINITY;
+	readonly #docker: DockerReadiness;
 	#foldersCheckedAt = Number.NEGATIVE_INFINITY;
 	#cleanedAt = Number.NEGATIVE_INFINITY;
 	#retryAt: Date | undefined;
 	/** When the latest poll answered. */
 	#polledAt: Date | undefined;
-	#stopping = false;
+	/** Aborted once the loop stops. */
+	readonly #stop = new AbortController();
 	/** I paused Backyard as a whole: no gate is online and no job starts. */
 	#paused = false;
 	#round: Promise<void> | undefined;
@@ -132,6 +126,14 @@ export class JobLoop {
 			record: (entry) => this.#record(entry),
 			reportError: (message) => this.#reportError(message),
 		});
+		this.#docker = new DockerReadiness({
+			engine: adapters.engine,
+			clock: adapters.clock,
+			appStopping: this.#stop.signal,
+			adopt: () => this.#removeLeftoversAndAdopt(),
+			changed: (ready) => this.#emit({ type: "docker", ready }),
+			reportError: (message) => this.#reportError(message),
+		});
 		this.#macJobs = new MacJobs({
 			github: adapters.github,
 			clock: adapters.clock,
@@ -142,6 +144,11 @@ export class JobLoop {
 		});
 	}
 
+	/** The loop is stopping: no round, runner start or step begins any more. */
+	get #stopping(): boolean {
+		return this.#stop.signal.aborted;
+	}
+
 	/** When GitHub asked the app to wait until, at the last round. */
 	get retryAt(): Date | undefined {
 		return this.#retryAt;
@@ -149,7 +156,7 @@ export class JobLoop {
 
 	/** Docker answers and has the job images. */
 	get dockerReady(): boolean {
-		return this.#dockerReady === true;
+		return this.#docker.ready;
 	}
 
 	/** Backyard as a whole is paused. */
@@ -274,9 +281,8 @@ export class JobLoop {
 	 * containers that run stay, and the next start adopts them.
 	 */
 	async stop(): Promise<void> {
-		this.#stopping = true;
+		this.#stop.abort();
 		this.#adapters.keepAwake.set(false);
-		this.#wakeReadyWaiters();
 		// A failed round has been reported by whoever asked for it.
 		await this.#round?.catch(() => undefined);
 		await Promise.all(
@@ -326,7 +332,7 @@ export class JobLoop {
 
 	async #runRound(): Promise<void> {
 		if (this.#stopping) return;
-		await this.#checkDocker();
+		await this.#docker.check();
 		const fresh = await this.#poll();
 		// As the pick jobs of the jobs this poll shows found the gates.
 		const gatesDown = this.#gatesDown(fresh);
@@ -344,29 +350,9 @@ export class JobLoop {
 	// Docker
 
 	/**
-	 * Asks whether Docker answers. On the first answer, it removes the
-	 * leftovers of an earlier run and adopts the containers that still run;
-	 * then it prepares the images, before any job starts.
+	 * Removes the leftovers of an earlier run, and adopts the containers
+	 * that still run.
 	 */
-	async #checkDocker(): Promise<void> {
-		const reachable = await this.#adapters.engine.isReachable();
-		if (!reachable) this.#prepared = false;
-		if (reachable && !this.#adopted) await this.#adoptOrReport();
-		if (reachable && this.#adopted && !this.#prepared) await this.#prepare();
-		this.#setDockerReady(reachable && this.#adopted && this.#prepared);
-	}
-
-	async #adoptOrReport(): Promise<void> {
-		try {
-			await this.#removeLeftoversAndAdopt();
-			this.#adopted = true;
-		} catch (error) {
-			this.#reportError(
-				`The containers of an earlier run could not be checked: ${messageOf(error)}`,
-			);
-		}
-	}
-
 	async #removeLeftoversAndAdopt(): Promise<void> {
 		const { engine, jobFolders } = this.#adapters;
 		await engine.removeLeftovers();
@@ -381,40 +367,8 @@ export class JobLoop {
 			);
 			this.#runners.set(runner.name, runner);
 			runner.adopt(container.runnerId);
+			void this.#follow(runner);
 		}
-	}
-
-	async #prepare(): Promise<void> {
-		const now = this.#adapters.clock.now().getTime();
-		if (now - this.#preparedFailedAt < PREPARE_RETRY_MS) return;
-		try {
-			await this.#adapters.engine.prepare();
-			this.#prepared = true;
-		} catch (error) {
-			this.#preparedFailedAt = now;
-			this.#reportError(
-				`Docker could not get the job images: ${messageOf(error)}`,
-			);
-		}
-	}
-
-	#setDockerReady(ready: boolean): void {
-		if (ready !== this.#dockerReady) {
-			this.#dockerReady = ready;
-			this.#emit({ type: "docker", ready });
-		}
-		if (ready) this.#wakeReadyWaiters();
-	}
-
-	#nextReadyRound(): Promise<void> {
-		if (this.#stopping) return Promise.resolve();
-		return new Promise((resolve) => this.#readyWaiters.push(resolve));
-	}
-
-	#wakeReadyWaiters(): void {
-		const waiters = this.#readyWaiters;
-		this.#readyWaiters = [];
-		for (const wake of waiters) wake();
 	}
 
 	// GitHub
@@ -606,7 +560,7 @@ export class JobLoop {
 		fresh: ReadonlySet<RepoName>,
 		blocked: ReadonlySet<RepoName>,
 	): void {
-		if (this.#stopping || !this.#dockerReady) return;
+		if (this.#stopping || !this.#docker.ready) return;
 		const startable = (job: BackyardJob) =>
 			fresh.has(job.repo) && !blocked.has(job.repo);
 		const state = this.#queueState();
@@ -629,7 +583,36 @@ export class JobLoop {
 		const dockerAccess =
 			this.#config.repos.find(({ name }) => name === repo)?.dockerAccess ??
 			false;
-		void runner.launch(dockerAccess);
+		void this.#start(runner, dockerAccess);
+	}
+
+	/**
+	 * Starts `runner` and follows its job, unless the start failed or the
+	 * loop stopped meanwhile. A `stop` that comes before the follow leaves
+	 * no log copy behind: it either finds the copy started, or the follow
+	 * never begins.
+	 */
+	async #start(runner: JobRunner, dockerAccess: boolean): Promise<void> {
+		const start = await runner.launch(dockerAccess);
+		if (!start.started) {
+			await this.#forget(runner, start.leftover);
+			return;
+		}
+		this.#emit({
+			type: "container-started",
+			name: runner.name,
+			repo: runner.repo,
+		});
+		if (!this.#stopping) await this.#follow(runner);
+	}
+
+	/**
+	 * Follows `runner`'s job to its end. When the app stops first, the
+	 * runner stays, for `stop` to leave it.
+	 */
+	async #follow(runner: JobRunner): Promise<void> {
+		const end = await runner.follow();
+		if (end !== undefined) await this.#ended(runner, end);
 	}
 
 	#runnerContext(): RunnerContext {
@@ -641,17 +624,8 @@ export class JobLoop {
 			jobLogs,
 			clock,
 			settings: this.#config.settings,
-			stopping: () => this.#stopping,
-			nextReadyRound: () => this.#nextReadyRound(),
-			containerStarted: (runner) => {
-				this.#emit({
-					type: "container-started",
-					name: runner.name,
-					repo: runner.repo,
-				});
-			},
-			ended: (runner, copy) => this.#ended(runner, copy),
-			removeLater: (name) => this.#toRemove.add(name),
+			appStopping: this.#stop.signal,
+			nextReadyRound: () => this.#docker.nextReady(),
 			reportError: (message) => this.#reportError(message),
 		};
 	}
@@ -661,13 +635,23 @@ export class JobLoop {
 	 * job, which can take GitHub a few seconds to show completed. A runner
 	 * that ran none has its registration deleted, which GitHub keeps for it.
 	 */
-	async #ended(runner: JobRunner, copy: EndedCopy | undefined): Promise<void> {
-		this.#runners.delete(runner.name);
-		const gatesSynced = this.#stopping ? undefined : this.#syncGates();
-		if (runner.started && !(await this.#macJobs.recordEnded(runner, copy))) {
+	async #ended(runner: JobRunner, end: RunnerEnd): Promise<void> {
+		const gatesSynced = this.#forget(runner, end.leftover);
+		if (!(await this.#macJobs.recordEnded(runner, end.copy))) {
 			await runner.deleteRegistration();
 		}
 		await gatesSynced;
+	}
+
+	/**
+	 * Frees the slot of a runner whose start failed or whose container is
+	 * gone, and brings the gates in line. A container Docker could not
+	 * remove is tried again each round.
+	 */
+	#forget(runner: JobRunner, leftover: boolean): Promise<void> | undefined {
+		this.#runners.delete(runner.name);
+		if (leftover) this.#toRemove.add(runner.name);
+		return this.#stopping ? undefined : this.#syncGates();
 	}
 
 	#record(entry: Parameters<History["add"]>[0]): void {
@@ -698,7 +682,7 @@ export class JobLoop {
 		const app = {
 			quitting: this.#stopping,
 			paused: this.#paused,
-			dockerReachable: this.#dockerReady === true,
+			dockerReachable: this.#docker.ready,
 		};
 		const wanted = new Map(
 			this.#config.repos.map((repo) => [
