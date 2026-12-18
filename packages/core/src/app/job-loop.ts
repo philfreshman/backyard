@@ -32,7 +32,7 @@ import { drainRuns } from "./drain.ts";
 import { type GateDown, GateSync } from "./gate-sync.ts";
 import { GitHubJobs } from "./github-jobs.ts";
 import { drainedEntry, forkEntry, type SeenJob } from "./job-record.ts";
-import { type EndedCopy, JobRunner, type RunnerContext } from "./job-runner.ts";
+import { JobRunner, type RunnerContext, type RunnerEnd } from "./job-runner.ts";
 import { MacJobs } from "./mac-jobs.ts";
 
 type Repo = RepoList["repos"][number];
@@ -109,7 +109,8 @@ export class JobLoop {
 	#retryAt: Date | undefined;
 	/** When the latest poll answered. */
 	#polledAt: Date | undefined;
-	#stopping = false;
+	/** Aborted once the loop stops. */
+	readonly #stop = new AbortController();
 	/** I paused Backyard as a whole: no gate is online and no job starts. */
 	#paused = false;
 	#round: Promise<void> | undefined;
@@ -140,6 +141,11 @@ export class JobLoop {
 			record: (entry) => this.#record(entry),
 			reportError: (message) => this.#reportError(message),
 		});
+	}
+
+	/** The loop is stopping: no round, runner start or step begins any more. */
+	get #stopping(): boolean {
+		return this.#stop.signal.aborted;
 	}
 
 	/** When GitHub asked the app to wait until, at the last round. */
@@ -274,7 +280,7 @@ export class JobLoop {
 	 * containers that run stay, and the next start adopts them.
 	 */
 	async stop(): Promise<void> {
-		this.#stopping = true;
+		this.#stop.abort();
 		this.#adapters.keepAwake.set(false);
 		this.#wakeReadyWaiters();
 		// A failed round has been reported by whoever asked for it.
@@ -381,6 +387,7 @@ export class JobLoop {
 			);
 			this.#runners.set(runner.name, runner);
 			runner.adopt(container.runnerId);
+			void this.#follow(runner);
 		}
 	}
 
@@ -629,7 +636,36 @@ export class JobLoop {
 		const dockerAccess =
 			this.#config.repos.find(({ name }) => name === repo)?.dockerAccess ??
 			false;
-		void runner.launch(dockerAccess);
+		void this.#start(runner, dockerAccess);
+	}
+
+	/**
+	 * Starts `runner` and follows its job, unless the start failed or the
+	 * loop stopped meanwhile. A `stop` that comes before the follow leaves
+	 * no log copy behind: it either finds the copy started, or the follow
+	 * never begins.
+	 */
+	async #start(runner: JobRunner, dockerAccess: boolean): Promise<void> {
+		const start = await runner.launch(dockerAccess);
+		if (!start.started) {
+			await this.#forget(runner, start.leftover);
+			return;
+		}
+		this.#emit({
+			type: "container-started",
+			name: runner.name,
+			repo: runner.repo,
+		});
+		if (!this.#stopping) await this.#follow(runner);
+	}
+
+	/**
+	 * Follows `runner`'s job to its end. When the app stops first, the
+	 * runner stays, for `stop` to leave it.
+	 */
+	async #follow(runner: JobRunner): Promise<void> {
+		const end = await runner.follow();
+		if (end !== undefined) await this.#ended(runner, end);
 	}
 
 	#runnerContext(): RunnerContext {
@@ -641,17 +677,8 @@ export class JobLoop {
 			jobLogs,
 			clock,
 			settings: this.#config.settings,
-			stopping: () => this.#stopping,
+			appStopping: this.#stop.signal,
 			nextReadyRound: () => this.#nextReadyRound(),
-			containerStarted: (runner) => {
-				this.#emit({
-					type: "container-started",
-					name: runner.name,
-					repo: runner.repo,
-				});
-			},
-			ended: (runner, copy) => this.#ended(runner, copy),
-			removeLater: (name) => this.#toRemove.add(name),
 			reportError: (message) => this.#reportError(message),
 		};
 	}
@@ -661,13 +688,23 @@ export class JobLoop {
 	 * job, which can take GitHub a few seconds to show completed. A runner
 	 * that ran none has its registration deleted, which GitHub keeps for it.
 	 */
-	async #ended(runner: JobRunner, copy: EndedCopy | undefined): Promise<void> {
-		this.#runners.delete(runner.name);
-		const gatesSynced = this.#stopping ? undefined : this.#syncGates();
-		if (runner.started && !(await this.#macJobs.recordEnded(runner, copy))) {
+	async #ended(runner: JobRunner, end: RunnerEnd): Promise<void> {
+		const gatesSynced = this.#forget(runner, end.leftover);
+		if (!(await this.#macJobs.recordEnded(runner, end.copy))) {
 			await runner.deleteRegistration();
 		}
 		await gatesSynced;
+	}
+
+	/**
+	 * Frees the slot of a runner whose start failed or whose container is
+	 * gone, and brings the gates in line. A container Docker could not
+	 * remove is tried again each round.
+	 */
+	#forget(runner: JobRunner, leftover: boolean): Promise<void> | undefined {
+		this.#runners.delete(runner.name);
+		if (leftover) this.#toRemove.add(runner.name);
+		return this.#stopping ? undefined : this.#syncGates();
 	}
 
 	#record(entry: Parameters<History["add"]>[0]): void {

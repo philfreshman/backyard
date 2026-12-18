@@ -33,23 +33,33 @@ export interface RunnerContext {
 	jobLogs: JobLogs;
 	clock: Clock;
 	settings: Settings;
-	/** The app is stopping: no step begins any more. */
-	stopping(): boolean;
+	/** Aborted when the app stops: no step begins any more. */
+	appStopping: AbortSignal;
 	/**
 	 * Resolves at the next round that finds Docker ready, or when the app
 	 * stops: a runner waits there after Docker failed it.
 	 */
 	nextReadyRound(): Promise<void>;
-	/** The container runs: the loop reports it and counts it. */
-	containerStarted(runner: JobRunner): void;
-	/**
-	 * The container is gone and its folder deleted: the loop records the job
-	 * and forgets the runner. `copy` is how the log copy went.
-	 */
-	ended(runner: JobRunner, copy: EndedCopy | undefined): Promise<void>;
-	/** The container could not be removed: the loop tries again later. */
-	removeLater(name: string): void;
 	reportError(message: string): void;
+}
+
+/** How a runner's start went. */
+export interface RunnerStart {
+	/** The container runs. */
+	started: boolean;
+	/**
+	 * A start that failed made a container Docker could not remove: it is
+	 * to be tried again.
+	 */
+	leftover: boolean;
+}
+
+/** How the job of a runner ended. */
+export interface RunnerEnd {
+	/** How the log copy went, unless it never started or did not end. */
+	copy: EndedCopy | undefined;
+	/** Docker could not remove the container: it is to be tried again. */
+	leftover: boolean;
 }
 
 /** The log copy of a job that ended. */
@@ -62,7 +72,8 @@ export interface EndedCopy {
  * One one-time runner and its job container, from its registration until
  * the container is removed. The runner takes any waiting job of its repo,
  * so it starts without a job; the loop sets `jobId` once GitHub names the
- * runner in a job.
+ * runner in a job. The loop launches or adopts a runner, then follows it
+ * until its job ends.
  */
 export class JobRunner {
 	readonly name: string;
@@ -85,7 +96,7 @@ export class JobRunner {
 	readonly #context: RunnerContext;
 	#copy: { logPath: string; copy: LogCopy } | undefined;
 	/** The start in flight, which a stop of the app waits for. */
-	#starting: Promise<void> = Promise.resolve();
+	#starting: Promise<unknown> = Promise.resolve();
 	/** The start of the log copy, which a stop of the app waits for too. */
 	#copyStarting: Promise<unknown> = Promise.resolve();
 
@@ -103,24 +114,24 @@ export class JobRunner {
 
 	/**
 	 * Registers a one-time runner, makes its folder and starts its container,
-	 * then follows the job in the background. When the app stops during the
+	 * and answers whether the container runs. When the app stops during the
 	 * start, the step in flight ends and the start is undone. When a step
 	 * fails, it undoes what was done and reports the error.
 	 */
-	launch(dockerAccess: boolean): Promise<void> {
-		this.#starting = this.#launch(dockerAccess);
-		return this.#starting;
+	launch(dockerAccess: boolean): Promise<RunnerStart> {
+		const starting = this.#launch(dockerAccess);
+		this.#starting = starting;
+		return starting;
 	}
 
 	/**
-	 * Takes over a job container that runs since before the app started, and
-	 * follows its job in the background. The log copy starts again from the
-	 * job's page, which the runner keeps until the job ends.
+	 * Takes over a job container that runs since before the app started. Its
+	 * log copy starts again from the job's page, which the runner keeps until
+	 * the job ends.
 	 */
 	adopt(runnerId: number): void {
 		this.runnerId = runnerId;
 		this.started = true;
-		void this.#follow();
 	}
 
 	/**
@@ -155,7 +166,7 @@ export class JobRunner {
 		await this.#finishCopy();
 	}
 
-	async #launch(dockerAccess: boolean): Promise<void> {
+	async #launch(dockerAccess: boolean): Promise<RunnerStart> {
 		const { github, jobFolders, engine } = this.#context;
 		let containerMade = false;
 		try {
@@ -175,24 +186,22 @@ export class JobRunner {
 			containerMade = true;
 			this.#throwIfStopping();
 		} catch (error) {
-			if (containerMade) await this.#remove();
+			const leftover = containerMade && !(await this.#remove());
 			await this.#undoStart();
 			if (!(error instanceof Stopping)) {
 				this.#context.reportError(
 					`A runner for ${this.repo} could not start: ${messageOf(error)}`,
 				);
 			}
-			await this.#context.ended(this, undefined);
-			return;
+			return { started: false, leftover };
 		}
 		this.started = true;
-		this.#context.containerStarted(this);
 		if (this.stopRequested) await this.#stopContainer();
-		if (!this.#context.stopping()) void this.#follow();
+		return { started: true, leftover: false };
 	}
 
 	#throwIfStopping(): void {
-		if (this.#context.stopping()) throw new Stopping();
+		if (this.#context.appStopping.aborted) throw new Stopping();
 	}
 
 	/** Deletes the registration and the folder of a runner that did not start. */
@@ -217,16 +226,25 @@ export class JobRunner {
 			});
 	}
 
-	/** Copies the job's log until the container ends, then cleans up. */
-	async #follow(): Promise<void> {
+	/**
+	 * Copies the job's log until the container ends, removes the container
+	 * with its folder and answers how the job ended. Answers undefined when
+	 * the app stops first: the container stays, for the next start to adopt.
+	 */
+	follow(): Promise<RunnerEnd | undefined> {
 		const copyStarting = this.#startCopy();
 		this.#copyStarting = copyStarting;
+		return this.#follow(copyStarting);
+	}
+
+	async #follow(
+		copyStarting: Promise<{ trace: Promise<void> }>,
+	): Promise<RunnerEnd | undefined> {
 		const { trace } = await copyStarting;
-		if (!(await this.#waitForExit())) return;
+		if (!(await this.#waitForExit())) return undefined;
 		await withinTime(trace, TRACE_WAIT_MS, this.#context.clock);
 		const copy = await this.#finishCopy();
-		await this.#remove();
-		await this.#context.ended(this, copy);
+		return { copy, leftover: !(await this.#remove()) };
 	}
 
 	/**
@@ -252,7 +270,7 @@ export class JobRunner {
 
 	/** Passes the job's page, which the trace names, on to the copy. */
 	async #readTrace(copy: LogCopy): Promise<void> {
-		while (!this.#context.stopping()) {
+		while (!this.#context.appStopping.aborted) {
 			try {
 				for await (const line of this.#context.engine.output(this.name)) {
 					const record = JOB_ID.exec(line)?.[1];
@@ -272,7 +290,7 @@ export class JobRunner {
 	 * stops first.
 	 */
 	async #waitForExit(): Promise<boolean> {
-		while (!this.#context.stopping()) {
+		while (!this.#context.appStopping.aborted) {
 			try {
 				await this.#context.engine.waitForExit(this.name);
 				return true;
@@ -306,12 +324,16 @@ export class JobRunner {
 		return { logPath: running.logPath, result };
 	}
 
-	/** Removes the container and the job's folder. */
-	async #remove(): Promise<void> {
+	/**
+	 * Removes the container and the job's folder, and answers whether the
+	 * container is gone.
+	 */
+	async #remove(): Promise<boolean> {
 		const { engine, jobFolders } = this.#context;
-		await engine.removeJob(this.name).catch(() => {
-			this.#context.removeLater(this.name);
-		});
+		const removed = await engine.removeJob(this.name).then(
+			() => true,
+			() => false,
+		);
 		await jobFolders
 			.remove(this.name)
 			.catch((error: unknown) =>
@@ -319,6 +341,7 @@ export class JobRunner {
 					`The folder of ${this.name} could not be deleted: ${messageOf(error)}`,
 				),
 			);
+		return removed;
 	}
 }
 
