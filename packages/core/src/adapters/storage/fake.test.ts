@@ -95,4 +95,23 @@ describe("FakeJobLogs", () => {
 		logs.old = ["/data/logs/backyard-1.log"];
 		expect(await logs.deleteOlderThan()).toEqual(["/data/logs/backyard-1.log"]);
 	});
+
+	test("reads a log as the real job logs do: whole lines, a long line in pieces, at most maxReadBytes at a time", async () => {
+		const logs = new FakeJobLogs({ maxReadBytes: 6 });
+		logs.written.set("backyard-1", "\uFEFFab\ncdefghij\nk");
+
+		expect(await logs.read("backyard-1", 0)).toEqual({
+			lines: ["\uFEFFab"],
+			next: 6,
+		});
+		expect(await logs.read("backyard-1", 6)).toEqual({
+			lines: ["cdefgh"],
+			next: 12,
+		});
+		expect(await logs.read("backyard-1", 12)).toEqual({
+			lines: ["ij"],
+			next: 15,
+		});
+		expect(await logs.read("backyard-1", 15)).toEqual({ lines: [], next: 15 });
+	});
 });
