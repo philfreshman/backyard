@@ -56,6 +56,12 @@ app.setName("Backyard");
 app.setPath("userData", join(data, "electron"));
 // The title bar and the scroll bars match the window's dark look.
 nativeTheme.themeSource = "dark";
+// A run from source is Electron itself, with Electron's icon in the Dock;
+// the built app has Backyard's from its bundle.
+if (!app.isPackaged) {
+	const icon = join(import.meta.dirname, "../../build/icon.png");
+	void app.whenReady().then(() => app.dock?.setIcon(icon));
+}
 
 void runHost({
 	app,
