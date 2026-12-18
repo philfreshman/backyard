@@ -3,14 +3,14 @@ import {
 	TEST_DIND_IMAGE,
 	TEST_JOB_IMAGE,
 	dockerEngine,
+	dockerWithImages,
 	spec,
 } from "./docker-setup.ts";
 import { ContainerEngineError } from "./engine.ts";
-import { FakeDocker } from "./fake-docker.ts";
 
 describe("DockerEngine.startJob", () => {
 	test("gets the repo's cache volume and its _diag folder, and nothing else", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker);
 
 		await engine.startJob(spec());
@@ -50,7 +50,7 @@ describe("DockerEngine.startJob", () => {
 	});
 
 	test("each repo has its own cache volume, whatever the case of its name", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker);
 
 		await engine.startJob(spec({ name: "backyard-jit-1", repo: "Me/App" }));
@@ -64,7 +64,7 @@ describe("DockerEngine.startJob", () => {
 	});
 
 	test("gets the action archives read-only when the app has them", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker, {
 			actionArchivesFolder: "/data/action-archives",
 		});
@@ -84,7 +84,7 @@ describe("DockerEngine.startJob", () => {
 	});
 
 	test("with Docker access, runs next to its own rootless Docker-in-Docker", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker);
 		await engine.prepare();
 		docker.events.length = 0;
@@ -187,7 +187,7 @@ describe("DockerEngine.startJob", () => {
 	});
 
 	test("starts the job only once its Docker answers", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker);
 		await engine.prepare();
 		docker.execExitCodes.push(1, 1);
@@ -203,7 +203,7 @@ describe("DockerEngine.startJob", () => {
 	});
 
 	test("starts no job, and removes what it made, when its Docker does not answer in time", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker, { dindTimeoutMs: 0 });
 		await engine.prepare();
 		docker.execExitCodes.push(1);
@@ -222,7 +222,7 @@ describe("DockerEngine.startJob", () => {
 	});
 
 	test("stops waiting as soon as its Docker-in-Docker has exited", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker);
 		await engine.prepare();
 		docker.onRun = (name) => {
@@ -239,7 +239,7 @@ describe("DockerEngine.startJob", () => {
 	});
 
 	test("removes its Docker-in-Docker when the job container does not start", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker);
 		await engine.prepare();
 		docker.onRun = (name) => {
@@ -263,7 +263,7 @@ describe("DockerEngine.startJob", () => {
 	});
 
 	test("removes its volumes when the helper that sets their owner does not start", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker);
 		await engine.prepare();
 		docker.onRun = (name) => {
@@ -283,7 +283,7 @@ describe("DockerEngine.startJob", () => {
 	});
 
 	test("refuses a name in use, and leaves that container alone", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker);
 		await engine.startJob(spec());
 
@@ -295,7 +295,7 @@ describe("DockerEngine.startJob", () => {
 	});
 
 	test("with Docker access, needs prepare first, for the runner's externals", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker);
 
 		await expect(engine.startJob(spec({ dockerAccess: true }))).rejects.toThrow(

@@ -3,6 +3,7 @@ import {
 	TEST_DIND_IMAGE,
 	TEST_JOB_IMAGE,
 	dockerEngine,
+	dockerWithImages,
 } from "./docker-setup.ts";
 import { ContainerEngineError } from "./engine.ts";
 import { FakeDocker } from "./fake-docker.ts";
@@ -91,14 +92,14 @@ describe("DockerEngine.prepare", () => {
 	});
 
 	test("removes the externals of older job images that no job uses", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker);
 		const externals = { "backyard.role": "externals" };
 		docker.volumes.set("backyard-externals-backyard-runner-1", externals);
 		docker.volumes.set("backyard-externals-backyard-runner-2", externals);
 		docker.volumes.set("backyard-cache-me.app", { "backyard.role": "cache" });
 		await docker.runContainer("backyard-jit-1-dind", {
-			image: "dind",
+			image: TEST_DIND_IMAGE,
 			command: [],
 			env: {},
 			labels: {},

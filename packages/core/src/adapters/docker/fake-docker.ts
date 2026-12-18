@@ -104,7 +104,11 @@ export class FakeDocker implements DockerApi {
 		this.events.push(`remove volume ${name}`);
 	}
 
+	/** Refuses an image it does not have, as Docker does: it never pulls one here. */
 	async runContainer(name: string, settings: ContainerSettings): Promise<void> {
+		if (!this.images.has(settings.image)) {
+			throw new ContainerEngineError(`No such image: ${settings.image}`, 404);
+		}
 		if (this.containers.has(name)) throw conflict(name);
 		const container = {
 			settings,

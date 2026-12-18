@@ -201,6 +201,21 @@ describe.each(subjects)("%s", (_name, setUp, run) => {
 	);
 
 	test.runIf(run)(
+		"refuses a container of an image it does not have with 404, and creates none",
+		async () => {
+			const { docker } = subject;
+			const name = fresh("no-image");
+			const settings = subject.container(name, { output: "", exitCode: 0 });
+
+			await expect(
+				docker.runContainer(name, { ...settings, image: MISSING_IMAGE }),
+			).rejects.toMatchObject({ name: "ContainerEngineError", status: 404 });
+			expect(await docker.isRunning(name)).toBeUndefined();
+		},
+		MINUTE,
+	);
+
+	test.runIf(run)(
 		"runs commands in a running container, stops it, and answers 304 to a second stop and 409 to a command once it has stopped",
 		async () => {
 			const { docker } = subject;
