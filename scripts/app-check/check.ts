@@ -28,8 +28,8 @@ const LIMITS = {
 	socket: 120_000,
 	/** A fresh data folder makes core download the runner first. */
 	coreStart: 180_000,
-	/** The app holds a quit back for up to 30 s while core stops. */
-	quit: 45_000,
+	/** The app holds a quit back for up to 60 s while core stops. */
+	quit: 75_000,
 	/** The console line follows the state core answers within moments. */
 	logLine: 5_000,
 };

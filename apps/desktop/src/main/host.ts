@@ -114,10 +114,11 @@ async function stopAll(
 
 /**
  * How long quitting waits for core to stop. Longer than the 10 s a gate gets
- * to end after SIGTERM; the watchdogs stop the gates that are still running
- * once the app has ended.
+ * to end after SIGTERM and the 45 s core then gets to drain the waiting jobs
+ * together; the watchdogs stop the gates that are still running once the app
+ * has ended.
  */
-const QUIT_TIME_LIMIT_MS = 30_000;
+const QUIT_TIME_LIMIT_MS = 60_000;
 
 /**
  * Holds the app back when it is asked to quit, until `stop` has stopped
