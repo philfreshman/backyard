@@ -531,6 +531,30 @@ describe("Core quitting with drain on quit", () => {
 		expect(gates.running).toEqual(new Set());
 	});
 
+	test("a re-run GitHub has not answered when time is up may have started, so it is reported as one to check", async () => {
+		const github = new FakeGitHub();
+		let asked = false;
+		github.rerunRun = () => {
+			asked = true;
+			return new Promise(() => {});
+		};
+		const { core, clock, events } = coreWith([repo("me/app")], { github });
+		await core.start();
+		await until(() => clock.sleeping === 1);
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+
+		const stopped = core.stop();
+		await until(() => asked);
+		clock.advance(45_000);
+		await stopped;
+
+		expect(events).toContainEqual({
+			type: "error",
+			message:
+				"GitHub was asked to re-run the cancelled run https://github.com/me/app/actions/runs/101 but did not answer within 45 s; check on GitHub that it started again, and re-run it there if not",
+		});
+	});
+
 	test("a GitHub call that does not answer holds the quit for at most 45 s", async () => {
 		const github = new FakeGitHub();
 		github.cancelRun = () => new Promise(() => {});

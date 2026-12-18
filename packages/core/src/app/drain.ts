@@ -136,7 +136,8 @@ function leftUndone(url: string, stage: Stage): string {
 		case "waiting":
 			return `GitHub had not finished cancelling the run ${url} within ${limit}, so it was not re-run; re-run it on GitHub`;
 		case "re-running":
-			return `The run ${url} was cancelled but not re-run within ${limit}; re-run it on GitHub`;
+			// The request is out, so GitHub may have started the run again.
+			return `GitHub was asked to re-run the cancelled run ${url} but did not answer within ${limit}; check on GitHub that it started again, and re-run it there if not`;
 		default:
 			return `The run ${url} was not cancelled within ${limit}, so its jobs may still wait for the Mac`;
 	}
