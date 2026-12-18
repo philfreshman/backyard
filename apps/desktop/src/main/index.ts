@@ -176,7 +176,12 @@ function openTray(icon: MenuBarIcon): MenuBarTray {
 		// Digits of one width, so the title does not jump as the counts change.
 		setTitle: (title) => tray.setTitle(title, { fontType: "monospacedDigit" }),
 		setToolTip: (toolTip) => tray.setToolTip(toolTip),
-		setMenu: (items) => tray.setContextMenu(Menu.buildFromTemplate(items)),
+		setMenu: (items, events) => {
+			const menu = Menu.buildFromTemplate(items);
+			menu.on("menu-will-show", () => events.opened());
+			menu.on("menu-will-close", () => events.closed());
+			tray.setContextMenu(menu);
+		},
 		destroy: () => tray.destroy(),
 	};
 }

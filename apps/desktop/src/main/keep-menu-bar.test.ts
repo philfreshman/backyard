@@ -12,6 +12,7 @@ import {
 	keepMenuBar,
 	MENU_BAR_REFRESH_MS,
 	type MenuBarCore,
+	type MenuBarMenuEvents,
 	type MenuBarTray,
 } from "./keep-menu-bar.ts";
 import type { MenuBarIcon, MenuBarItem } from "./menu-bar.ts";
@@ -89,10 +90,52 @@ class FakeTray implements MenuBarTray {
 	}
 
 	menus = 0;
+	#events: MenuBarMenuEvents | undefined;
+	/** The menu that is open, with how it tells its opening and closing. */
+	#open: { items: MenuBarItem[]; events: MenuBarMenuEvents } | undefined;
+	/** Set when the open menu was replaced, which takes away its clicks in Electron. */
+	#openLost = false;
 
-	setMenu(items: MenuBarItem[]): void {
+	setMenu(items: MenuBarItem[], events: MenuBarMenuEvents): void {
+		if (this.#open) this.#openLost = true;
 		this.items = items;
+		this.#events = events;
 		this.menus += 1;
+	}
+
+	openMenu(): void {
+		if (!this.#events) throw new Error("No menu to open");
+		this.#open = { items: this.items, events: this.#events };
+		this.#openLost = false;
+		this.#events.opened();
+	}
+
+	/**
+	 * Picks the line of the open menu that starts with `prefix`, as macOS and
+	 * Electron do: the menu says it closed first, then the line's click runs,
+	 * but only while the menu it belongs to was not replaced. Says whether
+	 * the click ran.
+	 */
+	choose(prefix: string): boolean {
+		const open = this.#open;
+		if (!open) throw new Error("No menu is open");
+		open.events.closed();
+		const lost = this.#openLost;
+		this.#open = undefined;
+		if (lost) return false;
+		const item = open.items.find(
+			(entry) => "label" in entry && entry.label.startsWith(prefix),
+		);
+		if (!item || !("click" in item))
+			throw new Error(`No item to click: ${prefix}`);
+		item.click();
+		return true;
+	}
+
+	/** Closes the open menu without picking a line. */
+	dismiss(): void {
+		this.#open?.events.closed();
+		this.#open = undefined;
 	}
 
 	destroy(): void {
@@ -144,14 +187,47 @@ function keep(status: Status, createTray?: (icon: MenuBarIcon) => FakeTray) {
 		},
 		open: (path) => opened.push(path),
 		quit: () => (quits += 1),
-		now: () => new Date("2026-12-18T10:00:00Z"),
+		// The fake timers' clock, so a job's time moves on with them.
+		now: () => new Date(),
 		log: (line) => lines.push(line),
 	});
 	return { core, trays, opened, lines, menuBar, quits: () => quits };
 }
 
+/** A job that has run on the Mac since `since`, with its time in the menu. */
+function runningJob(since: Date): JobList["running"][number] {
+	return {
+		container: "backyard-job-1",
+		repo: "me/app",
+		since,
+		job: {
+			id: 1,
+			repo: "me/app",
+			queuedAt: since,
+			name: "e2e",
+			runId: 10,
+			workflowName: "CI",
+			headBranch: "main",
+			event: "push",
+			headRepository: "me/app",
+			runUrl: "https://github.com/me/app/actions/runs/10",
+		},
+		steps: [],
+	};
+}
+
+/** Core with a job running, whose time changes the menu every second. */
+function keepWithJob() {
+	const kept = keep(
+		withIcon(true, { repos: online, load: { running: 1, waiting: 0 } }),
+	);
+	kept.core.jobList = { running: [runningJob(new Date())], waiting: [] };
+	kept.menuBar.refresh();
+	return kept;
+}
+
 beforeEach(() => {
-	vi.useFakeTimers();
+	vi.useFakeTimers({ now: new Date("2026-12-18T10:00:00Z") });
 });
 
 afterEach(() => {
@@ -294,6 +370,67 @@ describe("keepMenuBar", () => {
 		menuBar.refresh();
 
 		expect(trays[0]?.menus).toBe(1);
+		menuBar.stop();
+	});
+
+	test("keeps an open menu while a job's time changes, so a click in it still works", () => {
+		const { trays, opened, menuBar } = keepWithJob();
+		const tray = trays[0];
+		const menus = tray?.menus;
+
+		tray?.openMenu();
+		vi.advanceTimersByTime(MENU_BAR_REFRESH_MS * 5);
+
+		expect(tray?.menus).toBe(menus);
+		expect(tray?.choose("▶ app · e2e")).toBe(true);
+		expect(opened).toEqual(["/jobs/backyard-job-1"]);
+		menuBar.stop();
+	});
+
+	test("shows what changed while the menu was open once it has closed, after the click", () => {
+		const { trays, opened, menuBar } = keepWithJob();
+		const tray = trays[0];
+		tray?.openMenu();
+		vi.advanceTimersByTime(MENU_BAR_REFRESH_MS * 5);
+
+		expect(tray?.choose("▶ app · e2e")).toBe(true);
+		vi.advanceTimersByTime(0);
+
+		expect(opened).toEqual(["/jobs/backyard-job-1"]);
+		expect(tray?.items).toContainEqual(
+			expect.objectContaining({ label: expect.stringMatching(/00:10$/) }),
+		);
+		menuBar.stop();
+	});
+
+	test("goes on building new menus after one was closed without a click", () => {
+		const { trays, menuBar } = keepWithJob();
+		const tray = trays[0];
+		tray?.openMenu();
+		tray?.dismiss();
+		const menus = tray?.menus ?? 0;
+
+		vi.advanceTimersByTime(MENU_BAR_REFRESH_MS);
+
+		expect(tray?.menus).toBe(menus + 1);
+		menuBar.stop();
+	});
+
+	test("a menu open when the icon goes does not hold back the next icon's menu", () => {
+		const { core, trays, menuBar } = keepWithJob();
+		trays[0]?.openMenu();
+
+		core.current = withIcon(false, { repos: online });
+		menuBar.refresh();
+		core.current = withIcon(true, {
+			repos: online,
+			load: { running: 1, waiting: 0 },
+		});
+		menuBar.refresh();
+		const menus = trays[1]?.menus ?? 0;
+		vi.advanceTimersByTime(MENU_BAR_REFRESH_MS);
+
+		expect(trays[1]?.menus).toBe(menus + 1);
 		menuBar.stop();
 	});
 
