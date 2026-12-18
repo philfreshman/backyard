@@ -20,12 +20,18 @@ export interface MenuBarCore {
 	onEvent(listener: (event: CoreEvent) => void): () => void;
 }
 
+/** Tells when the menu opens and closes, as Electron's `Menu` events do. */
+export interface MenuBarMenuEvents {
+	opened(): void;
+	closed(): void;
+}
+
 /** What the menu bar icon uses of Electron's `Tray`, so tests can stand in for it. */
 export interface MenuBarTray {
 	setIcon(icon: MenuBarIcon): void;
 	setTitle(title: string): void;
 	setToolTip(toolTip: string): void;
-	setMenu(items: MenuBarItem[]): void;
+	setMenu(items: MenuBarItem[], events: MenuBarMenuEvents): void;
 	destroy(): void;
 }
 
@@ -64,6 +70,7 @@ export function keepMenuBar(options: MenuBarOptions): MenuBar {
 	const now = options.now ?? (() => new Date());
 	let tray: MenuBarTray | undefined;
 	let shown: MenuBarView | undefined;
+	let menuOpen = false;
 	let stopped = false;
 	const actions = {
 		open: (path?: string) => options.open(path),
@@ -80,12 +87,23 @@ export function keepMenuBar(options: MenuBarOptions): MenuBar {
 		tray?.destroy();
 		tray = undefined;
 		shown = undefined;
+		menuOpen = false;
+	};
+	const menuEvents: MenuBarMenuEvents = {
+		opened: () => {
+			menuOpen = true;
+		},
+		// Electron tells of the close before it runs the clicked line, and a
+		// new menu would take that click away: catch up on the next turn.
+		closed: () => {
+			menuOpen = false;
+			setTimeout(refresh);
+		},
 	};
 	const show = (view: MenuBarView) => {
 		const current = tray ?? options.createTray(view.icon);
 		tray = current;
-		applyView(current, view, shown);
-		shown = view;
+		shown = applyView(current, view, shown, { menuOpen, menuEvents });
 	};
 	const update = () => {
 		const status = core.status();
@@ -119,27 +137,49 @@ export function keepMenuBar(options: MenuBarOptions): MenuBar {
 	};
 }
 
+interface MenuState {
+	menuOpen: boolean;
+	menuEvents: MenuBarMenuEvents;
+}
+
 /**
- * Shows `view` on `tray`, which shows `shown`: only what changed. A new
- * menu only when a line changed: replacing the menu while it is open would
- * leave the open one without its clicks.
+ * Shows `view` on `tray`, which shows `shown`: only what changed. Returns
+ * what the tray shows now.
  */
 function applyView(
 	tray: MenuBarTray,
 	view: MenuBarView,
 	shown: MenuBarView | undefined,
-): void {
+	menu: MenuState,
+): MenuBarView {
 	if (!shown) {
 		tray.setIcon(view.icon);
 		tray.setTitle(view.title);
 		tray.setToolTip(view.toolTip);
-		tray.setMenu(view.items);
-		return;
+		tray.setMenu(view.items, menu.menuEvents);
+		return view;
 	}
 	if (view.icon !== shown.icon) tray.setIcon(view.icon);
 	if (view.title !== shown.title) tray.setTitle(view.title);
 	if (view.toolTip !== shown.toolTip) tray.setToolTip(view.toolTip);
-	if (labelsOf(view.items) !== labelsOf(shown.items)) tray.setMenu(view.items);
+	return { ...view, items: applyMenu(tray, view.items, shown.items, menu) };
+}
+
+/**
+ * Puts a new menu on `tray` when a line changed and the menu is closed, and
+ * returns the lines it shows. Electron lets go of a menu once it is
+ * replaced, so a menu replaced while open would lose its clicks; a running
+ * job's time changes a line every second.
+ */
+function applyMenu(
+	tray: MenuBarTray,
+	items: MenuBarItem[],
+	shown: MenuBarItem[],
+	menu: MenuState,
+): MenuBarItem[] {
+	if (menu.menuOpen || labelsOf(items) === labelsOf(shown)) return shown;
+	tray.setMenu(items, menu.menuEvents);
+	return items;
 }
 
 /** The menu's lines as one string, to tell whether any changed. */
