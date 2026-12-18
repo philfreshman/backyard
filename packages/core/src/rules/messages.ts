@@ -421,6 +421,24 @@ export type Result<Type extends RequestType> = z.input<
 	(typeof resultSchemas)[Type]
 >;
 
+/** Why core refused a change. */
+const coreErrorCodeSchema = z.enum([
+	/** Core is still starting, could not start, or is stopping. */
+	"not-running",
+	/** The repo is not one Backyard serves. */
+	"unknown-repo",
+	/** The repo is one Backyard serves already. */
+	"repo-exists",
+	/** Adding a repo needs the `RUNNER_STATUS_TOKEN` value, which is not set. */
+	"no-runner-status-token",
+	/** The settings would not fit together, or one is out of range. */
+	"invalid-settings",
+	/** A job of the repo runs, so its cache cannot be cleared. */
+	"cache-in-use",
+]);
+
+export type CoreErrorCode = z.infer<typeof coreErrorCodeSchema>;
+
 /** Why a message got an error answer. */
 const errorCodeSchema = z.enum([
 	/** The line is not JSON. */
@@ -433,18 +451,7 @@ const errorCodeSchema = z.enum([
 	"invalid-message",
 	/** No whole message came within the time limit. */
 	"timeout",
-	/** Core is still starting, could not start, or is stopping. */
-	"not-running",
-	/** The repo is not one Backyard serves. */
-	"unknown-repo",
-	/** The repo is one Backyard serves already. */
-	"repo-exists",
-	/** Adding a repo needs the `RUNNER_STATUS_TOKEN` value, which is not set. */
-	"no-runner-status-token",
-	/** The settings would not fit together. */
-	"invalid-settings",
-	/** A job of the repo runs, so its cache cannot be cleared. */
-	"cache-in-use",
+	...coreErrorCodeSchema.options,
 	/** GitHub, Docker, a gate or a file refused; the message says which. */
 	"failed",
 ]);

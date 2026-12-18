@@ -8,7 +8,12 @@ import type { RepoList } from "../adapters/storage/repo-list.ts";
 import type { Store } from "../adapters/storage/store.ts";
 import type { TokenName, Tokens } from "../adapters/storage/tokens.ts";
 import { messageOf } from "../rules/errors.ts";
-import type { JobList, ReadEvent, Status } from "../rules/messages.ts";
+import type {
+	CoreErrorCode,
+	JobList,
+	ReadEvent,
+	Status,
+} from "../rules/messages.ts";
 import { nextRoundDelay } from "../rules/polling.ts";
 import { type RunnerUpdate, runnerUpdate } from "../rules/runner-update.ts";
 import {
@@ -39,21 +44,6 @@ export interface CoreAdapters extends JobLoopAdapters {
  * `subscribe` sends them, with dates as `Date`.
  */
 export type CoreEvent = ReadEvent;
-
-/** Why core refused a change, for the window and the CLI. */
-export type CoreErrorCode =
-	/** Core is still starting, could not start, or is stopping. */
-	| "not-running"
-	/** The repo is not one Backyard serves. */
-	| "unknown-repo"
-	/** The repo is one Backyard serves already. */
-	| "repo-exists"
-	/** Adding a repo needs the value of `RUNNER_STATUS_TOKEN`, which is not set. */
-	| "no-runner-status-token"
-	/** The settings would not fit together, or one is out of range. */
-	| "invalid-settings"
-	/** A job of the repo runs, so its cache cannot be cleared. */
-	| "cache-in-use";
 
 /** A change core refused, with a message for me. */
 export class CoreError extends Error {
