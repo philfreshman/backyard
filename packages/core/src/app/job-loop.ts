@@ -296,7 +296,7 @@ export class JobLoop {
 	 * the gates offline: polls every repo once more, cancels the run of each
 	 * trusted queued job, re-runs it once GitHub has finished cancelling it,
 	 * and records the jobs as drained. The re-run's pick job then finds the
-	 * Mac offline. Takes at most 20 s, the poll included, and reports each
+	 * Mac offline. Takes at most 45 s, the poll included, and reports each
 	 * run it could not finish. Jobs that run stay, unless a job of their run
 	 * waits.
 	 */

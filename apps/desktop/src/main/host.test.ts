@@ -204,12 +204,12 @@ describe("runHost", () => {
 		);
 	});
 
-	test("quits after 30 s even when core has not stopped by then, and says so", async () => {
+	test("quits after 60 s even when core has not stopped by then, and says so", async () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 		const { app, lines } = await host();
 		app.beforeQuit();
 
-		vi.advanceTimersByTime(29_999);
+		vi.advanceTimersByTime(59_999);
 		await settled();
 		expect(app.quits).toBe(0);
 
@@ -217,7 +217,7 @@ describe("runHost", () => {
 		await settled();
 		expect(app.quits).toBe(1);
 		expect(lines.at(-1)).toBe(
-			"Backyard did not stop within 30 s and quits anyway; the gates' watchdogs stop them",
+			"Backyard did not stop within 60 s and quits anyway; the gates' watchdogs stop them",
 		);
 	});
 

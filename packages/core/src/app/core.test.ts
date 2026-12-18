@@ -448,6 +448,28 @@ describe("Core quitting with drain on quit", () => {
 		expect(github.calls.map(({ method }) => method)).toContain("rerunRun");
 	});
 
+	test("re-runs a run whose job on the Mac takes 20 s to stop, which holds GitHub's cancel up", async () => {
+		const github = new SlowCancelGitHub();
+		const { core, clock, events } = coreWith([repo("me/app")], { github });
+		await core.start();
+		await until(() => clock.sleeping === 1);
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+
+		const stopped = core.stop();
+		await until(() => github.cancelling.size === 1 && clock.sleeping === 2);
+		clock.advance(20_000);
+		await until(() => clock.sleeping === 2);
+		await github.finishCancelling();
+		clock.advance(1_000);
+		await stopped;
+
+		expect(github.runs.get(101)).toMatchObject({
+			status: "queued",
+			conclusion: null,
+		});
+		expect(events.filter(({ type }) => type === "error")).toEqual([]);
+	});
+
 	test("a run GitHub does not cancel is reported and left waiting, and the other runs are still drained", async () => {
 		const { core, github, history, clock, events } = coreWith([repo("me/app")]);
 		await core.start();
@@ -487,7 +509,7 @@ describe("Core quitting with drain on quit", () => {
 		expect(history.list().entries.map(({ jobId }) => jobId)).toEqual([1]);
 	});
 
-	test("gives up after 20 s on a run GitHub has not finished cancelling, and says to re-run it by hand", async () => {
+	test("gives up after 45 s on a run GitHub has not finished cancelling, and says to re-run it by hand", async () => {
 		const github = new SlowCancelGitHub();
 		const { core, gates, clock, events } = coreWith([repo("me/app")], {
 			github,
@@ -498,18 +520,42 @@ describe("Core quitting with drain on quit", () => {
 
 		const stopped = core.stop();
 		await until(() => github.cancelling.size === 1 && clock.sleeping === 2);
-		clock.advance(20_000);
+		clock.advance(45_000);
 		await stopped;
 
 		expect(events).toContainEqual({
 			type: "error",
 			message:
-				"GitHub had not finished cancelling the run https://github.com/me/app/actions/runs/101 within 20 s, so it was not re-run; re-run it on GitHub",
+				"GitHub had not finished cancelling the run https://github.com/me/app/actions/runs/101 within 45 s, so it was not re-run; re-run it on GitHub",
 		});
 		expect(gates.running).toEqual(new Set());
 	});
 
-	test("a GitHub call that does not answer holds the quit for at most 20 s", async () => {
+	test("a re-run GitHub has not answered when time is up may have started, so it is reported as one to check", async () => {
+		const github = new FakeGitHub();
+		let asked = false;
+		github.rerunRun = () => {
+			asked = true;
+			return new Promise(() => {});
+		};
+		const { core, clock, events } = coreWith([repo("me/app")], { github });
+		await core.start();
+		await until(() => clock.sleeping === 1);
+		github.queueJob(pushJob(1, "2026-12-01T09:58:00Z"));
+
+		const stopped = core.stop();
+		await until(() => asked);
+		clock.advance(45_000);
+		await stopped;
+
+		expect(events).toContainEqual({
+			type: "error",
+			message:
+				"GitHub was asked to re-run the cancelled run https://github.com/me/app/actions/runs/101 but did not answer within 45 s; check on GitHub that it started again, and re-run it there if not",
+		});
+	});
+
+	test("a GitHub call that does not answer holds the quit for at most 45 s", async () => {
 		const github = new FakeGitHub();
 		github.cancelRun = () => new Promise(() => {});
 		const { core, clock, events } = coreWith([repo("me/app")], { github });
@@ -519,17 +565,17 @@ describe("Core quitting with drain on quit", () => {
 
 		const stopped = core.stop();
 		await until(() => clock.sleeping === 1);
-		clock.advance(20_000);
+		clock.advance(45_000);
 		await stopped;
 
 		expect(events).toContainEqual({
 			type: "error",
 			message:
-				"The run https://github.com/me/app/actions/runs/101 was not cancelled within 20 s, so its jobs may still wait for the Mac",
+				"The run https://github.com/me/app/actions/runs/101 was not cancelled within 45 s, so its jobs may still wait for the Mac",
 		});
 	});
 
-	test("a last poll that does not answer holds the quit for at most 20 s too", async () => {
+	test("a last poll that does not answer holds the quit for at most 45 s too", async () => {
 		const github = new FakeGitHub();
 		const { core, clock, events } = coreWith([repo("me/app")], { github });
 		await core.start();
@@ -538,13 +584,13 @@ describe("Core quitting with drain on quit", () => {
 
 		const stopped = core.stop();
 		await until(() => clock.sleeping === 1);
-		clock.advance(20_000);
+		clock.advance(45_000);
 		await stopped;
 
 		expect(events).toContainEqual({
 			type: "error",
 			message:
-				"GitHub did not list the jobs waiting for the Mac within 20 s, so none were sent to GitHub; they wait for the Mac until the app is back",
+				"GitHub did not list the jobs waiting for the Mac within 45 s, so none were sent to GitHub; they wait for the Mac until the app is back",
 		});
 	});
 

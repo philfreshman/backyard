@@ -4,9 +4,11 @@ import { messageOf } from "../rules/errors.ts";
 
 /**
  * How long draining may take at most, so a GitHub that does not answer
- * cannot hold the quit: well within the 30 s the app gives a quit.
+ * cannot hold the quit: with the 10 s a gate gets to stop, within the 60 s
+ * the app gives a quit. GitHub finishes cancelling a run only once its job
+ * on the Mac has stopped, up to 17 s after the cancel for a `sleep` (#37).
  */
-const DRAIN_LIMIT_MS = 20_000;
+const DRAIN_LIMIT_MS = 45_000;
 
 /** How often a cancelled run is asked whether GitHub has finished cancelling it. */
 const CANCEL_CHECK_MS = 1_000;
@@ -134,7 +136,8 @@ function leftUndone(url: string, stage: Stage): string {
 		case "waiting":
 			return `GitHub had not finished cancelling the run ${url} within ${limit}, so it was not re-run; re-run it on GitHub`;
 		case "re-running":
-			return `The run ${url} was cancelled but not re-run within ${limit}; re-run it on GitHub`;
+			// The request is out, so GitHub may have started the run again.
+			return `GitHub was asked to re-run the cancelled run ${url} but did not answer within ${limit}; check on GitHub that it started again, and re-run it there if not`;
 		default:
 			return `The run ${url} was not cancelled within ${limit}, so its jobs may still wait for the Mac`;
 	}
