@@ -12,14 +12,7 @@
  * removes the ended jobs and the other externals volumes that Backyard left
  * there, and leaves its own cache and externals volumes behind.
  */
-import {
-	chmod,
-	mkdir,
-	mkdtemp,
-	readFile,
-	rm,
-	writeFile,
-} from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Docker from "dockerode";
@@ -31,7 +24,8 @@ import {
 	test,
 	vi,
 } from "vite-plus/test";
-import { DockerEngine, JOB_IMAGE } from "./docker.ts";
+import { buildJobImage } from "./docker-test-image.ts";
+import { DockerEngine } from "./docker.ts";
 import { dockerodeApi } from "./dockerode.ts";
 import type { JobSpec } from "./engine.ts";
 
@@ -51,43 +45,10 @@ if [ -n "$DOCKER_HOST" ] && docker info >/dev/null; then echo "docker answers"; 
 exit 3
 `;
 
-const DOCKERFILE = `FROM ${JOB_IMAGE}
-COPY --chown=runner:runner run.sh /home/runner/run.sh
-`;
-
 const raw = new Docker(connection);
 const suffix = Math.random().toString(36).slice(2, 8);
 const names: string[] = [];
 let folder = "";
-
-async function build(): Promise<void> {
-	await raw
-		.pull(JOB_IMAGE)
-		.then(
-			(stream) =>
-				new Promise((resolve, reject) =>
-					raw.modem.followProgress(stream, (error, output) =>
-						error ? reject(error) : resolve(output),
-					),
-				),
-		);
-	const context = await mkdtemp(join(tmpdir(), "backyard-image-"));
-	await writeFile(join(context, "Dockerfile"), DOCKERFILE);
-	await writeFile(join(context, "run.sh"), RUN_SH, { mode: 0o755 });
-	const stream = await raw.buildImage(
-		{ context, src: ["Dockerfile", "run.sh"] },
-		{ t: TEST_IMAGE },
-	);
-	const events = await new Promise<Array<{ error?: string }>>(
-		(resolve, reject) =>
-			raw.modem.followProgress(stream, (error, output) =>
-				error ? reject(error) : resolve(output),
-			),
-	);
-	await rm(context, { recursive: true });
-	const failed = events.find((event) => event.error);
-	if (failed) throw new Error(failed.error);
-}
 
 /** A job of a fresh name, with a _diag folder the runner (uid 1001) may write. */
 async function job(overrides: Partial<JobSpec> = {}): Promise<JobSpec> {
@@ -145,7 +106,7 @@ describe.skipIf(!enabled)("DockerEngine with a real Docker", () => {
 
 	beforeAll(async () => {
 		folder = await mkdtemp(join(tmpdir(), "backyard-jobs-"));
-		await build();
+		await buildJobImage(raw, TEST_IMAGE, RUN_SH);
 	}, 15 * MINUTE);
 
 	afterAll(async () => {
