@@ -15,7 +15,27 @@ const dateSchema = z.union([
 ]);
 
 /** A gate's state, as its last event said; `offline` before any event. */
-const gateStateSchema = z.enum(["starting", "online", "offline", "error"]);
+export const gateStateSchema = z.enum([
+	/** Its runner program started and is connecting to GitHub. */
+	"starting",
+	/** It listens for jobs: GitHub shows it online. */
+	"online",
+	/** The app stopped it: GitHub shows it offline. */
+	"offline",
+	/** It ended without the app asking it to: GitHub shows it offline. */
+	"error",
+]);
+
+/** A change of a gate's state, as the gates report it. */
+export const gateEventSchema = z.object({
+	repo: repoNameSchema,
+	state: gateStateSchema,
+	/**
+	 * For `error`, what happened, such as the runner's exit code; for a
+	 * `starting` after a retryable error, that error.
+	 */
+	message: z.string().optional(),
+});
 
 /** What `status` answers. */
 export const statusSchema = z.object({
@@ -188,12 +208,7 @@ const historyPageSchema = z.object({
 /** An event of core, as `subscribe` sends them. */
 const eventSchema = z.discriminatedUnion("type", [
 	/** A gate's state changed. */
-	z.object({
-		type: z.literal("gate"),
-		repo: repoNameSchema,
-		state: gateStateSchema,
-		message: z.string().optional(),
-	}),
+	z.object({ type: z.literal("gate"), ...gateEventSchema.shape }),
 	/** A stored file could not be read and was moved to `backup`. */
 	z.object({ type: z.literal("unreadable-file"), backup: z.string() }),
 	/** Docker became ready for jobs, or not. */

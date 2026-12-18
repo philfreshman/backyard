@@ -1,3 +1,5 @@
+import type * as z from "zod";
+import type { gateEventSchema, gateStateSchema } from "../../rules/messages.ts";
 import { JOB_IMAGE } from "../docker/docker.ts";
 import type { RepoName } from "../github/github.ts";
 
@@ -71,26 +73,9 @@ export interface Gates {
  */
 export const RUNNER_VERSION = JOB_IMAGE.replace(/^.*:/, "").replace(/-.*$/, "");
 
-/** A gate's state, as its events report it. */
-export type GateState =
-	/** Its runner program started and is connecting to GitHub. */
-	| "starting"
-	/** It listens for jobs: GitHub shows it online. */
-	| "online"
-	/** The app stopped it: GitHub shows it offline. */
-	| "offline"
-	/** It ended without the app asking it to: GitHub shows it offline. */
-	| "error";
+export type GateState = z.infer<typeof gateStateSchema>;
 
-export interface GateEvent {
-	repo: RepoName;
-	state: GateState;
-	/**
-	 * For `error`, what happened, such as the runner's exit code; for a
-	 * `starting` after a retryable error, that error.
-	 */
-	message?: string;
-}
+export type GateEvent = z.infer<typeof gateEventSchema>;
 
 /** The runner program or GitHub's downloads refused or failed. */
 export class GateError extends Error {
