@@ -387,7 +387,7 @@ describe("menuBarView", () => {
 });
 
 describe("drawIcon", () => {
-	/** The image as rows of `#` (inked) and `.`, for 16 × 16 points at 2x. */
+	/** The image as rows of `#` (inked fully) and `.`, for 18 × 16 points at 2x. */
 	function picture(icon: Parameters<typeof drawIcon>[0]): string[] {
 		const { pixels, width, height } = drawIcon(icon);
 		return Array.from({ length: height }, (_, y) =>
@@ -397,14 +397,26 @@ describe("drawIcon", () => {
 		);
 	}
 
-	test("draws 32 × 32 pixels at 2x, black with alpha only, as a template image wants", () => {
+	/** The alpha of each pixel, row after row. */
+	function alphas(icon: Parameters<typeof drawIcon>[0]): number[][] {
+		const { pixels, width, height } = drawIcon(icon);
+		const alpha = Array.from(pixels.filter((_, index) => index % 4 === 3));
+		return Array.from({ length: height }, (_, y) =>
+			alpha.slice(y * width, (y + 1) * width),
+		);
+	}
+
+	/** Where the bar sits, in pixels from the left. */
+	const bar = { left: 22, right: 34 };
+
+	test("draws 36 × 32 pixels at 2x, black with alpha only, as a template image wants", () => {
 		const { pixels, width, height, scaleFactor } = drawIcon("on");
 
 		expect({ width, height, scaleFactor, bytes: pixels.length }).toEqual({
-			width: 32,
+			width: 36,
 			height: 32,
 			scaleFactor: 2,
-			bytes: 32 * 32 * 4,
+			bytes: 36 * 32 * 4,
 		});
 		const colour = pixels.filter((_, index) => index % 4 !== 3);
 		expect(colour.every((value) => value === 0)).toBe(true);
@@ -412,19 +424,75 @@ describe("drawIcon", () => {
 
 	test("on is a filled bar, paused has a ‖ cut in it, off is hollow", () => {
 		const middle = 16;
+		const barOf = (icon: Parameters<typeof drawIcon>[0], row: number) =>
+			picture(icon)
+				.at(row)
+				?.slice(bar.left - 1, bar.right + 1);
 
-		expect(picture("on")[middle]).toBe(
-			`${".".repeat(10)}${"#".repeat(12)}${".".repeat(10)}`,
+		expect(barOf("on", middle)).toBe(`.${"#".repeat(12)}.`);
+		expect(barOf("paused", middle)).toBe(".###..##..###.");
+		expect(barOf("off", middle)).toBe(".###......###.");
+		expect(barOf("off", 4)).toBe(`.${"#".repeat(12)}.`);
+		expect(barOf("on", 3)).toBe(".".repeat(14));
+	});
+
+	test("draws the prompt's chevron before the bar", () => {
+		const image = alphas("on");
+		/** The chevron's inked columns in `row`, left of the bar. */
+		const inked = (row: number) =>
+			(image.at(row) ?? []).flatMap((alpha, x) =>
+				alpha >= 128 && x < bar.left ? [x] : [],
+			);
+		/** Where the empty columns between the chevron and the bar start. */
+		const gapStart = 18;
+
+		// The arms start at the left near the top and the bottom...
+		expect(Math.min(...inked(6))).toBeLessThan(4);
+		expect(Math.max(...inked(6))).toBeLessThan(10);
+		// ...and meet at the tip, in the middle row, before the bar.
+		expect(Math.max(...inked(16))).toBeGreaterThan(14);
+		// A chevron points right, so it is the same upside down.
+		const chevronRows = image.map((row) => row.slice(0, bar.left));
+		expect(chevronRows).toEqual(chevronRows.toReversed());
+		// A gap between the chevron and the bar.
+		for (const row of image) {
+			expect(row.slice(gapStart, bar.left).every((alpha) => alpha === 0)).toBe(
+				true,
+			);
+		}
+	});
+
+	test("centres the mark, as macOS centres the image in its slot", () => {
+		const columns = alphas("on")[0]?.map((_, x) =>
+			alphas("on").some((row) => (row[x] ?? 0) > 0),
 		);
-		expect(picture("paused")[middle]).toBe(
-			`${".".repeat(10)}###..##..###${".".repeat(10)}`,
-		);
-		expect(picture("off")[middle]).toBe(
-			`${".".repeat(10)}###......###${".".repeat(10)}`,
-		);
-		expect(picture("off")[4]).toBe(
-			`${".".repeat(10)}${"#".repeat(12)}${".".repeat(10)}`,
-		);
-		expect(picture("on")[3]).toBe(".".repeat(32));
+		const first = columns?.indexOf(true) ?? -1;
+		const last = columns?.lastIndexOf(true) ?? -1;
+		const marginLeft = first;
+		const marginRight = (columns?.length ?? 0) - 1 - last;
+
+		expect(first).toBeGreaterThanOrEqual(0);
+		expect(Math.abs(marginLeft - marginRight)).toBeLessThanOrEqual(1);
+	});
+
+	test("smooths the chevron's slanted edges but keeps the bar's edges sharp", () => {
+		for (const icon of ["on", "paused", "off"] as const) {
+			const image = alphas(icon);
+			const chevron = image.flatMap((row) => row.slice(0, bar.left));
+			const barPixels = image.flatMap((row) => row.slice(bar.left));
+
+			expect(chevron.some((alpha) => alpha > 0 && alpha < 255)).toBe(true);
+			expect(barPixels.every((alpha) => alpha === 0 || alpha === 255)).toBe(
+				true,
+			);
+		}
+	});
+
+	test("the chevron is the same whatever state the bar shows", () => {
+		const chevron = (icon: Parameters<typeof drawIcon>[0]) =>
+			alphas(icon).map((row) => row.slice(0, bar.left));
+
+		expect(chevron("paused")).toEqual(chevron("on"));
+		expect(chevron("off")).toEqual(chevron("on"));
 	});
 });
