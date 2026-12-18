@@ -17,7 +17,7 @@ import { SqliteHistory } from "./adapters/storage/history.ts";
 import type { RepoList } from "./adapters/storage/repo-list.ts";
 import { answerMessage } from "./app/control/handlers.ts";
 import { Core, type CoreEvent } from "./app/core.ts";
-import type { Answer } from "./rules/messages.ts";
+import type { Answer, Status } from "./rules/messages.ts";
 import {
 	changeSettings,
 	type Settings,
@@ -82,6 +82,11 @@ export class MemoryCore {
 		if (started) await this.#roundEnded();
 	}
 
+	/** Core's status now, as `status` answers it. */
+	status(): Status {
+		return this.#core.status();
+	}
+
 	/** Answers a message as the window's IPC brings it, or core's error answer. */
 	answer(input: unknown): Promise<Answer> {
 		return answerMessage(this.#core, input);
@@ -110,6 +115,16 @@ export class MemoryCore {
 			await new Promise((resolve) => setTimeout(resolve, 1));
 		}
 	}
+}
+
+/**
+ * The status of a core that runs, with Docker ready and no repo, with
+ * `changes` made: for tests of code that only reads a status, such as the
+ * menu bar's.
+ */
+export function statusWith(changes: Partial<Status> = {}): Status {
+	const started = { state: "running", dockerReady: true } as const;
+	return { ...new MemoryCore().status(), ...started, ...changes };
 }
 
 /** The default settings with `change` made; throws when core would refuse it. */

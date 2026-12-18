@@ -1,4 +1,5 @@
 import type { CoreEvent, JobList, Status } from "@backyard/core";
+import { statusWith } from "@backyard/core/testing";
 import {
 	afterEach,
 	beforeEach,
@@ -7,7 +8,6 @@ import {
 	test,
 	vi,
 } from "vite-plus/test";
-import { statusWith } from "../renderer/src/fake-api.ts";
 import {
 	keepMenuBar,
 	MENU_BAR_REFRESH_MS,

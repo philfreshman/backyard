@@ -35,7 +35,7 @@ Three zones, like diffpack's `routes → components → lib`, enforced with fall
 
 fallow also keeps rules pure: code in rules may not call the file system, child processes, the network, `process`, timers, the clock or randomness; time and other outside values come in as arguments. It sees calls only, not a property read such as `process.env`.
 
-`apps/desktop` and `apps/cli` import only core's public entry (`packages/core/src/index.ts`), never a file inside a zone. Every source file belongs to a zone, so a new folder cannot slip past the rules.
+`apps/desktop` and `apps/cli` import only core's public entry (`packages/core/src/index.ts`), never a file inside a zone. Their tests may also import core's test-support entry (`packages/core/src/testing.ts`, `@backyard/core/testing`): `MemoryCore`, the real core on the in-memory adapters (see "Testing"). It is a zone of its own, and only the zones of test files may import it: in the desktop app, `desktop-tests` (its `*.test.ts(x)` files and the shared `fake-api.ts`, which the app itself may not import) and `desktop-e2e`. Every source file belongs to a zone, so a new folder cannot slip past the rules.
 
 Adapters are passed in, never reached globally (like diffpack's injected `Fetcher`), so tests use fakes. The GitHub adapter sits behind one interface, so a GitHub App can replace the personal token later.
 
