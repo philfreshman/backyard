@@ -54,7 +54,8 @@ app.setName("Backyard");
 // Electron's own files, its single-instance lock among them, go into a folder
 // of their own in the data folder, so one data folder has one running app.
 app.setPath("userData", join(data, "electron"));
-// The title bar and the scroll bars match the window's dark look.
+// The side panel's see-through material, the window's buttons and the scroll
+// bars match the window's dark look.
 nativeTheme.themeSource = "dark";
 // A run from source is Electron itself, with Electron's icon in the Dock;
 // the built app has Backyard's from its bundle.
@@ -127,8 +128,15 @@ function openWindow(core: Core, path?: string): AppWindow {
 		height: 880,
 		minWidth: 900,
 		minHeight: 560,
-		// The page's background, so no white shows before it has loaded.
-		backgroundColor: "#111113",
+		// No title bar: the page reaches the window's top, and the sidebar holds
+		// the window's buttons, centred in its top row
+		// (`--top-bar-height` in base.css).
+		titleBarStyle: "hidden",
+		trafficLightPosition: { x: 18, y: 15 },
+		// macOS blurs what is behind the window into its background. The page
+		// covers it everywhere but in the sidebar, which lets a little through.
+		vibrancy: "sidebar",
+		backgroundColor: "#00000000",
 		show: false,
 		webPreferences: windowPreferences(
 			join(import.meta.dirname, "../preload/index.cjs"),

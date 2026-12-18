@@ -62,17 +62,16 @@ async function summary(api: FakeApi): Promise<string[]> {
 
 describe("the window", () => {
 	test.each([
-		["/", "Jobs", "$ backyard status"],
-		["/history", "History", "$ backyard history"],
-		["/repos", "Repos", "$ backyard repos"],
-		["/settings", "Settings", "$ backyard config"],
+		["/", "Jobs"],
+		["/history", "History"],
+		["/repos", "Repos"],
+		["/settings", "Settings"],
 	])(
 		"at %s shows the %s screen, marked in the sidebar",
-		async (path, title, prompt) => {
+		async (path, title) => {
 			const page = await render(path);
 
 			expect(text(page.querySelector("main h1"))).toBe(title);
-			expect(text(page.querySelector("main"))).toContain(prompt);
 			const current = page.querySelectorAll('nav a[aria-current="page"]');
 			expect([...current].map(text)).toEqual([title.toLowerCase()]);
 		},

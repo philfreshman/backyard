@@ -3,7 +3,10 @@
 	color-scheme: dark;
 
 	--color-bg: #111113;
-	--color-bg-sidebar: #141416;
+	/* Lets a little of what is behind the window through; the rest keeps the sidebar's text readable. */
+	--color-bg-sidebar: rgb(20 20 22 / 72%);
+	/* A tint, not a gray of its own: what shows through the sidebar can be as light as any gray here. */
+	--color-bg-sidebar-current: rgb(255 255 255 / 9%);
 	--color-bg-raised: #18181b;
 	--color-bg-row-hover: #1b1b1e;
 	--color-bg-hover: #232327;
@@ -39,6 +42,9 @@
 	--color-mark: #4a3d14;
 	--color-mark-current: #f5c451;
 
+	/* The row at the window's top: the sidebar's part holds the window's buttons, the rest is the top bar. The buttons' place in it is `trafficLightPosition` in src/main/index.ts. */
+	--top-bar-height: 44px;
+
 	--font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
 }
 
@@ -55,8 +61,8 @@ body > div {
 	margin: 0;
 }
 
+/* No background of its own, or nothing behind the window would show through the sidebar. */
 body {
-	background: var(--color-bg);
 	color: var(--color-text);
 	font: 13px / 1.5 var(--font-mono);
 }

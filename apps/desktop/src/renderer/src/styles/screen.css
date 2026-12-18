@@ -1,16 +1,32 @@
-/* A screen: its prompt-style heading, then its content. */
-.screen {
+/* Next to the sidebar: the top bar, and the screen, which scrolls below it. */
+.main {
 	flex: 1;
 	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	background: var(--color-bg);
+}
+
+/* Empty for now. Moves the window when dragged, as a title bar would. */
+.top-bar {
+	flex: 0 0 var(--top-bar-height);
+	border-bottom: 1px solid var(--color-border);
+	-webkit-app-region: drag;
+}
+
+/* A screen: its heading, then its content. */
+.screen {
+	flex: 1;
+	min-height: 0;
 	overflow: auto;
-	padding: 24px 28px;
+	padding: 20px 28px 24px;
 	display: flex;
 	flex-direction: column;
 	gap: 24px;
 }
 
 .screen h1 {
-	margin: 6px 0 0;
+	margin: 0;
 	font-size: 22px;
 	font-weight: 700;
 	color: var(--color-text-strong);
@@ -18,12 +34,4 @@
 
 .screen p {
 	margin: 0;
-}
-
-.prompt {
-	color: var(--color-text-muted);
-}
-
-.prompt-sign {
-	color: var(--color-running);
 }

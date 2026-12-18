@@ -17,10 +17,11 @@ interface SidebarProps {
 	commit: string;
 }
 
-/** The sidebar: the app icon's mark, Backyard's name and commit, the four screens, and core at a glance. */
+/** The sidebar: room for the window's buttons, which macOS draws, the app icon's mark, Backyard's name and commit, the four screens, and core at a glance. */
 export function Sidebar({ api, commit }: SidebarProps) {
 	return (
 		<nav className="sidebar" aria-label="Main">
+			<div className="window-buttons" />
 			<p className="sidebar-name">
 				<AppMark /> backyard <span className="sidebar-commit">{commit}</span>
 			</p>
