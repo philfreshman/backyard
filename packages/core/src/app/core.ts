@@ -8,12 +8,7 @@ import type { RepoList } from "../adapters/storage/repo-list.ts";
 import type { Store } from "../adapters/storage/store.ts";
 import type { TokenName, Tokens } from "../adapters/storage/tokens.ts";
 import { messageOf } from "../rules/errors.ts";
-import type {
-	CoreErrorCode,
-	JobList,
-	ReadEvent,
-	Status,
-} from "../rules/messages.ts";
+import type { JobList, ReadEvent, Status } from "../rules/messages.ts";
 import { nextRoundDelay } from "../rules/polling.ts";
 import { type RunnerUpdate, runnerUpdate } from "../rules/runner-update.ts";
 import {
@@ -22,6 +17,7 @@ import {
 	type Settings,
 	type SettingsChange,
 } from "../rules/settings.ts";
+import { CoreError } from "./core-error.ts";
 import { JobLoop, type JobLoopAdapters } from "./job-loop.ts";
 
 type Repo = RepoList["repos"][number];
@@ -44,18 +40,6 @@ export interface CoreAdapters extends JobLoopAdapters {
  * `subscribe` sends them, with dates as `Date`.
  */
 export type CoreEvent = ReadEvent;
-
-/** A change core refused, with a message for me. */
-export class CoreError extends Error {
-	override readonly name = "CoreError";
-
-	constructor(
-		readonly code: CoreErrorCode,
-		message: string,
-	) {
-		super(message);
-	}
-}
 
 /** What `setToken` answers. */
 export interface SetTokenResult {

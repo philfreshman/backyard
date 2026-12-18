@@ -21,7 +21,8 @@ import type { RepoList } from "../adapters/storage/repo-list.ts";
 import type { Store } from "../adapters/storage/store.ts";
 import { jobListSchema, statusSchema } from "../rules/messages.ts";
 import { type Settings, settingsSchema } from "../rules/settings.ts";
-import { Core, CoreError, type CoreEvent } from "./core.ts";
+import { CoreError } from "./core-error.ts";
+import { Core, type CoreEvent } from "./core.ts";
 
 function repo(name: string, paused = false) {
 	return { name, paused, dockerAccess: false };
