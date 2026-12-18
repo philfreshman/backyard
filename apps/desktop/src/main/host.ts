@@ -1,4 +1,4 @@
-import type { CoreEvent } from "@backyard/core";
+import { type CoreEvent, messageOf } from "@backyard/core";
 
 /** What the host uses of Electron's `app`, so tests can stand in for it. */
 export interface HostApp {
@@ -208,7 +208,3 @@ function seconds(ms: number): string {
 }
 
 type JobEntry = Extract<CoreEvent, { type: "job-finished" }>["entry"];
-
-function messageOf(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
