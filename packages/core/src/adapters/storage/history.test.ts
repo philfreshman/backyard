@@ -79,6 +79,43 @@ describe("SqliteHistory", () => {
 		});
 	});
 
+	test("pages after a job shown, so a job that finishes in between shifts nothing", () => {
+		const history = new SqliteHistory(":memory:");
+		const [first, second, third] = [later(1), later(2), later(3)].map((entry) =>
+			history.add(entry),
+		);
+		const firstPage = history.list({ limit: 2 });
+		history.add(later(4));
+
+		expect(firstPage.entries).toEqual([third, second]);
+		expect(history.list({ limit: 2, after: second })).toEqual({
+			entries: [first],
+			total: 4,
+		});
+	});
+
+	test("pages after a job by its id among jobs that finished at the same time", () => {
+		const history = new SqliteHistory(":memory:");
+		const [first, second, third] = [passed, passed, passed].map((entry) =>
+			history.add(entry),
+		);
+
+		expect(history.list({ limit: 1, after: third }).entries).toEqual([second]);
+		expect(history.list({ after: second }).entries).toEqual([first]);
+	});
+
+	test("skips the offset newest of the jobs after the one given", () => {
+		const history = new SqliteHistory(":memory:");
+		const [first, second, , fourth] = [1, 2, 3, 4].map((minutes) =>
+			history.add(later(minutes)),
+		);
+
+		expect(history.list({ after: fourth, offset: 1 }).entries).toEqual([
+			second,
+			first,
+		]);
+	});
+
 	test("filters by repo, result and place, alone or together", () => {
 		const history = new SqliteHistory(":memory:");
 		const [appPassed, appFailed, siteOnGitHub, siteFailed] = [

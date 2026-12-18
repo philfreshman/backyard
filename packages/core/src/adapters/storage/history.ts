@@ -30,8 +30,14 @@ export interface HistoryQuery {
 	container?: string;
 	/** At most this many jobs; 50 when not given. */
 	limit?: number;
-	/** Skips this many of the newest jobs. */
+	/** Skips this many of the newest jobs, of those after `after` when given. */
 	offset?: number;
+	/**
+	 * Starts after this job, the last one of the page before: a job that
+	 * finished since that page was asked for cannot shift the next one, as
+	 * it does with `offset`.
+	 */
+	after?: Pick<HistoryEntry, "finishedAt" | "id">;
 }
 
 /** A page of the history, newest job first. */
@@ -83,6 +89,9 @@ interface JobRow {
 	log_path: string | null;
 	skipped_log_pages: number;
 }
+
+/** How many jobs a page holds when the query names no `limit`. */
+const DEFAULT_PAGE_SIZE = 50;
 
 /**
  * The rows that match the filters `:repo`, `:result`, `:place` and
@@ -238,23 +247,15 @@ export class SqliteHistory implements History {
 	}
 
 	list(query: HistoryQuery = {}): HistoryPage {
-		const filters = {
-			repo: query.repo ?? null,
-			result: query.result ?? null,
-			place: query.place ?? null,
-			logFile: query.container ? `/${query.container}.log` : null,
-		};
+		const filters = filtersOf(query);
 		const rows = this.#database
 			.prepare(
 				`SELECT * FROM jobs WHERE ${MATCHES}
+				AND (:afterAt IS NULL OR (finished_at, id) < (:afterAt, :afterId))
 				ORDER BY finished_at DESC, id DESC
 				LIMIT :limit OFFSET :offset`,
 			)
-			.all({
-				...filters,
-				limit: query.limit ?? 50,
-				offset: query.offset ?? 0,
-			}) as unknown as JobRow[];
+			.all({ ...filters, ...pageOf(query) }) as unknown as JobRow[];
 		const { total } = this.#database
 			.prepare(`SELECT count(*) AS total FROM jobs WHERE ${MATCHES}`)
 			.get(filters) as { total: number };
@@ -310,6 +311,26 @@ export class SqliteHistory implements History {
 export function openHistory(dataFolder: string): SqliteHistory {
 	mkdirSync(dataFolder, { recursive: true });
 	return new SqliteHistory(`${dataFolder}/history.sqlite`);
+}
+
+/** The parameters of `MATCHES` for `query`'s filters; null matches every job. */
+function filtersOf(query: HistoryQuery) {
+	return {
+		repo: query.repo ?? null,
+		result: query.result ?? null,
+		place: query.place ?? null,
+		logFile: query.container ? `/${query.container}.log` : null,
+	};
+}
+
+/** The parameters that pick `query`'s page of the jobs that match. */
+function pageOf(query: HistoryQuery) {
+	return {
+		limit: query.limit ?? DEFAULT_PAGE_SIZE,
+		offset: query.offset ?? 0,
+		afterAt: query.after?.finishedAt.getTime() ?? null,
+		afterId: query.after?.id ?? null,
+	};
 }
 
 function toEntry(row: JobRow): HistoryEntry {
