@@ -68,6 +68,7 @@ export class FakeApi implements BackyardApi {
 	/** The messages the window sent, in order. */
 	readonly calls: CallRequest[] = [];
 	readonly #listeners = new Set<(event: ReadEvent) => void>();
+	readonly #openListeners = new Set<(path: string) => void>();
 	/** When false, every call fails, as when core is out of reach. */
 	answering = true;
 	/** What `list-jobs` answers. Its dates may be ISO text, as JSON makes them. */
@@ -307,6 +308,16 @@ export class FakeApi implements BackyardApi {
 		const line = eventLineSchema.parse({ event });
 		for (const listener of this.#listeners) listener(line.event);
 	}
+
+	onOpen(listener: (path: string) => void): () => void {
+		this.#openListeners.add(listener);
+		return () => this.#openListeners.delete(listener);
+	}
+
+	/** Main asks the window to show the screen of `path`, as the menu bar icon does. */
+	open(path: string): void {
+		for (const listener of this.#openListeners) listener(path);
+	}
 }
 
 /** Core's status with `changes` made: running, Docker ready, no repo. */
@@ -322,7 +333,12 @@ export function statusWith(changes: Partial<Status> = {}): Status {
 		load: { running: 0, waiting: 0 },
 		settings: {
 			capacity: { maxParallelJobs: 3, whenFull: "offline", maxTotalJobs: 6 },
-			app: { keepAwake: true, drainOnQuit: true, menuBarIcon: false },
+			app: {
+				keepAwake: true,
+				drainOnQuit: true,
+				menuBarIcon: false,
+				menuBarShows: "running",
+			},
 			github: { pollSeconds: 2 },
 			logs: {
 				keepDays: 30,

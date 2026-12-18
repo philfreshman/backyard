@@ -5,7 +5,12 @@ import { saveToken, token } from "./token-form.ts";
 
 const defaults = {
 	capacity: { maxParallelJobs: 3, whenFull: "offline", maxTotalJobs: 6 },
-	app: { keepAwake: true, drainOnQuit: true, menuBarIcon: false },
+	app: {
+		keepAwake: true,
+		drainOnQuit: true,
+		menuBarIcon: false,
+		menuBarShows: "running",
+	},
 	github: { pollSeconds: 2 },
 	logs: { keepDays: 30, maxCopyMegabytes: 100, maxJobFolderMegabytes: 1024 },
 } as const;
@@ -60,7 +65,7 @@ test("shows core's message when it refuses fewer total jobs than parallel jobs, 
 	).toHaveValue("3");
 });
 
-test("turns the app's switches on and off, each change reaching core, says what keep awake and drain on quit do, and names the issue that builds the menu bar icon", async ({
+test("turns the app's switches on and off, each change reaching core, says what keep awake and drain on quit do, and chooses what the menu bar icon shows once it is on", async ({
 	page,
 	core,
 }) => {
@@ -78,17 +83,35 @@ test("turns the app's switches on and off, each change reaching core, says what 
 	await expect(app).toContainText(
 		"on quit, cancel the jobs still waiting for the mac and re-run their runs, so they run on github",
 	);
-	await expect(app).not.toContainText("#37");
-	await expect(app).toContainText("not built yet (#38)");
+	await expect(app).not.toContainText(/#3[78]/);
+	const shows = app.getByRole("group", { name: "menu bar icon shows" });
+	await expect(shows).toBeHidden();
 
 	await keepAwake.click();
 	await menuBar.click();
 
 	await expect(keepAwake).not.toBeChecked();
 	await expect(menuBar).toBeChecked();
+	await expect(
+		shows.getByRole("button", { name: "running", exact: true, pressed: true }),
+	).toBeVisible();
+	await expect(app).toContainText("how many jobs run, next to the icon");
+
+	await shows.getByRole("button", { name: "running/waiting" }).click();
+
+	await expect(
+		shows.getByRole("button", { name: "running/waiting", pressed: true }),
+	).toBeVisible();
+	await expect(app).toContainText(
+		"how many jobs run and wait, as 2/1, next to the icon",
+	);
 	expect(await core.sent("set-settings")).toEqual([
 		{ type: "set-settings", settings: { app: { keepAwake: false } } },
 		{ type: "set-settings", settings: { app: { menuBarIcon: true } } },
+		{
+			type: "set-settings",
+			settings: { app: { menuBarShows: "running-waiting" } },
+		},
 	]);
 });
 

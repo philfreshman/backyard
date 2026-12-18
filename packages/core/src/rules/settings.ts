@@ -14,6 +14,11 @@ const appFields = z.object({
 	drainOnQuit: z.boolean(),
 	/** Show the menu bar icon (#38). */
 	menuBarIcon: z.boolean(),
+	/**
+	 * What the menu bar icon shows next to it: nothing, the number of
+	 * running jobs, or the running and the waiting ones (#38).
+	 */
+	menuBarShows: z.enum(["icon", "running", "running-waiting"]),
 });
 
 /** Each GitHub setting on its own, without its default. */
@@ -52,6 +57,7 @@ export const settingsSchema = z.object({
 			keepAwake: appFields.shape.keepAwake.default(true),
 			drainOnQuit: appFields.shape.drainOnQuit.default(true),
 			menuBarIcon: appFields.shape.menuBarIcon.default(false),
+			menuBarShows: appFields.shape.menuBarShows.default("running"),
 		})
 		.prefault({}),
 	github: z

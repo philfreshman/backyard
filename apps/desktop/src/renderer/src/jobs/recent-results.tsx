@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { BackyardApi } from "../../../shared/api.ts";
-import { formatDuration } from "../now.ts";
+import { formatDuration } from "../../../shared/duration.ts";
 import { SectionHeading } from "../section-heading.tsx";
 import { historyQuery } from "./jobs-query.ts";
 import { type Finished, githubReasons, resultLooks } from "./results.ts";

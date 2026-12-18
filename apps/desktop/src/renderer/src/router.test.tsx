@@ -66,6 +66,15 @@ describe("the window", () => {
 		},
 	);
 
+	test("shows the screen main asks for, as the menu bar icon does", async () => {
+		const api = new FakeApi(statusWith());
+		const page = await render("/", { api });
+
+		await act(async () => api.open("/history"));
+
+		expect(text(page.querySelector("main h1"))).toBe("History");
+	});
+
 	test("the sidebar links to the four screens", async () => {
 		const page = await render("/");
 

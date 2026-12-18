@@ -7,10 +7,15 @@ import {
 } from "./settings.ts";
 
 describe("settingsSchema", () => {
-	test("fills in every default: capacity's, keep awake and drain on quit but no menu bar icon, a poll every 2 s, and the log limits", () => {
+	test("fills in every default: capacity's, keep awake and drain on quit but no menu bar icon (showing the running count once on), a poll every 2 s, and the log limits", () => {
 		expect(settingsSchema.parse({})).toEqual({
 			capacity: { maxParallelJobs: 3, whenFull: "offline", maxTotalJobs: 6 },
-			app: { keepAwake: true, drainOnQuit: true, menuBarIcon: false },
+			app: {
+				keepAwake: true,
+				drainOnQuit: true,
+				menuBarIcon: false,
+				menuBarShows: "running",
+			},
 			github: { pollSeconds: 2 },
 			logs: {
 				keepDays: 30,
@@ -62,6 +67,7 @@ describe("settingsChangeSchema", () => {
 		["a misspelt setting", { capacity: { maxParalelJobs: 2 } }],
 		["a setting out of range", { github: { pollSeconds: 0 } }],
 		["a switch that is not on or off", { app: { keepAwake: "yes" } }],
+		["a menu bar title it does not know", { app: { menuBarShows: "all" } }],
 	])("refuses %s", (_name, change) => {
 		expect(settingsChangeSchema.safeParse(change).success).toBe(false);
 	});
@@ -94,7 +100,12 @@ describe("changeSettings", () => {
 		expect(changed).toMatchObject({
 			ok: true,
 			settings: {
-				app: { keepAwake: false, drainOnQuit: true, menuBarIcon: true },
+				app: {
+					keepAwake: false,
+					drainOnQuit: true,
+					menuBarIcon: true,
+					menuBarShows: "running",
+				},
 			},
 		});
 	});

@@ -6,6 +6,7 @@ import {
 	createRouter,
 	Outlet,
 	type RouterHistory,
+	useRouter,
 } from "@tanstack/react-router";
 import { useEffect } from "react";
 import type { BackyardApi } from "../../shared/api.ts";
@@ -39,6 +40,12 @@ const rootRoute = createRootRouteWithContext<AppContext>()({
 function Shell() {
 	const { api, queryClient, commit } = rootRoute.useRouteContext();
 	useEffect(() => refreshOnEvents(api, queryClient), [api, queryClient]);
+	// The menu bar icon's job items open their screen in the window.
+	const router = useRouter();
+	useEffect(
+		() => api.onOpen((path) => router.history.push(path)),
+		[api, router],
+	);
 	return (
 		<div className="shell">
 			<Sidebar api={api} commit={commit} />

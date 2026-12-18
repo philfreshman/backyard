@@ -1,7 +1,12 @@
 import type { CoreEvent } from "@backyard/core";
 import { describe, expect, test } from "vite-plus/test";
 import { createBackyardApi } from "../preload/api.ts";
-import { type CallEvent, forwardEvents, serveCalls } from "./ipc.ts";
+import {
+	type CallEvent,
+	forwardEvents,
+	openScreen,
+	serveCalls,
+} from "./ipc.ts";
 
 const PAGE = "file:///Applications/Backyard.app/out/renderer/index.html";
 
@@ -206,5 +211,31 @@ describe("core's events", () => {
 		ipc.destroy();
 
 		expect(core.listeners.size).toBe(0);
+	});
+});
+
+describe("opening a screen", () => {
+	test("reaches the window until it stops listening", () => {
+		const { api, ipc } = bridge(async () => undefined);
+		const opened: string[] = [];
+		const stop = api.onOpen((path) => opened.push(path));
+
+		openScreen(ipc, "/jobs/backyard-job-1");
+		stop();
+		openScreen(ipc, "/history");
+
+		expect(opened).toEqual(["/jobs/backyard-job-1"]);
+	});
+
+	test("anything but a screen's path is left out", () => {
+		const { api, ipc } = bridge(async () => undefined);
+		const opened: unknown[] = [];
+		api.onOpen((path) => opened.push(path));
+
+		ipc.send("backyard:open", "https://example.com/");
+		ipc.send("backyard:open", { path: "/" });
+		openScreen(ipc, "/");
+
+		expect(opened).toEqual(["/"]);
 	});
 });

@@ -40,10 +40,17 @@ class FakeApp implements WindowApp {
 /** Stands in for a `BrowserWindow`. */
 class FakeWindow implements AppWindow {
 	shows = 0;
+	readonly opened: string[] = [];
 	#closed = () => {};
+
+	constructor(readonly path?: string) {}
 
 	show(): void {
 		this.shows += 1;
+	}
+
+	open(path: string): void {
+		this.opened.push(path);
 	}
 
 	once(_event: "closed", listener: () => void): void {
@@ -59,12 +66,12 @@ class FakeWindow implements AppWindow {
 function keep() {
 	const app = new FakeApp();
 	const windows: FakeWindow[] = [];
-	keepWindow(app, () => {
-		const window = new FakeWindow();
+	const show = keepWindow(app, (path) => {
+		const window = new FakeWindow(path);
 		windows.push(window);
 		return window;
 	});
-	return { app, windows };
+	return { app, windows, show };
 }
 
 describe("keepWindow", () => {
@@ -106,6 +113,35 @@ describe("keepWindow", () => {
 		app.beforeQuit();
 		windows[0]?.close(app);
 		app.activate();
+
+		expect(windows).toHaveLength(1);
+	});
+
+	test("the menu bar icon shows the open window at a job's screen", () => {
+		const { windows, show } = keep();
+
+		show("/jobs/backyard-job-1");
+
+		expect(windows).toHaveLength(1);
+		expect(windows[0]?.shows).toBe(1);
+		expect(windows[0]?.opened).toEqual(["/jobs/backyard-job-1"]);
+	});
+
+	test("the menu bar icon opens a closed window right at a job's screen", () => {
+		const { app, windows, show } = keep();
+		windows[0]?.close(app);
+
+		show("/jobs/backyard-job-1");
+
+		expect(windows[1]?.path).toBe("/jobs/backyard-job-1");
+	});
+
+	test("the menu bar icon opens no window once Backyard quits", () => {
+		const { app, windows, show } = keep();
+		app.beforeQuit();
+		windows[0]?.close(app);
+
+		show();
 
 		expect(windows).toHaveLength(1);
 	});

@@ -117,7 +117,12 @@ test("shows the capacity at a glance: what runs and waits against the limits", a
 			load: { running: 2, waiting: 1 },
 			settings: {
 				capacity: { maxParallelJobs: 3, whenFull: "queue", maxTotalJobs: 6 },
-				app: { keepAwake: true, drainOnQuit: true, menuBarIcon: false },
+				app: {
+					keepAwake: true,
+					drainOnQuit: true,
+					menuBarIcon: false,
+					menuBarShows: "running",
+				},
 				github: { pollSeconds: 2 },
 				logs: {
 					keepDays: 30,
