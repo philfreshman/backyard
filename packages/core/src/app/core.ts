@@ -1,9 +1,5 @@
 import { ContainerEngineError } from "../adapters/docker/engine.ts";
-import {
-	type GateEvent,
-	type GateState,
-	RUNNER_VERSION,
-} from "../adapters/gates/gates.ts";
+import { type GateState, RUNNER_VERSION } from "../adapters/gates/gates.ts";
 import type { RepoName } from "../adapters/github/github.ts";
 import type { LoginItem } from "../adapters/login-item/login-item.ts";
 import type { HistoryPage, HistoryQuery } from "../adapters/storage/history.ts";
@@ -12,7 +8,7 @@ import type { RepoList } from "../adapters/storage/repo-list.ts";
 import type { Store } from "../adapters/storage/store.ts";
 import type { TokenName, Tokens } from "../adapters/storage/tokens.ts";
 import { messageOf } from "../rules/errors.ts";
-import type { JobList, Status } from "../rules/messages.ts";
+import type { JobList, ReadEvent, Status } from "../rules/messages.ts";
 import { nextRoundDelay } from "../rules/polling.ts";
 import { type RunnerUpdate, runnerUpdate } from "../rules/runner-update.ts";
 import {
@@ -21,7 +17,7 @@ import {
 	type Settings,
 	type SettingsChange,
 } from "../rules/settings.ts";
-import { JobLoop, type JobLoopAdapters, type LoopEvent } from "./job-loop.ts";
+import { JobLoop, type JobLoopAdapters } from "./job-loop.ts";
 
 type Repo = RepoList["repos"][number];
 
@@ -38,17 +34,11 @@ export interface CoreAdapters extends JobLoopAdapters {
 	quitApp: () => void;
 }
 
-/** What core reports, for the console now and the window and CLI later. */
-export type CoreEvent =
-	/** A gate's state changed. */
-	| ({ type: "gate" } & GateEvent)
-	/**
-	 * A stored file could not be read, because it is broken or in an old
-	 * format: core runs with the defaults, and the file was moved to `backup`.
-	 */
-	| { type: "unreadable-file"; backup: string }
-	/** Docker, a container or a job changed, or something went wrong. */
-	| LoopEvent;
+/**
+ * What core reports, for the console, the window and the CLI: its events as
+ * `subscribe` sends them, with dates as `Date`.
+ */
+export type CoreEvent = ReadEvent;
 
 /** Why core refused a change, for the window and the CLI. */
 export type CoreErrorCode =

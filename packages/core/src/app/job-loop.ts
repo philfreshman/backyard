@@ -12,14 +12,14 @@ import {
 	type RunningJob,
 } from "../adapters/github/github.ts";
 import type { KeepAwake } from "../adapters/keep-awake/keep-awake.ts";
-import type { History, HistoryEntry } from "../adapters/storage/history.ts";
+import type { History } from "../adapters/storage/history.ts";
 import type { JobFolders } from "../adapters/storage/job-folders.ts";
 import type { JobLogs } from "../adapters/storage/job-logs.ts";
 import type { RepoList } from "../adapters/storage/repo-list.ts";
 import type { JobLoad } from "../rules/capacity.ts";
 import { messageOf } from "../rules/errors.ts";
 import { gateState } from "../rules/gate.ts";
-import type { JobList } from "../rules/messages.ts";
+import type { JobList, ReadEvent } from "../rules/messages.ts";
 import {
 	jobLoad,
 	jobsToStart,
@@ -59,18 +59,11 @@ export interface JobLoopConfig {
 	repos: readonly Repo[];
 }
 
-/** What the job loop reports. */
-export type LoopEvent =
-	/**
-	 * Docker became ready for jobs, or not: it stopped answering, or the job
-	 * images could not be got.
-	 */
-	| { type: "docker"; ready: boolean }
-	/** A job container started, with a one-time runner of `repo`. */
-	| { type: "container-started"; name: string; repo: RepoName }
-	/** A job ended and its history row was written. */
-	| { type: "job-finished"; entry: HistoryEntry }
-	| { type: "error"; message: string };
+/** What the job loop reports: every event of core but a gate's and a stored file's. */
+export type LoopEvent = Exclude<
+	ReadEvent,
+	{ type: "gate" } | { type: "unreadable-file" }
+>;
 
 /** How long a runner without a job may wait before it counts as extra. */
 const IDLE_GRACE_MS = 60_000;

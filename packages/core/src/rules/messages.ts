@@ -209,11 +209,17 @@ const historyPageSchema = z.object({
 const eventSchema = z.discriminatedUnion("type", [
 	/** A gate's state changed. */
 	z.object({ type: z.literal("gate"), ...gateEventSchema.shape }),
-	/** A stored file could not be read and was moved to `backup`. */
+	/**
+	 * A stored file could not be read, because it is broken or in an old
+	 * format: core runs with the defaults, and the file was moved to `backup`.
+	 */
 	z.object({ type: z.literal("unreadable-file"), backup: z.string() }),
-	/** Docker became ready for jobs, or not. */
+	/**
+	 * Docker became ready for jobs, or not: it stopped answering, or the job
+	 * images could not be got.
+	 */
 	z.object({ type: z.literal("docker"), ready: z.boolean() }),
-	/** A job container started. */
+	/** A job container started, with a one-time runner of `repo`. */
 	z.object({
 		type: z.literal("container-started"),
 		name: z.string(),
