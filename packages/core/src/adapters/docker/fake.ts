@@ -32,7 +32,8 @@ const KILLED = 137;
  * A test lets a job print lines and exit, and checks what the code under
  * test did through `calls` and `jobs`. `reachable` sets what `isReachable`
  * answers, `failNext` makes a method fail, and `goAway` and `comeBack` stop
- * and start Docker itself.
+ * and start Docker itself. As with the real engine, a job with Docker access
+ * starts only after a `prepare` that succeeded.
  */
 export class FakeContainerEngine implements ContainerEngine {
 	/** Every call but `isReachable`, which the app makes all the time. */
@@ -46,6 +47,8 @@ export class FakeContainerEngine implements ContainerEngine {
 	readonly #failures = new Map<keyof ContainerEngine, ContainerEngineError[]>();
 	/** Docker has stopped: every call fails, as without an answer. */
 	#away = false;
+	/** A job with Docker access needs a `prepare` that succeeded first. */
+	#prepared = false;
 
 	/** Wakes everyone waiting for a change of a job. */
 	readonly #waiting = new Map<string, Array<() => void>>();
@@ -90,12 +93,19 @@ export class FakeContainerEngine implements ContainerEngine {
 
 	async prepare(): Promise<void> {
 		this.#receive("prepare");
+		this.#prepared = true;
 	}
 
 	async startJob(job: JobSpec): Promise<void> {
 		this.#receive("startJob", job);
 		if (this.jobs.has(job.name)) {
 			throw new ContainerEngineError(`${job.name} is in use`, 409);
+		}
+		if (job.dockerAccess && !this.#prepared) {
+			throw new ContainerEngineError(
+				`${job.name} needs Docker access: call prepare first`,
+				0,
+			);
 		}
 		this.jobs.set(job.name, {
 			spec: job,
