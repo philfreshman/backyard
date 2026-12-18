@@ -1,4 +1,4 @@
-import type { MemoryCore } from "@backyard/core/testing";
+import { GitHubError, type MemoryCore } from "@backyard/core/testing";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.ts";
 import { saveToken, token } from "./token-form.ts";
@@ -294,6 +294,28 @@ test("asks for the RUNNER_STATUS_TOKEN value core lacks in a password field, and
 		"off",
 	]);
 	await expectNoToken(page);
+});
+
+test("says which repos did not get the RUNNER_STATUS_TOKEN secret, not that it was saved", async ({
+	page,
+	core,
+}) => {
+	await core.open("/repos", { repos: [app, { ...app, name: "me/site" }] });
+	core.backyard.github.failNext(
+		"setRunnerStatusToken",
+		new GitHubError("403 Forbidden", 403),
+	);
+	const tokenForm = page.getByRole("form", { name: "RUNNER_STATUS_TOKEN" });
+
+	await tokenForm.getByLabel("RUNNER_STATUS_TOKEN value").fill(token);
+	await tokenForm.getByRole("button", { name: "save token" }).click();
+
+	await expect(tokenForm.getByRole("alert")).toHaveText(
+		"! saved, but the secret is not set in me/app",
+	);
+	await expect(tokenForm.getByRole("status")).toBeHidden();
+	await expect(cells(page, 0).nth(2)).toHaveText("! not set: 403 Forbidden");
+	await expect(cells(page, 1).nth(2)).toHaveText("✓ set");
 });
 
 test("a token core refuses is not shown back either", async ({

@@ -26,6 +26,7 @@ import {
 } from "./rules/settings.ts";
 
 export { GateError } from "./adapters/gates/gates.ts";
+export { GitHubError } from "./adapters/github/github.ts";
 
 /** How long `start` and `nextRound` wait for a round to end, in real time. */
 const ROUND_TIMEOUT_MS = 2000;
