@@ -19,6 +19,7 @@ import {
 } from "../rules/settings.ts";
 import { CoreError } from "./core-error.ts";
 import { JobLoop, type JobLoopAdapters } from "./job-loop.ts";
+import { ServedRepos, type TokenFailure } from "./served-repos.ts";
 
 type Repo = RepoList["repos"][number];
 
@@ -44,7 +45,7 @@ export type CoreEvent = ReadEvent;
 /** What `setToken` answers. */
 export interface SetTokenResult {
 	/** The repos whose `RUNNER_STATUS_TOKEN` could not be set, and why. */
-	failedRepos: Array<{ repo: RepoName; message: string }>;
+	failedRepos: TokenFailure[];
 }
 
 /** How often core asks GitHub for the runner's releases. */
@@ -84,8 +85,8 @@ export class Core {
 	#state: CoreState = { name: "starting" };
 	/** The settings, as `settings.json` holds them. */
 	#settings: Settings = settingsSchema.parse({});
-	/** The repos Backyard serves, as the repo list holds them. */
-	#repos: Repo[] = [];
+	/** The repos Backyard serves, and the changes to them. */
+	readonly #served: ServedRepos;
 	/** Each gate's state, as its last event said. */
 	readonly #gateStates = new Map<RepoName, GateState>();
 	/** The runner update the gates need, as the last check found. */
@@ -95,6 +96,7 @@ export class Core {
 
 	constructor(adapters: CoreAdapters) {
 		this.#adapters = adapters;
+		this.#served = new ServedRepos(adapters);
 		adapters.gates.onEvent((event) => {
 			this.#gateStates.set(event.repo, event.state);
 			this.#emit({ type: "gate", ...event });
@@ -168,12 +170,13 @@ export class Core {
 			load: loop?.load() ?? { running: 0, waiting: 0 },
 			settings: this.#settings,
 			startAtLogin: this.#adapters.loginItem.isOn(),
-			repos: this.#repos.map((repo) => ({
+			repos: this.#served.list.map((repo) => ({
 				...repo,
 				gate: this.#gateStates.get(repo.name) ?? "offline",
 			})),
 			// With no repo there are no gates to update.
-			runnerUpdate: (this.#repos.length > 0 && this.#runnerUpdate) || null,
+			runnerUpdate:
+				(this.#served.list.length > 0 && this.#runnerUpdate) || null,
 		};
 	}
 
@@ -208,22 +211,7 @@ export class Core {
 	 * saved, it removes the gate again; the secret stays, which does no harm.
 	 */
 	addRepo(name: RepoName, options: { dockerAccess: boolean }): Promise<Repo> {
-		return this.#change(async (loop) => {
-			if (this.#repos.some((repo) => sameRepo(repo.name, name))) {
-				throw new CoreError("repo-exists", `Backyard serves ${name} already`);
-			}
-			const { github, gates } = this.#adapters;
-			await github.setRunnerStatusToken(name, await this.#runnerStatusToken());
-			await gates.add(name);
-			const added = { name, paused: false, dockerAccess: options.dockerAccess };
-			await this.#saveRepos(loop, [...this.#repos, added]).catch(
-				async (error: unknown) => {
-					await gates.remove(name).catch(() => undefined);
-					throw error;
-				},
-			);
-			return added;
-		});
+		return this.#change((loop) => this.#served.add(loop, name, options));
 	}
 
 	/**
@@ -234,19 +222,7 @@ export class Core {
 	 * removal can be tried again.
 	 */
 	removeRepo(name: RepoName): Promise<void> {
-		return this.#change(async (loop) => {
-			const removed = this.#served(name);
-			const others = this.#repos.filter((repo) => repo !== removed);
-			try {
-				await loop.removeRepo(removed.name);
-				await this.#adapters.repos.save({ repos: others });
-			} catch (error) {
-				await loop.setRepos(this.#repos);
-				throw error;
-			}
-			this.#repos = others;
-			this.#adapters.github.forget(removed.name);
-		});
+		return this.#change((loop) => this.#served.remove(loop, name));
 	}
 
 	/**
@@ -280,7 +256,7 @@ export class Core {
 	 */
 	cancelRun(repo: RepoName, runId: number): Promise<void> {
 		return this.#change(() =>
-			this.#adapters.github.cancelRun(this.#served(repo).name, runId),
+			this.#adapters.github.cancelRun(this.#served.get(repo).name, runId),
 		);
 	}
 
@@ -291,7 +267,7 @@ export class Core {
 	 */
 	clearCache(repo: RepoName): Promise<void> {
 		return this.#change(async () => {
-			const { name } = this.#served(repo);
+			const { name } = this.#served.get(repo);
 			await this.#adapters.engine.clearCache(name).catch((error: unknown) => {
 				if (error instanceof ContainerEngineError && error.status === 409) {
 					throw new CoreError(
@@ -321,20 +297,13 @@ export class Core {
 	 */
 	setToken(name: TokenName, token: string): Promise<SetTokenResult> {
 		return this.#change(async (loop) => {
-			await this.#adapters.tokens.set(name, token);
-			if (name !== "runnerStatus") return { failedRepos: [] };
-			const repos: Repo[] = [];
-			for (const repo of this.#repos) {
-				repos.push(await this.#setRunnerStatusToken(repo, token));
+			if (name === "runnerStatus") {
+				return {
+					failedRepos: await this.#served.setRunnerStatusToken(loop, token),
+				};
 			}
-			await this.#saveRepos(loop, repos);
-			return {
-				failedRepos: repos.flatMap(({ name: repo, runnerStatusTokenError }) =>
-					runnerStatusTokenError === undefined
-						? []
-						: [{ repo, message: runnerStatusTokenError }],
-				),
-			};
+			await this.#adapters.tokens.set(name, token);
+			return { failedRepos: [] };
 		});
 	}
 
@@ -368,11 +337,10 @@ export class Core {
 	}
 
 	async #start(): Promise<void> {
-		const { gates, settings, repos } = this.#adapters;
+		const { gates, settings } = this.#adapters;
 		const loaded = await this.#load(settings);
 		this.#settings = loaded;
-		const { repos: served } = await this.#load(repos);
-		this.#repos = served;
+		const { repos: served } = await this.#load(this.#served);
 		for (const step of [
 			() => gates.stopLeftovers(),
 			() => gates.install(RUNNER_VERSION),
@@ -422,7 +390,7 @@ export class Core {
 	async #checkRunner(): Promise<void> {
 		const { github, clock } = this.#adapters;
 		const now = clock.now().getTime();
-		if (this.#stopping || this.#repos.length === 0) return;
+		if (this.#stopping || this.#served.list.length === 0) return;
 		if (now < this.#runnerCheckAt || github.rateLimit()?.remaining === 0)
 			return;
 		try {
@@ -448,50 +416,7 @@ export class Core {
 		name: RepoName,
 		change: Partial<Omit<Repo, "name">>,
 	): Promise<void> {
-		return this.#change((loop) => {
-			const changed = this.#served(name);
-			const repos = this.#repos.map((repo) =>
-				repo === changed ? { ...repo, ...change } : repo,
-			);
-			return this.#saveRepos(loop, repos);
-		});
-	}
-
-	/** Sets `repo`'s `RUNNER_STATUS_TOKEN` secret; answers the repo with why that failed, or without an earlier failure. */
-	async #setRunnerStatusToken(repo: Repo, token: string): Promise<Repo> {
-		const { runnerStatusTokenError: _earlier, ...rest } = repo;
-		try {
-			await this.#adapters.github.setRunnerStatusToken(repo.name, token);
-			return rest;
-		} catch (error) {
-			return { ...rest, runnerStatusTokenError: messageOf(error) };
-		}
-	}
-
-	async #runnerStatusToken(): Promise<string> {
-		const token = await this.#adapters.tokens.get("runnerStatus");
-		if (token !== undefined) return token;
-		throw new CoreError(
-			"no-runner-status-token",
-			"Give Backyard the RUNNER_STATUS_TOKEN value first: it sets it as a secret in every repo it serves",
-		);
-	}
-
-	/**
-	 * The repo Backyard serves by that name, in any case; a `CoreError` when
-	 * it serves none.
-	 */
-	#served(name: RepoName): Repo {
-		const served = this.#repos.find((repo) => sameRepo(repo.name, name));
-		if (served) return served;
-		throw new CoreError("unknown-repo", `Backyard does not serve ${name}`);
-	}
-
-	/** Keeps `repos` in the repo list, then serves them. */
-	async #saveRepos(loop: JobLoop, repos: Repo[]): Promise<void> {
-		await this.#adapters.repos.save({ repos });
-		this.#repos = repos;
-		await loop.setRepos(repos);
+		return this.#change((loop) => this.#served.change(loop, name, change));
 	}
 
 	/**
@@ -512,7 +437,7 @@ export class Core {
 	}
 
 	/** The stored value, after reporting a file that could not be read. */
-	async #load<Value>(store: Store<Value>): Promise<Value> {
+	async #load<Value>(store: Pick<Store<Value>, "load">): Promise<Value> {
 		const { value, backup } = await store.load();
 		if (backup !== undefined) this.#emit({ type: "unreadable-file", backup });
 		return value;
@@ -521,11 +446,6 @@ export class Core {
 	#emit(event: CoreEvent): void {
 		for (const listener of this.#listeners) listener(event);
 	}
-}
-
-/** Whether two names are of the same repo: GitHub ignores their case. */
-function sameRepo(a: RepoName, b: RepoName): boolean {
-	return a.toLowerCase() === b.toLowerCase();
 }
 
 function notRunningMessage(state: CoreState): string {
