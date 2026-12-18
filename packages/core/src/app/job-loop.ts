@@ -17,6 +17,7 @@ import type { JobFolders } from "../adapters/storage/job-folders.ts";
 import type { JobLogs } from "../adapters/storage/job-logs.ts";
 import type { RepoList } from "../adapters/storage/repo-list.ts";
 import type { JobLoad } from "../rules/capacity.ts";
+import { messageOf } from "../rules/errors.ts";
 import { gateState } from "../rules/gate.ts";
 import type { JobList } from "../rules/messages.ts";
 import {
@@ -29,7 +30,7 @@ import { extraRunners } from "../rules/runners.ts";
 import type { Settings } from "../rules/settings.ts";
 import { isTrustedRun } from "../rules/trust.ts";
 import { drainRuns } from "./drain.ts";
-import { type GateDown, GateSync, messageOf } from "./gate-sync.ts";
+import { type GateDown, GateSync } from "./gate-sync.ts";
 import { GitHubJobs } from "./github-jobs.ts";
 import {
 	drainedEntry,

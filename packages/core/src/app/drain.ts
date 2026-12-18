@@ -1,6 +1,6 @@
 import type { Clock } from "../adapters/clock/clock.ts";
 import type { GitHub, RepoName } from "../adapters/github/github.ts";
-import { messageOf } from "./gate-sync.ts";
+import { messageOf } from "../rules/errors.ts";
 
 /**
  * How long draining may take at most, so a GitHub that does not answer

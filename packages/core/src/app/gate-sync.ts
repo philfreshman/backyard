@@ -1,6 +1,7 @@
 import type { Clock } from "../adapters/clock/clock.ts";
 import type { Gates } from "../adapters/gates/gates.ts";
 import type { RepoName } from "../adapters/github/github.ts";
+import { messageOf } from "../rules/errors.ts";
 import type { GateDecision, GateOfflineReason } from "../rules/gate.ts";
 
 /** How long a gate that failed to start waits before the next try. */
@@ -146,8 +147,4 @@ export class GateSync {
 			this.#clock.now().getTime() - failedAt < RETRY_MS
 		);
 	}
-}
-
-export function messageOf(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }

@@ -11,6 +11,7 @@ import type { LogLines } from "../adapters/storage/job-logs.ts";
 import type { RepoList } from "../adapters/storage/repo-list.ts";
 import type { Store } from "../adapters/storage/store.ts";
 import type { TokenName, Tokens } from "../adapters/storage/tokens.ts";
+import { messageOf } from "../rules/errors.ts";
 import type { JobList, Status } from "../rules/messages.ts";
 import { nextRoundDelay } from "../rules/polling.ts";
 import { type RunnerUpdate, runnerUpdate } from "../rules/runner-update.ts";
@@ -20,7 +21,6 @@ import {
 	type Settings,
 	type SettingsChange,
 } from "../rules/settings.ts";
-import { messageOf } from "./gate-sync.ts";
 import { JobLoop, type JobLoopAdapters, type LoopEvent } from "./job-loop.ts";
 
 type Repo = RepoList["repos"][number];

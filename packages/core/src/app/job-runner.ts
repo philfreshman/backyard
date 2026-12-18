@@ -14,8 +14,8 @@ import type {
 	LogCopyResult,
 } from "../adapters/storage/job-log-copy.ts";
 import type { JobLogs } from "../adapters/storage/job-logs.ts";
+import { messageOf } from "../rules/errors.ts";
 import type { Settings } from "../rules/settings.ts";
-import { messageOf } from "./gate-sync.ts";
 
 /** How long the app waits for the runner's trace to end after the container. */
 const TRACE_WAIT_MS = 5_000;
