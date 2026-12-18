@@ -29,10 +29,60 @@ concurrency:
 permissions: {}
 
 jobs:
+  # Looks at the changed files, so the jobs below run only when the change can
+  # affect them. Not done with `paths:` above: a workflow that does not start
+  # never reports the required check.
+  changes:
+    name: Changed files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+      app: ${{ steps.filter.outputs.app }}
+      workflows: ${{ steps.filter.outputs.workflows }}
+      images: ${{ steps.filter.outputs.images }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - id: filter
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          TARGET: ${{ github.base_ref || github.ref_name }}
+        run: |
+          # No check reads Markdown.
+          files="$(git diff --name-only --no-renames "$BASE_SHA" HEAD -- ':(exclude)*.md')"
+          echo "$files"
+
+          # A release, and a change to CI itself, runs everything.
+          all=false
+          if [ "$TARGET" = main ] || grep -qE '^\.github/(workflows/ci\.yml|actions/)' <<< "$files"; then
+            all=true
+          fi
+
+          # Sets the output $1 when a changed file matches $2 and not $3.
+          filter() {
+            if [ "$all" = true ] || grep -E "$2" <<< "$files" | grep -vE "$3" | grep . > /dev/null; then
+              echo "$1=true" | tee -a "$GITHUB_OUTPUT"
+            else
+              echo "$1=false" | tee -a "$GITHUB_OUTPUT"
+            fi
+          }
+          filter code . '^images/'
+          filter app . '^(images|docs|actions|scripts|spikes|apps/cli|\.github)/'
+          filter workflows '^(\.github|actions)/|\.sh$|^\.shellcheckrc$' '^$'
+          filter images '^(images|scripts/images)/|^\.github/workflows/build-image\.yml$' '^$'
+
   # Typecheck, lint, format check and unit tests: the hook's first
   # steps, in the same order.
   checks:
     name: Typecheck, lint, format, tests
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -56,6 +106,8 @@ jobs:
   # hook skips them (see "Gates" in CLAUDE.md).
   e2e:
     name: Window tests in Chromium
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -82,6 +134,8 @@ jobs:
   # the Docker-in-Docker image are published for arm64 only.
   docker:
     name: Docker adapter against real Docker
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 20
     permissions:
@@ -112,7 +166,8 @@ jobs:
   # request brings fail it, and a warning fails it as well as an error.
   fallow-audit:
     name: fallow audit (PR gate)
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -150,6 +205,8 @@ jobs:
   # merge instead of leaving `development` red.
   fallow-full:
     name: fallow (full repo)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -262,6 +319,8 @@ jobs:
   # files; zizmor and the shellcheck job below cover those.
   actionlint:
     name: actionlint
+    needs: changes
+    if: needs.changes.outputs.workflows == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -296,6 +355,8 @@ jobs:
   # This checks every tracked .sh file, and passes when there is none.
   shellcheck:
     name: shellcheck
+    needs: changes
+    if: needs.changes.outputs.workflows == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -316,6 +377,8 @@ jobs:
   # the job and show as annotations; nothing is uploaded to code scanning.
   zizmor:
     name: zizmor
+    needs: changes
+    if: needs.changes.outputs.workflows == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -343,6 +406,8 @@ jobs:
   # EXPECTED_REASON in step with is_trusted_event in the action's rule.sh.
   pick-runner:
     name: pick-runner answers ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.workflows == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -394,7 +459,8 @@ jobs:
   # publishes after the merge.
   images:
     name: Image ${{ matrix.image }}
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.images == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -409,34 +475,23 @@ jobs:
       image: ${{ matrix.image }}
       publish: false
 
-  # The one required check on development. It always runs and fails unless
-  # every other job succeeded, so a failed, cancelled or wrongly skipped job
-  # cannot slip through. Some jobs only run for one event; on the other event
-  # they are skipped by design, and only those skips count as passed. A job
-  # skipped for any other reason, for example because a job it needs failed,
-  # fails this check.
+  # The one required check on development. It always runs and fails when a job
+  # failed or was cancelled. A skipped job counts as passed: its own `if:` left
+  # it out, or a job it needs failed, and that job fails this check.
   all-checks-passed:
     name: All checks passed
     if: always()
-    needs: [checks, e2e, docker, fallow-audit, fallow-full, commits, branch-name, actionlint, shellcheck, zizmor, pick-runner, pick-runner-runs-on, images]
+    needs: [changes, checks, e2e, docker, fallow-audit, fallow-full, commits, branch-name, actionlint, shellcheck, zizmor, pick-runner, pick-runner-runs-on, images]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Fail unless every job passed or was skipped by design
+      - name: Fail unless every job passed or was skipped
         env:
-          EVENT: ${{ github.event_name }}
           NEEDS: ${{ toJSON(needs) }}
           # The number of jobs in `needs` above. Keep the two in step.
-          NEEDED_JOBS: 13
+          NEEDED_JOBS: 14
         run: |
-          # Keep in step with the `if:` of each job above.
-          case "$EVENT" in
-            pull_request) skipped_by_design=" " ;;
-            push) skipped_by_design=" fallow-audit commits branch-name images " ;;
-            *) skipped_by_design=" " ;;
-          esac
-
           # Read every result first, so a jq error stops the step here, and
           # a missing result fails it instead of leaving fewer jobs to check.
           results="$(jq -r 'to_entries[] | "\(.key) \(.value.result)"' <<< "$NEEDS")"
@@ -449,10 +504,7 @@ jobs:
           failed=0
           while read -r job result; do
             echo "$job: $result"
-            if [ "$result" = "success" ]; then
-              continue
-            fi
-            if [ "$result" = "skipped" ] && [[ "$skipped_by_design" == *" $job "* ]]; then
+            if [ "$result" = "success" ] || [ "$result" = "skipped" ]; then
               continue
             fi
             echo "::error::$job ended with '$result'."
