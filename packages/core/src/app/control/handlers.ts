@@ -8,7 +8,8 @@ import {
 	type RequestType,
 	type Result,
 } from "../../rules/messages.ts";
-import { type Core, CoreError } from "../core.ts";
+import { CoreError } from "../core-error.ts";
+import type { Core } from "../core.ts";
 
 type Call = Exclude<RequestType, "subscribe">;
 

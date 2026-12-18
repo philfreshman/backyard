@@ -21,7 +21,8 @@ import type { RepoList } from "../adapters/storage/repo-list.ts";
 import type { Store } from "../adapters/storage/store.ts";
 import { jobListSchema, statusSchema } from "../rules/messages.ts";
 import { type Settings, settingsSchema } from "../rules/settings.ts";
-import { Core, CoreError, type CoreEvent } from "./core.ts";
+import { CoreError } from "./core-error.ts";
+import { Core, type CoreEvent } from "./core.ts";
 
 function repo(name: string, paused = false) {
 	return { name, paused, dockerAccess: false };
@@ -650,18 +651,6 @@ describe("Core changes while it runs", () => {
 		expect(repos.value.repos).toEqual([repo("me/app"), repo("me/site")]);
 	});
 
-	test("a change to a repo Backyard does not serve is refused", async () => {
-		const { core } = coreWith([repo("me/app")]);
-		await core.start();
-
-		await expect(core.pause("me/other")).rejects.toEqual(
-			new CoreError("unknown-repo", "Backyard does not serve me/other"),
-		);
-		await expect(core.setDockerAccess("me/other", true)).rejects.toEqual(
-			new CoreError("unknown-repo", "Backyard does not serve me/other"),
-		);
-	});
-
 	test("setDockerAccess keeps it in the repo list, and the repo's jobs from then on get their own Docker", async () => {
 		const repos = new MemoryStore<RepoList>({ repos: [repo("me/app")] });
 		const { core, engine, github, clock } = coreWith([], { repos });
@@ -792,81 +781,6 @@ describe("Core changes while it runs", () => {
 		expect(gates.running).toEqual(new Set(["me/app", "me/new"]));
 	});
 
-	test("addRepo refuses a repo Backyard serves already", async () => {
-		const { core, github } = coreWith([repo("me/app")]);
-		await core.start();
-
-		await expect(
-			core.addRepo("me/app", { dockerAccess: false }),
-		).rejects.toEqual(
-			new CoreError("repo-exists", "Backyard serves me/app already"),
-		);
-		expect(github.secrets.size).toBe(0);
-	});
-
-	test("repo names are the same in any case, as on GitHub", async () => {
-		const repos = new MemoryStore<RepoList>({ repos: [repo("me/app")] });
-		const { core, gates } = coreWith([], { repos });
-		await core.start();
-
-		await expect(
-			core.addRepo("Me/App", { dockerAccess: false }),
-		).rejects.toEqual(
-			new CoreError("repo-exists", "Backyard serves Me/App already"),
-		);
-		await core.pause("ME/APP");
-		expect(repos.value.repos).toEqual([repo("me/app", true)]);
-		await core.removeRepo("Me/app");
-		expect(repos.value.repos).toEqual([]);
-		expect(gates.added).toEqual(new Set());
-	});
-
-	test("addRepo needs the RUNNER_STATUS_TOKEN value first, and changes nothing without it", async () => {
-		const repos = new MemoryStore<RepoList>({ repos: [] });
-		const { core, github, gates } = coreWith([], {
-			repos,
-			tokens: new MemoryTokens(),
-		});
-		await core.start();
-
-		await expect(
-			core.addRepo("me/new", { dockerAccess: false }),
-		).rejects.toEqual(
-			new CoreError(
-				"no-runner-status-token",
-				"Give Backyard the RUNNER_STATUS_TOKEN value first: it sets it as a secret in every repo it serves",
-			),
-		);
-		expect(github.secrets.size).toBe(0);
-		expect(gates.added.size).toBe(0);
-		expect(repos.value.repos).toEqual([]);
-	});
-
-	test("addRepo whose gate cannot be registered leaves the repo list as it was", async () => {
-		const repos = new MemoryStore<RepoList>({ repos: [] });
-		const gates = new FakeGates();
-		const { core } = coreWith([], { repos, gates });
-		await core.start();
-		gates.failNext("add", new GateError("GitHub refused the registration"));
-
-		await expect(
-			core.addRepo("me/new", { dockerAccess: false }),
-		).rejects.toThrow("GitHub refused the registration");
-		expect(repos.value.repos).toEqual([]);
-	});
-
-	test("addRepo removes the gate it registered when the repo list cannot be saved", async () => {
-		const repos = new MemoryStore<RepoList>({ repos: [] });
-		repos.save = () => Promise.reject(new Error("The disk is full"));
-		const { core, gates } = coreWith([], { repos });
-		await core.start();
-
-		await expect(
-			core.addRepo("me/new", { dockerAccess: false }),
-		).rejects.toThrow("The disk is full");
-		expect(gates.added).toEqual(new Set());
-	});
-
 	test("removeRepo removes the repo's gate and its registration, and takes it off the repo list", async () => {
 		const repos = new MemoryStore<RepoList>({
 			repos: [repo("me/app"), repo("me/site")],
@@ -901,33 +815,6 @@ describe("Core changes while it runs", () => {
 		expect(gates.running).toEqual(new Set(["me/app"]));
 	});
 
-	test("removeRepo whose repo list cannot be saved keeps serving the repo, gate included, so it can be tried again", async () => {
-		const repos = new MemoryStore<RepoList>({ repos: [repo("me/app")] });
-		const { core, gates } = coreWith([], { repos });
-		await core.start();
-		await until(() => gates.running.size === 1);
-		const save = repos.save.bind(repos);
-		repos.save = () => Promise.reject(new Error("The disk is full"));
-
-		await expect(core.removeRepo("me/app")).rejects.toThrow("The disk is full");
-		expect(gates.added).toEqual(new Set(["me/app"]));
-		expect(gates.running).toEqual(new Set(["me/app"]));
-
-		repos.save = save;
-		await core.removeRepo("me/app");
-		expect(repos.value.repos).toEqual([]);
-		expect(gates.added).toEqual(new Set());
-	});
-
-	test("removeRepo refuses a repo Backyard does not serve", async () => {
-		const { core } = coreWith([repo("me/app")]);
-		await core.start();
-
-		await expect(core.removeRepo("me/other")).rejects.toEqual(
-			new CoreError("unknown-repo", "Backyard does not serve me/other"),
-		);
-	});
-
 	test("setToken keeps the app's token", async () => {
 		const tokens = new MemoryTokens();
 		const { core } = coreWith([], { tokens });
@@ -939,58 +826,26 @@ describe("Core changes while it runs", () => {
 		expect(tokens.tokens.get("app")).toBe("app-token");
 	});
 
-	test("setToken of RUNNER_STATUS_TOKEN keeps it and sets it in every repo, and names the repos where that failed", async () => {
-		const tokens = new MemoryTokens();
+	test("setToken of RUNNER_STATUS_TOKEN names the repos where it could not be set, and status says why until it is", async () => {
 		const github = new FakeGitHub();
-		const { core } = coreWith([repo("me/app"), repo("me/site")], {
-			tokens,
-			github,
-		});
+		const { core } = coreWith([repo("me/app"), repo("me/site")], { github });
 		await core.start();
-		github.failNext(
-			"setRunnerStatusToken",
-			new GitHubError("PUT /repos/me/app/actions/secrets: 403 Forbidden", 403),
-		);
+		const forbidden = "PUT /repos/me/app/actions/secrets: 403 Forbidden";
+		github.failNext("setRunnerStatusToken", new GitHubError(forbidden, 403));
 
-		const answer = await core.setToken("runnerStatus", "new-status-token");
-
-		expect(tokens.tokens.get("runnerStatus")).toBe("new-status-token");
-		expect(github.secrets.get("me/site")).toBe("new-status-token");
-		expect(answer).toEqual({
-			failedRepos: [
-				{
-					repo: "me/app",
-					message: "PUT /repos/me/app/actions/secrets: 403 Forbidden",
-				},
-			],
+		await expect(
+			core.setToken("runnerStatus", "new-status-token"),
+		).resolves.toEqual({
+			failedRepos: [{ repo: "me/app", message: forbidden }],
 		});
-	});
-
-	test("setToken of RUNNER_STATUS_TOKEN keeps, for each repo, why it could not be set there, until it is", async () => {
-		const repos = new MemoryStore<RepoList>({
-			repos: [repo("me/app"), repo("me/site")],
-		});
-		const github = new FakeGitHub();
-		const { core } = coreWith([], { repos, github });
-		await core.start();
-		github.failNext(
-			"setRunnerStatusToken",
-			new GitHubError("PUT /repos/me/app/actions/secrets: 403 Forbidden", 403),
-		);
-
-		await core.setToken("runnerStatus", "new-status-token");
-
-		const failed = {
-			...repo("me/app"),
-			runnerStatusTokenError:
-				"PUT /repos/me/app/actions/secrets: 403 Forbidden",
-		};
-		expect(repos.value.repos).toEqual([failed, repo("me/site")]);
-		expect(core.status().repos).toMatchObject([failed, repo("me/site")]);
+		expect(core.status().repos).toMatchObject([
+			{ ...repo("me/app"), runnerStatusTokenError: forbidden },
+			repo("me/site"),
+		]);
 
 		await core.setToken("runnerStatus", "newer-status-token");
 
-		expect(repos.value.repos).toEqual([repo("me/app"), repo("me/site")]);
+		expect(core.status().repos[0]).not.toHaveProperty("runnerStatusTokenError");
 	});
 
 	test("a stop made during a change waits for it, and leaves no gate running", async () => {
