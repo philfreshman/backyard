@@ -1,18 +1,18 @@
-<!-- Backyard's app icon, in the window's terminal look (see "Look" in
-     docs/app.md): a dark tile on Apple's 1024 px icon grid with a prompt and
-     the menu bar icon's bar as its cursor. icon.png is this file rendered at
-     1024 × 1024 with a transparent background; electron-builder makes the
-     app's .icns from it. The command that renders it again is in
-     "Build and install" in docs/app.md. -->
+<!-- Backyard's app icon, in the window's terminal look and Graphite colours
+     (see "Look" in docs/app.md): a dark tile on Apple's 1024 px icon grid
+     with a prompt and the menu bar icon's bar as its cursor. icon.png is
+     this file rendered at 1024 × 1024 with a transparent background;
+     electron-builder makes the app's .icns from it. The command that renders
+     it again is in "Build and install" in docs/app.md. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
     <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
       <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.35"/>
     </filter>
   </defs>
-  <rect x="100" y="100" width="824" height="824" rx="185" fill="#151816" filter="url(#shadow)"/>
-  <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="#2c332e" stroke-width="3"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#18181b" filter="url(#shadow)"/>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="#2f2f35" stroke-width="3"/>
   <!-- The prompt: a chevron, then the bar, ▮, as a block cursor. -->
-  <polyline points="329,372 489,512 329,652" fill="none" stroke="#8fe388" stroke-width="64" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="577" y="352" width="150" height="320" rx="14" fill="#8fe388"/>
+  <polyline points="329,372 489,512 329,652" fill="none" stroke="#6cc7ff" stroke-width="64" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="577" y="352" width="150" height="320" rx="14" fill="#6cc7ff"/>
 </svg>
