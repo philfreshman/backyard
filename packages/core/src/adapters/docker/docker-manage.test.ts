@@ -1,15 +1,15 @@
 import { describe, expect, test } from "vite-plus/test";
 import {
 	dockerEngine,
+	dockerWithImages,
 	spec,
 	TEST_DIND_IMAGE,
 	TEST_JOB_IMAGE,
 } from "./docker-setup.ts";
-import { FakeDocker } from "./fake-docker.ts";
 
 describe("DockerEngine.isReachable", () => {
 	test("is true while Docker answers, and false when it does not", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker);
 		expect(await engine.isReachable()).toBe(true);
 
@@ -20,7 +20,7 @@ describe("DockerEngine.isReachable", () => {
 
 describe("DockerEngine.waitForExit", () => {
 	test("answers the job container's exit code", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker);
 		await engine.startJob(spec());
 
@@ -31,7 +31,7 @@ describe("DockerEngine.waitForExit", () => {
 	});
 
 	test("fails for a container that is gone", async () => {
-		const engine = dockerEngine(new FakeDocker());
+		const engine = dockerEngine(dockerWithImages());
 
 		await expect(engine.waitForExit("gone")).rejects.toMatchObject({
 			name: "ContainerEngineError",
@@ -48,7 +48,7 @@ async function collect(lines: AsyncIterable<string>): Promise<string[]> {
 
 describe("DockerEngine.output", () => {
 	test("follows the job container's output, line by line, until it stops", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker);
 		await engine.startJob(spec());
 		docker.print("backyard-jit-1", "√ Connected to GitHub\r\n\nListen");
@@ -67,7 +67,7 @@ describe("DockerEngine.output", () => {
 	});
 
 	test("splits a line longer than 64 KB into pieces, also while it comes", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker);
 		await engine.startJob(spec());
 		const lines = collect(engine.output("backyard-jit-1"));
@@ -91,7 +91,7 @@ describe("DockerEngine.output", () => {
 
 describe("DockerEngine.stopJob", () => {
 	test("gives the runner ten seconds, and is no error once it has stopped or is gone", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker);
 		await engine.startJob(spec());
 
@@ -108,7 +108,7 @@ describe("DockerEngine.stopJob", () => {
 
 describe("DockerEngine.removeJob", () => {
 	test("removes the job container, its Docker-in-Docker and its volumes, and keeps the cache", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker);
 		await engine.prepare();
 		await engine.startJob(spec({ dockerAccess: true }));
@@ -123,7 +123,7 @@ describe("DockerEngine.removeJob", () => {
 	});
 
 	test("is no error when the job is gone already", async () => {
-		const engine = dockerEngine(new FakeDocker());
+		const engine = dockerEngine(dockerWithImages());
 		await engine.startJob(spec());
 
 		await engine.removeJob("backyard-jit-1");
@@ -131,12 +131,12 @@ describe("DockerEngine.removeJob", () => {
 	});
 
 	test("tries every part, then reports what failed", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker);
 		await engine.prepare();
 		await engine.startJob(spec({ dockerAccess: true }));
 		await docker.runContainer("stray", {
-			image: "busybox",
+			image: TEST_JOB_IMAGE,
 			command: [],
 			env: {},
 			labels: {},
@@ -163,7 +163,7 @@ describe("DockerEngine.removeJob", () => {
 
 describe("DockerEngine.listJobs", () => {
 	test("answers Backyard's job containers, running or not, and nothing else", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker);
 		await engine.prepare();
 		await engine.startJob(spec({ name: "backyard-jit-1", dockerAccess: true }));
@@ -171,6 +171,7 @@ describe("DockerEngine.listJobs", () => {
 			spec({ name: "backyard-jit-2", repo: "me/other", runnerId: 8 }),
 		);
 		docker.exit("backyard-jit-2", 0);
+		docker.images.add("postgres");
 		await docker.runContainer("postgres", {
 			image: "postgres",
 			command: [],
@@ -201,7 +202,7 @@ describe("DockerEngine.listJobs", () => {
 
 describe("DockerEngine.removeLeftovers", () => {
 	test("keeps running jobs, and removes everything of jobs that no longer run", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker);
 		await engine.prepare();
 		const job = (name: string) => spec({ name, dockerAccess: true });
@@ -214,13 +215,14 @@ describe("DockerEngine.removeLeftovers", () => {
 		// A crash while filling the externals.
 		docker.onRun = () => {};
 		await docker.runContainer("backyard-externals-x-fill", {
-			image: "runner",
+			image: TEST_JOB_IMAGE,
 			command: [],
 			env: {},
 			labels: { "backyard.role": "helper" },
 			mounts: [],
 			privileged: false,
 		});
+		docker.images.add("postgres");
 		await docker.runContainer("postgres", {
 			image: "postgres",
 			command: [],
@@ -249,7 +251,7 @@ describe("DockerEngine.removeLeftovers", () => {
 
 describe("DockerEngine.images", () => {
 	test("names the images it starts jobs from, for the window", () => {
-		expect(dockerEngine(new FakeDocker()).images).toEqual({
+		expect(dockerEngine(dockerWithImages()).images).toEqual({
 			job: TEST_JOB_IMAGE,
 			dind: TEST_DIND_IMAGE,
 		});
@@ -258,7 +260,7 @@ describe("DockerEngine.images", () => {
 
 describe("DockerEngine.clearCache", () => {
 	test("removes the repo's cache volume, named in any case, so its next job starts with an empty one", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker);
 		await engine.startJob(spec());
 		await engine.removeJob("backyard-jit-1");
@@ -272,12 +274,12 @@ describe("DockerEngine.clearCache", () => {
 
 	test("is no error for a repo whose jobs never ran", async () => {
 		await expect(
-			dockerEngine(new FakeDocker()).clearCache("me/app"),
+			dockerEngine(dockerWithImages()).clearCache("me/app"),
 		).resolves.toBeUndefined();
 	});
 
 	test("refuses while a job container of the repo mounts it, and keeps it", async () => {
-		const docker = new FakeDocker();
+		const docker = dockerWithImages();
 		const engine = dockerEngine(docker);
 		await engine.startJob(spec());
 

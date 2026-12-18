@@ -119,6 +119,19 @@ describe("FakeContainerEngine", () => {
 		expect(engine.jobs.get("backyard-1")?.spec.dockerAccess).toBe(true);
 	});
 
+	test("refuses a job with Docker access until prepare has succeeded, as the real engine does", async () => {
+		const engine = new FakeContainerEngine();
+		engine.failNext("prepare", new ContainerEngineError("pull failed", 500));
+		await expect(engine.prepare()).rejects.toThrow("pull failed");
+
+		await expect(
+			engine.startJob(spec("backyard-1", { dockerAccess: true })),
+		).rejects.toMatchObject({ name: "ContainerEngineError", status: 0 });
+		expect(engine.jobs.has("backyard-1")).toBe(false);
+		await engine.prepare();
+		await engine.startJob(spec("backyard-1", { dockerAccess: true }));
+	});
+
 	test("isReachable answers what the test sets, and records no call", async () => {
 		const engine = new FakeContainerEngine();
 		expect(await engine.isReachable()).toBe(true);
