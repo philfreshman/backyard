@@ -1,4 +1,5 @@
 import type { WaitingJob } from "../../rules/queue.ts";
+import type { RunnerRelease } from "../../rules/runner-update.ts";
 
 /**
  * All of Backyard's contact with GitHub. The app gets one passed in, so tests
@@ -15,7 +16,7 @@ import type { WaitingJob } from "../../rules/queue.ts";
  * | Secrets        | Read and write | `setRunnerStatusToken`: the repo's public key (read), the secret (write) |
  * | Metadata       | Read-only      | Every fine-grained token has it                                          |
  *
- * `forget` and `rateLimit` need no permission. Every method throws a `GitHubError` when
+ * `runnerReleases`, `forget` and `rateLimit` need no permission. Every method throws a `GitHubError` when
  * GitHub refuses or cannot be reached. When an implementation cannot get its
  * credentials (`OctokitGitHub`'s `token` function throws, say because the
  * keychain is locked), that error reaches the caller unchanged: it is not a
@@ -71,6 +72,12 @@ export interface GitHub {
 	 * the repo's public key as GitHub requires. Needs Secrets: read and write.
 	 */
 	setRunnerStatusToken(repo: RepoName, value: string): Promise<void>;
+	/**
+	 * The latest releases of the GitHub Actions runner (`actions/runner`, a
+	 * public repo), without drafts and pre-releases, so the app can warn
+	 * before the gates' runner is too old. Needs no permission.
+	 */
+	runnerReleases(): Promise<RunnerRelease[]>;
 	/**
 	 * Forgets what the adapter keeps about a repo, such as the answers its
 	 * conditional requests compare with. For a repo removed from Backyard.

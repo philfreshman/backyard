@@ -1049,7 +1049,142 @@ describe("Core status", () => {
 				{ ...repo("me/app"), gate: "online" },
 				{ ...repo("me/site", true), gate: "offline" },
 			],
+			runnerUpdate: null,
 		});
+	});
+
+	test("status names a newer runner and the gates' deadline, 30 days after the first newer release", async () => {
+		const github = new FakeGitHub();
+		github.releases = [
+			{
+				version: newerRunner(2),
+				publishedAt: new Date("2026-11-28T10:00:00Z"),
+			},
+			{
+				version: newerRunner(1),
+				publishedAt: new Date("2026-11-20T10:00:00Z"),
+			},
+			{
+				version: RUNNER_VERSION,
+				publishedAt: new Date("2026-11-01T10:00:00Z"),
+			},
+		];
+		const { core, clock } = coreWith([repo("me/app")], { github });
+
+		await core.start();
+		await until(() => clock.sleeping === 1);
+
+		expect(core.status().runnerUpdate).toEqual({
+			pinned: RUNNER_VERSION,
+			latest: newerRunner(2),
+			deadline: new Date("2026-12-20T10:00:00Z"),
+		});
+	});
+
+	test("asks for the runner's releases once every 12 hours, not every round", async () => {
+		const github = new FakeGitHub();
+		const { core, clock, polls } = coreWith([repo("me/app")], { github });
+		const checks = () =>
+			github.calls.filter(({ method }) => method === "runnerReleases").length;
+		await core.start();
+		await until(() => clock.sleeping === 1);
+		expect(checks()).toBe(1);
+		expect(core.status().runnerUpdate).toBeNull();
+
+		clock.advance(2_000);
+		await until(() => polls() === 2 && clock.sleeping === 1);
+		expect(checks()).toBe(1);
+
+		github.releases = [
+			{
+				version: newerRunner(1),
+				publishedAt: new Date("2026-12-01T09:00:00Z"),
+			},
+		];
+		clock.advance(12 * 60 * 60 * 1000);
+		await until(() => checks() === 2);
+		await until(() => core.status().runnerUpdate !== null);
+	});
+
+	test("a failed check is reported, keeps what the last one found and is tried again an hour later", async () => {
+		const github = new FakeGitHub();
+		github.failNext("runnerReleases", new GitHubError("Bad credentials", 401));
+		const { core, clock, events, polls } = coreWith([repo("me/app")], {
+			github,
+		});
+		const checks = () =>
+			github.calls.filter(({ method }) => method === "runnerReleases").length;
+		await core.start();
+		await until(() => clock.sleeping === 1);
+
+		expect(events).toContainEqual({
+			type: "error",
+			message: "Could not check for a newer runner: Bad credentials",
+		});
+		clock.advance(30 * 60 * 1000);
+		await until(() => polls() === 2 && clock.sleeping === 1);
+		expect(checks()).toBe(1);
+		clock.advance(30 * 60 * 1000);
+		await until(() => checks() === 2);
+	});
+
+	test("asks nothing about the runner once core stops, so a quit never waits for it", async () => {
+		const github = new FakeGitHub();
+		const { core } = coreWith([repo("me/app")], { github });
+
+		await core.start();
+		await core.stop();
+
+		expect(github.calls.map(({ method }) => method)).not.toContain(
+			"runnerReleases",
+		);
+	});
+
+	test("asks nothing about the runner while the API budget is spent", async () => {
+		const github = new FakeGitHub();
+		github.budget = {
+			limit: 5000,
+			remaining: 0,
+			resetAt: new Date("2026-12-01T11:00:00Z"),
+		};
+		const { core, clock } = coreWith([repo("me/app")], { github });
+
+		await core.start();
+		await until(() => clock.sleeping === 1);
+
+		expect(github.calls.map(({ method }) => method)).not.toContain(
+			"runnerReleases",
+		);
+	});
+
+	test("names no runner update once the last repo is removed", async () => {
+		const github = new FakeGitHub();
+		github.releases = [
+			{
+				version: newerRunner(1),
+				publishedAt: new Date("2026-11-28T10:00:00Z"),
+			},
+		];
+		const { core, clock } = coreWith([repo("me/app")], { github });
+		await core.start();
+		await until(() => clock.sleeping === 1);
+		expect(core.status().runnerUpdate).not.toBeNull();
+
+		await core.removeRepo("me/app");
+
+		expect(core.status().runnerUpdate).toBeNull();
+	});
+
+	test("asks nothing about the runner while Backyard serves no repo", async () => {
+		const github = new FakeGitHub();
+		const { core, clock } = coreWith([], { github });
+
+		await core.start();
+		await until(() => clock.sleeping === 1);
+
+		expect(github.calls.map(({ method }) => method)).not.toContain(
+			"runnerReleases",
+		);
 	});
 
 	test("start at login is the app's login item, which a change turns on and off, even while core starts", () => {
@@ -1181,6 +1316,12 @@ const testStep = {
 	startedAt: new Date("2026-12-01T10:00:05Z"),
 	completedAt: null,
 };
+
+/** A runner version `steps` minor versions newer than the pinned one. */
+function newerRunner(steps: number): string {
+	const [major = 0, minor = 0] = RUNNER_VERSION.split(".").map(Number);
+	return `${major}.${minor + steps}.0`;
+}
 
 /** A queued job of a push to me/app. */
 function pushJob(id: number, queuedAt: string) {

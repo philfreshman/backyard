@@ -129,6 +129,38 @@ describe("runs", () => {
 		});
 	});
 
+	test("runnerReleases lists the runner's releases without drafts and pre-releases", async () => {
+		const { http, github } = setup();
+		http.on(
+			"GET",
+			"/repos/actions/runner/releases?per_page=30",
+			json(200, [
+				{
+					tag_name: "v2.340.0",
+					draft: true,
+					prerelease: false,
+					published_at: null,
+				},
+				{
+					tag_name: "v2.339.1",
+					draft: false,
+					prerelease: true,
+					published_at: "2026-12-10T10:00:00Z",
+				},
+				{
+					tag_name: "v2.339.0",
+					draft: false,
+					prerelease: false,
+					published_at: "2026-12-01T10:00:00Z",
+				},
+			]),
+		);
+
+		expect(await github.runnerReleases()).toEqual([
+			{ version: "2.339.0", publishedAt: new Date("2026-12-01T10:00:00Z") },
+		]);
+	});
+
 	test("getJob reads the job's result, its runner and its times", async () => {
 		const { http, github } = setup();
 		http.on(

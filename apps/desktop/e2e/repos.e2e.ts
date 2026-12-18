@@ -46,6 +46,70 @@ test("lists each repo with its gate, its token status and its Docker access", as
 	]);
 });
 
+test.describe("the runner update", () => {
+	const NOW = new Date("2026-12-11T10:00:00Z");
+	const update = (deadline: string) => ({
+		pinned: "2.338.2",
+		latest: "2.340.0",
+		deadline: new Date(deadline),
+	});
+
+	test.beforeEach(async ({ page }) => {
+		await page.clock.setFixedTime(NOW);
+	});
+
+	test("warns before the deadline, with how many days are left and what to run", async ({
+		page,
+		core,
+	}) => {
+		await core.open("/repos", {
+			status: {
+				repos: [{ ...app, gate: "online" }],
+				runnerUpdate: update("2026-12-20T10:00:00Z"),
+			},
+		});
+
+		const warning = page.getByRole("status", { name: "runner update" });
+		await expect(warning).toHaveText(
+			[
+				"! runner 2.340.0 is out; the gates run 2.338.2",
+				"they must run it by 2026-12-20 (9 days left), or jobs may all go to github",
+				"# move the job image to it (JOB_IMAGE in docker.ts), then: bun run app:install",
+			].join(""),
+		);
+		await expect(warning).toHaveClass(/tone-waiting/);
+	});
+
+	test("says the gates may no longer work once the deadline has passed", async ({
+		page,
+		core,
+	}) => {
+		await core.open("/repos", {
+			status: { runnerUpdate: update("2026-12-09T10:00:00Z") },
+		});
+
+		const warning = page.getByRole("status", { name: "runner update" });
+		await expect(warning).toContainText(
+			"they had to run it by 2026-12-09, so they may no longer work and jobs may all go to github",
+		);
+		await expect(warning).toHaveClass(/tone-failed/);
+	});
+
+	test("shows nothing while the gates run the newest runner", async ({
+		page,
+		core,
+	}) => {
+		await core.open("/repos", {
+			status: { repos: [{ ...app, gate: "online" }] },
+		});
+
+		await expect(rows(page)).toHaveCount(1);
+		await expect(
+			page.getByRole("status", { name: "runner update" }),
+		).toHaveCount(0);
+	});
+});
+
 test("pauses a repo, and resumes it", async ({ page, core }) => {
 	await core.open("/repos", {
 		status: { repos: [{ ...app, gate: "online" }] },

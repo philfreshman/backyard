@@ -182,6 +182,35 @@ describe("status", () => {
 	});
 });
 
+describe("status with a newer runner", () => {
+	test.each([
+		[5.5, "must run it by DAY (6 days left)"],
+		[0.5, "must run it by DAY (1 day left)"],
+		[-2, "had to run it by DAY, so they may no longer work"],
+	])("%s days before the deadline says so", async (days, when) => {
+		const deadline = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+		await fakeApp((message) =>
+			message.type === "status"
+				? ok({
+						...status,
+						runnerUpdate: {
+							pinned: "2.338.2",
+							latest: "2.340.0",
+							deadline: deadline.toISOString(),
+						},
+					})
+				: ok(jobs),
+		);
+
+		const { code, stdout } = await cli(["status"]);
+
+		expect(code).toBe(0);
+		expect(stdout.split("\n")[3]).toBe(
+			`Runner: 2.340.0 is out; the gates run 2.338.2 and ${when.replace("DAY", deadline.toLocaleDateString("en-CA"))}. Move the job image to it (JOB_IMAGE in docker.ts), then run bun run app:install.`,
+		);
+	});
+});
+
 function failed(code: string, message: string) {
 	return { ok: false, error: { code, message } };
 }

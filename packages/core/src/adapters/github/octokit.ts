@@ -1,6 +1,7 @@
 import { Octokit } from "@octokit/core";
 import sodium from "libsodium-wrappers";
 import { runnerCanTake } from "../../rules/labels.ts";
+import type { RunnerRelease } from "../../rules/runner-update.ts";
 import {
 	type GitHub,
 	GitHubError,
@@ -45,6 +46,9 @@ export interface OctokitGitHubOptions {
 }
 
 const PER_PAGE = 100;
+
+/** Where the GitHub Actions runner is released. */
+const RUNNER_REPO = "actions/runner";
 
 /** How long a request waits for GitHub's answer by default. */
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -382,6 +386,29 @@ export class OctokitGitHub implements GitHub {
 					headers,
 				},
 			),
+		);
+	}
+
+	async runnerReleases(): Promise<RunnerRelease[]> {
+		const data = await this.#call(RUNNER_REPO, (headers) =>
+			this.#octokit.request("GET /repos/{owner}/{repo}/releases", {
+				...params(RUNNER_REPO),
+				// About a year of releases: a pin older than all of them would get
+				// a later deadline than the real one, which a build that old has
+				// long passed anyway.
+				per_page: 30,
+				headers,
+			}),
+		);
+		return data.flatMap((release) =>
+			release.draft || release.prerelease || !release.published_at
+				? []
+				: [
+						{
+							version: release.tag_name.replace(/^v/, ""),
+							publishedAt: new Date(release.published_at),
+						},
+					],
 		);
 	}
 

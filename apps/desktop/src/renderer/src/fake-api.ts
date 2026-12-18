@@ -348,6 +348,7 @@ export function statusWith(changes: Partial<Status> = {}): Status {
 		},
 		startAtLogin: false,
 		repos: [],
+		runnerUpdate: null,
 		...changes,
 	};
 }
