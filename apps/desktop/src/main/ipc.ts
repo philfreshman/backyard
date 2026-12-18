@@ -1,5 +1,5 @@
 import type { CoreEvent } from "@backyard/core";
-import { CALL_CHANNEL, EVENT_CHANNEL } from "../shared/api.ts";
+import { CALL_CHANNEL, EVENT_CHANNEL, OPEN_CHANNEL } from "../shared/api.ts";
 
 /** What `serveCalls` reads of an IPC call: the frame it came from. */
 export interface CallEvent {
@@ -64,4 +64,12 @@ export function forwardEvents(
 ): void {
 	const stop = core.onEvent((event) => contents.send(EVENT_CHANNEL, { event }));
 	contents.once("destroyed", stop);
+}
+
+/** Asks the window to show the screen of `path`, such as `/jobs/<container>`. */
+export function openScreen(
+	contents: Pick<EventReceiver, "send">,
+	path: string,
+): void {
+	contents.send(OPEN_CHANNEL, path);
 }

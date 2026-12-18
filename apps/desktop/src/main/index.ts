@@ -17,17 +17,27 @@ import {
 	BrowserWindow,
 	ipcMain,
 	Menu,
+	type NativeImage,
+	nativeImage,
 	nativeTheme,
 	powerSaveBlocker,
 	safeStorage,
 	shell,
+	Tray,
 } from "electron";
 import { runHost } from "./host.ts";
-import { forwardEvents, serveCalls } from "./ipc.ts";
+import { forwardEvents, openScreen, serveCalls } from "./ipc.ts";
 import { powerSaveKeepAwake } from "./keep-awake.ts";
+import {
+	keepMenuBar,
+	type MenuBar,
+	type MenuBarTray,
+} from "./keep-menu-bar.ts";
 import { chooseLoginItem } from "./login-item.ts";
+import { drawIcon } from "./menu-bar-icon.ts";
+import type { MenuBarIcon } from "./menu-bar.ts";
 import { guardWindow, windowPreferences } from "./window-security.ts";
-import { keepWindow } from "./window.ts";
+import { type AppWindow, keepWindow } from "./window.ts";
 
 const data = chooseDataFolder();
 
@@ -71,18 +81,40 @@ void runHost({
 			]),
 		),
 	showWindow: (core) => {
+		const show = keepWindow(app, (path) => openWindow(core, path));
+		const menuBar: MenuBar = keepMenuBar({
+			core,
+			createTray: openTray,
+			open: (path) => {
+				// The app is in the background when its menu bar icon is clicked.
+				app.focus({ steal: true });
+				show(path);
+			},
+			quit: () => app.quit(),
+			log: (line) => console.log(line),
+		});
 		serveCalls(ipcMain, {
 			page,
-			answer: (input) => answerMessage(core, input),
+			answer: async (input) => {
+				const answer = await answerMessage(core, input);
+				// A change from the window, such as turning the icon on, shows at
+				// once. Reads, such as the job log every second, change nothing.
+				if (!isRead(input)) menuBar.refresh();
+				return answer;
+			},
 		});
-		keepWindow(app, () => openWindow(core));
+		// Once Backyard quits, the icon goes: its menu could open no window.
+		app.on("before-quit", () => menuBar.stop());
 	},
 	signals: process,
 	log: (line) => console.log(line),
 });
 
-/** Opens the main window on Backyard's page, with core's events going to it. */
-function openWindow(core: Core): BrowserWindow {
+/**
+ * Opens the main window on Backyard's page, at the screen of `path` when
+ * given, with core's events going to it.
+ */
+function openWindow(core: Core, path?: string): AppWindow {
 	const window = new BrowserWindow({
 		title: "backyard",
 		width: 1280,
@@ -99,8 +131,48 @@ function openWindow(core: Core): BrowserWindow {
 	guardWindow(window.webContents, (url) => void shell.openExternal(url));
 	forwardEvents(core, window.webContents);
 	window.once("ready-to-show", () => window.show());
-	void window.loadURL(page);
-	return window;
+	// The window's screens live in the hash (see "Window stack" in docs/app.md).
+	void window.loadURL(path === undefined ? page : `${page}#${path}`);
+	return {
+		show: () => window.show(),
+		open: (screen) => openScreen(window.webContents, screen),
+		once: (event, listener) => window.once(event, listener),
+	};
+}
+
+/** The window's calls that only read core. */
+const READS = new Set(["status", "list-jobs", "job-log", "list-history"]);
+
+function isRead(input: unknown): boolean {
+	const type = (input as { type?: unknown } | null)?.type;
+	return typeof type === "string" && READS.has(type);
+}
+
+/** The menu bar icon's images, each drawn once. */
+const trayImages = new Map<MenuBarIcon, NativeImage>();
+
+function trayImage(icon: MenuBarIcon): NativeImage {
+	let image = trayImages.get(icon);
+	if (!image) {
+		const { pixels, ...size } = drawIcon(icon);
+		image = nativeImage.createFromBitmap(Buffer.from(pixels), size);
+		image.setTemplateImage(true);
+		trayImages.set(icon, image);
+	}
+	return image;
+}
+
+/** Puts Backyard's icon in the menu bar. */
+function openTray(icon: MenuBarIcon): MenuBarTray {
+	const tray = new Tray(trayImage(icon));
+	return {
+		setIcon: (next) => tray.setImage(trayImage(next)),
+		// Digits of one width, so the title does not jump as the counts change.
+		setTitle: (title) => tray.setTitle(title, { fontType: "monospacedDigit" }),
+		setToolTip: (toolTip) => tray.setToolTip(toolTip),
+		setMenu: (items) => tray.setContextMenu(Menu.buildFromTemplate(items)),
+		destroy: () => tray.destroy(),
+	};
 }
 
 /** The data folder, or the reason it cannot be used and an exit. */

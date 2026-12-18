@@ -1,11 +1,16 @@
 import type { Status } from "@backyard/core";
+import { Toggle } from "@base-ui/react/toggle";
+import { ToggleGroup } from "@base-ui/react/toggle-group";
 import type { BackyardApi } from "../../../shared/api.ts";
-import { SettingsSection } from "./settings-section.tsx";
+import { useSettingChange } from "./setting-change.ts";
+import { SettingRow, SettingsSection } from "./settings-section.tsx";
 import { SwitchSetting } from "./switch-setting.tsx";
+
+type AppSettingsValues = Status["settings"]["app"];
 
 interface AppSettingsProps {
 	api: BackyardApi;
-	app: Status["settings"]["app"];
+	app: AppSettingsValues;
 	startAtLogin: boolean;
 }
 
@@ -51,8 +56,59 @@ export function AppSettings({ api, app, startAtLogin }: AppSettingsProps) {
 					type: "set-settings",
 					settings: { app: { menuBarIcon } },
 				})}
-				hint="a small summary of what runs, in the macos menu bar · not built yet (#38)"
+				hint="a small summary of what runs, with pause and quit, in the macos menu bar"
 			/>
+			{app.menuBarIcon && <MenuBarShows api={api} app={app} />}
 		</SettingsSection>
+	);
+}
+
+type Shows = AppSettingsValues["menuBarShows"];
+
+const showsLabels: Record<Shows, string> = {
+	icon: "icon only",
+	running: "running",
+	"running-waiting": "running/waiting",
+};
+
+const showsHints: Record<Shows, string> = {
+	icon: "only the icon, whatever runs",
+	running: "how many jobs run, next to the icon",
+	"running-waiting": "how many jobs run and wait, as 2/1, next to the icon",
+};
+
+/** What the menu bar icon shows next to it. */
+function MenuBarShows({
+	api,
+	app,
+}: {
+	api: BackyardApi;
+	app: AppSettingsValues;
+}) {
+	const { change, error, pending } = useSettingChange(api);
+	const choose = ([menuBarShows]: Shows[]) => {
+		// Pressing the chosen one again chooses none: nothing changes.
+		if (menuBarShows) void change({ app: { menuBarShows } });
+	};
+	return (
+		<SettingRow
+			label="menu bar icon shows"
+			error={error}
+			hint={showsHints[app.menuBarShows]}
+		>
+			<ToggleGroup
+				aria-label="menu bar icon shows"
+				className="segments"
+				value={[app.menuBarShows]}
+				onValueChange={choose}
+				disabled={pending}
+			>
+				{(Object.keys(showsLabels) as Shows[]).map((shows) => (
+					<Toggle key={shows} value={shows} className="segment">
+						{showsLabels[shows]}
+					</Toggle>
+				))}
+			</ToggleGroup>
+		</SettingRow>
 	);
 }

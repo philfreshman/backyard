@@ -8,6 +8,7 @@ import {
 	type BackyardApi,
 	CALL_CHANNEL,
 	EVENT_CHANNEL,
+	OPEN_CHANNEL,
 } from "../shared/api.ts";
 
 type Listener = (event: unknown, ...args: unknown[]) => void;
@@ -47,6 +48,16 @@ export function createBackyardApi(ipc: WindowIpc): BackyardApi {
 			// which must not cross the bridge to the page.
 			return () => {
 				ipc.removeListener(EVENT_CHANNEL, receive);
+			};
+		},
+		onOpen(listener) {
+			const receive: Listener = (_event, path) => {
+				// Only a screen's path; anything else is left out.
+				if (typeof path === "string" && path.startsWith("/")) listener(path);
+			};
+			ipc.on(OPEN_CHANNEL, receive);
+			return () => {
+				ipc.removeListener(OPEN_CHANNEL, receive);
 			};
 		},
 	};
