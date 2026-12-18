@@ -39,8 +39,14 @@ export interface MenuBarActions {
 /** At most this many running jobs, and as many waiting ones, are listed. */
 const MAX_LISTED = 8;
 
-/** A longer label is cut, so a long job name cannot widen the menu without end. */
+/**
+ * A longer label is cut, so a long job name or error cannot widen the menu
+ * without end.
+ */
 const MAX_LABEL = 56;
+
+/** Splits a label into characters as the eye sees them, for cutting it. */
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /** The state of Backyard as the icon shows it, and why for offline and error. */
 export function menuBarState(status: Status): {
@@ -114,7 +120,8 @@ export function menuBarView(
 		title: menuBarTitle(status.settings.app.menuBarShows, status.load),
 		toolTip: `backyard · ${headline}`,
 		items: [
-			{ label: `backyard · ${headline}`, enabled: false },
+			// The tooltip keeps the whole headline, so a cut error can still be read.
+			{ label: fit(`backyard · ${headline}`, MAX_LABEL), enabled: false },
 			{ label: describeLoad(status), enabled: false },
 			...jobItems(jobs, now, actions),
 			{ type: "separator" },
@@ -209,9 +216,19 @@ function shortName(repo: string): string {
 
 /** `text`, cut to fit, then `tail`. */
 function cut(text: string, tail: string): string {
-	const room = MAX_LABEL - tail.length - 3;
-	const fitted = text.length > room ? `${text.slice(0, room - 1)}…` : text;
-	return `${fitted}   ${tail}`;
+	return `${fit(text, MAX_LABEL - tail.length - 3)}   ${tail}`;
+}
+
+/** `text`, or its start and `…` when it is longer than `room` characters. */
+function fit(text: string, room: number): string {
+	// Not `slice`, which counts UTF-16 units and would cut an emoji in half.
+	const characters = Array.from(
+		graphemes.segment(text),
+		(entry) => entry.segment,
+	);
+	return characters.length > room
+		? `${characters.slice(0, room - 1).join("")}…`
+		: text;
 }
 
 /** How long since `start`: `02:41`, or `1:02:41` from an hour on. */
