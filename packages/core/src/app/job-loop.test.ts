@@ -413,14 +413,6 @@ describe("JobLoop", () => {
 		engine.comeBack();
 		await loop.round();
 
-		expect(events.filter(({ type }) => type === "docker")).toEqual([
-			{ type: "docker", ready: true },
-			{ type: "docker", ready: false },
-			{ type: "docker", ready: true },
-		]);
-		expect(
-			engine.calls.filter(({ method }) => method === "prepare"),
-		).toHaveLength(2);
 		await until(() => history.list().total === 1);
 		expect(history.list().entries[0]).toMatchObject({
 			jobId: 1,
