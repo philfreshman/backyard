@@ -154,7 +154,10 @@ test("pages through the jobs: core answers 50 at a time, and load more asks for 
 	// The window asks core for one page at a time, never for every job.
 	const asked = core.sent("list-history");
 	expect(asked).toContainEqual(
-		expect.objectContaining({ offset: 50, limit: 50 }),
+		expect.objectContaining({
+			after: expect.objectContaining({ id: 11 }),
+			limit: 50,
+		}),
 	);
 	for (const { limit } of asked) expect(limit).toBeLessThanOrEqual(50);
 });
@@ -177,6 +180,23 @@ test("a job that finishes comes in at the top, with no job shown twice on the pa
 	await expect(jobNames(page).first()).toHaveText("CI › job 61");
 	await expect(jobNames(page).nth(50)).toHaveText("CI › job 11");
 	await expect(jobNames(page).last()).toHaveText("CI › job 1");
+});
+
+test("a job that finishes just before load more moves no job onto the next page", async ({
+	page,
+	core,
+}) => {
+	await core.open("/history", { history: jobsDownFrom(60) });
+	await expect(rows(page)).toHaveCount(50);
+
+	// Recorded with no event yet, as when load more comes first.
+	core.addHistory(finished(61, "job 61", "failed", 1000));
+	await page.getByRole("button", { name: "load more ↓" }).click();
+
+	await expect(jobNames(page).last()).toHaveText("CI › job 1");
+	await expect(rows(page)).toHaveCount(60);
+	await expect(jobNames(page).nth(49)).toHaveText("CI › job 11");
+	await expect(jobNames(page).nth(50)).toHaveText("CI › job 10");
 });
 
 test("the log link of a job far down the history opens its detail with how it ended", async ({

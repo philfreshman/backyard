@@ -6,9 +6,14 @@ import { useTokenForm } from "../token-form.ts";
  * keeps encrypted and sets as a secret in every repo it serves. The token
  * is read from the field only when the form is sent, and the field is
  * cleared at once: the window keeps it nowhere, and core never answers it.
+ * When core kept the token but could not set the secret in some repos, it
+ * names them; the table says why for each.
  */
 export function RunnerStatusToken({ api }: { api: BackyardApi }) {
-	const { save, error, pending, saved } = useTokenForm(api, "runnerStatus");
+	const { save, error, pending, saved, failedRepos } = useTokenForm(
+		api,
+		"runnerStatus",
+	);
 	return (
 		<form
 			aria-label="RUNNER_STATUS_TOKEN"
@@ -35,6 +40,11 @@ export function RunnerStatusToken({ api }: { api: BackyardApi }) {
 			{error && (
 				<p role="alert" className="repo-form-line tone-failed">
 					{error}
+				</p>
+			)}
+			{failedRepos.length > 0 && (
+				<p role="alert" className="repo-form-line tone-failed">
+					! saved, but the secret is not set in {failedRepos.join(", ")}
 				</p>
 			)}
 			{saved && (

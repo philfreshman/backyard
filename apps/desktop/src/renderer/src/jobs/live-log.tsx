@@ -92,13 +92,7 @@ export function LiveLog({ api, container }: LiveLogProps) {
 					/>
 					wrap
 				</label>
-				<button
-					type="button"
-					className="log-button"
-					onClick={() => void copyLog(log.lines, log.count)}
-				>
-					copy
-				</button>
+				<CopyButton lines={log.lines} count={log.count} />
 				<input
 					type="search"
 					aria-label="search log"
@@ -189,6 +183,34 @@ function useSearch(lines: readonly LogLine[], count: number) {
 		setCurrent((current + step + matches.length) % matches.length);
 	};
 	return { query, setQuery, matches, current, onKeyDown };
+}
+
+/** "copy", and why the clipboard refused it when it did. */
+function CopyButton({
+	lines,
+	count,
+}: {
+	lines: readonly LogLine[];
+	count: number;
+}) {
+	const [error, setError] = useState<string>();
+	const copy = () =>
+		copyLog(lines, count).then(
+			() => setError(undefined),
+			(failure: Error) => setError(failure.message),
+		);
+	return (
+		<>
+			<button type="button" className="log-button" onClick={() => void copy()}>
+				copy
+			</button>
+			{error && (
+				<span role="alert" className="tone-failed">
+					! could not copy: {error}
+				</span>
+			)}
+		</>
+	);
 }
 
 /** Puts the log's text on the clipboard as the window shows it: no times, no terminal codes. */

@@ -236,6 +236,25 @@ describe("the control socket carries each message to core", () => {
 		});
 	});
 
+	test("list-history pages after a job given by when it finished and its id", async () => {
+		const { history } = await serve();
+		history.add(finished("lint", "2026-12-01T10:00:00Z"));
+		const test = history.add(finished("test", "2026-12-01T10:05:00Z"));
+		history.add(finished("e2e", "2026-12-01T10:10:00Z"));
+
+		const answer = answerSchema("list-history").parse(
+			await ask({
+				type: "list-history",
+				after: { finishedAt: "2026-12-01T10:05:00.000Z", id: test.id },
+			}),
+		);
+
+		expect(answer).toMatchObject({
+			ok: true,
+			result: { entries: [{ job: "lint" }], total: 3 },
+		});
+	});
+
 	test("list-history names every repo the history holds jobs of, whatever the filters", async () => {
 		const { history } = await serve();
 		const ofRepo = (repo: string) =>

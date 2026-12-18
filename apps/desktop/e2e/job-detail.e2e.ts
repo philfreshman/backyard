@@ -182,6 +182,26 @@ test("wraps long lines when you ask, and copies the log as it shows", async ({
 		.toBe(`first\n${long}`);
 });
 
+test("says so when the clipboard refuses the copy", async ({ page, core }) => {
+	await core.open(`/jobs/${CONTAINER}`, {
+		jobs: onlyRunning(running(1, "10:00:00", { name: "test" })),
+		logs: { [CONTAINER]: logOf(["first"]) },
+	});
+	await expect(page.getByRole("listitem")).toContainText(["first"]);
+	await page.evaluate(() => {
+		navigator.clipboard.writeText = () =>
+			Promise.reject(
+				new DOMException("Write permission denied.", "NotAllowedError"),
+			);
+	});
+
+	await page.getByRole("button", { name: "copy" }).click();
+
+	await expect(page.getByRole("alert")).toHaveText(
+		"! could not copy: Write permission denied.",
+	);
+});
+
 test("opens the job on GitHub", async ({ page, core }) => {
 	await core.open(`/jobs/${CONTAINER}`, {
 		jobs: onlyRunning(running(1, "10:00:00", { name: "test" })),

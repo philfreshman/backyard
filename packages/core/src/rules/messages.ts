@@ -282,8 +282,8 @@ const requestSchemas = {
 	 * A page of the finished jobs, newest first: those of `repo`, with
 	 * `result`, run in `place` and with the log of `container`; a filter not
 	 * given matches every job.
-	 * Skips the `offset` newest and answers at most `limit`. Answers
-	 * `historyPageSchema`.
+	 * With `after`, only the jobs after that one; skips the `offset` newest
+	 * of them and answers at most `limit`. Answers `historyPageSchema`.
 	 */
 	"list-history": z.strictObject({
 		type: z.literal("list-history"),
@@ -294,6 +294,11 @@ const requestSchemas = {
 		container: containerNameSchema.optional(),
 		limit: z.int().min(1).max(200).default(50),
 		offset: z.int().nonnegative().default(0),
+		/**
+		 * The last job of the page before: the page starts after it, so a job
+		 * that finished in between does not move a job onto two pages.
+		 */
+		after: z.object({ finishedAt: dateSchema, id: z.int() }).optional(),
 	}),
 	/**
 	 * Adds a repo: sets its `RUNNER_STATUS_TOKEN` secret, registers its gate

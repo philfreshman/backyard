@@ -14,26 +14,30 @@ const PAGE_SIZE = 50;
 /**
  * The finished jobs that match `filters`, newest first, a page of
  * `list-history` at a time: core filters and pages them in SQLite, so the
- * window holds only the pages it asked for.
+ * window holds only the pages it asked for. Each page starts after the last
+ * job of the page before, so a job that finishes in between puts no job on
+ * two pages.
  */
 export function historyPagesQuery(api: BackyardApi, filters: HistoryFilters) {
 	return infiniteQueryOptions({
 		queryKey: ["history", "pages", filters],
-		queryFn: ({ pageParam: offset }) =>
-			callCore(api, {
+		queryFn: ({ pageParam: after }) =>
+			callCore<HistoryRequest>(api, {
 				type: "list-history",
 				...filters,
 				limit: PAGE_SIZE,
-				offset,
+				offset: 0,
+				after,
 			}),
-		initialPageParam: 0,
-		// The next page starts after the jobs shown so far, until all are.
+		initialPageParam: undefined as HistoryRequest["after"],
 		getNextPageParam: (last, pages) => {
 			const shown = pages.reduce(
 				(count, page) => count + page.entries.length,
 				0,
 			);
-			return shown < last.total ? shown : undefined;
+			const lastShown = last.entries.at(-1);
+			if (lastShown === undefined || shown >= last.total) return undefined;
+			return { finishedAt: lastShown.finishedAt, id: lastShown.id };
 		},
 		retry: false,
 	});
