@@ -306,6 +306,38 @@ describe("menuBarView", () => {
 		expect(label?.length).toBe(56);
 	});
 
+	test("cuts a long error in the menu, and keeps all of it in the tooltip", () => {
+		const error = `cannot create ${"/very/long/path".repeat(10)}`;
+
+		const view = menuBarView(
+			statusWith({ state: "failed", error }),
+			noJobs,
+			NOW,
+			actions(),
+		);
+
+		const headline = labels(view.items)[0];
+		expect(headline).toMatch(/^backyard · ✕ error: cannot create \/very.*…$/);
+		expect(headline?.length).toBe(56);
+		expect(view.toolTip).toBe(`backyard · ✕ error: ${error}`);
+	});
+
+	test("counts an emoji as one character and never cuts one in half", () => {
+		const jobs: JobList = {
+			running: [],
+			waiting: [waitingJob(1, "me/app", "👍🏽".repeat(100), ago(1))],
+		};
+
+		const { items } = menuBarView(statusWith(), jobs, NOW, actions());
+
+		const label = labels(items).find((entry) => entry.startsWith("◷")) ?? "";
+		expect(label).toMatch(/^◷ app · (?:👍🏽)+…   waiting 00:01$/u);
+		const segmenter = new Intl.Segmenter(undefined, {
+			granularity: "grapheme",
+		});
+		expect(Array.from(segmenter.segment(label))).toHaveLength(56);
+	});
+
 	test("pause and resume reach core; pause only while core runs", () => {
 		const act = actions();
 		const running = menuBarView(statusWith(), noJobs, NOW, act);
