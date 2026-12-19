@@ -4,13 +4,16 @@ backyard-ci talks to GitHub through its own GitHub App. The source of truth for 
 [`worker/src/github/app-manifest.ts`](../worker/src/github/app-manifest.ts); this page explains
 them and how to register the App.
 
+The App is registered as [backyard-ci](https://github.com/apps/backyard-ci). Its `<worker-url>` is
+`https://backyard-ci.philipswiezak.workers.dev`.
+
 ## Permissions
 
 Repository permissions only. No organization or account permissions.
 
 | Permission     | Access       | Why                                                             |
 | -------------- | ------------ | --------------------------------------------------------------- |
-| Actions        | Read         | Read workflow runs; cancel refused runs and re-run offline ones |
+| Actions        | Read & write | Read workflow runs; cancel refused runs and re-run offline ones |
 | Administration | Read & write | Generate just-in-time (JIT) runner configs for approved runs    |
 | Contents       | Read         | Later: parse a job's `container:` and `services:`               |
 | Metadata       | Read         | Mandatory for every GitHub App                                  |

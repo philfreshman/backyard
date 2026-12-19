@@ -8,7 +8,7 @@ describe("appManifest", () => {
 
   it("requests exactly the repository permissions backyard-ci needs", () => {
     expect(manifest.default_permissions).toEqual({
-      actions: "read",
+      actions: "write",
       administration: "write",
       contents: "read",
       metadata: "read",
