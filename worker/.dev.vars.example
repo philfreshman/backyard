@@ -1,0 +1,6 @@
+# Copy to .dev.vars for `wrangler dev`. In production use `wrangler secret put <NAME>`.
+GITHUB_APP_ID=
+GITHUB_APP_PRIVATE_KEY=
+GITHUB_WEBHOOK_SECRET=
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
