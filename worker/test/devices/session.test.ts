@@ -155,6 +155,20 @@ describe("heartbeat", () => {
   });
 });
 
+describe("disconnecting without a close code", () => {
+  it("goes offline and accepts the next connection", async () => {
+    const device = await registeredDevice();
+    const first = await connectAuthenticated(device);
+
+    first.socket.close();
+    await first.closed;
+
+    await vi.waitFor(async () => expect(await deviceSession(device.id).isOnline()).toBe(false));
+    await connectAuthenticated(device);
+    expect(await deviceSession(device.id).isOnline()).toBe(true);
+  });
+});
+
 describe("reconnecting", () => {
   it("works with the same key, without relinking", async () => {
     const device = await registeredDevice();
@@ -178,6 +192,20 @@ describe("reconnecting", () => {
     expect((await stale.closed).code).toBe(CloseCode.Replaced);
     await deviceSession(device.id).pushJob(job);
     expect(await fresh.next()).toEqual({ type: "job", ...job });
+  });
+});
+
+describe("replaced connections", () => {
+  it("sends to the new connection while the replaced one is still closing", async () => {
+    const device = await registeredDevice();
+    const stale = await connectAuthenticated(device);
+    const fresh = await connectAuthenticated(device);
+
+    // No waiting for the replaced socket to finish closing.
+    expect(await deviceSession(device.id).pushJob(job)).toBe(true);
+
+    expect(await fresh.next()).toEqual({ type: "job", ...job });
+    expect((await stale.closed).code).toBe(CloseCode.Replaced);
   });
 });
 

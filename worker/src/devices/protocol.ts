@@ -13,6 +13,7 @@ export const OFFLINE_AFTER_MS = 3 * HEARTBEAT_INTERVAL_MS;
 export const AUTH_TIMEOUT_MS = 10_000;
 
 export const CloseCode = {
+  Normal: 1000,
   AuthenticationFailed: 4001,
   Replaced: 4002,
   Timeout: 4003,

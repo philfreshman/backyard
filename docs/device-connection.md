@@ -48,9 +48,10 @@ key; no relinking. A newly authenticated socket replaces any older one, which is
 
 ## Close codes
 
-| Code   | Meaning                            |
-| ------ | ---------------------------------- |
-| `1003` | Unsupported message                |
-| `4001` | Authentication failed              |
-| `4002` | Replaced by a newer connection     |
-| `4003` | Timed out (handshake or heartbeat) |
+| Code   | Meaning                                                          |
+| ------ | ---------------------------------------------------------------- |
+| `1000` | Answer to a device's close without a sendable code (e.g. `1005`) |
+| `1003` | Unsupported message                                              |
+| `4001` | Authentication failed                                            |
+| `4002` | Replaced by a newer connection                                   |
+| `4003` | Timed out (handshake or heartbeat)                               |
