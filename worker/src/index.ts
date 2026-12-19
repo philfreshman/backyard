@@ -61,8 +61,8 @@ const routes: Record<string, Partial<Record<string, Handler>>> = {
   },
   "/github/setup": { GET: (request, env) => linkRoutes(linkDependencies(env)).setup(request) },
   "/links/confirm": { POST: (request, env) => linkRoutes(linkDependencies(env)).confirm(request) },
-  "/devices/connect": { GET: connectDevice },
   "/links/unlink": { POST: (request, env) => linkRoutes(linkDependencies(env)).unlink(request) },
+  "/devices/connect": { GET: connectDevice },
 };
 
 export default {

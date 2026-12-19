@@ -72,8 +72,10 @@ export class DeviceSession extends DurableObject<Env> {
     if (message.type === "ping") send(socket, { type: "pong" });
   }
 
+  /** Completes the closing handshake the device started. */
   override async webSocketClose(socket: WebSocket, code: number, reason: string): Promise<void> {
-    socket.close(code, reason);
+    // Codes like 1005 ("no code given") and 1006 (abnormal) may be received but never sent.
+    socket.close(canSend(code) ? code : CloseCode.Normal, reason);
   }
 
   /** Closes sockets that missed their deadline and schedules the next check. */
@@ -141,5 +143,8 @@ const attachment = (socket: WebSocket) => socket.deserializeAttachment() as Conn
 
 const deadline = ({ authenticated, lastSeen }: Connection) =>
   lastSeen + (authenticated ? OFFLINE_AFTER_MS : AUTH_TIMEOUT_MS);
+
+/** Close codes `WebSocket.close()` accepts. */
+const canSend = (code: number) => code === CloseCode.Normal || (code >= 3000 && code <= 4999);
 
 const send = (socket: WebSocket, message: WorkerMessage) => socket.send(JSON.stringify(message));
