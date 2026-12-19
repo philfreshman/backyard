@@ -5,16 +5,19 @@ mod keychain;
 mod tray;
 
 use backyard_core::connection::{
-    self, ConnectionSettings, ConnectionStatus, RunApproval, WorkerEvent,
+    self, ConnectionSettings, ConnectionStatus, DeviceMessage, JobAssignment, RunApproval,
+    WorkerEvent,
 };
 use backyard_core::device_key;
 use backyard_core::engine::{self, EngineChoice, EngineStatus, Platform};
+use backyard_core::executor::{self, DockerContainers};
 use backyard_core::images::{
     self, DockerImages, Ensured, ImageCache, Prefetcher, Pruned, PulledImagesFile,
 };
 use backyard_core::install::InstallFlow;
 use backyard_core::linking::Linker;
 use backyard_core::links::{LinkedInstallation, LinksFile};
+use backyard_core::runner_version::{RunnerVersions, LATEST_RELEASE_URL};
 use backyard_core::settings::{Settings, SettingsFile};
 use backyard_core::worker_client::{WorkerClient, DEFAULT_WORKER_URL};
 use serde::Serialize;
@@ -39,6 +42,9 @@ struct AppState {
     prefetcher: Prefetcher,
     /// The images the app pulled: the only ones it lists and prunes.
     pulled_images: Mutex<PulledImagesFile>,
+    runner_versions: RunnerVersions,
+    /// Reports for the worker, sent once the device is online.
+    to_worker: mpsc::UnboundedSender<DeviceMessage>,
 }
 
 #[derive(Serialize)]
@@ -166,15 +172,19 @@ fn load_pulled_images(state: &AppState) -> Result<std::collections::BTreeSet<Str
 
 /// The images of the engine chosen in Settings.
 fn docker_images(state: &AppState) -> Result<DockerImages, String> {
-    let choice = load_settings(state)?.engine;
-    let socket = engine::resolve(&choice, &detect_engines()).map_err(|e| e.to_string())?;
-    Ok(DockerImages::new(
-        engine::connect(&socket).map_err(|e| e.to_string())?,
-    ))
+    Ok(DockerImages::new(docker(state)?))
 }
 
-/// Pulls the image of each run `pick` approves, so the job can start right away.
-fn prepare_images(app: AppHandle, mut events: mpsc::UnboundedReceiver<WorkerEvent>) {
+/// A client for the engine chosen in Settings.
+fn docker(state: &AppState) -> Result<bollard::Docker, String> {
+    let choice = load_settings(state)?.engine;
+    let socket = engine::resolve(&choice, &detect_engines()).map_err(|e| e.to_string())?;
+    engine::connect(&socket).map_err(|e| e.to_string())
+}
+
+/// Acts on the worker's messages: pulls the image of each run `pick` approves, so the job can
+/// start right away, and runs each job in its own container.
+fn handle_worker_events(app: AppHandle, mut events: mpsc::UnboundedReceiver<WorkerEvent>) {
     tauri::async_runtime::spawn(async move {
         while let Some(event) = events.recv().await {
             match event {
@@ -188,6 +198,10 @@ fn prepare_images(app: AppHandle, mut events: mpsc::UnboundedReceiver<WorkerEven
                             );
                         }
                     });
+                }
+                WorkerEvent::Job(job) => {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move { run_job(&app, job).await });
                 }
             }
         }
@@ -220,6 +234,61 @@ async fn prepare_image(app: &AppHandle, approval: &RunApproval) -> Result<(), St
         let _ = app.emit("images-changed", ());
     }
     Ok(())
+}
+
+/// Runs one job in its container and tells the worker how it ended.
+async fn run_job(app: &AppHandle, job: JobAssignment) {
+    let state = app.state::<AppState>();
+    let report = match (load_settings(&state), docker(&state)) {
+        (Ok(settings), Ok(docker)) => {
+            let image = images::choose_image(
+                job.image.as_deref(),
+                settings
+                    .repository_images
+                    .get(&job.repository)
+                    .map(String::as_str),
+            );
+            let runner_version = state
+                .runner_versions
+                .latest()
+                .await
+                .map_err(|e| e.to_string());
+            let (report, ensured) = executor::execute(
+                &job,
+                &image,
+                runner_version,
+                &DockerImages::new(docker.clone()),
+                &DockerContainers::new(docker),
+            )
+            .await;
+            if ensured == Some(Ensured::Pulled) {
+                let recorded = state
+                    .pulled_images
+                    .lock()
+                    .unwrap()
+                    .record(&images::with_default_tag(&image));
+                if let Err(error) = recorded {
+                    eprintln!("could not record the pulled image {image}: {error}");
+                }
+                let _ = app.emit("images-changed", ());
+            }
+            report
+        }
+        (Err(error), _) | (_, Err(error)) => executor::JobReport {
+            outcome: connection::JobOutcome::NotStarted,
+            detail: error,
+        },
+    };
+    eprintln!(
+        "job {} of run {} ({}): {:?}, {}",
+        job.job_id, job.run_id, job.repository, report.outcome, report.detail
+    );
+    let _ = state.to_worker.send(DeviceMessage::JobFinished {
+        run_id: job.run_id,
+        job_id: job.job_id,
+        outcome: report.outcome,
+        detail: Some(report.detail),
+    });
 }
 
 fn load_settings(state: &AppState) -> Result<Settings, String> {
@@ -260,6 +329,7 @@ fn main() {
             let connect_url = worker.connect_url(&key.device_id());
             let (status_tx, status) = watch::channel(ConnectionStatus::Offline);
             let (events_tx, events) = mpsc::unbounded_channel();
+            let (to_worker, outgoing) = mpsc::unbounded_channel();
             app.manage(AppState {
                 linker: Linker::new(key.clone(), worker, InstallFlow::new(app_slug), links),
                 device_id: key.device_id(),
@@ -267,6 +337,8 @@ fn main() {
                 settings: Mutex::new(settings),
                 prefetcher: Prefetcher::default(),
                 pulled_images: Mutex::new(PulledImagesFile::new(data_dir.join("images.json"))),
+                runner_versions: RunnerVersions::new(Url::parse(LATEST_RELEASE_URL)?),
+                to_worker,
             });
 
             tauri::async_runtime::spawn(connection::run(
@@ -275,8 +347,9 @@ fn main() {
                 ConnectionSettings::default(),
                 status_tx,
                 events_tx,
+                outgoing,
             ));
-            prepare_images(handle.clone(), events);
+            handle_worker_events(handle.clone(), events);
             report_status(handle.clone(), status, tray::Tray::build(handle)?);
 
             #[cfg(any(windows, target_os = "linux"))]

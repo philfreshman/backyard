@@ -70,6 +70,7 @@ describe("GitHubAppClient.fetchRun", () => {
         event: "push",
         actorId: 1001,
         triggeringActorId: 1001,
+        triggeringActor: "octocat",
         repositoryId: 7,
         headRepositoryId: 7,
       },

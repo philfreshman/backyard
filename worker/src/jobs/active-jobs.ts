@@ -37,6 +37,15 @@ export class ActiveJobs {
     });
   }
 
+  /** Stops tracking a job and returns it, if it was tracked. */
+  async take(jobId: number): Promise<TrackedJob | undefined> {
+    const job = await this.storage.get<StoredJob>(key(jobId));
+    if (!job) return undefined;
+    await this.storage.delete(key(jobId));
+    const { dispatchedAt: _dispatchedAt, running: _running, ...tracked } = job;
+    return tracked;
+  }
+
   /** Stops tracking a job, e.g. one the device never received. */
   async forget(jobId: number): Promise<void> {
     await this.storage.delete(key(jobId));

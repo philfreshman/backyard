@@ -241,6 +241,7 @@ name = "backyard-ci"
 version = "0.1.0"
 dependencies = [
  "backyard-core",
+ "bollard",
  "keyring",
  "serde",
  "serde_json",

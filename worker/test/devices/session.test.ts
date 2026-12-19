@@ -11,7 +11,9 @@ import {
 
 const job = {
   runId: 42,
+  jobId: 9001,
   repository: "octo/repo",
+  triggeringActor: "octocat",
   labels: ["backyard-42"],
   image: "ghcr.io/catthehacker/ubuntu:act-24.04",
 };

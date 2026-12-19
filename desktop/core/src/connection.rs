@@ -40,8 +40,41 @@ pub enum WorkerMessage {
     Ready,
     Pong,
     Prepare(RunApproval),
+    Job(JobAssignment),
     #[serde(other)]
     Other,
+}
+
+/// A job the worker made a just-in-time runner for (docs/runners.md).
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobAssignment {
+    pub run_id: u64,
+    pub job_id: u64,
+    pub repository: String,
+    /// Login the run was approved for; the job must be triggered by it.
+    pub triggering_actor: Option<String>,
+    pub labels: Vec<String>,
+    pub image: Option<String>,
+    /// The runner's credential: pass it to the runner, never log or store it.
+    pub jit_config: Option<String>,
+}
+
+impl std::fmt::Debug for JobAssignment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JobAssignment")
+            .field("run_id", &self.run_id)
+            .field("job_id", &self.job_id)
+            .field("repository", &self.repository)
+            .field("triggering_actor", &self.triggering_actor)
+            .field("labels", &self.labels)
+            .field("image", &self.image)
+            .field(
+                "jit_config",
+                &self.jit_config.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
 }
 
 /// A run `pick` approved for this device; its image should be pulled now.
@@ -58,13 +91,34 @@ pub struct RunApproval {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkerEvent {
     Prepare(RunApproval),
+    Job(JobAssignment),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DeviceMessage {
-    Auth { signature: String },
+    Auth {
+        signature: String,
+    },
     Ping,
+    #[serde(rename_all = "camelCase")]
+    JobFinished {
+        run_id: u64,
+        job_id: u64,
+        outcome: JobOutcome,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+    },
+}
+
+/// How a job ended on this device. GitHub reports the job's own result; `NotStarted` tells the
+/// worker the runner never came up, so it re-runs the run on GitHub right away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobOutcome {
+    Succeeded,
+    Failed,
+    NotStarted,
 }
 
 /// The answer to a worker frame, if it needs one.
@@ -110,10 +164,11 @@ pub async fn run(
     settings: ConnectionSettings,
     status: watch::Sender<ConnectionStatus>,
     events: mpsc::UnboundedSender<WorkerEvent>,
+    mut outgoing: mpsc::UnboundedReceiver<DeviceMessage>,
 ) {
     let mut retry = settings.first_retry;
     loop {
-        let was_online = connect_once(&url, &key, &settings, &status, &events)
+        let was_online = connect_once(&url, &key, &settings, &status, &events, &mut outgoing)
             .await
             .unwrap_or(false);
         status.send_replace(ConnectionStatus::Offline);
@@ -132,6 +187,7 @@ async fn connect_once(
     settings: &ConnectionSettings,
     status: &watch::Sender<ConnectionStatus>,
     events: &mpsc::UnboundedSender<WorkerEvent>,
+    outgoing: &mut mpsc::UnboundedReceiver<DeviceMessage>,
 ) -> Result<bool, tokio_tungstenite::tungstenite::Error> {
     let (socket, _) = tokio_tungstenite::connect_async(url.as_str()).await?;
     let (mut sink, mut stream) = socket.split();
@@ -154,9 +210,15 @@ async fn connect_once(
                     status.send_replace(ConnectionStatus::Online);
                     heartbeat.reset();
                 }
-                if let WorkerMessage::Prepare(approval) = &message {
-                    // Nobody listening only means the app is shutting down.
-                    let _ = events.send(WorkerEvent::Prepare(approval.clone()));
+                // Nobody listening only means the app is shutting down.
+                match &message {
+                    WorkerMessage::Prepare(approval) => {
+                        let _ = events.send(WorkerEvent::Prepare(approval.clone()));
+                    }
+                    WorkerMessage::Job(job) => {
+                        let _ = events.send(WorkerEvent::Job(job.clone()));
+                    }
+                    _ => {}
                 }
                 if let Some(reply) = answer(&message, key) {
                     sink.send(text_frame(&reply)).await?;
@@ -164,6 +226,11 @@ async fn connect_once(
             }
             _ = heartbeat.tick(), if online => {
                 sink.send(text_frame(&DeviceMessage::Ping)).await?;
+            }
+            // Reports wait while offline. One lost to a broken socket is covered by the worker's
+            // start timeout.
+            Some(message) = outgoing.recv(), if online => {
+                sink.send(text_frame(&message)).await?;
             }
         }
     }
@@ -206,9 +273,18 @@ mod tests {
         assert_eq!(parse(r#"{"type":"ready"}"#), WorkerMessage::Ready);
         assert_eq!(parse(r#"{"type":"pong"}"#), WorkerMessage::Pong);
         assert_eq!(
-            parse(r#"{"type":"job","runId":1,"jitConfig":"x"}"#),
+            parse(r#"{"type":"job_status","runId":1}"#),
             WorkerMessage::Other
         );
+        let job = parse(
+            r#"{"type":"job","runId":1,"jobId":2,"repository":"octo/repo","triggeringActor":"octocat","labels":["backyard-1"],"jitConfig":"secret"}"#,
+        );
+        let WorkerMessage::Job(job) = job else {
+            panic!("not a job: {job:?}")
+        };
+        assert_eq!(job.job_id, 2);
+        assert_eq!(job.triggering_actor.as_deref(), Some("octocat"));
+        assert!(!format!("{job:?}").contains("secret"));
         assert_eq!(
             parse(r#"{"type":"prepare","runId":42,"repository":"octo/repo","image":"node:22"}"#),
             WorkerMessage::Prepare(RunApproval {
@@ -333,12 +409,45 @@ mod tests {
         let key = key();
         let (status_tx, mut status) = watch::channel(ConnectionStatus::Offline);
         let (events_tx, mut events) = mpsc::unbounded_channel();
-        let client = tokio::spawn(run(url, key.clone(), fast_settings(), status_tx, events_tx));
+        let (outgoing_tx, outgoing) = mpsc::unbounded_channel();
+        // Queued while offline, sent once online.
+        outgoing_tx
+            .send(DeviceMessage::JobFinished {
+                run_id: 7,
+                job_id: 70,
+                outcome: JobOutcome::NotStarted,
+                detail: Some("pull failed".into()),
+            })
+            .unwrap();
+        let client = tokio::spawn(run(
+            url,
+            key.clone(),
+            fast_settings(),
+            status_tx,
+            events_tx,
+            outgoing,
+        ));
 
         let mut socket = accept_device(&listener, &key).await;
         wait_for(&mut status, ConnectionStatus::Online).await;
-        let ping = socket.next().await.unwrap().unwrap().into_text().unwrap();
-        assert_eq!(ping.as_str(), r#"{"type":"ping"}"#);
+        let mut frames = Vec::new();
+        for _ in 0..2 {
+            frames.push(
+                socket
+                    .next()
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .into_text()
+                    .unwrap()
+                    .to_string(),
+            );
+        }
+        assert!(frames.contains(&r#"{"type":"ping"}"#.to_string()));
+        assert!(frames.contains(
+            &r#"{"type":"job_finished","runId":7,"jobId":70,"outcome":"not_started","detail":"pull failed"}"#
+                .to_string()
+        ));
         socket
             .send(Message::text(
                 r#"{"type":"prepare","runId":7,"repository":"octo/repo"}"#,
@@ -368,7 +477,15 @@ mod tests {
         let url = Url::parse(&format!("ws://{}/", listener.local_addr().unwrap())).unwrap();
         let (status_tx, status) = watch::channel(ConnectionStatus::Offline);
         let (events_tx, _events) = mpsc::unbounded_channel();
-        let client = tokio::spawn(run(url, key(), fast_settings(), status_tx, events_tx));
+        let (_outgoing_tx, outgoing) = mpsc::unbounded_channel();
+        let client = tokio::spawn(run(
+            url,
+            key(),
+            fast_settings(),
+            status_tx,
+            events_tx,
+            outgoing,
+        ));
 
         let (tcp, _) = listener.accept().await.unwrap();
         let mut socket = tokio_tungstenite::accept_async(tcp).await.unwrap();

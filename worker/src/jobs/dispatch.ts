@@ -115,7 +115,9 @@ async function startOnDevice(
   });
   const delivered = await device.pushJob({
     runId: event.runId,
+    jobId: event.jobId,
     repository,
+    ...(approval.triggeringActor ? { triggeringActor: approval.triggeringActor } : {}),
     labels: [event.runnerLabel],
     ...(approval.image ? { image: approval.image } : {}),
     jitConfig,

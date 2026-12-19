@@ -7,6 +7,7 @@ const run = {
   event: "push",
   actorId: 1001,
   triggeringActorId: 1001,
+  triggeringActor: "octocat",
   repositoryId: 7,
   headRepositoryId: 7,
 };
@@ -65,6 +66,7 @@ describe("handlePick", () => {
     expect(device.approveRun).toHaveBeenCalledWith({
       runId: 42,
       repository: "octo/repo",
+      triggeringActor: "octocat",
       image: "ghcr.io/catthehacker/ubuntu:act-24.04",
     });
   });
@@ -74,7 +76,11 @@ describe("handlePick", () => {
 
     await pick(deps);
 
-    expect(device.approveRun).toHaveBeenCalledWith({ runId: 42, repository: "octo/repo" });
+    expect(device.approveRun).toHaveBeenCalledWith({
+      runId: 42,
+      repository: "octo/repo",
+      triggeringActor: "octocat",
+    });
   });
 
   it("doesn't record anything for a refused run", async () => {
