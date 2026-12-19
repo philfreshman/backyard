@@ -8,7 +8,7 @@ of its own run:
 
 1. The installation must be linked to a device, otherwise the event is ignored.
 2. `pick` must have approved that run for that device, for the same repository. Otherwise no
-   runner is created (#8 cancels such runs).
+   runner is created and the run is cancelled (see below).
 3. The device must be online.
 4. The worker mints an installation token limited to the repository with
    `administration: write` and calls
@@ -26,3 +26,41 @@ and never stores or logs it.
 
 Every `workflow_job` event (queued, in progress, completed) is also forwarded to the device as
 `job_status`.
+
+## No job waits for a runner
+
+A job labelled `backyard-<run_id>` can only run on the JIT runner made for it. Whenever that
+runner can't exist or can't finish, the worker gets the run out of the queue instead of letting
+it wait for GitHub's 24-hour queue timeout.
+
+| Situation                                                                             | What happens        |
+| ------------------------------------------------------------------------------------- | ------------------- |
+| Queued job whose installation isn't linked                                            | Cancel              |
+| Queued job of a run `pick` didn't approve (e.g. an edited workflow forcing the label) | Cancel              |
+| Device offline when the job is queued                                                 | Cancel, then re-run |
+| Creating the runner fails, or the device drops before getting it                      | Cancel, then re-run |
+| Device handed the job but it didn't start within 10 minutes                           | Cancel, then re-run |
+| Device offline for more than 2 minutes with jobs queued or running                    | Cancel, then re-run |
+
+A **re-run** is a full re-run (`POST /actions/runs/{id}/rerun`). It is triggered by the App, so
+`pick` sees a triggering actor that isn't the owner and answers `ubuntu-latest`: the run finishes
+on GitHub. If the device comes back within the 2-minute grace period, nothing is cancelled.
+
+Each run is handled by its own `RunRecovery` Durable Object. It cancels first, then retries the
+re-run with backoff until the cancelled run has finished (at most 20 attempts per step). It
+remembers the run for 24 hours, so the worker re-runs a run at most once: no re-run loops.
+
+Refused runs are only cancelled. The run's page shows it was cancelled by the backyard-ci App.
+(A check run with a written explanation would need the App's `checks: write` permission.)
+
+### Re-runs by someone else
+
+A re-run of a run `pick` approved reuses that approval for 24 hours, even if someone else
+started the re-run. This is allowed for now. Setting `triggeringActor` in
+`dispatchDependencies` (`worker/src/index.ts`) refuses re-runs (attempt > 1) that the owner
+didn't trigger: they are then cancelled like other refused runs.
+
+## Uninstalling
+
+When the App is uninstalled from an account, GitHub sends an `installation` `deleted` event and
+the worker removes that installation's link.

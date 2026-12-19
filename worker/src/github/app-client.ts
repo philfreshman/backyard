@@ -30,6 +30,12 @@ export interface JitRunner {
   jitConfig: string;
 }
 
+export interface RunRef {
+  installationId: number;
+  repository: string;
+  runId: number;
+}
+
 export interface RunnerRef {
   installationId: number;
   repository: string;
@@ -93,6 +99,31 @@ export class GitHubAppClient {
     return { runnerId: runner.id, jitConfig: encoded_jit_config };
   }
 
+  /** Cancels a run. A run that already finished (409) counts as cancelled. */
+  async cancelRun(run: RunRef): Promise<"done" | "retry"> {
+    return (await this.runAction(run, "cancel", [202, 409])) === "ok" ? "done" : "retry";
+  }
+
+  /** Re-runs all jobs of a finished run; asks to retry while the run hasn't finished yet. */
+  async rerunRun(run: RunRef): Promise<"done" | "retry"> {
+    return (await this.runAction(run, "rerun", [201])) === "ok" ? "done" : "retry";
+  }
+
+  /** POSTs a run action; `accepted` statuses count as success, 403/409 as "not now". */
+  private async runAction(
+    { installationId, repository, runId }: RunRef,
+    action: "cancel" | "rerun",
+    accepted: number[],
+  ): Promise<"ok" | "not_now"> {
+    assertRepository(repository);
+    const token = await this.installationToken(installationId, repository, { actions: "write" });
+    const path = `/repos/${repository}/actions/runs/${runId}/${action}`;
+    const response = await this.send(token, "POST", path);
+    if (accepted.includes(response.status)) return "ok";
+    if (response.status === 403 || response.status === 409) return "not_now";
+    throw new Error(`GitHub API POST ${path} answered ${response.status}`);
+  }
+
   /** Removes a runner, e.g. a JIT runner whose config never reached the device. */
   async deleteRunner({ installationId, repository, runnerId }: RunnerRef): Promise<void> {
     const token = await this.runnerAdminToken(installationId, repository);
@@ -130,7 +161,14 @@ export class GitHubAppClient {
   }
 
   private async request<T>(token: string, method: string, path: string, body?: unknown) {
-    const response = await this.fetchFn(`${API_URL}${path}`, {
+    const response = await this.send(token, method, path, body);
+    if (!response.ok) throw new Error(`GitHub API ${method} ${path} answered ${response.status}`);
+    if (response.status === 204) return undefined as T;
+    return (await response.json()) as T;
+  }
+
+  private send(token: string, method: string, path: string, body?: unknown): Promise<Response> {
+    return this.fetchFn(`${API_URL}${path}`, {
       method,
       headers: {
         accept: "application/vnd.github+json",
@@ -141,9 +179,6 @@ export class GitHubAppClient {
       },
       body: body ? JSON.stringify(body) : undefined,
     });
-    if (!response.ok) throw new Error(`GitHub API ${method} ${path} answered ${response.status}`);
-    if (response.status === 204) return undefined as T;
-    return (await response.json()) as T;
   }
 }
 
