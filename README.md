@@ -24,6 +24,8 @@ whenever that isn't safe or possible.
 
 Any error along the way means the run goes to `ubuntu-latest`.
 
+To opt a workflow in, see the [pick-runner action](action/README.md).
+
 ## Repository layout
 
 | Path       | What                                                 | Stack                                         |
