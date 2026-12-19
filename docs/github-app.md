@@ -4,6 +4,9 @@ backyard-ci talks to GitHub through its own GitHub App. The source of truth for 
 [`worker/src/github/app-manifest.ts`](../worker/src/github/app-manifest.ts); this page explains
 them and how to register the App.
 
+The App is registered as [backyard-ci](https://github.com/apps/backyard-ci). Its `<worker-url>` is
+`https://backyard-ci.philipswiezak.workers.dev`.
+
 ## Permissions
 
 Repository permissions only. No organization or account permissions.
