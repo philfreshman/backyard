@@ -1,0 +1,168 @@
+# End-to-end test
+
+Two parts prove the whole path:
+
+1. **Automated**, in CI: [`worker/test/e2e.test.ts`](../worker/test/e2e.test.ts) runs the real
+   worker (routes, Durable Objects, GitHub client) against a fake GitHub API and a fake device,
+   for every scenario below. The desktop side is covered by `desktop/core` tests, which run
+   against a real container engine where one is available.
+2. **Manual**, against real GitHub with a sample repository and the desktop app on your Mac.
+   Only this part proves that GitHub, the deployed worker, the `actions/runner` download and your
+   container engine work together. The steps are below.
+
+| Scenario                                  | Expected                                                           | Automated test                                                       |
+| ----------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------- |
+| A. Owner push, device online              | Job runs on the device                                             | runs the owner's push on the owner's device                          |
+| B. Device offline                         | `ubuntu-latest` (`device_offline`)                                 | sends runs to ubuntu-latest while the device is offline              |
+| C. Someone else starts or re-runs the run | `ubuntu-latest` (`actor_not_owner` / `triggering_actor_not_owner`) | sends runs to ubuntu-latest when someone else started or re-ran them |
+| D. Pull request from a fork               | `ubuntu-latest` (`no_oidc_token` / `fork_pull_request`)            | sends pull requests from forks to ubuntu-latest                      |
+| E. Workflow forces a `backyard-` label    | Run cancelled, never runs anywhere                                 | cancels a run whose workflow forces a backyard label without pick    |
+| F. Device goes offline mid-job            | Run cancelled and re-run; the re-run goes to `ubuntu-latest`       | re-runs a run on GitHub when the device goes offline mid-job         |
+| G. "Re-run failed jobs" by someone else   | The job fails on the device before its first step                  | `desktop/core` executor hook tests                                   |
+
+## Before you start
+
+- [ ] The worker is deployed from current `main` (`npx wrangler deploy` in `worker/`).
+      Changes since your last deploy need it: `/links/repositories` (#10), `jobId` and
+      `triggeringActor` in job messages, and `job_finished` (#13).
+- [ ] The GitHub App exists with the permissions in [GitHub App](github-app.md), and its
+      secrets are set.
+- [ ] The desktop app is built from current `main` (`pnpm build:desktop`) and running.
+- [ ] A container engine is running (Docker Desktop or OrbStack; see check H).
+
+## Set up the sample repository
+
+1. Create a repository, for example `backyard-test`. Make it public if you want to test fork pull
+   requests with a second account (D). Otherwise private is fine.
+2. Copy the contents of [`e2e/sample-repo/`](../e2e/sample-repo) to its root, including
+   `.github/`, and push. The first push already runs `CI`. Ignore that run until the repository
+   is linked.
+3. In the desktop app, choose **Link repository**, install the App on `backyard-test`, and
+   confirm. The repository appears on the dashboard.
+
+To see where a job ran, open the run on GitHub. The `pick` job's log says
+`Jobs run on backyard-<run_id> (your device).` or `Jobs run on ubuntu-latest (<reason>).` On the device, a job
+shows up as a container named `backyard-ci-<run_id>-<job_id>` while it runs:
+
+```sh
+docker ps -a --filter label=dev.backyard-ci.run-id
+```
+
+## Scenarios
+
+### A. Owner push runs on the device
+
+1. Push any commit to `backyard-test`.
+2. Expected:
+   - [ ] `pick` answers `backyard-<run_id>`.
+   - [ ] The `test` job is picked up within seconds. The "Where this job runs" step names a runner
+         `backyard-<run_id>-<job_id>`.
+   - [ ] All steps pass, and the run is green.
+   - [ ] Afterwards `docker ps -a --filter label=dev.backyard-ci.run-id` shows nothing (the
+         container was removed).
+
+### B. Device offline goes to ubuntu-latest
+
+1. Quit the app (tray › **Quit backyard-ci**), then push a commit.
+2. Expected:
+   - [ ] `pick` says `ubuntu-latest (device_offline)`, and `test` runs on a GitHub-hosted runner.
+3. Start the app again.
+
+### C. Another person's run goes to ubuntu-latest
+
+Needs a second GitHub account with write access to `backyard-test`.
+
+1. From the second account, push a commit (or run `CI` with **Run workflow**).
+2. Expected:
+   - [ ] `pick` says `ubuntu-latest (actor_not_owner)`.
+3. From the second account, re-run a run that you started (**Re-run all jobs**).
+4. Expected:
+   - [ ] `pick` says `ubuntu-latest (triggering_actor_not_owner)`.
+
+### D. Fork pull request goes to ubuntu-latest
+
+Needs a second account and a public `backyard-test`.
+
+1. From the second account, fork `backyard-test`, change a file and open a pull request.
+2. If GitHub asks, approve the workflow run.
+3. Expected:
+   - [ ] `pick` says `ubuntu-latest (no_oidc_token)`. Fork runs get no OIDC token.
+   - [ ] Nothing appears in `docker ps -a --filter label=dev.backyard-ci.run-id`.
+
+### E. A forced backyard label is cancelled
+
+1. Actions › **Forced label** › **Run workflow**.
+2. Expected:
+   - [ ] Within a few seconds the run is **cancelled**, and the `sneaky` job never started. Its
+         log has no "This must never run".
+   - [ ] No container was created on the device.
+
+### F. Going offline mid-job re-runs the run on GitHub
+
+1. Actions › **CI** › **Run workflow**, with `busy-seconds` = `600`.
+2. Once the "Stay busy" step is running on the device, turn off Wi-Fi. (Quitting the app works
+   too, but then nothing removes the job's container afterwards: `docker rm -f` it by hand.)
+3. Wait a bit over 2 minutes (the offline grace period).
+4. Expected:
+   - [ ] The run is cancelled, then re-run on GitHub (attempt #2).
+   - [ ] In attempt #2, `pick` says `ubuntu-latest (triggering_actor_not_owner)`, because the
+         App started the re-run. `test` runs on GitHub and finishes after 10 minutes.
+5. Turn Wi-Fi back on. Expected:
+   - [ ] The app is online again. Once its runner hears of the cancellation, the container
+         from attempt #1 exits and is removed (`docker ps -a --filter label=dev.backyard-ci.run-id`).
+
+### G. "Re-run failed jobs" by someone else fails on the device
+
+Needs the second account. `Re-run failed jobs` doesn't run `pick` again, so the worker hands the
+job to your device on the strength of the first approval, and the device's own check refuses it.
+
+1. Make `CI` fail on the device: push a commit that breaks `test/sum.test.js`.
+2. From the second account: open that run › **Re-run failed jobs**.
+3. Expected:
+   - [ ] The re-run `test` job fails at "Set up job" with
+         `backyard-ci: run was triggered by <second account>, not <you>`. No step of the workflow
+         ran.
+4. Revert the breaking commit.
+
+## H. Container engines on the Mac (#11)
+
+Do this once with **Docker Desktop** and once with **OrbStack**:
+
+1. Start only that engine. Open the app's **Settings**.
+2. Expected:
+   - [ ] **Automatic** finds the engine. "In use" shows its socket
+         (`~/.docker/run/docker.sock` for Docker Desktop, `~/.orbstack/run/docker.sock` for
+         OrbStack). Health shows "Connected · <product> <version>".
+3. With both running, choose each engine explicitly.
+   - [ ] "In use" and Health follow your choice. The choice survives a restart of the app.
+4. Stop the chosen engine and choose **Check again**.
+   - [ ] Health shows "Not reachable" with a reason. The app keeps running.
+5. With each engine, run scenario A once.
+   - [ ] The job passes. Settings › Images lists `ghcr.io/catthehacker/ubuntu:act-24.04`, and
+         Settings › Cache shows sizes, if the engine speaks Docker API 1.52 or
+         later (Docker Engine 29). Otherwise it shows "Size unknown". Note which.
+
+## I. Cache speed-up (#14)
+
+1. Settings › Cache: **Clear** both groups, so the first run starts cold.
+2. Actions › **Benchmark** › **Run workflow**. Wait until both `build` jobs finish.
+3. Run **Benchmark** again.
+4. Note each `build` job's duration (the run's summary page), and the duration of the
+   `actions/checkout`, `setup-node`, `setup-python` and `npm install` steps, in the table below.
+   Paste it into issue #14.
+
+| Run | Runner          | Job  | checkout | setup-node | setup-python | npm install |
+| --- | --------------- | ---- | -------- | ---------- | ------------ | ----------- |
+| 1   | device (cold)   |      |          |            |              |             |
+| 1   | ubuntu-latest   |      |          |            |              |             |
+| 2   | device (warm)   |      |          |            |              |             |
+| 2   | ubuntu-latest   |      |          |            |              |             |
+
+Expected: on the warm run, `setup-node` and `setup-python` report a cache hit ("Found in cache")
+and `npm install` is faster than on the cold run. The first job on a new image also pays for the
+image pull (about 1.3 GB for `act-24.04`). Pull it before you measure by running scenario A once.
+
+## Clean up
+
+- Unlink the installation in the app, or remove `backyard-test` from the App's installation.
+- Settings › Cache › **Clear**, and Settings › Images › **Prune unused**.
