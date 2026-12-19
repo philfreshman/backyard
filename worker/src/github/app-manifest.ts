@@ -33,7 +33,7 @@ export function appManifest(workerUrl: string, name = "backyard-ci"): AppManifes
     callback_urls: [setupUrl],
     request_oauth_on_install: true,
     default_permissions: {
-      actions: "read", // read runs, cancel and re-run them
+      actions: "write", // read runs, cancel and re-run them (both need write)
       administration: "write", // generate JIT runner configs
       contents: "read", // parse `container:` / `services:` later
       metadata: "read",

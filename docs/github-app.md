@@ -10,7 +10,7 @@ Repository permissions only. No organization or account permissions.
 
 | Permission     | Access       | Why                                                             |
 | -------------- | ------------ | --------------------------------------------------------------- |
-| Actions        | Read         | Read workflow runs; cancel refused runs and re-run offline ones |
+| Actions        | Read & write | Read workflow runs; cancel refused runs and re-run offline ones |
 | Administration | Read & write | Generate just-in-time (JIT) runner configs for approved runs    |
 | Contents       | Read         | Later: parse a job's `container:` and `services:`               |
 | Metadata       | Read         | Mandatory for every GitHub App                                  |
