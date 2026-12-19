@@ -1,0 +1,36 @@
+# Runs the same job on your device and on ubuntu-latest, for comparing job durations.
+# Run it twice in a row: the first run on the device fills the caches, the second uses them.
+name: Benchmark
+
+on: workflow_dispatch
+
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        uses: philfreshman/backyard-ci/action@main
+
+  build:
+    needs: pick
+    strategy:
+      matrix:
+        runner: ["${{ needs.pick.outputs.runner }}", ubuntu-latest]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history, so a warm checkout has something to save
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: npm install --no-audit --no-fund
+      - run: pip install requests==2.32.3 rich==13.9.4
+      - run: npm test

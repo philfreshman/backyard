@@ -1,0 +1,11 @@
+# Asks for a backyard runner without the pick job. The worker must cancel this run, and the
+# job must never start anywhere.
+name: Forced label
+
+on: workflow_dispatch
+
+jobs:
+  sneaky:
+    runs-on: backyard-${{ github.run_id }}
+    steps:
+      - run: echo "This must never run"
