@@ -6,6 +6,7 @@ import { GitHubOAuth } from "./github/oauth";
 import { verifyActionsToken } from "./github/oidc";
 import { handleWebhook } from "./github/webhook";
 import { type DispatchDependencies, dispatchJobEvent } from "./jobs/dispatch";
+import type { RunRecovery } from "./jobs/run-recovery";
 import { isDeviceId } from "./links/device-key";
 import type { LinkDependencies } from "./links/flow";
 import type { LinkRegistry } from "./links/registry";
@@ -13,11 +14,13 @@ import { linkRoutes } from "./links/routes";
 import { handlePick, type PickDependencies } from "./pick/handler";
 
 export { DeviceSession } from "./devices/session";
+export { RunRecovery } from "./jobs/run-recovery";
 export { LinkRegistry } from "./links/registry";
 
 export interface Env extends SecretsEnv {
   LINKS: DurableObjectNamespace<LinkRegistry>;
   DEVICES: DurableObjectNamespace<DeviceSession>;
+  RUNS: DurableObjectNamespace<RunRecovery>;
 }
 
 type Handler = (request: Request, env: Env) => Response | Promise<Response>;
@@ -30,6 +33,11 @@ function dispatchDependencies(env: Env): DispatchDependencies {
     device: (deviceId) => env.DEVICES.get(env.DEVICES.idFromName(deviceId)),
     createJitConfig: (request) => app.createJitConfig(request),
     deleteRunner: (runner) => app.deleteRunner(runner),
+    recoverRun: (request) =>
+      env.RUNS.get(env.RUNS.idFromName(String(request.runId))).start(request),
+    // Re-runs by others are allowed for now. To refuse them, set:
+    //   triggeringActor: async (repository, runId) =>
+    //     (await app.fetchRun(repository, runId)).run.triggeringActorId,
   };
 }
 
@@ -78,6 +86,8 @@ const routes: Record<string, Partial<Record<string, Handler>>> = {
         routeJob: async (event) => {
           await dispatchJobEvent(event, dispatchDependencies(env));
         },
+        onUninstall: (installationId) =>
+          env.LINKS.get(env.LINKS.idFromName("registry")).deleteLink(installationId),
       }),
   },
   "/github/setup": { GET: (request, env) => linkRoutes(linkDependencies(env)).setup(request) },

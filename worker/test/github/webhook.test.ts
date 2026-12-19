@@ -20,8 +20,16 @@ async function delivery(body: string, options: { event?: string; signature?: str
 
 const setup = () => {
   const routeJob = vi.fn(async () => {});
-  return { routeJob, handle: (request: Request) => handleWebhook(request, { secret, routeJob }) };
+  const onUninstall = vi.fn(async () => {});
+  return {
+    routeJob,
+    onUninstall,
+    handle: (request: Request) => handleWebhook(request, { secret, routeJob, onUninstall }),
+  };
 };
+
+const installationPayload = (action: string) =>
+  JSON.stringify({ action, installation: { id: 555, account: { login: "octo" } } });
 
 describe("handleWebhook", () => {
   it("routes a signed backyard job event and accepts it", async () => {
@@ -82,5 +90,41 @@ describe("handleWebhook", () => {
     );
 
     expect(response.status).toBe(400);
+  });
+
+  it("removes the link when the App is uninstalled", async () => {
+    const { onUninstall, handle } = setup();
+
+    const response = await handle(
+      await delivery(installationPayload("deleted"), { event: "installation" }),
+    );
+
+    expect(response.status).toBe(202);
+    expect(onUninstall).toHaveBeenCalledWith(555);
+  });
+
+  it.each(["created", "suspend", "new_permissions_accepted"])(
+    "ignores installation %s events",
+    async (action) => {
+      const { onUninstall, handle } = setup();
+
+      const response = await handle(
+        await delivery(installationPayload(action), { event: "installation" }),
+      );
+
+      expect(response.status).toBe(204);
+      expect(onUninstall).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects an uninstall without an installation ID", async () => {
+    const { onUninstall, handle } = setup();
+
+    const response = await handle(
+      await delivery('{"action":"deleted","installation":{}}', { event: "installation" }),
+    );
+
+    expect(response.status).toBe(400);
+    expect(onUninstall).not.toHaveBeenCalled();
   });
 });
