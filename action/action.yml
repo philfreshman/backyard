@@ -1,12 +1,24 @@
 name: backyard-ci pick-runner
-description: Decide whether this workflow run executes on your own machine or on a GitHub-hosted runner.
+description: Run your own workflow runs on your own machine, and everything else on GitHub-hosted runners.
+author: backyard-ci
+branding:
+  icon: home
+  color: green
 inputs:
   image:
-    description: Optional container image to run the job in on the local device.
+    description: Container image for the jobs on your device, pre-pulled as soon as the run is approved.
     required: false
+  worker-url:
+    description: URL of the backyard-ci worker.
+    required: false
+    default: https://backyard-ci.philipswiezak.workers.dev
+  timeout-seconds:
+    description: How long to wait for the worker before falling back to ubuntu-latest.
+    required: false
+    default: "10"
 outputs:
   runner:
-    description: "`backyard-<run_id>` or `ubuntu-latest`"
+    description: "`backyard-<run_id>` to run on your device, otherwise `ubuntu-latest`"
 runs:
   using: node24
   main: dist/index.cjs
