@@ -3,6 +3,8 @@ import { importAppPrivateKey } from "./private-key";
 
 const API_URL = "https://api.github.com";
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+/** Every repository has the "Default" runner group with ID 1. */
+const DEFAULT_RUNNER_GROUP = 1;
 
 /** The fields of a workflow run `pick` decides on. */
 export interface WorkflowRun {
@@ -13,6 +15,13 @@ export interface WorkflowRun {
   repositoryId: number;
   /** `null` when the head repository is gone (e.g. a deleted fork). */
   headRepositoryId: number | null;
+}
+
+export interface JitRunnerRequest {
+  installationId: number;
+  repository: string;
+  runnerName: string;
+  label: string;
 }
 
 export interface AppCredentials {
@@ -37,27 +46,57 @@ export class GitHubAppClient {
     repository: string,
     runId: number,
   ): Promise<{ installationId: number; run: WorkflowRun }> {
-    if (!REPOSITORY.test(repository) || repository.split("/").includes("..")) {
-      throw new Error(`invalid repository name: ${repository}`);
-    }
-    const appToken = await this.appJwt();
+    assertRepository(repository);
     const { id: installationId } = await this.request<{ id: number }>(
-      appToken,
+      await this.appJwt(),
       "GET",
       `/repos/${repository}/installation`,
     );
-    const { token } = await this.request<{ token: string }>(
-      appToken,
-      "POST",
-      `/app/installations/${installationId}/access_tokens`,
-      { repositories: [repository.split("/")[1]], permissions: { actions: "read" } },
-    );
+    const token = await this.installationToken(installationId, repository, { actions: "read" });
     const run = await this.request<RunPayload>(
       token,
       "GET",
       `/repos/${repository}/actions/runs/${runId}`,
     );
     return { installationId, run: toWorkflowRun(run) };
+  }
+
+  /**
+   * Registers a just-in-time runner that only accepts jobs with `label` and returns its encoded
+   * config. The config is a credential: pass it on, never store or log it.
+   */
+  async createJitConfig({ installationId, repository, runnerName, label }: JitRunnerRequest) {
+    assertRepository(repository);
+    const token = await this.installationToken(installationId, repository, {
+      administration: "write",
+    });
+    const { encoded_jit_config } = await this.request<{ encoded_jit_config: string }>(
+      token,
+      "POST",
+      `/repos/${repository}/actions/runners/generate-jitconfig`,
+      {
+        name: runnerName,
+        runner_group_id: DEFAULT_RUNNER_GROUP,
+        labels: [label],
+        work_folder: "_work",
+      },
+    );
+    return encoded_jit_config;
+  }
+
+  /** An installation token limited to one repository and the given permissions. */
+  private async installationToken(
+    installationId: number,
+    repository: string,
+    permissions: Record<string, "read" | "write">,
+  ): Promise<string> {
+    const { token } = await this.request<{ token: string }>(
+      await this.appJwt(),
+      "POST",
+      `/app/installations/${installationId}/access_tokens`,
+      { repositories: [repository.split("/")[1]], permissions },
+    );
+    return token;
   }
 
   /** A JWT identifying the App, valid for 9 minutes (GitHub allows 10) with 60 s of clock skew. */
@@ -84,6 +123,12 @@ export class GitHubAppClient {
     });
     if (!response.ok) throw new Error(`GitHub API ${method} ${path} answered ${response.status}`);
     return (await response.json()) as T;
+  }
+}
+
+function assertRepository(repository: string): void {
+  if (!REPOSITORY.test(repository) || repository.split("/").includes("..")) {
+    throw new Error(`invalid repository name: ${repository}`);
   }
 }
 
