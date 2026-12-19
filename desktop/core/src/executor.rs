@@ -113,27 +113,39 @@ exit 0
     )
 }
 
-/// The container's entry script: install the hook, fetch the runner release into the cache
-/// volume once, copy it to a scratch folder and start it with the JIT config.
-pub fn entry_script(expected: &Expected, runner_version: &str) -> Result<String, RefusedJob> {
+fn check_runner_version(runner_version: &str) -> Result<(), RefusedJob> {
     let valid_version = runner_version.split('.').count() == 3
         && runner_version
             .split('.')
             .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
-    if !valid_version {
-        return Err(RefusedJob::BadRunnerVersion(runner_version.to_string()));
+    if valid_version {
+        Ok(())
+    } else {
+        Err(RefusedJob::BadRunnerVersion(runner_version.to_string()))
     }
-    let install_hook = install_hook(expected);
-    Ok(format!(
-        r#"set -eu
-{install_hook}
-case "$(uname -m)" in
+}
+
+/// Shell lines that set `arch`, `version` and `release` (the release's folder in the cache).
+fn release_location(runner_version: &str) -> String {
+    format!(
+        r#"case "$(uname -m)" in
   x86_64 | amd64) arch=x64 ;;
   aarch64 | arm64) arch=arm64 ;;
   *) echo "backyard-ci: unsupported architecture $(uname -m)" >&2; exit 1 ;;
 esac
 version={runner_version}
-release="{RUNNER_CACHE_PATH}/$version-$arch"
+release="{RUNNER_CACHE_PATH}/$version-$arch""#
+    )
+}
+
+/// The runner download container's script: fetch the release into the cache volume unless an
+/// earlier job already did.
+pub fn download_script(runner_version: &str) -> Result<String, RefusedJob> {
+    check_runner_version(runner_version)?;
+    let release_location = release_location(runner_version);
+    Ok(format!(
+        r#"set -eu
+{release_location}
 if [ ! -x "$release/run.sh" ]; then
   echo "backyard-ci: downloading actions/runner $version ($arch)"
   download=$(mktemp -d "{RUNNER_CACHE_PATH}/.download.XXXXXX")
@@ -142,7 +154,20 @@ if [ ! -x "$release/run.sh" ]; then
   # Another job may have finished the same download first.
   mv "$download" "$release" 2>/dev/null || rm -rf "$download"
 fi
+"#
+    ))
+}
 
+/// The job container's entry script: install the hook, copy the cached runner release to a
+/// scratch folder and start it with the JIT config.
+pub fn entry_script(expected: &Expected, runner_version: &str) -> Result<String, RefusedJob> {
+    check_runner_version(runner_version)?;
+    let install_hook = install_hook(expected);
+    let release_location = release_location(runner_version);
+    Ok(format!(
+        r#"set -eu
+{install_hook}
+{release_location}
 work=$(mktemp -d /tmp/backyard-ci-runner.XXXXXX)
 cp -a "$release/." "$work"
 cd "$work"
@@ -170,6 +195,16 @@ chmod 555 {HOOK_PATH}
     )
 }
 
+/// How a container mounts the runner cache volume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheAccess {
+    /// Only for the download container, which runs nothing but our script.
+    ReadWrite,
+    /// For job containers: a job runs as root and must not be able to replace the runner that
+    /// later jobs start.
+    ReadOnly,
+}
+
 /// Everything needed to create a job's container.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ContainerSpec {
@@ -178,6 +213,7 @@ pub struct ContainerSpec {
     pub command: Vec<String>,
     pub env: Vec<String>,
     pub labels: HashMap<String, String>,
+    pub runner_cache: CacheAccess,
 }
 
 impl std::fmt::Debug for ContainerSpec {
@@ -187,12 +223,39 @@ impl std::fmt::Debug for ContainerSpec {
             .field("name", &self.name)
             .field("image", &self.image)
             .field("labels", &self.labels)
+            .field("runner_cache", &self.runner_cache)
             .finish_non_exhaustive()
     }
 }
 
-/// The container for a job. Only the runner cache volume is mounted: no Docker socket, no home
-/// folder.
+/// The container that puts the runner release into the cache volume before the job's container
+/// starts. It gets neither the JIT config nor the hook.
+pub fn download_spec(
+    job: &JobAssignment,
+    image: &str,
+    runner_version: &str,
+) -> Result<ContainerSpec, RefusedJob> {
+    let script = download_script(runner_version)?;
+    Ok(ContainerSpec {
+        name: format!("backyard-ci-{}-{}-runner", job.run_id, job.job_id),
+        image: image.to_string(),
+        command: vec!["/bin/sh".into(), "-c".into(), script],
+        env: Vec::new(),
+        labels: labels(job),
+        runner_cache: CacheAccess::ReadWrite,
+    })
+}
+
+fn labels(job: &JobAssignment) -> HashMap<String, String> {
+    HashMap::from([
+        ("dev.backyard-ci.run-id".into(), job.run_id.to_string()),
+        ("dev.backyard-ci.job-id".into(), job.job_id.to_string()),
+        ("dev.backyard-ci.repository".into(), job.repository.clone()),
+    ])
+}
+
+/// The container for a job. Only the runner cache volume is mounted, read-only: no Docker
+/// socket, no home folder.
 pub fn container_spec(
     job: &JobAssignment,
     image: &str,
@@ -206,11 +269,8 @@ pub fn container_spec(
         image: image.to_string(),
         command: vec!["/bin/sh".into(), "-c".into(), script],
         env: vec![format!("{JIT_CONFIG_ENV}={jit_config}")],
-        labels: HashMap::from([
-            ("dev.backyard-ci.run-id".into(), job.run_id.to_string()),
-            ("dev.backyard-ci.job-id".into(), job.job_id.to_string()),
-            ("dev.backyard-ci.repository".into(), job.repository.clone()),
-        ]),
+        labels: labels(job),
+        runner_cache: CacheAccess::ReadOnly,
     })
 }
 
@@ -253,8 +313,8 @@ impl JobReport {
     }
 }
 
-/// Runs a job start to finish: makes sure the image is on disk, builds the container and runs
-/// it. Anything that stops the runner from starting is reported as `NotStarted`.
+/// Runs a job start to finish: makes sure the image is on disk, puts the runner release into
+/// the cache, then runs the job's container. Anything that stops the runner from starting is reported as `NotStarted`.
 pub async fn execute(
     job: &JobAssignment,
     image: &str,
@@ -266,8 +326,10 @@ pub async fn execute(
         Ok(version) => version,
         Err(error) => return (JobReport::not_started(error), None),
     };
-    let spec = match container_spec(job, image, &runner_version) {
-        Ok(spec) => spec,
+    let specs = download_spec(job, image, &runner_version)
+        .and_then(|download| Ok((download, container_spec(job, image, &runner_version)?)));
+    let (download, spec) = match specs {
+        Ok(specs) => specs,
         Err(refused) => {
             return (
                 JobReport::not_started(format!("refused the job: {refused}")),
@@ -284,6 +346,16 @@ pub async fn execute(
             )
         }
     };
+    let downloaded = run_job(containers, &download).await;
+    if downloaded.outcome != JobOutcome::Succeeded {
+        return (
+            JobReport::not_started(format!(
+                "could not download actions/runner {runner_version}: {}",
+                downloaded.detail
+            )),
+            Some(ensured),
+        );
+    }
     (run_job(containers, &spec).await, Some(ensured))
 }
 
@@ -364,6 +436,7 @@ impl Containers for DockerContainers {
                     typ: Some(MountType::VOLUME),
                     source: Some(RUNNER_CACHE_VOLUME.into()),
                     target: Some(RUNNER_CACHE_PATH.into()),
+                    read_only: Some(spec.runner_cache == CacheAccess::ReadOnly),
                     ..Default::default()
                 }]),
                 init: Some(true),
@@ -570,7 +643,6 @@ mod tests {
         let script = &spec.command[2];
         assert!(script
             .contains("export ACTIONS_RUNNER_HOOK_JOB_STARTED=/tmp/backyard-ci/job-started.sh"));
-        assert!(script.contains("actions-runner-linux-$arch-$version.tar.gz"));
         assert!(script.contains("version=2.330.0"));
         assert!(script.contains("exec ./run.sh --jitconfig \"$jit\""));
         assert!(script.contains(&job_started_hook(&expected())));
@@ -579,6 +651,38 @@ mod tests {
             vec!["BACKYARD_CI_JIT_CONFIG=jit-secret".to_string()]
         );
         assert_eq!(spec.labels["dev.backyard-ci.run-id"], "42");
+    }
+
+    #[test]
+    fn downloads_the_runner_in_a_container_of_its_own() {
+        let download = download_spec(&job(), "img", "2.330.0").unwrap();
+
+        assert_eq!(download.name, "backyard-ci-42-9001-runner");
+        assert_eq!(download.runner_cache, CacheAccess::ReadWrite);
+        assert!(download.env.is_empty());
+        let script = &download.command[2];
+        assert!(script.contains("actions-runner-linux-$arch-$version.tar.gz"));
+        assert!(script.contains("version=2.330.0"));
+        assert!(!script.contains("jitconfig"));
+        assert!(Command::new("sh")
+            .args(["-n", "-c", script])
+            .status()
+            .unwrap()
+            .success());
+        assert_eq!(
+            download_spec(&job(), "img", "2.330.0; rm").unwrap_err(),
+            RefusedJob::BadRunnerVersion("2.330.0; rm".into())
+        );
+    }
+
+    /// A job runs as root in its container; with write access to the shared runner cache it
+    /// could replace the runner every later job (of any repository) starts.
+    #[test]
+    fn job_containers_cannot_write_the_runner_cache() {
+        let spec = spec();
+
+        assert_eq!(spec.runner_cache, CacheAccess::ReadOnly);
+        assert!(!spec.command[2].contains("curl"));
     }
 
     #[test]
@@ -747,6 +851,45 @@ mod tests {
         assert_eq!(report.outcome, JobOutcome::Succeeded);
         assert_eq!(ensured, Some(Ensured::Pulled));
         assert_eq!(*images.pulled.lock().unwrap(), ["node:22"]);
+        assert_eq!(
+            containers.calls(),
+            [
+                "create backyard-ci-42-9001-runner",
+                "start c1",
+                "wait c1",
+                "remove c1",
+                "create backyard-ci-42-9001",
+                "start c1",
+                "wait c1",
+                "remove c1"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn reports_a_failed_runner_download_as_not_started() {
+        let containers = FakeContainers {
+            exit_code: 6,
+            ..Default::default()
+        };
+
+        let (report, _) = execute(
+            &job(),
+            "node:22",
+            Ok("2.330.0".into()),
+            &FakeImages::default(),
+            &containers,
+        )
+        .await;
+
+        assert_eq!(report.outcome, JobOutcome::NotStarted);
+        assert_eq!(
+            report.detail,
+            "could not download actions/runner 2.330.0: runner exited with 6"
+        );
+        assert!(!containers
+            .calls()
+            .contains(&"create backyard-ci-42-9001".to_string()));
     }
 
     #[tokio::test]
@@ -825,7 +968,16 @@ mod tests {
         let mounts = host.mounts.unwrap();
         assert_eq!(mounts.len(), 1);
         assert_eq!(mounts[0].source.as_deref(), Some(RUNNER_CACHE_VOLUME));
+        assert_eq!(mounts[0].read_only, Some(true));
         containers.remove(&id).await.unwrap();
+
+        // A job can't change the runner later jobs start.
+        let mut poison = spec.clone();
+        poison.command[2] = format!("touch {RUNNER_CACHE_PATH}/poison");
+        assert_eq!(
+            run_job(&containers, &poison).await.outcome,
+            JobOutcome::Failed
+        );
 
         let report = run_job(&containers, &spec).await;
 
