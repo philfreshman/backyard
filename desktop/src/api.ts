@@ -32,6 +32,23 @@ export interface ImageCache {
   totalSize: number;
 }
 
+/** Disk use of one kind of cache, over every repository. */
+export interface CacheGroupSize {
+  volumes: number;
+  /** Bytes; null when the engine doesn't report volume sizes. */
+  size: number | null;
+}
+
+export type CacheGroup = "tools" | "gitAndPackages";
+
+export type CacheSizes = Record<CacheGroup, CacheGroupSize>;
+
+export interface ClearedCaches {
+  removed: number;
+  /** Caches a running job uses; they stay. */
+  inUse: number;
+}
+
 export type EngineKind = "orbstack" | "docker-desktop" | "colima" | "podman" | "docker";
 
 export type EngineChoice =
@@ -59,6 +76,11 @@ export interface EngineApi {
   pruneImages(): Promise<{ spaceReclaimed: number }>;
   /** An approved run pulled an image. */
   onImagesChanged(listener: () => void): Promise<void>;
+  cacheSizes(): Promise<CacheSizes>;
+  /** Removes the group's cache volumes of every repository, except those a job uses. */
+  clearCache(group: CacheGroup): Promise<ClearedCaches>;
+  /** A job ended, so caches may have grown. */
+  onCachesChanged(listener: () => void): Promise<void>;
 }
 
 /** What the dashboard needs from the app shell. */
@@ -90,6 +112,9 @@ export const tauriApi: DesktopApi & EngineApi = {
   imageCache: () => invoke("image_cache"),
   pruneImages: () => invoke("prune_images"),
   onImagesChanged: (listener) => on("images-changed", listener),
+  cacheSizes: () => invoke("cache_sizes"),
+  clearCache: (group) => invoke("clear_cache", { group }),
+  onCachesChanged: (listener) => on("caches-changed", listener),
   setRepositoryImage: (repository, image) => invoke("set_repository_image", { repository, image }),
   onStatus: (listener) => on("status-changed", listener),
   onLinks: (listener) => on("links-changed", listener),

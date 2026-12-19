@@ -1,0 +1,763 @@
+//! Cache volumes that make repeated jobs faster: the tool cache (`actions/setup-*`), package
+//! manager caches and the runner's work folder, where `actions/checkout` finds the repository
+//! of the previous job and only fetches what changed.
+//!
+//! Every repository gets its own volumes, so a job can never change what a job of another
+//! repository runs. The work folder holds one checkout, so only one job of a repository uses it
+//! at a time ([`WorkspaceLeases`]); a second job running at the same time starts with an empty
+//! work folder instead.
+
+use bollard::models::{Volume, VolumeCreateRequest};
+use bollard::query_parameters::{DataUsageOptions, ListVolumesOptions, RemoveVolumeOptions};
+use bollard::Docker;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::sync::Mutex;
+
+/// Volume label naming the [`CacheKind`]; only volumes carrying it are listed and cleared.
+pub const KIND_LABEL: &str = "dev.backyard-ci.cache";
+/// Volume label naming the repository a cache belongs to.
+pub const REPOSITORY_LABEL: &str = "dev.backyard-ci.repository";
+
+/// Where package managers keep their caches inside job containers.
+pub const PACKAGES_PATH: &str = "/opt/backyard-ci/cache";
+/// The runner's work folder (`_work`) inside job containers.
+pub const WORKSPACE_PATH: &str = "/opt/backyard-ci/work";
+/// Where `actions/setup-*` install tool versions, as on GitHub-hosted runners.
+pub const TOOL_CACHE_PATH: &str = "/opt/hostedtoolcache";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CacheKind {
+    /// `/opt/hostedtoolcache`: Node.js, Python, Go… versions the setup actions download.
+    Tools,
+    /// npm, pnpm, Yarn, pip, Go, Cargo and Gradle downloads.
+    Packages,
+    /// The runner's work folder: earlier checkouts and downloaded actions.
+    Workspace,
+}
+
+impl CacheKind {
+    pub const ALL: [CacheKind; 3] = [CacheKind::Tools, CacheKind::Packages, CacheKind::Workspace];
+
+    fn label(self) -> &'static str {
+        match self {
+            CacheKind::Tools => "tools",
+            CacheKind::Packages => "packages",
+            CacheKind::Workspace => "workspace",
+        }
+    }
+
+    fn from_label(label: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.label() == label)
+    }
+
+    pub fn path(self) -> &'static str {
+        match self {
+            CacheKind::Tools => TOOL_CACHE_PATH,
+            CacheKind::Packages => PACKAGES_PATH,
+            CacheKind::Workspace => WORKSPACE_PATH,
+        }
+    }
+
+    pub fn group(self) -> CacheGroup {
+        match self {
+            CacheKind::Tools => CacheGroup::Tools,
+            CacheKind::Packages | CacheKind::Workspace => CacheGroup::GitAndPackages,
+        }
+    }
+}
+
+/// How the Settings screen shows and clears caches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CacheGroup {
+    Tools,
+    GitAndPackages,
+}
+
+/// A repository's cache volume.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CacheVolume {
+    pub name: String,
+    pub kind: CacheKind,
+    /// `owner/name`, lowercase.
+    pub repository: String,
+}
+
+impl CacheVolume {
+    /// The volume of `repository` (`owner/name`, already checked to hold only the characters
+    /// GitHub allows). GitHub names are case-insensitive, so the name is lowercase. Logins
+    /// never contain `--`, so the first `--` separates owner and name and no two repositories
+    /// share a volume.
+    pub fn of(repository: &str, kind: CacheKind) -> Self {
+        let repository = repository.to_lowercase();
+        Self {
+            name: format!(
+                "backyard-ci-cache-{}-{}",
+                repository.replacen('/', "--", 1),
+                kind.label()
+            ),
+            kind,
+            repository,
+        }
+    }
+
+    pub fn labels(&self) -> HashMap<String, String> {
+        HashMap::from([
+            (KIND_LABEL.into(), self.kind.label().into()),
+            (REPOSITORY_LABEL.into(), self.repository.clone()),
+        ])
+    }
+}
+
+/// The cache volumes a job of `repository` mounts: the work folder only with a lease.
+pub fn job_caches(repository: &str, workspace: Option<&WorkspaceLease<'_>>) -> Vec<CacheVolume> {
+    let mut kinds = vec![CacheKind::Tools, CacheKind::Packages];
+    if workspace.is_some() {
+        kinds.push(CacheKind::Workspace);
+    }
+    kinds
+        .into_iter()
+        .map(|kind| CacheVolume::of(repository, kind))
+        .collect()
+}
+
+/// Environment that points tools and package managers at the cache volumes.
+pub fn cache_env() -> Vec<String> {
+    let packages = |dir: &str| format!("{PACKAGES_PATH}/{dir}");
+    [
+        ("RUNNER_TOOL_CACHE", TOOL_CACHE_PATH.to_string()),
+        ("AGENT_TOOLSDIRECTORY", TOOL_CACHE_PATH.to_string()),
+        ("npm_config_cache", packages("npm")),
+        ("npm_config_store_dir", packages("pnpm-store")),
+        ("YARN_CACHE_FOLDER", packages("yarn")),
+        ("PIP_CACHE_DIR", packages("pip")),
+        ("GOMODCACHE", packages("go/mod")),
+        ("GOCACHE", packages("go/build")),
+        ("GRADLE_USER_HOME", packages("gradle")),
+    ]
+    .into_iter()
+    .map(|(name, value)| format!("{name}={value}"))
+    .collect()
+}
+
+/// Shell lines for the job container's entry script, run in the runner's folder: use the work
+/// folder volume when the job has it, and keep Cargo's registry and git checkouts in the
+/// package cache (Cargo has no setting for those alone). A failure here only costs speed.
+pub fn setup_script() -> String {
+    format!(
+        r#"if [ -d {WORKSPACE_PATH} ]; then
+  ln -s {WORKSPACE_PATH} _work
+fi
+(
+  set -e
+  cargo_home="${{CARGO_HOME:-${{HOME:-/root}}/.cargo}}"
+  for dir in registry git; do
+    mkdir -p "$cargo_home" "{PACKAGES_PATH}/cargo/$dir"
+    rm -rf "${{cargo_home:?}}/$dir"
+    ln -s "{PACKAGES_PATH}/cargo/$dir" "$cargo_home/$dir"
+  done
+) || echo "backyard-ci: could not share the Cargo cache; this job downloads crates again" >&2
+"#
+    )
+}
+
+/// Which repositories' work folders are in use by a job on this device.
+#[derive(Debug, Default)]
+pub struct WorkspaceLeases {
+    in_use: Mutex<HashSet<String>>,
+}
+
+impl WorkspaceLeases {
+    /// The work folder of `repository`, unless another job is using it.
+    pub fn try_lease(&self, repository: &str) -> Option<WorkspaceLease<'_>> {
+        let repository = repository.to_lowercase();
+        let free = self.in_use.lock().unwrap().insert(repository.clone());
+        // Only build a lease when it's ours: dropping one gives the work folder back.
+        free.then(|| WorkspaceLease {
+            leases: self,
+            repository,
+        })
+    }
+}
+
+/// Gives the work folder back when dropped.
+#[derive(Debug)]
+pub struct WorkspaceLease<'a> {
+    leases: &'a WorkspaceLeases,
+    repository: String,
+}
+
+impl Drop for WorkspaceLease<'_> {
+    fn drop(&mut self) {
+        self.leases.in_use.lock().unwrap().remove(&self.repository);
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct CacheError(pub String);
+
+impl From<bollard::errors::Error> for CacheError {
+    fn from(error: bollard::errors::Error) -> Self {
+        Self(error.to_string())
+    }
+}
+
+/// A cache volume on the engine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CacheUsage {
+    pub name: String,
+    pub kind: CacheKind,
+    /// `None` when the engine doesn't report volume sizes.
+    pub size: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VolumeRemoval {
+    Removed,
+    /// A running job mounts it.
+    InUse,
+}
+
+/// The engine operations the cache needs.
+pub trait CacheStore: Send + Sync {
+    /// Creates the volume with its labels; an existing volume is left as it is.
+    fn create(&self, volume: &CacheVolume) -> impl Future<Output = Result<(), CacheError>> + Send;
+    /// The volumes carrying [`KIND_LABEL`].
+    fn list(&self) -> impl Future<Output = Result<Vec<CacheUsage>, CacheError>> + Send;
+    fn remove(&self, name: &str) -> impl Future<Output = Result<VolumeRemoval, CacheError>> + Send;
+}
+
+/// Disk use per [`CacheGroup`], for Settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupSize {
+    pub volumes: usize,
+    /// Bytes; `None` when the engine doesn't report volume sizes.
+    pub size: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheSizes {
+    pub tools: GroupSize,
+    pub git_and_packages: GroupSize,
+}
+
+pub async fn sizes(store: &impl CacheStore) -> Result<CacheSizes, CacheError> {
+    let mut sizes = CacheSizes {
+        tools: GroupSize {
+            volumes: 0,
+            size: Some(0),
+        },
+        git_and_packages: GroupSize {
+            volumes: 0,
+            size: Some(0),
+        },
+    };
+    for usage in store.list().await? {
+        let group = match usage.kind.group() {
+            CacheGroup::Tools => &mut sizes.tools,
+            CacheGroup::GitAndPackages => &mut sizes.git_and_packages,
+        };
+        group.volumes += 1;
+        group.size = group.size.zip(usage.size).map(|(sum, size)| sum + size);
+    }
+    Ok(sizes)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Cleared {
+    pub removed: usize,
+    /// Volumes a running job mounts; they stay.
+    pub in_use: usize,
+}
+
+/// Removes the group's volumes that no job is using.
+pub async fn clear(store: &impl CacheStore, group: CacheGroup) -> Result<Cleared, CacheError> {
+    let mut cleared = Cleared::default();
+    for usage in store.list().await? {
+        if usage.kind.group() != group {
+            continue;
+        }
+        match store.remove(&usage.name).await? {
+            VolumeRemoval::Removed => cleared.removed += 1,
+            VolumeRemoval::InUse => cleared.in_use += 1,
+        }
+    }
+    Ok(cleared)
+}
+
+/// Cache volumes on a Docker-compatible engine.
+pub struct DockerCaches {
+    docker: Docker,
+    /// For volume sizes; see [`DockerCaches::with_sizes_from`].
+    newest: Option<Docker>,
+}
+
+impl DockerCaches {
+    pub fn new(docker: Docker) -> Self {
+        Self {
+            docker,
+            newest: None,
+        }
+    }
+
+    /// Reads volume sizes with `newest` ([`crate::engine::connect_newest`]). The API version
+    /// the app speaks (1.41) reports them in a field bollard no longer reads; engines older
+    /// than API 1.52 (Docker 29) don't report them the new way, and sizes stay unknown.
+    pub fn with_sizes_from(self, newest: Docker) -> Self {
+        Self {
+            newest: Some(newest),
+            ..self
+        }
+    }
+
+    /// Sizes by volume name.
+    async fn volume_sizes(&self) -> HashMap<String, u64> {
+        let Some(docker) = &self.newest else {
+            return HashMap::new();
+        };
+        // bollard can't encode the `type` filter, so this measures every kind of object.
+        let items = match docker.df(None::<DataUsageOptions>).await {
+            Ok(usage) => usage
+                .volume_usage
+                .and_then(|usage| usage.items)
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+        volume_sizes(items)
+    }
+}
+
+/// Reads the `VolumeUsage.Items` of a disk usage answer.
+fn volume_sizes(items: Vec<serde_json::Value>) -> HashMap<String, u64> {
+    items
+        .into_iter()
+        .filter_map(|item| serde_json::from_value::<Volume>(item).ok())
+        .filter_map(|volume| {
+            let size = volume.usage_data?.size;
+            // -1 means the engine couldn't measure it.
+            Some((volume.name, u64::try_from(size).ok()?))
+        })
+        .collect()
+}
+
+impl CacheStore for DockerCaches {
+    async fn create(&self, volume: &CacheVolume) -> Result<(), CacheError> {
+        self.docker
+            .create_volume(VolumeCreateRequest {
+                name: Some(volume.name.clone()),
+                labels: Some(volume.labels()),
+                ..Default::default()
+            })
+            .await?;
+        Ok(())
+    }
+
+    async fn list(&self) -> Result<Vec<CacheUsage>, CacheError> {
+        let listed = self
+            .docker
+            .list_volumes(Some(ListVolumesOptions {
+                filters: Some(HashMap::from([(
+                    "label".to_string(),
+                    vec![KIND_LABEL.to_string()],
+                )])),
+            }))
+            .await?;
+        let sizes = self.volume_sizes().await;
+        Ok(listed
+            .volumes
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|volume| {
+                let kind = CacheKind::from_label(volume.labels.get(KIND_LABEL)?)?;
+                Some(CacheUsage {
+                    size: sizes.get(&volume.name).copied(),
+                    name: volume.name,
+                    kind,
+                })
+            })
+            .collect())
+    }
+
+    async fn remove(&self, name: &str) -> Result<VolumeRemoval, CacheError> {
+        match self
+            .docker
+            .remove_volume(name, None::<RemoveVolumeOptions>)
+            .await
+        {
+            Ok(())
+            | Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => Ok(VolumeRemoval::Removed),
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 409, ..
+            }) => Ok(VolumeRemoval::InUse),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn names_volumes_per_repository_and_kind() {
+        let volume = CacheVolume::of("Octo-Org/My.Repo", CacheKind::Tools);
+
+        assert_eq!(volume.name, "backyard-ci-cache-octo-org--my.repo-tools");
+        assert_eq!(volume.repository, "octo-org/my.repo");
+        assert_eq!(volume.labels()[KIND_LABEL], "tools");
+        assert_eq!(volume.labels()[REPOSITORY_LABEL], "octo-org/my.repo");
+    }
+
+    #[test]
+    fn no_two_repositories_share_a_volume() {
+        let name = |repository| CacheVolume::of(repository, CacheKind::Packages).name;
+
+        assert_ne!(name("a-b/c"), name("a/b-c"));
+        assert_ne!(name("a/b--c"), name("a-b/c"));
+        assert_eq!(name("Octo/Repo"), name("octo/repo"));
+    }
+
+    #[test]
+    fn volume_names_are_valid_for_docker() {
+        let name = CacheVolume::of("octo/.github", CacheKind::Workspace).name;
+
+        assert!(name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)));
+    }
+
+    #[test]
+    fn a_job_mounts_the_work_folder_only_with_a_lease() {
+        let leases = WorkspaceLeases::default();
+        let lease = leases.try_lease("octo/repo");
+
+        let kinds = |caches: Vec<CacheVolume>| caches.iter().map(|c| c.kind).collect::<Vec<_>>();
+
+        assert_eq!(
+            kinds(job_caches("octo/repo", lease.as_ref())),
+            [CacheKind::Tools, CacheKind::Packages, CacheKind::Workspace]
+        );
+        assert_eq!(
+            kinds(job_caches("octo/repo", None)),
+            [CacheKind::Tools, CacheKind::Packages]
+        );
+    }
+
+    #[test]
+    fn one_job_per_repository_uses_the_work_folder() {
+        let leases = WorkspaceLeases::default();
+
+        let first = leases.try_lease("octo/repo");
+        assert!(first.is_some());
+        assert!(leases.try_lease("Octo/Repo").is_none());
+        assert!(leases.try_lease("octo/other").is_some());
+
+        drop(first);
+        assert!(leases.try_lease("octo/repo").is_some());
+    }
+
+    #[test]
+    fn points_tools_and_package_managers_at_the_caches() {
+        let env = cache_env();
+
+        for expected in [
+            "RUNNER_TOOL_CACHE=/opt/hostedtoolcache",
+            "AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache",
+            "npm_config_cache=/opt/backyard-ci/cache/npm",
+            "npm_config_store_dir=/opt/backyard-ci/cache/pnpm-store",
+            "PIP_CACHE_DIR=/opt/backyard-ci/cache/pip",
+            "GOMODCACHE=/opt/backyard-ci/cache/go/mod",
+        ] {
+            assert!(env.contains(&expected.to_string()), "{expected}");
+        }
+    }
+
+    /// Runs the setup script in a scratch folder standing in for the runner's folder, with the
+    /// cache paths replaced by folders under it.
+    fn run_setup(workspace: bool, cargo_home: &std::path::Path) -> (std::path::PathBuf, String) {
+        let root = tempfile::tempdir().unwrap().keep();
+        let runner = root.join("runner");
+        std::fs::create_dir_all(&runner).unwrap();
+        let script = setup_script()
+            .replace(WORKSPACE_PATH, &root.join("work").to_string_lossy())
+            .replace(PACKAGES_PATH, &root.join("cache").to_string_lossy());
+        if workspace {
+            std::fs::create_dir(root.join("work")).unwrap();
+        }
+        let output = Command::new("sh")
+            .args(["-eu", "-c", &script])
+            .current_dir(&runner)
+            .env("CARGO_HOME", cargo_home)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        (root, String::from_utf8(output.stderr).unwrap())
+    }
+
+    #[test]
+    fn setup_links_the_work_folder_when_the_job_has_it() {
+        let cargo = tempfile::tempdir().unwrap();
+
+        let (with, _) = run_setup(true, cargo.path());
+        let (without, _) = run_setup(false, cargo.path());
+
+        assert_eq!(
+            std::fs::read_link(with.join("runner/_work")).unwrap(),
+            with.join("work")
+        );
+        assert!(!without.join("runner/_work").exists());
+    }
+
+    #[test]
+    fn setup_keeps_the_cargo_registry_in_the_package_cache() {
+        let cargo = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(cargo.path().join("registry/index")).unwrap();
+
+        let (root, stderr) = run_setup(false, cargo.path());
+
+        assert_eq!(stderr, "");
+        for dir in ["registry", "git"] {
+            assert_eq!(
+                std::fs::read_link(cargo.path().join(dir)).unwrap(),
+                root.join("cache/cargo").join(dir)
+            );
+        }
+    }
+
+    #[test]
+    fn setup_goes_on_when_the_cargo_cache_cannot_be_shared() {
+        let (_, stderr) = run_setup(false, std::path::Path::new("/proc/no-cargo-here"));
+
+        assert!(
+            stderr.contains("could not share the Cargo cache"),
+            "{stderr}"
+        );
+    }
+
+    #[derive(Default)]
+    struct FakeStore {
+        volumes: Mutex<Vec<CacheUsage>>,
+        in_use: Vec<String>,
+    }
+
+    impl FakeStore {
+        fn with(volumes: &[(&str, CacheKind, Option<u64>)]) -> Self {
+            Self {
+                volumes: Mutex::new(
+                    volumes
+                        .iter()
+                        .map(|(name, kind, size)| CacheUsage {
+                            name: name.to_string(),
+                            kind: *kind,
+                            size: *size,
+                        })
+                        .collect(),
+                ),
+                in_use: Vec::new(),
+            }
+        }
+        fn names(&self) -> Vec<String> {
+            let volumes = self.volumes.lock().unwrap();
+            volumes.iter().map(|v| v.name.clone()).collect()
+        }
+    }
+
+    impl CacheStore for FakeStore {
+        async fn create(&self, _volume: &CacheVolume) -> Result<(), CacheError> {
+            unreachable!()
+        }
+        async fn list(&self) -> Result<Vec<CacheUsage>, CacheError> {
+            Ok(self.volumes.lock().unwrap().clone())
+        }
+        async fn remove(&self, name: &str) -> Result<VolumeRemoval, CacheError> {
+            if self.in_use.iter().any(|n| n == name) {
+                return Ok(VolumeRemoval::InUse);
+            }
+            self.volumes.lock().unwrap().retain(|v| v.name != name);
+            Ok(VolumeRemoval::Removed)
+        }
+    }
+
+    #[tokio::test]
+    async fn sums_sizes_per_group() {
+        let store = FakeStore::with(&[
+            ("a-tools", CacheKind::Tools, Some(100)),
+            ("b-tools", CacheKind::Tools, Some(50)),
+            ("a-packages", CacheKind::Packages, Some(7)),
+            ("a-workspace", CacheKind::Workspace, Some(3)),
+        ]);
+
+        let sizes = sizes(&store).await.unwrap();
+
+        assert_eq!(
+            sizes.tools,
+            GroupSize {
+                volumes: 2,
+                size: Some(150)
+            }
+        );
+        assert_eq!(
+            sizes.git_and_packages,
+            GroupSize {
+                volumes: 2,
+                size: Some(10)
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_size_the_engine_doesnt_report_makes_the_group_size_unknown() {
+        let store = FakeStore::with(&[
+            ("a-tools", CacheKind::Tools, Some(100)),
+            ("b-tools", CacheKind::Tools, None),
+        ]);
+
+        let sizes = sizes(&store).await.unwrap();
+
+        assert_eq!(sizes.tools.size, None);
+        assert_eq!(sizes.git_and_packages.size, Some(0));
+    }
+
+    #[tokio::test]
+    async fn clears_one_group_and_keeps_volumes_in_use() {
+        let mut store = FakeStore::with(&[
+            ("a-tools", CacheKind::Tools, Some(1)),
+            ("a-packages", CacheKind::Packages, Some(1)),
+            ("a-workspace", CacheKind::Workspace, Some(1)),
+            ("b-workspace", CacheKind::Workspace, Some(1)),
+        ]);
+        store.in_use = vec!["b-workspace".into()];
+
+        let cleared = clear(&store, CacheGroup::GitAndPackages).await.unwrap();
+
+        assert_eq!(
+            cleared,
+            Cleared {
+                removed: 2,
+                in_use: 1
+            }
+        );
+        assert_eq!(store.names(), ["a-tools", "b-workspace"]);
+    }
+
+    /// Needs a running engine that can pull from Docker Hub:
+    /// `BACKYARD_CI_ENGINE_SOCKET=/var/run/docker.sock cargo test -- --ignored real_engine_caches`
+    #[tokio::test]
+    #[ignore = "needs a running container engine"]
+    async fn real_engine_caches() {
+        use crate::images::{ensure, DockerImages};
+        use bollard::query_parameters::{RemoveContainerOptions, WaitContainerOptions};
+        use futures_util::StreamExt;
+        let socket = std::env::var("BACKYARD_CI_ENGINE_SOCKET").unwrap();
+        let docker = crate::engine::connect(&socket).unwrap();
+        ensure(&DockerImages::new(docker.clone()), "busybox:1.36")
+            .await
+            .unwrap();
+        let caches = DockerCaches::new(docker.clone())
+            .with_sizes_from(crate::engine::connect_newest(&socket).await.unwrap());
+        let tools = CacheVolume::of("backyard-ci-test/Real", CacheKind::Tools);
+        let workspace = CacheVolume::of("backyard-ci-test/Real", CacheKind::Workspace);
+        for volume in [&tools, &workspace] {
+            caches.create(volume).await.unwrap();
+            // Again, as every later job of the repository does.
+            caches.create(volume).await.unwrap();
+        }
+
+        // Write 100 kB into the tool cache, keep a container on the work folder.
+        let run = |volume: &CacheVolume, command: &str| {
+            let body = bollard::models::ContainerCreateBody {
+                image: Some("busybox:1.36".into()),
+                cmd: Some(vec!["sh".into(), "-c".into(), command.into()]),
+                host_config: Some(bollard::models::HostConfig {
+                    binds: Some(vec![format!("{}:/v", volume.name)]),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let docker = docker.clone();
+            async move {
+                let id = docker
+                    .create_container(
+                        None::<bollard::query_parameters::CreateContainerOptions>,
+                        body,
+                    )
+                    .await
+                    .unwrap()
+                    .id;
+                docker
+                    .start_container(
+                        &id,
+                        None::<bollard::query_parameters::StartContainerOptions>,
+                    )
+                    .await
+                    .unwrap();
+                id
+            }
+        };
+        let writer = run(&tools, "head -c 100000 /dev/zero > /v/node").await;
+        let _ = docker
+            .wait_container(&writer, None::<WaitContainerOptions>)
+            .next()
+            .await;
+        let busy = run(&workspace, "sleep 30").await;
+
+        let listed = caches.list().await.unwrap();
+        let tools_usage = listed.iter().find(|u| u.name == tools.name).unwrap();
+        println!("{listed:?}");
+        assert_eq!(tools_usage.kind, CacheKind::Tools);
+        assert!(listed.iter().any(|u| u.name == workspace.name));
+        assert_eq!(
+            caches.remove(&workspace.name).await.unwrap(),
+            VolumeRemoval::InUse
+        );
+
+        for id in [writer, busy] {
+            docker
+                .remove_container(
+                    &id,
+                    Some(RemoveContainerOptions {
+                        force: true,
+                        ..Default::default()
+                    }),
+                )
+                .await
+                .unwrap();
+        }
+        for volume in [&tools, &workspace] {
+            assert_eq!(
+                caches.remove(&volume.name).await.unwrap(),
+                VolumeRemoval::Removed
+            );
+        }
+        // Engines from Docker 29 on report sizes; set BACKYARD_CI_ENGINE_REPORTS_SIZES=1 there.
+        if std::env::var_os("BACKYARD_CI_ENGINE_REPORTS_SIZES").is_some() {
+            assert!(tools_usage.size.unwrap() >= 100_000, "{tools_usage:?}");
+        }
+    }
+
+    #[test]
+    fn reads_volume_sizes_from_the_disk_usage_answer() {
+        let items = serde_json::json!([
+            {"Name": "a", "Driver": "local", "Mountpoint": "/x", "Labels": null, "Options": null,
+             "Scope": "local", "UsageData": {"RefCount": 0, "Size": 100000}},
+            {"Name": "b", "Driver": "local", "Mountpoint": "/x", "Labels": null, "Options": null,
+             "Scope": "local", "UsageData": {"RefCount": 0, "Size": -1}},
+            {"Name": "c", "Driver": "local", "Mountpoint": "/x", "Labels": null, "Options": null,
+             "Scope": "local"}
+        ]);
+
+        let sizes = volume_sizes(serde_json::from_value(items).unwrap());
+
+        assert_eq!(sizes, HashMap::from([("a".to_string(), 100000)]));
+    }
+}
