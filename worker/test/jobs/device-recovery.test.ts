@@ -73,4 +73,43 @@ describe("DeviceSession recovering runs", () => {
 
     expect(await recoveryOf(103)).toBeUndefined();
   });
+
+  it("re-runs a run right away when the device couldn't start its job", async () => {
+    const device = await registeredDevice();
+    const connection = await connectAuthenticated(device);
+    await deviceSession(device.id).trackJob(tracked(103));
+
+    connection.send({ type: "job_finished", runId: 103, jobId: 1030, outcome: "not_started" });
+    connection.send({ type: "ping" });
+    await connection.next();
+
+    expect(await recoveryOf(103)).toMatchObject({ runId: 103, rerun: true });
+  });
+
+  it("stops tracking a job the device finished", async () => {
+    const device = await registeredDevice();
+    const connection = await connectAuthenticated(device);
+    await deviceSession(device.id).trackJob(tracked(104));
+
+    connection.send({ type: "job_finished", runId: 104, jobId: 1040, outcome: "failed" });
+    connection.send({ type: "ping" });
+    await connection.next();
+    advanceClock(START_TIMEOUT_MS + 1);
+    connection.send({ type: "ping" });
+    await connection.next();
+    await runDurableObjectAlarm(deviceSession(device.id));
+
+    expect(await recoveryOf(104)).toBeUndefined();
+  });
+
+  it("ignores a finished job it doesn't track", async () => {
+    const device = await registeredDevice();
+    const connection = await connectAuthenticated(device);
+
+    connection.send({ type: "job_finished", runId: 105, jobId: 1050, outcome: "not_started" });
+    connection.send({ type: "ping" });
+    await connection.next();
+
+    expect(await recoveryOf(105)).toBeUndefined();
+  });
 });
