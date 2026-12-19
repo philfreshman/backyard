@@ -84,16 +84,20 @@ runner exits:
 
 1. The image is chosen as above and pulled if it isn't on disk yet.
 2. The container runs `actions/runner` (the latest release, looked up on github.com at most every
-   6 hours) with the job's just-in-time config. The release is downloaded inside the container
-   once per version and architecture and kept in the `backyard-ci-runners` volume. The image
-   needs `curl` and `tar`, which the catthehacker images have.
+   6 hours) with the job's just-in-time config. Before that, a separate short-lived container
+   from the same image downloads the release into the `backyard-ci-runners` volume, once per
+   version and architecture. Only that container can write the volume; job containers mount it
+   read-only, so a job can't replace the runner later jobs start. The image needs `curl` and
+   `tar`, which the catthehacker images have.
 3. `ACTIONS_RUNNER_HOOK_JOB_STARTED` points at a check script that compares `GITHUB_RUN_ID`,
    `GITHUB_REPOSITORY` and `GITHUB_TRIGGERING_ACTOR` with the values the worker approved. On a
    mismatch it exits 1, so the job fails before any step runs. A job without those values is
    refused before its container is created.
 4. Nothing from this machine is mounted: no Docker socket and no home folder, only the runner
-   cache volume. The JIT config is passed in an environment variable that is unset before the
-   runner starts, so steps can't read it.
+   cache volume (read-only). The JIT config is passed in an environment variable that is unset
+   before the runner starts, so it isn't in the steps' environment. It stays in the container's
+   configuration (and its init process), but it is single-use and already taken by this job's
+   runner by the time a step runs.
 5. When the runner exits, the container is removed and the device reports `job_finished` to the
    worker. If the runner never started (no engine, image pull failed, …) the worker re-runs the
    run on GitHub right away.
