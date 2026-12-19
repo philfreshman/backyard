@@ -18,3 +18,11 @@ class_name = "DeviceSession"
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["DeviceSession"]
+
+[[durable_objects.bindings]]
+name = "RUNS"
+class_name = "RunRecovery"
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["RunRecovery"]

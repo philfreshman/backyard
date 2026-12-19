@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { randomToken } from "../encoding";
 import type { Env } from "../index";
+import { ActiveJobs, type TrackedJob } from "../jobs/active-jobs";
 import { verifyDeviceSignature } from "../links/device-key";
 import { RunApprovals } from "./approvals";
 import {
@@ -31,6 +32,7 @@ interface Connection {
  */
 export class DeviceSession extends DurableObject<Env> {
   private readonly approvals = new RunApprovals(this.ctx.storage);
+  private readonly jobs = new ActiveJobs(this.ctx.storage);
 
   override async fetch(request: Request): Promise<Response> {
     const deviceId = new URL(request.url).searchParams.get("device") ?? "";
@@ -69,6 +71,7 @@ export class DeviceSession extends DurableObject<Env> {
       this.closeOthers(socket);
       socket.serializeAttachment({ ...connection, authenticated: true, lastSeen: Date.now() });
       send(socket, { type: "ready" });
+      await this.checkJobs();
       await this.scheduleCheck();
       return;
     }
@@ -81,6 +84,8 @@ export class DeviceSession extends DurableObject<Env> {
   override async webSocketClose(socket: WebSocket, code: number, reason: string): Promise<void> {
     // Codes like 1005 ("no code given") and 1006 (abnormal) may be received but never sent.
     socket.close(canSend(code) ? code : CloseCode.Normal, reason);
+    await this.checkJobs();
+    await this.scheduleCheck();
   }
 
   /** Closes sockets that missed their deadline and schedules the next check. */
@@ -89,6 +94,7 @@ export class DeviceSession extends DurableObject<Env> {
     for (const socket of this.ctx.getWebSockets()) {
       if (deadline(attachment(socket)) <= now) socket.close(CloseCode.Timeout, "timed out");
     }
+    await this.checkJobs();
     await this.scheduleCheck();
   }
 
@@ -114,9 +120,28 @@ export class DeviceSession extends DurableObject<Env> {
     return this.sendToDevice({ type: "job", ...job });
   }
 
-  /** Forwards a job's progress to the device. Returns false if the device is offline. */
-  async pushJobStatus(status: JobStatusMessage): Promise<boolean> {
+  /** Remembers a job the device was given, so it can be re-run on GitHub if the device fails. */
+  async trackJob(job: TrackedJob): Promise<void> {
+    await this.jobs.track(job);
+    await this.scheduleCheck();
+  }
+
+  /** Records a job's progress and forwards it to the device. Returns false if it is offline. */
+  async jobStatusChanged(status: JobStatusMessage): Promise<boolean> {
+    await this.jobs.update(status);
+    await this.scheduleCheck();
     return this.sendToDevice({ type: "job_status", ...status });
+  }
+
+  /** Hands runs the device can't finish (offline too long, job never started) to RunRecovery. */
+  private async checkJobs(): Promise<void> {
+    const runs = await this.jobs.due(this.onlineSocket() !== undefined);
+    for (const run of runs) {
+      await this.env.RUNS.get(this.env.RUNS.idFromName(String(run.runId))).start({
+        ...run,
+        rerun: true,
+      });
+    }
   }
 
   private sendToDevice(message: WorkerMessage): boolean {
@@ -149,11 +174,12 @@ export class DeviceSession extends DurableObject<Env> {
     }
   }
 
-  /** Schedules the alarm for the next socket deadline or approval expiry, sweeping expired ones. */
+  /** Schedules the alarm for the next socket deadline, job check or approval expiry. */
   private async scheduleCheck(): Promise<void> {
     const nextApprovalExpiry = await this.approvals.sweep();
+    const nextJobCheck = await this.jobs.nextCheck();
     const deadlines = this.ctx.getWebSockets().map((socket) => deadline(attachment(socket)));
-    if (nextApprovalExpiry !== undefined) deadlines.push(nextApprovalExpiry);
+    for (const at of [nextApprovalExpiry, nextJobCheck]) if (at !== undefined) deadlines.push(at);
     if (deadlines.length === 0) await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(Math.min(...deadlines));
   }
