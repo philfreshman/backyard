@@ -24,6 +24,7 @@ function setup(overrides: Partial<DispatchDependencies> = {}) {
     pushJob: vi.fn(async () => true),
     jobStatusChanged: vi.fn(async () => true),
     trackJob: vi.fn(async () => {}),
+    untrackJob: vi.fn(async () => {}),
   };
   const deps: DispatchDependencies = {
     getLink: vi.fn(async () => ({ installationId: 555, deviceId: "device-1", ownerId: 1001 })),
@@ -163,7 +164,21 @@ describe("dispatchJobEvent", () => {
     await dispatchJobEvent(event(), deps);
 
     expect(device.trackJob).toHaveBeenCalledWith({ ...run, jobId: 9001 });
+    expect(device.untrackJob).not.toHaveBeenCalled();
     expect(deps.recoverRun).not.toHaveBeenCalled();
+  });
+
+  it("tracks the job before the device can start it", async () => {
+    // The job's in_progress (or completed) webhook can arrive as soon as the device has the
+    // config. Tracking it afterwards would leave it looking "never started", and the start
+    // watchdog would cancel and re-run a healthy run.
+    const { deps, device } = setup();
+
+    await dispatchJobEvent(event(), deps);
+
+    const [tracked] = device.trackJob.mock.invocationCallOrder;
+    const [pushed] = device.pushJob.mock.invocationCallOrder;
+    expect(tracked).toBeLessThan(pushed ?? 0);
   });
 
   it("cancels a queued run pick didn't approve, without re-running it", async () => {
@@ -207,7 +222,7 @@ describe("dispatchJobEvent", () => {
     await dispatchJobEvent(event(), deps);
 
     expect(deps.recoverRun).toHaveBeenCalledWith({ ...run, rerun: true });
-    expect(device.trackJob).not.toHaveBeenCalled();
+    expect(device.untrackJob).toHaveBeenCalledWith(9001);
   });
 
   it("re-runs on GitHub when the runner can't be created", async () => {

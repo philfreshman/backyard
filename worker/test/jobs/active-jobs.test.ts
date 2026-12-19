@@ -29,6 +29,17 @@ const withJobs = (test: (jobs: ActiveJobs, clock: { now: number }) => Promise<vo
   );
 
 describe("ActiveJobs", () => {
+  it("forgets a job the device never received", async () => {
+    await withJobs(async (jobs, clock) => {
+      await jobs.track(job(1));
+      await jobs.forget(1);
+      clock.now += START_TIMEOUT_MS + 1;
+
+      expect(await jobs.due(true)).toEqual([]);
+      expect(await jobs.nextCheck()).toBeUndefined();
+    });
+  });
+
   it("has nothing to recover while the device is online and jobs start", async () => {
     await withJobs(async (jobs, clock) => {
       await jobs.track(job(1));

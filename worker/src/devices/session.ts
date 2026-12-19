@@ -126,6 +126,12 @@ export class DeviceSession extends DurableObject<Env> {
     await this.scheduleCheck();
   }
 
+  /** Stops tracking a job the device never received. */
+  async untrackJob(jobId: number): Promise<void> {
+    await this.jobs.forget(jobId);
+    await this.scheduleCheck();
+  }
+
   /** Records a job's progress and forwards it to the device. Returns false if it is offline. */
   async jobStatusChanged(status: JobStatusMessage): Promise<boolean> {
     await this.jobs.update(status);
