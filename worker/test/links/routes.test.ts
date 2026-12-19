@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { InstallerNotVerifiedError } from "../../src/github/oauth";
-import { type LinkDependencies, linkMessage, unlinkMessage } from "../../src/links/flow";
+import {
+  type LinkDependencies,
+  linkMessage,
+  repositoriesMessage,
+  unlinkMessage,
+} from "../../src/links/flow";
 import { linkRoutes } from "../../src/links/routes";
 import { StorageLinkStore } from "../../src/links/store";
 import { createDevice } from "../support/device";
@@ -19,6 +24,7 @@ beforeEach(() => {
       if (code !== "good-code") throw new InstallerNotVerifiedError("not your installation");
       return 1001;
     },
+    listRepositories: async () => ["octo/one"],
     now: () => NOW,
   };
   routes = linkRoutes(deps);
@@ -158,5 +164,45 @@ describe("POST /links/unlink", () => {
 
   it("rejects a malformed body", async () => {
     expect((await post(routes.unlink, { installationId: "555" })).status).toBe(400);
+  });
+});
+
+describe("POST /links/repositories", () => {
+  it("lists the linked installation's repositories", async () => {
+    const device = await createDevice();
+    const nonce = await nonceFromSetup();
+    await post(routes.confirm, {
+      nonce,
+      publicKey: device.publicKeyText,
+      signature: await device.sign(linkMessage(nonce)),
+    });
+
+    const response = await post(routes.repositories, {
+      installationId: 555,
+      publicKey: device.publicKeyText,
+      timestamp: NOW,
+      signature: await device.sign(repositoriesMessage(555, NOW)),
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ state: "linked", repositories: ["octo/one"] });
+  });
+
+  it("answers not_linked when the installation isn't linked", async () => {
+    const device = await createDevice();
+
+    const response = await post(routes.repositories, {
+      installationId: 555,
+      publicKey: device.publicKeyText,
+      timestamp: NOW,
+      signature: await device.sign(repositoriesMessage(555, NOW)),
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ state: "not_linked" });
+  });
+
+  it("rejects a malformed body", async () => {
+    expect((await post(routes.repositories, { installationId: 555 })).status).toBe(400);
   });
 });

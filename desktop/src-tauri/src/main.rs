@@ -1,8 +1,194 @@
 // Hide the console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod keychain;
+mod tray;
+
+use backyard_core::connection::{self, ConnectionSettings, ConnectionStatus};
+use backyard_core::device_key;
+use backyard_core::install::InstallFlow;
+use backyard_core::linking::Linker;
+use backyard_core::links::{LinkedInstallation, LinksFile};
+use backyard_core::worker_client::{WorkerClient, DEFAULT_WORKER_URL};
+use serde::Serialize;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri_plugin_deep_link::DeepLinkExt;
+use tauri_plugin_opener::OpenerExt;
+use tokio::sync::watch;
+use url::Url;
+
+/// The GitHub App's URL name (github.com/apps/<slug>).
+const DEFAULT_APP_SLUG: &str = "backyard-ci";
+
+struct AppState {
+    linker: Linker,
+    device_id: String,
+    status: watch::Receiver<ConnectionStatus>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Dashboard {
+    status: ConnectionStatus,
+    device_id: String,
+    links: Vec<LinkedInstallation>,
+}
+
+#[tauri::command]
+fn dashboard(state: State<'_, AppState>) -> Result<Dashboard, String> {
+    Ok(Dashboard {
+        status: *state.status.borrow(),
+        device_id: state.device_id.clone(),
+        links: state.linker.links().map_err(|e| e.to_string())?,
+    })
+}
+
+/// Opens GitHub's install page; the deep link it ends with completes the link.
+#[tauri::command]
+fn start_link(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let url = state.linker.start(now_ms());
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn unlink(
+    state: State<'_, AppState>,
+    installation_id: u64,
+) -> Result<Vec<LinkedInstallation>, String> {
+    state
+        .linker
+        .unlink(installation_id, now_ms())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn refresh_links(state: State<'_, AppState>) -> Result<Vec<LinkedInstallation>, String> {
+    state
+        .linker
+        .refresh(now_ms())
+        .await
+        .map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
+        // First, so a deep link opened while the app runs reaches the running instance.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_dashboard(app);
+        }))
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let handle = app.handle();
+            let key = Arc::new(device_key::load_or_create(&keychain::Keychain::open()?)?);
+            let worker_url = Url::parse(
+                &std::env::var("BACKYARD_CI_WORKER_URL")
+                    .unwrap_or_else(|_| DEFAULT_WORKER_URL.into()),
+            )?;
+            let app_slug =
+                std::env::var("BACKYARD_CI_APP_SLUG").unwrap_or_else(|_| DEFAULT_APP_SLUG.into());
+            let links = LinksFile::new(app.path().app_data_dir()?.join("links.json"));
+
+            let worker = WorkerClient::new(worker_url);
+            let connect_url = worker.connect_url(&key.device_id());
+            let (status_tx, status) = watch::channel(ConnectionStatus::Offline);
+            app.manage(AppState {
+                linker: Linker::new(key.clone(), worker, InstallFlow::new(app_slug), links),
+                device_id: key.device_id(),
+                status: status.clone(),
+            });
+
+            tauri::async_runtime::spawn(connection::run(
+                connect_url,
+                key,
+                ConnectionSettings::default(),
+                status_tx,
+            ));
+            report_status(handle.clone(), status, tray::Tray::build(handle)?);
+
+            #[cfg(any(windows, target_os = "linux"))]
+            if let Err(error) = app.deep_link().register_all() {
+                eprintln!("could not register the backyard-ci:// scheme: {error}");
+            }
+            let deep_links = handle.clone();
+            app.deep_link().on_open_url(move |event| {
+                complete_links(&deep_links, event.urls());
+            });
+            if let Some(urls) = app.deep_link().get_current()? {
+                complete_links(handle, urls);
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing the window keeps the app running in the tray, so jobs keep running.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            dashboard,
+            start_link,
+            unlink,
+            refresh_links
+        ])
         .run(tauri::generate_context!())
         .expect("error while running backyard-ci");
+}
+
+/// Mirrors the connection status to the tray and the dashboard.
+fn report_status(app: AppHandle, mut status: watch::Receiver<ConnectionStatus>, tray: tray::Tray) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let current = *status.borrow_and_update();
+            let _ = tray.show(current);
+            let _ = app.emit("status-changed", current);
+            if status.changed().await.is_err() {
+                return;
+            }
+        }
+    });
+}
+
+/// Confirms `backyard-ci://linked` deep links and tells the dashboard how it went.
+fn complete_links(app: &AppHandle, urls: Vec<Url>) {
+    for url in urls {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let result = app
+                .state::<AppState>()
+                .linker
+                .complete(url.as_str(), now_ms())
+                .await;
+            match result {
+                Ok(links) => {
+                    let _ = app.emit("links-changed", links);
+                }
+                Err(error) => {
+                    let _ = app.emit("link-error", error.to_string());
+                }
+            }
+            show_dashboard(&app);
+        });
+    }
+}
+
+pub(crate) fn show_dashboard(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
 }

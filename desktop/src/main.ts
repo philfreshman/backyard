@@ -1,4 +1,10 @@
-import { statusLabel } from "./status";
+import { tauriApi } from "./api";
+import { mountDashboard } from "./dashboard";
+import "./style.css";
 
-const status = document.querySelector<HTMLSpanElement>("#status");
-if (status) status.textContent = statusLabel(false);
+const root = document.querySelector<HTMLElement>("#app");
+if (root) {
+  mountDashboard(root, tauriApi).catch((error: unknown) => {
+    root.textContent = `backyard-ci could not start: ${String(error)}`;
+  });
+}

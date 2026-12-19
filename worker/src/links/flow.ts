@@ -3,7 +3,7 @@ import { deviceIdFor, verifyDeviceSignature } from "./device-key";
 import type { Link, LinkStore } from "./store";
 
 const NONCE_TTL_MS = 10 * 60_000;
-const UNLINK_MAX_SKEW_MS = 5 * 60_000;
+const SIGNED_REQUEST_MAX_SKEW_MS = 5 * 60_000;
 
 /** A refused linking step, with the HTTP status to answer with. */
 export class LinkError extends Error {
@@ -19,6 +19,8 @@ export interface LinkDependencies {
   store: LinkStore;
   /** Exchanges the OAuth code and returns the installer's user ID if they can access the installation. */
   resolveInstaller: (code: string, installationId: number) => Promise<number>;
+  /** Full names (`owner/name`) of the repositories an installation covers. */
+  listRepositories: (installationId: number) => Promise<string[]>;
   now: () => number;
 }
 
@@ -28,6 +30,18 @@ export const linkMessage = (nonce: string) => `backyard-ci:link:${nonce}`;
 /** What the device signs to remove a link. */
 export const unlinkMessage = (installationId: number, timestamp: number) =>
   `backyard-ci:unlink:${installationId}:${timestamp}`;
+
+/** What the device signs to list a linked installation's repositories. */
+export const repositoriesMessage = (installationId: number, timestamp: number) =>
+  `backyard-ci:repositories:${installationId}:${timestamp}`;
+
+/** A request the device signs over `<action>:<installationId>:<timestamp>`. */
+export interface SignedInstallationRequest {
+  installationId: number;
+  publicKey: string;
+  timestamp: number;
+  signature: string;
+}
 
 /** Step 1, after GitHub's install redirect: remember who installed what under a one-time nonce. */
 export async function startLink(
@@ -62,21 +76,54 @@ export async function confirmLink(
 
 /** Removes a link. Only the device it points to may do so. */
 export async function unlink(
-  request: { installationId: number; publicKey: string; timestamp: number; signature: string },
+  request: SignedInstallationRequest,
   { store, now }: LinkDependencies,
 ): Promise<void> {
-  if (Math.abs(now() - request.timestamp) > UNLINK_MAX_SKEW_MS) {
-    throw new LinkError(401, "stale unlink request");
-  }
-  const message = unlinkMessage(request.installationId, request.timestamp);
-  const key = await verifiedKey(request.publicKey, message, request.signature);
-
+  const deviceId = await signingDevice(request, unlinkMessage, now);
   const link = await store.getLink(request.installationId);
   if (!link) return;
-  if (link.deviceId !== (await deviceIdFor(key))) {
+  assertLinkedTo(link, deviceId);
+  await store.deleteLink(request.installationId);
+}
+
+/**
+ * Where one of the device's links stands. Sent as a 200 answer, not as 404/403, so the device
+ * can't mistake an error (e.g. a worker without this route) for a removed link.
+ */
+export type LinkStatus =
+  | { state: "linked"; repositories: string[] }
+  | { state: "not_linked" }
+  | { state: "linked_elsewhere" };
+
+/** Lists the repositories of an installation, for the device it is linked to. */
+export async function listRepositories(
+  request: SignedInstallationRequest,
+  { store, listRepositories, now }: LinkDependencies,
+): Promise<LinkStatus> {
+  const deviceId = await signingDevice(request, repositoriesMessage, now);
+  const link = await store.getLink(request.installationId);
+  if (!link) return { state: "not_linked" };
+  if (link.deviceId !== deviceId) return { state: "linked_elsewhere" };
+  return { state: "linked", repositories: await listRepositories(request.installationId) };
+}
+
+/** Checks a fresh signed request and returns the ID of the device that signed it. */
+async function signingDevice(
+  request: SignedInstallationRequest,
+  message: (installationId: number, timestamp: number) => string,
+  now: () => number,
+): Promise<string> {
+  if (Math.abs(now() - request.timestamp) > SIGNED_REQUEST_MAX_SKEW_MS) {
+    throw new LinkError(401, "stale request");
+  }
+  const signed = message(request.installationId, request.timestamp);
+  return deviceIdFor(await verifiedKey(request.publicKey, signed, request.signature));
+}
+
+function assertLinkedTo(link: Link, deviceId: string): void {
+  if (link.deviceId !== deviceId) {
     throw new LinkError(403, "installation is linked to another device");
   }
-  await store.deleteLink(request.installationId);
 }
 
 async function verifiedKey(publicKey: string, message: string, signature: string) {

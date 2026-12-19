@@ -37,6 +37,21 @@ Linking ties a GitHub App installation to one device and to the GitHub user who 
 signed over `backyard-ci:unlink:<installationId>:<timestamp>` (epoch milliseconds, at most 5
 minutes off the worker's clock). Only the device the installation is linked to can unlink it.
 
+## Listing a link's repositories
+
+`POST <worker>/links/repositories` with the same body as unlinking, signed over
+`backyard-ci:repositories:<installationId>:<timestamp>`. The answer is always `200` (errors
+aside) with one of:
+
+- `{"state": "linked", "repositories": ["owner/name", …]}` for the linked device, read live from
+  GitHub with a `metadata: read` installation token
+- `{"state": "not_linked"}`: the installation isn't linked (anymore, e.g. the App was
+  uninstalled)
+- `{"state": "linked_elsewhere"}`: it is linked to another device
+
+These are answers rather than `404`/`403`, so the app never drops a link because of an
+unrelated error such as a worker that doesn't have this route yet.
+
 ## Devices
 
 A device ID is the base64url SHA-256 of the device's raw Ed25519 public key, so an ID can't be
