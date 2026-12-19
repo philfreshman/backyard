@@ -1,6 +1,7 @@
 //! The installations linked to this device, kept in a JSON file in the app's data folder.
 //! The worker is the source of truth; this list is what the dashboard shows between refreshes.
 
+use crate::json_file::{self, JsonFileError};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -13,13 +14,7 @@ pub struct LinkedInstallation {
     pub repositories: Vec<String>,
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum LinksError {
-    #[error("could not read or write the links file: {0}")]
-    Io(#[from] std::io::Error),
-    #[error("the links file is corrupt: {0}")]
-    Corrupt(#[from] serde_json::Error),
-}
+pub type LinksError = JsonFileError;
 
 pub struct LinksFile {
     path: PathBuf,
@@ -32,11 +27,7 @@ impl LinksFile {
 
     /// The saved links, sorted by installation ID; none if the file doesn't exist yet.
     pub fn load(&self) -> Result<Vec<LinkedInstallation>, LinksError> {
-        match std::fs::read(&self.path) {
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(error) => Err(error.into()),
-        }
+        Ok(json_file::read(&self.path)?.unwrap_or_default())
     }
 
     /// Adds or replaces the link for its installation.
@@ -58,13 +49,7 @@ impl LinksFile {
         mut links: Vec<LinkedInstallation>,
     ) -> Result<Vec<LinkedInstallation>, LinksError> {
         links.sort_by_key(|link| link.installation_id);
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        // Write then rename, so a crash never leaves half a file.
-        let temporary = self.path.with_extension("json.tmp");
-        std::fs::write(&temporary, serde_json::to_vec_pretty(&links)?)?;
-        std::fs::rename(&temporary, &self.path)?;
+        json_file::write(&self.path, &links)?;
         Ok(links)
     }
 }
@@ -131,6 +116,6 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("nested")).unwrap();
         std::fs::write(dir.path().join("nested/links.json"), "{").unwrap();
 
-        assert!(matches!(file.load(), Err(LinksError::Corrupt(_))));
+        assert!(matches!(file.load(), Err(LinksError::Corrupt { .. })));
     }
 }
