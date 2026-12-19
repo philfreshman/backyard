@@ -13,15 +13,17 @@ export interface WorkflowJobEvent {
   installationId: number;
 }
 
-/** A canonical `backyard-<run_id>` label, as created by the `pick` endpoint. */
-const RUNNER_LABEL = /^backyard-(0|[1-9][0-9]*)$/;
+const LABEL_PREFIX = "backyard-";
+
+/** The runner label the `pick` endpoint hands out for a run, e.g. `backyard-42`. */
+const runnerLabelFor = (runId: number) => `${LABEL_PREFIX}${runId}`;
 
 export class MalformedPayloadError extends Error {}
 
 /**
  * Extracts a backyard job event from a webhook delivery.
  * Returns `null` for anything backyard-ci ignores: other events, other actions and jobs without
- * a `backyard-<run_id>` label.
+ * the `backyard-<run_id>` label of their own run.
  */
 export function parseWorkflowJobEvent(
   eventName: string | null,
@@ -34,10 +36,15 @@ export function parseWorkflowJobEvent(
   const labels = job.labels;
   if (!Array.isArray(labels)) throw malformed("workflow_job.labels");
 
-  const runnerLabel = labels.find(
-    (label): label is string => typeof label === "string" && RUNNER_LABEL.test(label),
+  const wantsBackyard = labels.some(
+    (label) => typeof label === "string" && label.startsWith(LABEL_PREFIX),
   );
-  if (!runnerLabel) return null;
+  if (!wantsBackyard) return null;
+
+  // A job may only use the runner minted for its own run, never another run's.
+  const runId = integer(job.run_id, "workflow_job.run_id");
+  const runnerLabel = runnerLabelFor(runId);
+  if (!labels.includes(runnerLabel)) return null;
 
   const repository = record(payload.repository, "repository");
   const installation = record(payload.installation, "installation");
@@ -45,7 +52,7 @@ export function parseWorkflowJobEvent(
   return {
     action: payload.action,
     jobId: integer(job.id, "workflow_job.id"),
-    runId: integer(job.run_id, "workflow_job.run_id"),
+    runId,
     runnerLabel,
     repository: {
       id: integer(repository.id, "repository.id"),

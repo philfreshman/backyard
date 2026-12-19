@@ -47,6 +47,11 @@ describe("parseWorkflowJobEvent", () => {
     ).toBeNull();
   });
 
+  it("ignores a backyard label that belongs to another run", () => {
+    // A job can only use the runner minted for its own run.
+    expect(parseWorkflowJobEvent("workflow_job", payload({ labels: ["backyard-41"] }))).toBeNull();
+  });
+
   it("ignores other workflow_job actions", () => {
     expect(parseWorkflowJobEvent("workflow_job", payload({ action: "waiting" }))).toBeNull();
   });
