@@ -28,11 +28,12 @@ that doesn't authenticate within 10 seconds is closed with `4003`.
 
 After `ready`:
 
-| Direction       | Message                                                                     |
-| --------------- | --------------------------------------------------------------------------- |
-| device → worker | `{"type":"ping"}` every 20 seconds; answered with `{"type":"pong"}`         |
-| worker → device | `{"type":"job","runId","repository","labels","image"?,"jitConfig"?}`        |
-| worker → device | `{"type":"job_status","runId","jobId","repository","action"}` from webhooks |
+| Direction       | Message                                                                        |
+| --------------- | ------------------------------------------------------------------------------ |
+| device → worker | `{"type":"ping"}` every 20 seconds; answered with `{"type":"pong"}`            |
+| worker → device | `{"type":"job","runId","repository","labels","image"?,"jitConfig"?}`           |
+| worker → device | `{"type":"prepare","runId","repository","image"?}` after `pick` approves a run |
+| worker → device | `{"type":"job_status","runId","jobId","repository","action"}` from webhooks    |
 
 ## Presence
 
