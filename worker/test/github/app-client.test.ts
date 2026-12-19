@@ -26,6 +26,8 @@ function fakeGitHub(overrides: Record<string, Response> = {}) {
     "POST /app/installations/555/access_tokens": () =>
       Response.json({ token: "ghs_installation" }, { status: 201 }),
     "GET /repos/octo/repo/actions/runs/42": () => Response.json(runPayload),
+    "POST /repos/octo/repo/actions/runners/generate-jitconfig": () =>
+      Response.json({ runner: { id: 23 }, encoded_jit_config: "encoded" }, { status: 201 }),
   };
   const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
@@ -125,5 +127,65 @@ describe("GitHubAppClient.fetchRun", () => {
     await expect(client(fakeGitHub().fetchFn).fetchRun("../../app", 42)).rejects.toThrow(
       /repository/,
     );
+  });
+});
+
+describe("GitHubAppClient.createJitConfig", () => {
+  const jitRequest = {
+    installationId: 555,
+    repository: "octo/repo",
+    runnerName: "backyard-42-9001",
+    label: "backyard-42",
+  };
+
+  it("returns the encoded JIT config", async () => {
+    expect(await client(fakeGitHub().fetchFn).createJitConfig(jitRequest)).toBe("encoded");
+  });
+
+  it("registers a runner with exactly the run's label", async () => {
+    const github = fakeGitHub();
+
+    await client(github.fetchFn).createJitConfig(jitRequest);
+
+    const generate = github.requests.at(-1);
+    expect(generate?.headers.get("authorization")).toBe("Bearer ghs_installation");
+    expect(await generate?.json()).toEqual({
+      name: "backyard-42-9001",
+      runner_group_id: 1,
+      labels: ["backyard-42"],
+      work_folder: "_work",
+    });
+  });
+
+  it("uses an installation token limited to the repository and administration:write", async () => {
+    const github = fakeGitHub();
+
+    await client(github.fetchFn).createJitConfig(jitRequest);
+
+    const [tokenRequest] = github.requests;
+    expect((await verifyAppJwt(tokenRequest?.headers.get("authorization") ?? null)).valid).toBe(
+      true,
+    );
+    expect(tokenRequest?.url).toBe("https://api.github.com/app/installations/555/access_tokens");
+    expect(await tokenRequest?.json()).toEqual({
+      repositories: ["repo"],
+      permissions: { administration: "write" },
+    });
+  });
+
+  it("fails when GitHub refuses", async () => {
+    const github = fakeGitHub({
+      "POST /repos/octo/repo/actions/runners/generate-jitconfig": new Response("conflict", {
+        status: 409,
+      }),
+    });
+
+    await expect(client(github.fetchFn).createJitConfig(jitRequest)).rejects.toThrow(/409/);
+  });
+
+  it("rejects a repository name that isn't owner/name", async () => {
+    await expect(
+      client(fakeGitHub().fetchFn).createJitConfig({ ...jitRequest, repository: "a/b/c" }),
+    ).rejects.toThrow(/repository/);
   });
 });

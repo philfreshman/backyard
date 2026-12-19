@@ -41,6 +41,18 @@ describe("routing workflow_job events", () => {
     });
   });
 
+  it("sends no job for a queued run that pick didn't approve", async () => {
+    const device = await registeredDevice();
+    await registry().putLink({ installationId: 556, deviceId: device.id, ownerId: 1001 });
+    const connection = await connectAuthenticated(device);
+
+    expect((await deliverJobEvent(556, "queued")).status).toBe(202);
+    connection.send({ type: "ping" });
+
+    expect(await connection.next()).toMatchObject({ type: "job_status", action: "queued" });
+    expect(await connection.next()).toEqual({ type: "pong" });
+  });
+
   it("accepts events for installations that aren't linked", async () => {
     expect((await deliverJobEvent(777)).status).toBe(202);
   });

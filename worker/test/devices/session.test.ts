@@ -1,4 +1,4 @@
-import { runDurableObjectAlarm } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CloseCode } from "../../src/devices/protocol";
 import {
@@ -233,5 +233,20 @@ describe("pushJob", () => {
     await connection.next();
 
     expect(await deviceSession(device.id).pushJob(job)).toBe(false);
+  });
+});
+
+describe("JIT configs", () => {
+  it("are sent to the device but never stored", async () => {
+    const device = await registeredDevice();
+    const connection = await connectAuthenticated(device);
+
+    await deviceSession(device.id).pushJob({ ...job, jitConfig: "secret-jit-config" });
+    await connection.next();
+
+    const stored = await runInDurableObject(deviceSession(device.id), async (_session, state) => [
+      ...(await state.storage.list()).values(),
+    ]);
+    expect(JSON.stringify(stored)).not.toContain("secret-jit-config");
   });
 });

@@ -56,4 +56,5 @@ unexpected, such as GitHub being unreachable).
 
 An approved run is recorded in the device's `DeviceSession` for 24 hours (GitHub's queue
 timeout), and the device gets `{"type":"prepare","runId","repository","image"?}` to pre-pull the
-image. The image is kept for 10 minutes. Runners are only created for approved runs (#7).
+image. The image is kept for 10 minutes. Runners are only created for approved runs, see
+[runners](runners.md).

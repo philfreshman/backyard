@@ -5,7 +5,7 @@ import { JwksCache } from "./github/jwks";
 import { GitHubOAuth } from "./github/oauth";
 import { verifyActionsToken } from "./github/oidc";
 import { handleWebhook } from "./github/webhook";
-import type { WorkflowJobEvent } from "./github/workflow-job";
+import { type DispatchDependencies, dispatchJobEvent } from "./jobs/dispatch";
 import { isDeviceId } from "./links/device-key";
 import type { LinkDependencies } from "./links/flow";
 import type { LinkRegistry } from "./links/registry";
@@ -22,16 +22,14 @@ export interface Env extends SecretsEnv {
 
 type Handler = (request: Request, env: Env) => Response | Promise<Response>;
 
-/** Forwards a job event to the device linked to its installation, if any. */
-async function routeJob(event: WorkflowJobEvent, env: Env): Promise<void> {
-  const link = await env.LINKS.get(env.LINKS.idFromName("registry")).getLink(event.installationId);
-  if (!link) return;
-  await env.DEVICES.get(env.DEVICES.idFromName(link.deviceId)).pushJobStatus({
-    action: event.action,
-    runId: event.runId,
-    jobId: event.jobId,
-    repository: event.repository.fullName,
-  });
+function dispatchDependencies(env: Env): DispatchDependencies {
+  const app = new GitHubAppClient(loadConfig(env).github);
+  const registry = env.LINKS.get(env.LINKS.idFromName("registry"));
+  return {
+    getLink: (installationId) => registry.getLink(installationId),
+    device: (deviceId) => env.DEVICES.get(env.DEVICES.idFromName(deviceId)),
+    createJitConfig: (request) => app.createJitConfig(request),
+  };
 }
 
 function linkDependencies(env: Env): LinkDependencies {
@@ -76,7 +74,9 @@ const routes: Record<string, Partial<Record<string, Handler>>> = {
     POST: (request, env) =>
       handleWebhook(request, {
         secret: loadConfig(env).github.webhookSecret,
-        routeJob: (event) => routeJob(event, env),
+        routeJob: async (event) => {
+          await dispatchJobEvent(event, dispatchDependencies(env));
+        },
       }),
   },
   "/github/setup": { GET: (request, env) => linkRoutes(linkDependencies(env)).setup(request) },
