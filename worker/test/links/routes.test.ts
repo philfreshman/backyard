@@ -185,10 +185,10 @@ describe("POST /links/repositories", () => {
     });
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ repositories: ["octo/one"] });
+    expect(await response.json()).toEqual({ state: "linked", repositories: ["octo/one"] });
   });
 
-  it("answers 404 when the installation isn't linked", async () => {
+  it("answers not_linked when the installation isn't linked", async () => {
     const device = await createDevice();
 
     const response = await post(routes.repositories, {
@@ -198,7 +198,8 @@ describe("POST /links/repositories", () => {
       signature: await device.sign(repositoriesMessage(555, NOW)),
     });
 
-    expect(response.status).toBe(404);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ state: "not_linked" });
   });
 
   it("rejects a malformed body", async () => {

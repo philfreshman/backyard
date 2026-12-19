@@ -75,8 +75,9 @@ export function linkRoutes(deps: LinkDependencies) {
     /** The desktop app shows which repositories one of its links covers. */
     repositories: (request: Request) =>
       respond(async () => {
-        const repositories = await listRepositories(await signedInstallationRequest(request), deps);
-        return Response.json({ repositories });
+        return Response.json(
+          await listRepositories(await signedInstallationRequest(request), deps),
+        );
       }),
   };
 }

@@ -107,21 +107,20 @@ impl WorkerClient {
         now_ms: u64,
     ) -> Result<LinkState, WorkerError> {
         let body = signed(key, installation_id, now_ms, messages::repositories);
-        let response = self.post("links/repositories", body).await?;
-        match response.status() {
-            reqwest::StatusCode::NOT_FOUND => Ok(LinkState::NotLinked),
-            reqwest::StatusCode::FORBIDDEN => Ok(LinkState::LinkedElsewhere),
-            _ => {
-                #[derive(Deserialize)]
-                struct Answer {
-                    repositories: Vec<String>,
-                }
-                let answer: Answer = checked(response).await?.json().await?;
-                Ok(LinkState::Linked {
-                    repositories: answer.repositories,
-                })
-            }
+        let response = checked(self.post("links/repositories", body).await?).await?;
+        // Only an explicit answer drops a link; any error status is reported as an error.
+        #[derive(Deserialize)]
+        #[serde(tag = "state", rename_all = "snake_case")]
+        enum Answer {
+            Linked { repositories: Vec<String> },
+            NotLinked,
+            LinkedElsewhere,
         }
+        Ok(match response.json::<Answer>().await? {
+            Answer::Linked { repositories } => LinkState::Linked { repositories },
+            Answer::NotLinked => LinkState::NotLinked,
+            Answer::LinkedElsewhere => LinkState::LinkedElsewhere,
+        })
     }
 
     async fn post(
@@ -278,7 +277,8 @@ mod tests {
                 "signature": key.sign(&format!("backyard-ci:repositories:555:{NOW}")),
             })))
             .respond_with(
-                ResponseTemplate::new(200).set_body_json(json!({"repositories": ["octo/one"]})),
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"state": "linked", "repositories": ["octo/one"]})),
             )
             .mount(&server)
             .await;
@@ -298,14 +298,16 @@ mod tests {
             .and(wiremock::matchers::body_partial_json(
                 json!({"installationId": 1}),
             ))
-            .respond_with(ResponseTemplate::new(404))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"state": "not_linked"})))
             .mount(&server)
             .await;
         Mock::given(path("/links/repositories"))
             .and(wiremock::matchers::body_partial_json(
                 json!({"installationId": 2}),
             ))
-            .respond_with(ResponseTemplate::new(403))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"state": "linked_elsewhere"})),
+            )
             .mount(&server)
             .await;
 
@@ -317,6 +319,22 @@ mod tests {
             client.link_state(&key(), 2, NOW).await.unwrap(),
             LinkState::LinkedElsewhere
         );
+    }
+
+    #[tokio::test]
+    async fn treats_error_statuses_as_errors_not_as_removed_links() {
+        // A worker without the route (not redeployed yet) answers 404; that must not make the
+        // app forget links that still exist.
+        let (server, client) = worker().await;
+        Mock::given(path("/links/repositories"))
+            .respond_with(ResponseTemplate::new(404).set_body_string("not found"))
+            .mount(&server)
+            .await;
+
+        assert!(matches!(
+            client.link_state(&key(), 1, NOW).await,
+            Err(WorkerError::Refused { status: 404, .. })
+        ));
     }
 
     #[test]

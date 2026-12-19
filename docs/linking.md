@@ -40,10 +40,17 @@ minutes off the worker's clock). Only the device the installation is linked to c
 ## Listing a link's repositories
 
 `POST <worker>/links/repositories` with the same body as unlinking, signed over
-`backyard-ci:repositories:<installationId>:<timestamp>`. Only the linked device gets an answer:
-`200 {"repositories": ["owner/name", …]}`, read live from GitHub with a `metadata: read`
-installation token. `404` means the installation isn't linked (anymore, e.g. the App was
-uninstalled), `403` that it is linked to another device.
+`backyard-ci:repositories:<installationId>:<timestamp>`. The answer is always `200` (errors
+aside) with one of:
+
+- `{"state": "linked", "repositories": ["owner/name", …]}` for the linked device, read live from
+  GitHub with a `metadata: read` installation token
+- `{"state": "not_linked"}`: the installation isn't linked (anymore, e.g. the App was
+  uninstalled)
+- `{"state": "linked_elsewhere"}`: it is linked to another device
+
+These are answers rather than `404`/`403`, so the app never drops a link because of an
+unrelated error such as a worker that doesn't have this route yet.
 
 ## Devices
 

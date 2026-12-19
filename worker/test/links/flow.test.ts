@@ -206,24 +206,25 @@ describe("listRepositories", () => {
   it("lists the installation's repositories for the linked device", async () => {
     const device = await linkedDevice();
 
-    await expect(listRepositories(await request(device), deps)).resolves.toEqual([
-      "octo/one",
-      "octo/two",
-    ]);
+    await expect(listRepositories(await request(device), deps)).resolves.toEqual({
+      state: "linked",
+      repositories: ["octo/one", "octo/two"],
+    });
   });
 
-  it("refuses another device", async () => {
+  // Answers (not errors) the device can tell apart from a 404/403 of a worker without this route.
+  it("tells another device only that the installation is linked elsewhere", async () => {
     await linkedDevice();
 
-    await expect(listRepositories(await request(await createDevice()), deps)).rejects.toMatchObject(
-      { status: 403 },
-    );
+    await expect(listRepositories(await request(await createDevice()), deps)).resolves.toEqual({
+      state: "linked_elsewhere",
+    });
   });
 
-  it("answers 404 for an installation that isn't linked", async () => {
-    await expect(listRepositories(await request(await createDevice()), deps)).rejects.toMatchObject(
-      { status: 404 },
-    );
+  it("says when an installation isn't linked", async () => {
+    await expect(listRepositories(await request(await createDevice()), deps)).resolves.toEqual({
+      state: "not_linked",
+    });
   });
 
   it("refuses a signature made for unlinking", async () => {
