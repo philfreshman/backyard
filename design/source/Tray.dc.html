@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>backyard-ci tray popover</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#C9CBD1}a:hover{color:#FFFFFF}
+</style>
+</helmet>
+<div style="width: 360px; height: 480px; box-sizing: border-box; padding: 18px; background: #18191C; border: 1px solid #2C2E33; border-radius: 14px; font-family: Inter, system-ui, sans-serif; color: #ECEDEF; display: flex; flex-direction: column; gap: 14px">
+  <div style="display: flex; align-items: center; justify-content: space-between">
+    <div style="display: flex; align-items: center; gap: 8px">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#C9CBD1" stroke-width="1.8" aria-hidden="true"><path d="M4 21V8l2-3 2 3v13M10 21V8l2-3 2 3v13M16 21V8l2-3 2 3v13M3 12h18M3 17h18"/></svg>
+      <span style="font-weight: 600; font-size: 15px">backyard-ci</span>
+    </div>
+    <span style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #8CCB9C"><span style="width: 8px; height: 8px; border-radius: 50%; background: #74C08A"></span>Online</span>
+  </div>
+
+  <div style="padding: 14px; border: 1px solid #3A3C42; border-radius: 10px; background: #1F2024; display: flex; flex-direction: column; gap: 8px">
+    <div style="font-size: 12px; color: #8F939B">Running now</div>
+    <div style="font-size: 14px; font-weight: 500">fundo · ci / build</div>
+    <div style="height: 5px; border-radius: 3px; background: #2C2E33; overflow: hidden"><div style="width: 62%; height: 100%; background: #C8CAD0"></div></div>
+    <div style="font-size: 12px; color: #A6AAB2">npm test · 1m 12s</div>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 2px">
+    <div style="font-size: 12px; color: #8F939B; padding: 0 2px 6px">Recent</div>
+    <div style="display: flex; justify-content: space-between; padding: 8px 2px; font-size: 13px; border-top: 1px solid #26282C"><span>fundo · ci / test</span><span style="color: #8CCB9C">Passed · local</span></div>
+    <div style="display: flex; justify-content: space-between; padding: 8px 2px; font-size: 13px; border-top: 1px solid #26282C"><span>cloudea-nails · lint</span><span style="color: #F09A8E">Failed · local</span></div>
+    <div style="display: flex; justify-content: space-between; padding: 8px 2px; font-size: 13px; border-top: 1px solid #26282C"><span>fundo · ci / build</span><span style="color: #E9B96E">GitHub</span></div>
+  </div>
+
+  <div style="margin-top: auto; display: flex; flex-direction: column; gap: 8px">
+    <button type="button" style="min-height: 44px; border-radius: 8px; border: 1px solid #45484F; background: transparent; color: #ECEDEF; font: 500 13px Inter, sans-serif; cursor: pointer">Pause local runs</button>
+    <button type="button" style="min-height: 44px; border-radius: 8px; border: none; background: #D4D6DB; color: #131416; font: 600 13px Inter, sans-serif; cursor: pointer">Open dashboard</button>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":360,"height":480}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
