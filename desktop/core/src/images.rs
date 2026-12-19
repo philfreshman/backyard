@@ -1,12 +1,17 @@
 //! Container images for jobs: which image a run uses, pulling it ahead of the job, and the
-//! local image cache the Settings screen shows and prunes.
+//! images the Settings screen shows and prunes.
+//!
+//! The engine is usually shared with the user's own work, so the app only lists and prunes the
+//! images it pulled itself ([`PulledImagesFile`]); everything else on the engine is left alone.
 
-use bollard::query_parameters::{CreateImageOptions, ListImagesOptions, PruneImagesOptions};
+use crate::json_file::{self, JsonFileError};
+use bollard::query_parameters::{CreateImageOptions, ListImagesOptions, RemoveImageOptions};
 use bollard::Docker;
 use futures_util::StreamExt;
-use serde::Serialize;
-use std::collections::{HashMap, HashSet};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashSet};
 use std::future::Future;
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 /// What `ubuntu-latest` jobs get unless the repository or the `pick` step says otherwise:
@@ -61,6 +66,19 @@ impl From<bollard::errors::Error> for ImageError {
 pub trait ImageStore: Send + Sync {
     fn exists(&self, reference: &str) -> impl Future<Output = Result<bool, ImageError>> + Send;
     fn pull(&self, reference: &str) -> impl Future<Output = Result<(), ImageError>> + Send;
+    /// Removes the image unless a container (running or stopped) uses it.
+    fn remove(&self, reference: &str) -> impl Future<Output = Result<Removal, ImageError>> + Send;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removal {
+    /// `space_reclaimed` is 0 when only a tag was removed and the image stays under another one.
+    Removed {
+        space_reclaimed: u64,
+    },
+    InUse,
+    /// Not on the engine (any more).
+    Missing,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,6 +128,9 @@ pub struct CachedImage {
     pub id: String,
     /// `name:tag` references; empty for untagged (dangling) images.
     pub tags: Vec<String>,
+    /// `name@sha256:…` references.
+    #[serde(skip)]
+    pub digests: Vec<String>,
     /// Bytes, including layers shared with other images.
     pub size: u64,
     /// Containers using the image, if the engine reports it.
@@ -126,7 +147,18 @@ pub struct ImageCache {
 }
 
 impl ImageCache {
-    pub fn new(mut images: Vec<CachedImage>) -> Self {
+    /// The images among `images` that the app pulled (`pulled` holds their references).
+    pub fn of(images: Vec<CachedImage>, pulled: &BTreeSet<String>) -> Self {
+        let mut images: Vec<CachedImage> = images
+            .into_iter()
+            .filter(|image| {
+                image
+                    .tags
+                    .iter()
+                    .chain(&image.digests)
+                    .any(|reference| pulled.contains(reference))
+            })
+            .collect();
         images.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.tags.cmp(&b.tags)));
         let total_size = images.iter().map(|image| image.size).sum();
         Self { images, total_size }
@@ -140,6 +172,71 @@ pub struct Pruned {
     pub space_reclaimed: u64,
 }
 
+/// Removes the `pulled` images that no container uses, and returns the space freed and the
+/// references to forget: those removed and those already gone. Images in use, or that the
+/// engine failed to remove, are kept for the next prune.
+pub async fn prune(
+    store: &impl ImageStore,
+    pulled: &BTreeSet<String>,
+) -> (Pruned, BTreeSet<String>) {
+    let mut space_reclaimed = 0;
+    let mut forgotten = BTreeSet::new();
+    for reference in pulled {
+        match store.remove(reference).await {
+            Ok(Removal::Removed {
+                space_reclaimed: freed,
+            }) => {
+                space_reclaimed += freed;
+                forgotten.insert(reference.clone());
+            }
+            Ok(Removal::Missing) => {
+                forgotten.insert(reference.clone());
+            }
+            Ok(Removal::InUse) | Err(_) => {}
+        }
+    }
+    (Pruned { space_reclaimed }, forgotten)
+}
+
+/// The references of the images the app pulled, kept in `images.json` in the app's data folder.
+pub struct PulledImagesFile {
+    path: PathBuf,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct PulledImages {
+    pulled: BTreeSet<String>,
+}
+
+impl PulledImagesFile {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
+    }
+
+    pub fn load(&self) -> Result<BTreeSet<String>, JsonFileError> {
+        Ok(json_file::read::<PulledImages>(&self.path)?
+            .unwrap_or_default()
+            .pulled)
+    }
+
+    pub fn record(&self, reference: &str) -> Result<(), JsonFileError> {
+        let mut pulled = self.load()?;
+        if pulled.insert(reference.to_string()) {
+            self.save(pulled)?;
+        }
+        Ok(())
+    }
+
+    pub fn forget(&self, references: &BTreeSet<String>) -> Result<(), JsonFileError> {
+        let pulled = self.load()?;
+        self.save(pulled.difference(references).cloned().collect())
+    }
+
+    fn save(&self, pulled: BTreeSet<String>) -> Result<(), JsonFileError> {
+        json_file::write(&self.path, &PulledImages { pulled })
+    }
+}
+
 /// Images on a Docker-compatible engine.
 pub struct DockerImages {
     docker: Docker,
@@ -150,7 +247,8 @@ impl DockerImages {
         Self { docker }
     }
 
-    pub async fn cache(&self) -> Result<ImageCache, ImageError> {
+    /// The images among `pulled` that are on the engine.
+    pub async fn cache(&self, pulled: &BTreeSet<String>) -> Result<ImageCache, ImageError> {
         let summaries = self
             .docker
             .list_images(Some(ListImagesOptions {
@@ -158,7 +256,7 @@ impl DockerImages {
                 ..Default::default()
             }))
             .await?;
-        Ok(ImageCache::new(
+        Ok(ImageCache::of(
             summaries
                 .into_iter()
                 .map(|summary| CachedImage {
@@ -168,25 +266,13 @@ impl DockerImages {
                         .into_iter()
                         .filter(|tag| tag != "<none>:<none>")
                         .collect(),
+                    digests: summary.repo_digests,
                     size: summary.size.max(0) as u64,
                     containers: u64::try_from(summary.containers).ok(),
                 })
                 .collect(),
+            pulled,
         ))
-    }
-
-    /// Removes every image no container uses.
-    pub async fn prune(&self) -> Result<Pruned, ImageError> {
-        let filters = HashMap::from([("dangling".to_string(), vec!["false".to_string()])]);
-        let response = self
-            .docker
-            .prune_images(Some(PruneImagesOptions {
-                filters: Some(filters),
-            }))
-            .await?;
-        Ok(Pruned {
-            space_reclaimed: response.space_reclaimed.unwrap_or(0).max(0) as u64,
-        })
     }
 }
 
@@ -218,6 +304,49 @@ impl ImageStore for DockerImages {
             update?;
         }
         Ok(())
+    }
+
+    async fn remove(&self, reference: &str) -> Result<Removal, ImageError> {
+        let options = RemoveImageOptions {
+            force: false,
+            noprune: false,
+            ..Default::default()
+        };
+        let size = match self
+            .docker
+            .inspect_image(
+                reference,
+                None::<bollard::query_parameters::InspectImageOptions>,
+            )
+            .await
+        {
+            Ok(image) => image.size.unwrap_or(0).max(0) as u64,
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => return Ok(Removal::Missing),
+            Err(error) => return Err(error.into()),
+        };
+        match self
+            .docker
+            .remove_image(reference, Some(options), None)
+            .await
+        {
+            // Only untagged when the image has another tag: no space is freed then.
+            Ok(items) => Ok(Removal::Removed {
+                space_reclaimed: if items.iter().any(|item| item.deleted.is_some()) {
+                    size
+                } else {
+                    0
+                },
+            }),
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 409, ..
+            }) => Ok(Removal::InUse),
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => Ok(Removal::Missing),
+            Err(error) => Err(error.into()),
+        }
     }
 }
 
@@ -273,6 +402,7 @@ mod tests {
         cached: Mutex<HashSet<String>>,
         pulls: AtomicUsize,
         pull_gate: Option<Arc<tokio::sync::Notify>>,
+        in_use: HashSet<String>,
     }
 
     impl ImageStore for FakeStore {
@@ -291,6 +421,85 @@ mod tests {
             self.cached.lock().unwrap().insert(reference.to_string());
             Ok(())
         }
+
+        async fn remove(&self, reference: &str) -> Result<Removal, ImageError> {
+            if reference.starts_with("broken") {
+                return Err(ImageError("engine error".into()));
+            }
+            if self.in_use.contains(reference) {
+                return Ok(Removal::InUse);
+            }
+            Ok(if self.cached.lock().unwrap().remove(reference) {
+                Removal::Removed {
+                    space_reclaimed: 100,
+                }
+            } else {
+                Removal::Missing
+            })
+        }
+    }
+
+    fn references(references: &[&str]) -> BTreeSet<String> {
+        references.iter().map(|r| r.to_string()).collect()
+    }
+
+    #[tokio::test]
+    async fn prunes_only_the_images_it_pulled_that_no_container_uses() {
+        let store = FakeStore {
+            cached: Mutex::new(HashSet::from([
+                "node:22".to_string(),
+                "ruby:3".to_string(),
+                "my-own:dev".to_string(),
+            ])),
+            in_use: HashSet::from(["ruby:3".to_string()]),
+            ..Default::default()
+        };
+        let pulled = references(&["node:22", "ruby:3", "gone:1", "broken:1"]);
+
+        let (pruned, forgotten) = prune(&store, &pulled).await;
+
+        assert_eq!(pruned.space_reclaimed, 100);
+        assert_eq!(forgotten, references(&["node:22", "gone:1"]));
+        let cached = store.cached.lock().unwrap();
+        assert!(cached.contains("my-own:dev") && cached.contains("ruby:3"));
+        assert!(!cached.contains("node:22"));
+    }
+
+    #[test]
+    fn lists_only_the_images_it_pulled() {
+        let image = |tags: &[&str], digests: &[&str]| CachedImage {
+            id: format!("sha256:{}", tags.len() + digests.len()),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            digests: digests.iter().map(|d| d.to_string()).collect(),
+            size: 1,
+            containers: None,
+        };
+        let pulled = references(&["node:22", "app@sha256:abc"]);
+
+        let cache = ImageCache::of(
+            vec![
+                image(&["node:22", "node:lts"], &[]),
+                image(&[], &["app@sha256:abc"]),
+                image(&["my-own:dev"], &[]),
+            ],
+            &pulled,
+        );
+
+        assert_eq!(cache.images.len(), 2);
+        assert_eq!(cache.total_size, 2);
+    }
+
+    #[test]
+    fn remembers_the_images_it_pulled() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = PulledImagesFile::new(dir.path().join("images.json"));
+        assert!(file.load().unwrap().is_empty());
+
+        file.record("node:22").unwrap();
+        file.record("ruby:3").unwrap();
+        file.forget(&references(&["node:22"])).unwrap();
+
+        assert_eq!(file.load().unwrap(), references(&["ruby:3"]));
     }
 
     #[tokio::test]
@@ -349,11 +558,15 @@ mod tests {
         let image = |tag: &str, size| CachedImage {
             id: format!("sha256:{tag}"),
             tags: vec![tag.into()],
+            digests: vec![],
             size,
             containers: None,
         };
 
-        let cache = ImageCache::new(vec![image("small:1", 10), image("big:1", 100)]);
+        let cache = ImageCache::of(
+            vec![image("small:1", 10), image("big:1", 100)],
+            &references(&["small:1", "big:1"]),
+        );
 
         assert_eq!(cache.total_size, 110);
         assert_eq!(cache.images[0].tags, vec!["big:1".to_string()]);
@@ -369,7 +582,7 @@ mod tests {
 
         let first = ensure(&images, "busybox:1.36").await.unwrap();
         let second = ensure(&images, "busybox:1.36").await.unwrap();
-        let cache = images.cache().await.unwrap();
+        let cache = images.cache(&references(&["busybox:1.36"])).await.unwrap();
 
         println!("first: {first:?}, second: {second:?}, cache: {cache:?}");
         assert_eq!(second, Ensured::Cached);
@@ -377,7 +590,8 @@ mod tests {
             .images
             .iter()
             .any(|image| image.tags.contains(&"busybox:1.36".to_string())));
-        let pruned = images.prune().await.unwrap();
+        let (pruned, forgotten) = prune(&images, &references(&["busybox:1.36"])).await;
+        assert_eq!(forgotten, references(&["busybox:1.36"]));
         println!("pruned: {pruned:?}");
         assert!(!images.exists("busybox:1.36").await.unwrap());
     }

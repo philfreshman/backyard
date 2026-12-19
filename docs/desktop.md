@@ -69,9 +69,13 @@ When `pick` approves a run the worker sends `prepare`, and the app pulls that im
 so the job doesn't wait for it. An image already on disk is not pulled again, and the same image
 is never pulled twice at once. A reference without tag or digest means `:latest`.
 
-**Settings → Images** lists the cached images with their sizes. The total counts layers shared
+The engine is usually shared with the user's own work, so the app remembers the images it pulled
+(`images.json` in its data folder) and only ever lists and removes those. An image that was
+already on disk when a run needed it is not the app's and stays.
+
+**Settings → Images** lists those images with their sizes. The total counts layers shared
 between images once per image, so the space on disk is at most that. **Prune unused** removes
-every image no container uses, including job images; they are pulled again when needed.
+the ones no container uses; they are pulled again when needed.
 
 ## Development settings
 
