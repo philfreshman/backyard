@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>backyard-ci repositories</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#131416}
+a{color:#C9CBD1}a:hover{color:#FFFFFF}
+.nav{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:8px;color:#A6AAB2;text-decoration:none;font-size:14px}
+.nav:hover{background:#26272B;color:#ECEDEF}
+.sel{min-height:36px;padding:0 10px;border-radius:8px;border:1px solid #393B41;background:#131416;color:#ECEDEF;font:13px 'JetBrains Mono',monospace;max-width:100%}
+</style>
+</helmet>
+<div style="min-height: 920px; display: flex; flex-wrap: wrap; background: #131416; font-family: Inter, system-ui, sans-serif; color: #ECEDEF">
+  <nav aria-label="Main" style="flex: 1 1 220px; max-width: 240px; box-sizing: border-box; padding: 20px 14px; border-right: 1px solid #26282C; display: flex; flex-direction: column; gap: 4px; background: #18191C">
+    <div style="display: flex; align-items: center; gap: 10px; padding: 4px 12px 20px">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#C9CBD1" stroke-width="1.8" aria-hidden="true"><path d="M4 21V8l2-3 2 3v13M10 21V8l2-3 2 3v13M16 21V8l2-3 2 3v13M3 12h18M3 17h18"/></svg>
+      <span style="font-weight: 600; font-size: 16px; letter-spacing: -0.01em">backyard-ci</span>
+    </div>
+    <a class="nav" href="Main.dc.html">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Dashboard</a>
+    <a class="nav" href="Repositories.dc.html" aria-current="page" style="background: #26272B; color: #ECEDEF">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M9 9h6M9 13h6"/></svg>Repositories</a>
+    <a class="nav" href="Settings.dc.html">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>Settings</a>
+    <div style="margin-top: auto; padding: 12px; border: 1px solid #2C2E33; border-radius: 10px; display: flex; flex-direction: column; gap: 6px">
+      <div style="display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500"><span style="width: 8px; height: 8px; border-radius: 50%; background: #74C08A"></span>Online</div>
+      <div style="font-size: 12px; color: #8F939B">Connected to worker · OrbStack</div>
+    </div>
+  </nav>
+
+  <main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 32px 40px; display: flex; flex-direction: column; gap: 24px">
+    <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px">
+      <div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.02em">Repositories</h1>
+        <p style="margin: 6px 0 0; font-size: 14px; color: #A6AAB2">Linked through the backyard-ci GitHub App. Only runs you trigger run here.</p>
+      </div>
+      <button type="button" style="min-height: 44px; padding: 0 18px; border-radius: 8px; border: none; background: #D4D6DB; color: #131416; font: 600 14px Inter, sans-serif; cursor: pointer; display: flex; align-items: center; gap: 8px">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Link repository</button>
+    </div>
+
+    <div style="display: flex; flex-direction: column; border: 1px solid #2C2E33; border-radius: 12px; background: #1A1B1E">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px; padding: 18px 20px; border-bottom: 1px solid #26282C">
+        <div style="flex: 1 1 220px; min-width: 0">
+          <div style="font-size: 15px; font-weight: 500">philfreshman/fundo</div>
+          <div style="margin-top: 4px; font-size: 12px; color: #8F939B">Private · owner @philfreshman · last local run 3 min ago</div>
+        </div>
+        <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #8F939B">Default image
+          <select class="sel" aria-label="Default image for philfreshman/fundo"><option>catthehacker/ubuntu:act-24.04</option><option>catthehacker/ubuntu:full-24.04</option></select></label>
+        <label style="display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 13px; color: #D6D8DC; cursor: pointer">
+          <input type="checkbox" checked style="width: 18px; height: 18px; accent-color: #C8CAD0">Run locally</label>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px; padding: 18px 20px; border-bottom: 1px solid #26282C">
+        <div style="flex: 1 1 220px; min-width: 0">
+          <div style="font-size: 15px; font-weight: 500">philfreshman/cloudea-nails</div>
+          <div style="margin-top: 4px; font-size: 12px; color: #8F939B">Private · owner @philfreshman · last local run yesterday</div>
+        </div>
+        <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #8F939B">Default image
+          <select class="sel" aria-label="Default image for philfreshman/cloudea-nails"><option>catthehacker/ubuntu:act-24.04</option></select></label>
+        <label style="display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 13px; color: #D6D8DC; cursor: pointer">
+          <input type="checkbox" checked style="width: 18px; height: 18px; accent-color: #C8CAD0">Run locally</label>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px; padding: 18px 20px">
+        <div style="flex: 1 1 220px; min-width: 0">
+          <div style="font-size: 15px; font-weight: 500">philfreshman/backyard-test</div>
+          <div style="margin-top: 4px; font-size: 12px; color: #E9B96E">Workflow not opted in yet: add the pick job</div>
+        </div>
+        <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #8F939B">Default image
+          <select class="sel" aria-label="Default image for philfreshman/backyard-test"><option>catthehacker/ubuntu:act-24.04</option></select></label>
+        <label style="display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 13px; color: #D6D8DC; cursor: pointer">
+          <input type="checkbox" style="width: 18px; height: 18px; accent-color: #C8CAD0">Run locally</label>
+      </div>
+    </div>
+
+    <section aria-labelledby="optin" style="padding: 20px; border: 1px solid #2C2E33; border-radius: 12px; background: #1C1D20; display: flex; flex-direction: column; gap: 12px">
+      <h2 id="optin" style="margin: 0; font-size: 15px; font-weight: 600">Opt a workflow in</h2>
+      <p style="margin: 0; font-size: 13px; color: #A6AAB2; line-height: 1.5">Add the pick job and point your jobs at its output. If this machine is offline or someone else triggered the run, jobs use GitHub's runners.</p>
+      <pre style="margin: 0; padding: 16px; border-radius: 8px; background: #101113; border: 1px solid #26282C; font: 12.5px/1.6 'JetBrains Mono', monospace; color: #CDD0D5; overflow-x: auto">jobs:
+  pick:
+    runs-on: ubuntu-latest
+    permissions: { id-token: write }
+    outputs: { runner: {{exprAsk}} }
+    steps:
+      - id: ask
+        uses: backyard-ci/pick-runner@v1
+  build:
+    needs: pick
+    runs-on: {{exprPick}}</pre>
+      <div style="display: flex; gap: 12px; flex-wrap: wrap">
+        <button type="button" style="min-height: 44px; padding: 0 16px; border-radius: 8px; border: 1px solid #45484F; background: transparent; color: #ECEDEF; font: 500 13px Inter, sans-serif; cursor: pointer">Copy snippet</button>
+        <button type="button" style="min-height: 44px; padding: 0 16px; border-radius: 8px; border: 1px solid #45484F; background: transparent; color: #ECEDEF; font: 500 13px Inter, sans-serif; cursor: pointer">Open a PR for me</button>
+      </div>
+    </section>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":920}}'>
+class Component extends DCLogic {
+  renderVals() { return { exprAsk: '${{ steps.ask.outputs.runner }}', exprPick: '${{ needs.pick.outputs.runner }}' }; }
+}
+</script>
+</body>
+</html>

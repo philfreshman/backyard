@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>backyard-ci settings</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#131416}
+a{color:#C9CBD1}a:hover{color:#FFFFFF}
+.nav{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:8px;color:#A6AAB2;text-decoration:none;font-size:14px}
+.nav:hover{background:#26272B;color:#ECEDEF}
+.eng{display:flex;align-items:flex-start;gap:12px;padding:14px 16px;border:1px solid #2C2E33;border-radius:10px;cursor:pointer;background:#1A1B1E}
+.row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:14px 0;border-top:1px solid #26282C}
+.btn{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid #45484F;background:transparent;color:#ECEDEF;font:500 13px Inter,sans-serif;cursor:pointer}
+</style>
+</helmet>
+<div style="min-height: 1120px; display: flex; flex-wrap: wrap; background: #131416; font-family: Inter, system-ui, sans-serif; color: #ECEDEF">
+  <nav aria-label="Main" style="flex: 1 1 220px; max-width: 240px; box-sizing: border-box; padding: 20px 14px; border-right: 1px solid #26282C; display: flex; flex-direction: column; gap: 4px; background: #18191C">
+    <div style="display: flex; align-items: center; gap: 10px; padding: 4px 12px 20px">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#C9CBD1" stroke-width="1.8" aria-hidden="true"><path d="M4 21V8l2-3 2 3v13M10 21V8l2-3 2 3v13M16 21V8l2-3 2 3v13M3 12h18M3 17h18"/></svg>
+      <span style="font-weight: 600; font-size: 16px; letter-spacing: -0.01em">backyard-ci</span>
+    </div>
+    <a class="nav" href="Main.dc.html">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Dashboard</a>
+    <a class="nav" href="Repositories.dc.html">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M9 9h6M9 13h6"/></svg>Repositories</a>
+    <a class="nav" href="Settings.dc.html" aria-current="page" style="background: #26272B; color: #ECEDEF">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>Settings</a>
+    <div style="margin-top: auto; padding: 12px; border: 1px solid #2C2E33; border-radius: 10px; display: flex; flex-direction: column; gap: 6px">
+      <div style="display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500"><span style="width: 8px; height: 8px; border-radius: 50%; background: #74C08A"></span>Online</div>
+      <div style="font-size: 12px; color: #8F939B">Connected to worker · OrbStack</div>
+    </div>
+  </nav>
+
+  <main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 32px 40px; display: flex; flex-direction: column; gap: 24px; max-width: 920px">
+    <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.02em">Settings</h1>
+
+    <fieldset style="margin: 0; padding: 20px; border: 1px solid #2C2E33; border-radius: 12px; background: #1C1D20; display: flex; flex-direction: column; gap: 12px">
+      <legend style="padding: 0 6px; font-size: 15px; font-weight: 600">Container engine</legend>
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+        <label class="eng"><input type="radio" name="engine" style="margin-top: 3px; accent-color: #C8CAD0"><span><span style="display: block; font-size: 14px; font-weight: 500">Docker Desktop</span><span style="display: block; margin-top: 3px; font-size: 12px; color: #8CCB9C">Detected · v27</span></span></label>
+        <label class="eng" style="border-color: #8A8E96; background: #1F2024"><input type="radio" name="engine" checked style="margin-top: 3px; accent-color: #C8CAD0"><span><span style="display: block; font-size: 14px; font-weight: 500">OrbStack</span><span style="display: block; margin-top: 3px; font-size: 12px; color: #8CCB9C">Detected · in use</span></span></label>
+        <label class="eng"><input type="radio" name="engine" style="margin-top: 3px; accent-color: #C8CAD0"><span><span style="display: block; font-size: 14px; font-weight: 500">Podman</span><span style="display: block; margin-top: 3px; font-size: 12px; color: #8F939B">Not found</span></span></label>
+        <label class="eng"><input type="radio" name="engine" style="margin-top: 3px; accent-color: #C8CAD0"><span><span style="display: block; font-size: 14px; font-weight: 500">Colima</span><span style="display: block; margin-top: 3px; font-size: 12px; color: #8F939B">Not found</span></span></label>
+      </div>
+      <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #A6AAB2">Socket path
+        <input type="text" value="~/.orbstack/run/docker.sock" style="min-height: 40px; padding: 0 12px; border-radius: 8px; border: 1px solid #393B41; background: #131416; color: #ECEDEF; font: 13px 'JetBrains Mono', monospace"></label>
+    </fieldset>
+
+    <section aria-labelledby="jobs" style="padding: 20px 20px 6px; border: 1px solid #2C2E33; border-radius: 12px; background: #1C1D20">
+      <h2 id="jobs" style="margin: 0 0 8px; font-size: 15px; font-weight: 600">Jobs</h2>
+      <div class="row">
+        <div><div style="font-size: 14px">Parallel jobs</div><div style="margin-top: 3px; font-size: 12px; color: #8F939B">More jobs than this wait for a free slot</div></div>
+        <select aria-label="Parallel jobs" style="min-height: 40px; padding: 0 10px; border-radius: 8px; border: 1px solid #393B41; background: #131416; color: #ECEDEF; font: 13px Inter, sans-serif"><option>2</option><option>1</option><option>4</option></select>
+      </div>
+      <div class="row">
+        <div style="flex: 1 1 320px"><div style="font-size: 14px">Allow Docker socket access</div><div style="margin-top: 3px; font-size: 12px; color: #E9B96E">Needed for container: and services: jobs. Gives jobs control of your engine.</div></div>
+        <label style="display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 13px; color: #D6D8DC; cursor: pointer"><input type="checkbox" style="width: 18px; height: 18px; accent-color: #C8CAD0">Allow</label>
+      </div>
+      <div class="row">
+        <div><div style="font-size: 14px">When this machine is busy or asleep</div><div style="margin-top: 3px; font-size: 12px; color: #8F939B">Runs go to GitHub's runners automatically</div></div>
+        <span style="font-size: 13px; color: #8CCB9C">Always on</span>
+      </div>
+    </section>
+
+    <section aria-labelledby="cache" style="padding: 20px 20px 6px; border: 1px solid #2C2E33; border-radius: 12px; background: #1C1D20">
+      <h2 id="cache" style="margin: 0 0 8px; font-size: 15px; font-weight: 600">Cache</h2>
+      <div class="row"><div><div style="font-size: 14px">Images</div><div style="margin-top: 3px; font-size: 12px; color: #8F939B">3 images · [SIZE]</div></div><button type="button" class="btn">Prune unused</button></div>
+      <div class="row"><div><div style="font-size: 14px">Tool cache</div><div style="margin-top: 3px; font-size: 12px; color: #8F939B; font-family: 'JetBrains Mono', monospace">/opt/hostedtoolcache · [SIZE]</div></div><button type="button" class="btn">Clear</button></div>
+      <div class="row"><div><div style="font-size: 14px">Git and package caches</div><div style="margin-top: 3px; font-size: 12px; color: #8F939B">npm, pnpm, pip, cargo · [SIZE]</div></div><button type="button" class="btn">Clear</button></div>
+    </section>
+
+    <section aria-labelledby="device" style="padding: 20px; border: 1px solid #2C2E33; border-radius: 12px; background: #1C1D20; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px">
+      <div>
+        <h2 id="device" style="margin: 0; font-size: 15px; font-weight: 600">This device</h2>
+        <div style="margin-top: 6px; font-size: 13px; color: #A6AAB2">Signed in as @philfreshman · device <span style="font-family: 'JetBrains Mono', monospace">mbp-berlin</span></div>
+      </div>
+      <button type="button" class="btn" style="border-color: #6B3A34; color: #F09A8E">Unlink device</button>
+    </section>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1120}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
