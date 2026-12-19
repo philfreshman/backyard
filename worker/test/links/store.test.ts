@@ -46,3 +46,32 @@ describe("StorageLinkStore", () => {
     expect([...storage.entries.keys()].sort()).toEqual(["device:device-1", "installation:555"]);
   });
 });
+
+describe("StorageLinkStore.deleteExpiredPendingLinks", () => {
+  it("drops pending links that can no longer be confirmed and keeps the rest", async () => {
+    const storage = new MemoryStorage();
+    const store = new StorageLinkStore(storage);
+    await store.putPendingLink("old", { ...pending, expiresAt: 1_000 });
+    await store.putPendingLink("new", { ...pending, expiresAt: 3_000 });
+    await store.putLink({ installationId: 555, deviceId: "device-1", ownerId: 1001 });
+
+    await store.deleteExpiredPendingLinks(2_000);
+
+    expect([...storage.entries.keys()].sort()).toEqual(["installation:555", "pending:new"]);
+  });
+
+  it("returns when the next remaining pending link expires", async () => {
+    const store = new StorageLinkStore(new MemoryStorage());
+    await store.putPendingLink("a", { ...pending, expiresAt: 5_000 });
+    await store.putPendingLink("b", { ...pending, expiresAt: 3_000 });
+
+    expect(await store.deleteExpiredPendingLinks(2_000)).toBe(3_000);
+  });
+
+  it("returns undefined when no pending link is left", async () => {
+    const store = new StorageLinkStore(new MemoryStorage());
+    await store.putPendingLink("a", { ...pending, expiresAt: 1_000 });
+
+    expect(await store.deleteExpiredPendingLinks(1_000)).toBeUndefined();
+  });
+});

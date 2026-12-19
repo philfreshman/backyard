@@ -3,6 +3,9 @@ import { confirmLink, type LinkDependencies, LinkError, startLink, unlink } from
 
 const DEEP_LINK = "backyard-ci://linked";
 
+/** The random value the desktop app puts on the install URL and checks on the deep link. */
+const STATE = /^[A-Za-z0-9_-]{1,128}$/;
+
 class BadRequest extends LinkError {
   constructor(message: string) {
     super(400, message);
@@ -22,11 +25,17 @@ export function linkRoutes(deps: LinkDependencies) {
         if (!code) {
           throw new BadRequest("Please authorize backyard-ci when installing it, then try again.");
         }
+        // Without it the app couldn't tell its own install from one an attacker sent it to.
+        const state = params.get("state");
+        if (!state || !STATE.test(state)) {
+          throw new BadRequest("Start linking from the backyard-ci app.");
+        }
 
         const { nonce } = await startLink({ installationId, code }, deps);
         const location = new URL(DEEP_LINK);
         location.searchParams.set("nonce", nonce);
         location.searchParams.set("installation_id", String(installationId));
+        location.searchParams.set("state", state);
         return new Response(null, { status: 302, headers: { location: location.href } });
       }),
 

@@ -9,13 +9,15 @@ import {
 
 /**
  * The single, strongly consistent home of all links. One instance (named "registry") serializes
- * every linking request, so a nonce can't be spent twice.
+ * every linking request, so a nonce can't be spent twice. An alarm deletes pending links that
+ * were never confirmed once they expire.
  */
 export class LinkRegistry extends DurableObject implements LinkStore {
   private readonly store = new StorageLinkStore(this.ctx.storage);
 
-  putPendingLink(nonce: string, pending: PendingLink): Promise<void> {
-    return this.store.putPendingLink(nonce, pending);
+  async putPendingLink(nonce: string, pending: PendingLink): Promise<void> {
+    await this.store.putPendingLink(nonce, pending);
+    await this.scheduleSweep(pending.expiresAt);
   }
 
   takePendingLink(nonce: string): Promise<PendingLink | undefined> {
@@ -40,5 +42,16 @@ export class LinkRegistry extends DurableObject implements LinkStore {
 
   deleteLink(installationId: number): Promise<void> {
     return this.store.deleteLink(installationId);
+  }
+
+  override async alarm(): Promise<void> {
+    const nextExpiry = await this.store.deleteExpiredPendingLinks(Date.now());
+    if (nextExpiry === undefined) await this.ctx.storage.deleteAlarm();
+    else await this.ctx.storage.setAlarm(nextExpiry);
+  }
+
+  private async scheduleSweep(at: number): Promise<void> {
+    const scheduled = await this.ctx.storage.getAlarm();
+    if (scheduled === null || scheduled > at) await this.ctx.storage.setAlarm(at);
   }
 }

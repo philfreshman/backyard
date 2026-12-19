@@ -3,6 +3,7 @@ export interface KeyValueStorage {
   get<T>(key: string): Promise<T | undefined>;
   put<T>(key: string, value: T): Promise<void>;
   delete(key: string): Promise<boolean>;
+  list<T>(options: { prefix: string }): Promise<Map<string, T>>;
 }
 
 /** An installation the installer authorized, waiting for their device to confirm. */
@@ -35,7 +36,8 @@ export interface LinkStore {
   deleteLink(installationId: number): Promise<void>;
 }
 
-const pendingKey = (nonce: string) => `pending:${nonce}`;
+const PENDING_PREFIX = "pending:";
+const pendingKey = (nonce: string) => `${PENDING_PREFIX}${nonce}`;
 const deviceKey = (deviceId: string) => `device:${deviceId}`;
 const linkKey = (installationId: number) => `installation:${installationId}`;
 
@@ -54,6 +56,20 @@ export class StorageLinkStore implements LinkStore {
     const pending = await this.storage.get<PendingLink>(pendingKey(nonce));
     if (pending) await this.storage.delete(pendingKey(nonce));
     return pending;
+  }
+
+  /**
+   * Deletes pending links that expired by `now`, so unconfirmed installs don't linger.
+   * Returns when the next remaining one expires, if any.
+   */
+  async deleteExpiredPendingLinks(now: number): Promise<number | undefined> {
+    let nextExpiry: number | undefined;
+    const pendingLinks = await this.storage.list<PendingLink>({ prefix: PENDING_PREFIX });
+    for (const [key, { expiresAt }] of pendingLinks) {
+      if (expiresAt <= now) await this.storage.delete(key);
+      else nextExpiry = Math.min(nextExpiry ?? expiresAt, expiresAt);
+    }
+    return nextExpiry;
   }
 
   getDevice(deviceId: string): Promise<Device | undefined> {

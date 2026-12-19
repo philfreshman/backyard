@@ -4,15 +4,20 @@ Linking ties a GitHub App installation to one device and to the GitHub user who 
 
 ## Flow
 
-1. The dashboard's **Link repository** opens the App's install page on GitHub.
+1. The dashboard's **Link repository** generates a random `state` (base64url, at most 128
+   characters), remembers it, and opens `https://github.com/apps/<app>/installations/new?state=…`.
 2. GitHub asks the user to authorize the App (OAuth during installation), then redirects to
-   `GET <worker>/github/setup?installation_id=…&code=…`.
+   `GET <worker>/github/setup?installation_id=…&code=…&state=…`. Without `state` the worker
+   answers `400`.
 3. The worker exchanges the code for a user token, reads the user's numeric ID and checks
    (`GET /user/installations`) that the user can access that installation. The token is used for
    these calls only and never stored.
 4. The worker stores a pending link under a random one-time **nonce** (valid 10 minutes) and
-   redirects to `backyard-ci://linked?nonce=…&installation_id=…`.
-5. The desktop app confirms with `POST <worker>/links/confirm`:
+   redirects to `backyard-ci://linked?nonce=…&installation_id=…&state=…`.
+5. The desktop app ignores the deep link unless `state` is one it started. Otherwise an attacker
+   could send the user a setup URL carrying the attacker's own code and installation, and the
+   user's device would end up running the attacker's jobs.
+6. The desktop app confirms with `POST <worker>/links/confirm`:
 
    ```json
    { "nonce": "…", "publicKey": "<base64url raw Ed25519 key>", "signature": "<base64url>" }
@@ -42,10 +47,11 @@ already linked moves it to the confirming device.
 
 In the `LinkRegistry` Durable Object (one instance, so every nonce is spent atomically):
 
-| Key                         | Value                                    |
-| --------------------------- | ---------------------------------------- |
-| `installation:<id>`         | installation ID, device ID, owner user ID |
-| `device:<deviceId>`         | device public key                        |
-| `pending:<nonce>`           | installation ID, owner user ID, expiry (until confirmed) |
+| Key                 | Value                                                               |
+| ------------------- | ------------------------------------------------------------------- |
+| `installation:<id>` | installation ID, device ID, owner user ID                           |
+| `device:<deviceId>` | device public key                                                   |
+| `pending:<nonce>`   | installation ID, owner user ID, expiry (until confirmed or expired) |
 
-No logins, tokens, emails or repository contents.
+A Durable Object alarm deletes pending links once they expire. No logins, tokens, emails or
+repository contents are stored.

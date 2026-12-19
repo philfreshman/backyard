@@ -7,6 +7,8 @@ import { createDevice } from "../support/device";
 import { MemoryStorage } from "../support/memory-storage";
 
 const NOW = 1_800_000_000_000;
+/** The random value the desktop app put on the install URL. */
+const STATE = "app-generated-state_123";
 let deps: LinkDependencies;
 let routes: ReturnType<typeof linkRoutes>;
 
@@ -35,13 +37,17 @@ const post = (handler: (request: Request) => Promise<Response>, body: unknown) =
   );
 
 async function nonceFromSetup(): Promise<string> {
-  const response = await setup("installation_id=555&code=good-code&setup_action=install");
+  const response = await setup(
+    `installation_id=555&code=good-code&setup_action=install&state=${STATE}`,
+  );
   return new URL(response.headers.get("location") ?? "").searchParams.get("nonce") ?? "";
 }
 
 describe("GET /github/setup", () => {
   it("redirects to the desktop app with a one-time nonce", async () => {
-    const response = await setup("installation_id=555&code=good-code&setup_action=install");
+    const response = await setup(
+      `installation_id=555&code=good-code&setup_action=install&state=${STATE}`,
+    );
 
     expect(response.status).toBe(302);
     const location = new URL(response.headers.get("location") ?? "");
@@ -51,8 +57,28 @@ describe("GET /github/setup", () => {
     expect(location.searchParams.get("nonce")).toMatch(/^[A-Za-z0-9_-]{43}$/);
   });
 
+  it("hands the app back the state it started the install with", async () => {
+    // Lets the app ignore deep links it didn't ask for, e.g. a setup URL an attacker sent the
+    // user with the attacker's own code and installation.
+    const response = await setup(`installation_id=555&code=good-code&state=${STATE}`);
+
+    const location = new URL(response.headers.get("location") ?? "");
+    expect(location.searchParams.get("state")).toBe(STATE);
+  });
+
+  it.each([
+    ["missing", ""],
+    ["empty", "&state="],
+    ["too long", `&state=${"a".repeat(129)}`],
+    ["not base64url", "&state=a%20b"],
+  ])("rejects an install the app didn't start (state %s)", async (_case, state) => {
+    const response = await setup(`installation_id=555&code=good-code${state}`);
+
+    expect(response.status).toBe(400);
+  });
+
   it("asks the user to authorize when GitHub sent no code", async () => {
-    const response = await setup("installation_id=555&setup_action=install");
+    const response = await setup(`installation_id=555&setup_action=install&state=${STATE}`);
 
     expect(response.status).toBe(400);
     expect(await response.text()).toMatch(/authoriz/i);
@@ -66,7 +92,7 @@ describe("GET /github/setup", () => {
   );
 
   it("refuses an installer who can't be verified", async () => {
-    const response = await setup("installation_id=555&code=bad-code");
+    const response = await setup(`installation_id=555&code=bad-code&state=${STATE}`);
 
     expect(response.status).toBe(403);
   });
