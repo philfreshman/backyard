@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>backyard-ci dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#131416}
+a{color:#C9CBD1}a:hover{color:#FFFFFF}
+.nav{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:8px;color:#A6AAB2;text-decoration:none;font-size:14px}
+.nav:hover{background:#26272B;color:#ECEDEF}
+.th{text-align:left;font-weight:500;font-size:12px;color:#8F939B;padding:10px 16px;border-bottom:1px solid #2C2E33}
+.td{padding:12px 16px;border-bottom:1px solid #26282C;font-size:13px;color:#D6D8DC}
+</style>
+<style></style>
+</head>
+<body>
+<div style="min-height: 820px; display: flex; flex-wrap: wrap; background: #131416; font-family: Inter, system-ui, sans-serif; color: #ECEDEF">
+  <nav aria-label="Main" style="flex: 1 1 220px; max-width: 240px; box-sizing: border-box; padding: 20px 14px; border-right: 1px solid #26282C; display: flex; flex-direction: column; gap: 4px; background: #18191C">
+    <div style="display: flex; align-items: center; gap: 10px; padding: 4px 12px 20px">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#C9CBD1" stroke-width="1.8" aria-hidden="true"><path d="M4 21V8l2-3 2 3v13M10 21V8l2-3 2 3v13M16 21V8l2-3 2 3v13M3 12h18M3 17h18"/></svg>
+      <span style="font-weight: 600; font-size: 16px; letter-spacing: -0.01em">backyard-ci</span>
+    </div>
+    <a class="nav" href="dashboard.html" aria-current="page" style="background: #26272B; color: #ECEDEF">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Dashboard</a>
+    <a class="nav" href="repositories.html">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M9 9h6M9 13h6"/></svg>Repositories</a>
+    <a class="nav" href="settings.html">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>Settings</a>
+    <div style="margin-top: auto; padding: 12px; border: 1px solid #2C2E33; border-radius: 10px; display: flex; flex-direction: column; gap: 6px">
+      <div style="display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500"><span style="width: 8px; height: 8px; border-radius: 50%; background: #74C08A"></span>Online</div>
+      <div style="font-size: 12px; color: #8F939B">Connected to worker · OrbStack</div>
+    </div>
+  </nav>
+
+  <main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 32px 40px; display: flex; flex-direction: column; gap: 28px">
+    <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px">
+      <div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.02em">Dashboard</h1>
+        <p style="margin: 6px 0 0; font-size: 14px; color: #A6AAB2">Runs you trigger execute here. Everything else falls back to GitHub.</p>
+      </div>
+      <button type="button" style="min-height: 44px; padding: 0 18px; border-radius: 8px; border: 1px solid #45484F; background: transparent; color: #ECEDEF; font: 500 14px Inter, sans-serif; cursor: pointer">Pause local runs</button>
+    </div>
+
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px">
+      <div style="padding: 18px; border: 1px solid #2C2E33; border-radius: 12px; background: #1C1D20">
+        <div style="font-size: 12px; color: #8F939B">Runner</div>
+        <div style="margin-top: 8px; font-size: 20px; font-weight: 600; color: #8CCB9C">Online</div>
+        <div style="margin-top: 4px; font-size: 12px; color: #8F939B">Heartbeat 4 s ago</div>
+      </div>
+      <div style="padding: 18px; border: 1px solid #2C2E33; border-radius: 12px; background: #1C1D20">
+        <div style="font-size: 12px; color: #8F939B">Container engine</div>
+        <div style="margin-top: 8px; font-size: 20px; font-weight: 600">OrbStack</div>
+        <div style="margin-top: 4px; font-size: 12px; color: #8F939B; font-family: 'JetBrains Mono', monospace">~/.orbstack/run/docker.sock</div>
+      </div>
+      <div style="padding: 18px; border: 1px solid #2C2E33; border-radius: 12px; background: #1C1D20">
+        <div style="font-size: 12px; color: #8F939B">Image cache</div>
+        <div style="margin-top: 8px; font-size: 20px; font-weight: 600">3 images</div>
+        <div style="margin-top: 4px; font-size: 12px; color: #8F939B">[SIZE] on disk</div>
+      </div>
+    </div>
+
+    <section aria-labelledby="running" style="display: flex; flex-direction: column; gap: 12px">
+      <h2 id="running" style="margin: 0; font-size: 15px; font-weight: 600">Running now</h2>
+      <div style="padding: 18px 20px; border: 1px solid #3A3C42; border-radius: 12px; background: #1F2024; display: flex; flex-direction: column; gap: 12px">
+        <div style="display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px">
+          <div style="font-size: 15px; font-weight: 500">philfreshman/fundo <span style="color: #8F939B; font-weight: 400">· ci / build</span></div>
+          <div style="font-size: 13px; color: #A6AAB2; font-family: 'JetBrains Mono', monospace">run 12345678901 · 1m 12s</div>
+        </div>
+        <div style="height: 6px; border-radius: 3px; background: #2C2E33; overflow: hidden"><div style="width: 62%; height: 100%; background: #C8CAD0"></div></div>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px 24px; font-size: 13px; color: #A6AAB2">
+          <span>Step 4 of 6 · <span style="color: #ECEDEF">npm test</span></span>
+          <span style="font-family: 'JetBrains Mono', monospace">ghcr.io/catthehacker/ubuntu:act-24.04</span>
+          <span>Triggered by @philfreshman</span>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="recent" style="display: flex; flex-direction: column; gap: 12px">
+      <h2 id="recent" style="margin: 0; font-size: 15px; font-weight: 600">Recent runs</h2>
+      <div style="border: 1px solid #2C2E33; border-radius: 12px; overflow-x: auto; background: #1A1B1E">
+        <table style="width: 100%; border-collapse: collapse; min-width: 720px">
+          <thead><tr><th class="th">Repository</th><th class="th">Job</th><th class="th">Triggered by</th><th class="th">Ran on</th><th class="th">Duration</th><th class="th">Result</th></tr></thead>
+          <tbody>
+            <tr><td class="td">philfreshman/fundo</td><td class="td">ci / test</td><td class="td">@philfreshman</td><td class="td"><span style="padding: 3px 8px; border-radius: 999px; background: #2E3036; color: #E4E5E8; font-size: 12px">This machine</span></td><td class="td">2m 04s</td><td class="td" style="color: #8CCB9C">Passed</td></tr>
+            <tr><td class="td">philfreshman/fundo</td><td class="td">ci / build</td><td class="td">@teammate</td><td class="td"><span style="padding: 3px 8px; border-radius: 999px; background: #2A2418; color: #E9B96E; font-size: 12px">GitHub · other author</span></td><td class="td">—</td><td class="td" style="color: #A6AAB2">Not local</td></tr>
+            <tr><td class="td">philfreshman/cloudea-nails</td><td class="td">deploy / lint</td><td class="td">@philfreshman</td><td class="td"><span style="padding: 3px 8px; border-radius: 999px; background: #2E3036; color: #E4E5E8; font-size: 12px">This machine</span></td><td class="td">41s</td><td class="td" style="color: #F09A8E">Failed</td></tr>
+            <tr><td class="td">philfreshman/fundo</td><td class="td">ci / test</td><td class="td">@philfreshman</td><td class="td"><span style="padding: 3px 8px; border-radius: 999px; background: #2A2418; color: #E9B96E; font-size: 12px">GitHub · device offline</span></td><td class="td">—</td><td class="td" style="color: #A6AAB2">Not local</td></tr>
+            <tr><td class="td">philfreshman/fundo</td><td class="td">ci / test</td><td class="td">fork PR #18</td><td class="td"><span style="padding: 3px 8px; border-radius: 999px; background: #2A2418; color: #E9B96E; font-size: 12px">GitHub · fork</span></td><td class="td">—</td><td class="td" style="color: #A6AAB2">Not local</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</div>
+</body>
+</html>
