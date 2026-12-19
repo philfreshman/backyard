@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deviceIdFor, verifyDeviceSignature } from "../../src/links/device-key";
+import { deviceIdFor, isDeviceId, verifyDeviceSignature } from "../../src/links/device-key";
 import { createDevice } from "../support/device";
 
 describe("deviceIdFor", () => {
@@ -44,5 +44,15 @@ describe("verifyDeviceSignature", () => {
       await verifyDeviceSignature(new Uint8Array(3), "hello", await device.sign("hello")),
     ).toBe(false);
     expect(await verifyDeviceSignature(device.publicKey, "hello", "not base64url!")).toBe(false);
+  });
+});
+
+describe("isDeviceId", () => {
+  it("accepts IDs made by deviceIdFor", async () => {
+    expect(isDeviceId(await deviceIdFor((await createDevice()).publicKey))).toBe(true);
+  });
+
+  it.each(["", "abc", "A".repeat(44), `${"A".repeat(42)}!`])("rejects %j", (value) => {
+    expect(isDeviceId(value)).toBe(false);
   });
 });

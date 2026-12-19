@@ -30,3 +30,6 @@ export async function verifyDeviceSignature(
     return false;
   }
 }
+
+/** Whether `value` has the shape of a device ID (base64url of a 32-byte digest). */
+export const isDeviceId = (value: string): boolean => decodeBase64Url(value)?.length === 32;
