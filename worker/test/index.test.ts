@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import worker from "../src/index";
+import { testEnv } from "./support/env";
 
 const call = (path: string, init?: RequestInit) =>
-  worker.fetch(new Request(`https://worker.test${path}`, init), {});
+  worker.fetch(new Request(`https://worker.test${path}`, init), testEnv());
 
 describe("worker", () => {
   it("answers the health check", async () => {
@@ -27,16 +28,9 @@ describe("worker", () => {
 
 describe("worker /github/webhook", () => {
   it("is wired up and rejects unsigned deliveries", async () => {
-    const env = {
-      GITHUB_APP_ID: "1",
-      GITHUB_APP_PRIVATE_KEY: "key",
-      GITHUB_WEBHOOK_SECRET: "secret",
-      GITHUB_CLIENT_ID: "id",
-      GITHUB_CLIENT_SECRET: "client-secret",
-    };
     const response = await worker.fetch(
       new Request("https://worker.test/github/webhook", { method: "POST", body: "{}" }),
-      env,
+      testEnv(),
     );
 
     expect(response.status).toBe(401);

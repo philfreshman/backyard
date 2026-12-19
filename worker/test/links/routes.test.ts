@@ -1,0 +1,136 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { InstallerNotVerifiedError } from "../../src/github/oauth";
+import { type LinkDependencies, linkMessage, unlinkMessage } from "../../src/links/flow";
+import { linkRoutes } from "../../src/links/routes";
+import { StorageLinkStore } from "../../src/links/store";
+import { createDevice } from "../support/device";
+import { MemoryStorage } from "../support/memory-storage";
+
+const NOW = 1_800_000_000_000;
+let deps: LinkDependencies;
+let routes: ReturnType<typeof linkRoutes>;
+
+beforeEach(() => {
+  deps = {
+    store: new StorageLinkStore(new MemoryStorage()),
+    resolveInstaller: async (code) => {
+      if (code !== "good-code") throw new InstallerNotVerifiedError("not your installation");
+      return 1001;
+    },
+    now: () => NOW,
+  };
+  routes = linkRoutes(deps);
+});
+
+const setup = (query: string) =>
+  routes.setup(new Request(`https://worker.test/github/setup?${query}`));
+
+const post = (handler: (request: Request) => Promise<Response>, body: unknown) =>
+  handler(
+    new Request("https://worker.test/links", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    }),
+  );
+
+async function nonceFromSetup(): Promise<string> {
+  const response = await setup("installation_id=555&code=good-code&setup_action=install");
+  return new URL(response.headers.get("location") ?? "").searchParams.get("nonce") ?? "";
+}
+
+describe("GET /github/setup", () => {
+  it("redirects to the desktop app with a one-time nonce", async () => {
+    const response = await setup("installation_id=555&code=good-code&setup_action=install");
+
+    expect(response.status).toBe(302);
+    const location = new URL(response.headers.get("location") ?? "");
+    expect(location.protocol).toBe("backyard-ci:");
+    expect(location.host).toBe("linked");
+    expect(location.searchParams.get("installation_id")).toBe("555");
+    expect(location.searchParams.get("nonce")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+
+  it("asks the user to authorize when GitHub sent no code", async () => {
+    const response = await setup("installation_id=555&setup_action=install");
+
+    expect(response.status).toBe(400);
+    expect(await response.text()).toMatch(/authoriz/i);
+  });
+
+  it.each(["", "installation_id=abc&code=good-code", "installation_id=-1&code=good-code"])(
+    "rejects a missing or invalid installation ID (%j)",
+    async (query) => {
+      expect((await setup(query)).status).toBe(400);
+    },
+  );
+
+  it("refuses an installer who can't be verified", async () => {
+    const response = await setup("installation_id=555&code=bad-code");
+
+    expect(response.status).toBe(403);
+  });
+});
+
+describe("POST /links/confirm", () => {
+  it("links the installation and answers with the device ID", async () => {
+    const device = await createDevice();
+    const nonce = await nonceFromSetup();
+
+    const response = await post(routes.confirm, {
+      nonce,
+      publicKey: device.publicKeyText,
+      signature: await device.sign(linkMessage(nonce)),
+    });
+
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual({ installationId: 555, deviceId: expect.any(String) });
+  });
+
+  it("answers 410 when the nonce is replayed", async () => {
+    const device = await createDevice();
+    const nonce = await nonceFromSetup();
+    const body = {
+      nonce,
+      publicKey: device.publicKeyText,
+      signature: await device.sign(linkMessage(nonce)),
+    };
+    await post(routes.confirm, body);
+
+    expect((await post(routes.confirm, body)).status).toBe(410);
+  });
+
+  it.each([
+    ["not JSON", "{"],
+    ["missing fields", { nonce: "n" }],
+    ["wrong types", { nonce: 1, publicKey: 2, signature: 3 }],
+  ])("rejects a malformed body (%s)", async (_case, body) => {
+    expect((await post(routes.confirm, body)).status).toBe(400);
+  });
+});
+
+describe("POST /links/unlink", () => {
+  it("removes the link", async () => {
+    const device = await createDevice();
+    const nonce = await nonceFromSetup();
+    await post(routes.confirm, {
+      nonce,
+      publicKey: device.publicKeyText,
+      signature: await device.sign(linkMessage(nonce)),
+    });
+
+    const response = await post(routes.unlink, {
+      installationId: 555,
+      publicKey: device.publicKeyText,
+      timestamp: NOW,
+      signature: await device.sign(unlinkMessage(555, NOW)),
+    });
+
+    expect(response.status).toBe(204);
+    expect(await deps.store.getLink(555)).toBeUndefined();
+  });
+
+  it("rejects a malformed body", async () => {
+    expect((await post(routes.unlink, { installationId: "555" })).status).toBe(400);
+  });
+});

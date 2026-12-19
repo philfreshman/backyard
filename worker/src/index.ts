@@ -1,16 +1,34 @@
 import { loadConfig, type SecretsEnv } from "./config";
+import { GitHubOAuth } from "./github/oauth";
 import { handleWebhook } from "./github/webhook";
 import type { WorkflowJobEvent } from "./github/workflow-job";
+import type { LinkDependencies } from "./links/flow";
+import type { LinkRegistry } from "./links/registry";
+import { linkRoutes } from "./links/routes";
 
-export type Env = SecretsEnv;
+export { LinkRegistry } from "./links/registry";
+
+export interface Env extends SecretsEnv {
+  LINKS: DurableObjectNamespace<LinkRegistry>;
+}
 
 type Handler = (request: Request, env: Env) => Response | Promise<Response>;
 
 /**
  * Delivers a job event to the Durable Object of the device linked to its installation.
- * Linking (#4) and device presence (#5) don't exist yet, so events are dropped for now.
+ * Device presence (#5) doesn't exist yet, so events are dropped for now.
  */
 const routeJob = async (_event: WorkflowJobEvent): Promise<void> => {};
+
+function linkDependencies(env: Env): LinkDependencies {
+  const { github } = loadConfig(env);
+  const oauth = new GitHubOAuth(github);
+  return {
+    store: env.LINKS.get(env.LINKS.idFromName("registry")),
+    resolveInstaller: (code, installationId) => oauth.resolveInstaller(code, installationId),
+    now: Date.now,
+  };
+}
 
 const routes: Record<string, Partial<Record<string, Handler>>> = {
   "/health": { GET: () => new Response("ok") },
@@ -18,6 +36,9 @@ const routes: Record<string, Partial<Record<string, Handler>>> = {
     POST: (request, env) =>
       handleWebhook(request, { secret: loadConfig(env).github.webhookSecret, routeJob }),
   },
+  "/github/setup": { GET: (request, env) => linkRoutes(linkDependencies(env)).setup(request) },
+  "/links/confirm": { POST: (request, env) => linkRoutes(linkDependencies(env)).confirm(request) },
+  "/links/unlink": { POST: (request, env) => linkRoutes(linkDependencies(env)).unlink(request) },
 };
 
 export default {
