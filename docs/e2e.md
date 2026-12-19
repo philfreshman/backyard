@@ -119,7 +119,7 @@ job to your device on the strength of the first approval, and the device's own c
 1. Make `CI` fail on the device: push a commit that breaks `test/sum.test.js`.
 2. From the second account: open that run › **Re-run failed jobs**.
 3. Expected:
-   - [ ] The re-run `test` job fails at "Set up job" with
+   - [ ] The re-run `test` job fails in its "Set up runner" step (where the job-started hook runs) with
          `backyard-ci: run was triggered by <second account>, not <you>`. No step of the workflow
          ran.
 4. Revert the breaking commit.
