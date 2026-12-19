@@ -34,6 +34,8 @@ jobs:
 Every job that should be able to run on your device uses
 `runs-on: ${{ needs.pick.outputs.runner }}`.
 
+Which runs may use your device, and what a job can reach there: [security model](../docs/security.md).
+
 ## Inputs
 
 | Input             | Default                                         | Description                                                         |
