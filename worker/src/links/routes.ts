@@ -1,0 +1,101 @@
+import { InstallerNotVerifiedError } from "../github/oauth";
+import { confirmLink, type LinkDependencies, LinkError, startLink, unlink } from "./flow";
+
+const DEEP_LINK = "backyard-ci://linked";
+
+class BadRequest extends LinkError {
+  constructor(message: string) {
+    super(400, message);
+  }
+}
+
+/** HTTP handlers for the linking flow. */
+export function linkRoutes(deps: LinkDependencies) {
+  return {
+    /** GitHub's post-install redirect (the App's callback/setup URL). */
+    setup: (request: Request) =>
+      respond(async () => {
+        const params = new URL(request.url).searchParams;
+        const installationId = positiveInteger(params.get("installation_id"));
+        if (installationId === undefined) throw new BadRequest("missing installation_id");
+        const code = params.get("code");
+        if (!code) {
+          throw new BadRequest("Please authorize backyard-ci when installing it, then try again.");
+        }
+
+        const { nonce } = await startLink({ installationId, code }, deps);
+        const location = new URL(DEEP_LINK);
+        location.searchParams.set("nonce", nonce);
+        location.searchParams.set("installation_id", String(installationId));
+        return new Response(null, { status: 302, headers: { location: location.href } });
+      }),
+
+    /** The desktop app confirms the deep link with its device key. */
+    confirm: (request: Request) =>
+      respond(async () => {
+        const body = await jsonBody(request);
+        const link = await confirmLink(
+          {
+            nonce: requiredString(body.nonce, "nonce"),
+            publicKey: requiredString(body.publicKey, "publicKey"),
+            signature: requiredString(body.signature, "signature"),
+          },
+          deps,
+        );
+        return Response.json(
+          { installationId: link.installationId, deviceId: link.deviceId },
+          { status: 201 },
+        );
+      }),
+
+    /** The desktop app removes one of its links. */
+    unlink: (request: Request) =>
+      respond(async () => {
+        const body = await jsonBody(request);
+        const installationId = positiveInteger(body.installationId);
+        const timestamp = positiveInteger(body.timestamp);
+        if (installationId === undefined) throw new BadRequest("invalid installationId");
+        if (timestamp === undefined) throw new BadRequest("invalid timestamp");
+        await unlink(
+          {
+            installationId,
+            timestamp,
+            publicKey: requiredString(body.publicKey, "publicKey"),
+            signature: requiredString(body.signature, "signature"),
+          },
+          deps,
+        );
+        return new Response(null, { status: 204 });
+      }),
+  };
+}
+
+async function respond(handle: () => Promise<Response>): Promise<Response> {
+  try {
+    return await handle();
+  } catch (error) {
+    if (error instanceof LinkError) return new Response(error.message, { status: error.status });
+    if (error instanceof InstallerNotVerifiedError) {
+      return new Response(error.message, { status: 403 });
+    }
+    throw error;
+  }
+}
+
+async function jsonBody(request: Request): Promise<Record<string, unknown>> {
+  const body: unknown = await request.json().catch(() => undefined);
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    throw new BadRequest("expected a JSON object");
+  }
+  return body as Record<string, unknown>;
+}
+
+function requiredString(value: unknown, field: string): string {
+  if (typeof value !== "string" || value === "") throw new BadRequest(`invalid ${field}`);
+  return value;
+}
+
+function positiveInteger(value: unknown): number | undefined {
+  const number = typeof value === "string" && /^[1-9][0-9]*$/.test(value) ? Number(value) : value;
+  return Number.isSafeInteger(number) && (number as number) > 0 ? (number as number) : undefined;
+}
