@@ -289,9 +289,13 @@ pub const API_VERSION: &bollard::ClientVersion = &bollard::ClientVersion {
     minor_version: 41,
 };
 
+/// Per-request timeout of the Docker API client (bollard's default). The health check has its
+/// own, much shorter deadline; pulls and job containers must not inherit that one.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// A Docker API client for a unix socket or a Windows named pipe.
 pub fn connect(socket: &str) -> Result<Docker, bollard::errors::Error> {
-    let timeout = HEALTH_TIMEOUT.as_secs();
+    let timeout = REQUEST_TIMEOUT.as_secs();
     #[cfg(windows)]
     {
         Docker::connect_with_named_pipe(socket, timeout, API_VERSION)
@@ -305,6 +309,24 @@ pub fn connect(socket: &str) -> Result<Docker, bollard::errors::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn engine_requests_are_not_limited_by_the_health_check_timeout() {
+        // `connect` is the client for pulls and job containers too (#12, #13), which take far
+        // longer than the 5 s the health check allows.
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("docker.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let docker = connect(&path_text(&socket)).unwrap();
+        let client_timeout = format!("{docker:?}");
+
+        assert!(
+            client_timeout.contains(&format!("client_timeout: {}", REQUEST_TIMEOUT.as_secs())),
+            "{client_timeout}"
+        );
+        assert!(REQUEST_TIMEOUT > HEALTH_TIMEOUT);
+    }
 
     fn mac() -> Platform {
         Platform {
