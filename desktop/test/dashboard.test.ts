@@ -1,9 +1,25 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ConnectionStatus, DashboardState, DesktopApi, LinkedInstallation } from "../src/api";
+import type {
+  ConnectionStatus,
+  DashboardState,
+  DesktopApi,
+  EngineApi,
+  EngineStatus,
+  LinkedInstallation,
+} from "../src/api";
 import { mountDashboard } from "../src/dashboard";
 
-class FakeApi implements DesktopApi {
+const engineStatus: EngineStatus = {
+  choice: { mode: "auto" },
+  engines: [{ kind: "orbstack", label: "OrbStack", socket: "/o.sock" }],
+  socket: "/o.sock",
+  health: { state: "healthy", product: "OrbStack", version: "27.3.1", apiVersion: "1.47" },
+};
+
+class FakeApi implements DesktopApi, EngineApi {
+  engineStatus = vi.fn(async () => engineStatus);
+  setEngine = vi.fn(async () => engineStatus);
   state: DashboardState = { status: "offline", deviceId: "device-123", links: [] };
   startLink = vi.fn(async () => {});
   unlink = vi.fn(async (installationId: number) => {
@@ -137,5 +153,24 @@ describe("dashboard", () => {
     await mountDashboard(root, api);
 
     expect(text("[data-device-id]")).toBe("device-123");
+  });
+
+  it("opens the settings page from the sidebar and loads the engine status once", async () => {
+    await mountDashboard(root, api);
+    const nav = (page: string) => root.querySelector<HTMLElement>(`[data-nav="${page}"]`);
+    const page = (name: string) => root.querySelector<HTMLElement>(`[data-page="${name}"]`);
+    expect(page("settings")?.hidden).toBe(true);
+
+    nav("settings")?.click();
+    await flush();
+
+    expect(page("settings")?.hidden).toBe(false);
+    expect(page("dashboard")?.hidden).toBe(true);
+    expect(text("[data-engine-socket]")).toBe("/o.sock");
+
+    nav("dashboard")?.click();
+    nav("settings")?.click();
+    expect(api.engineStatus).toHaveBeenCalledOnce();
+    expect(page("settings")?.hidden).toBe(false);
   });
 });

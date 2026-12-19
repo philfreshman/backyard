@@ -6,12 +6,15 @@ mod tray;
 
 use backyard_core::connection::{self, ConnectionSettings, ConnectionStatus};
 use backyard_core::device_key;
+use backyard_core::engine::{self, EngineChoice, EngineStatus, Platform};
 use backyard_core::install::InstallFlow;
 use backyard_core::linking::Linker;
 use backyard_core::links::{LinkedInstallation, LinksFile};
+use backyard_core::settings::{Settings, SettingsFile};
 use backyard_core::worker_client::{WorkerClient, DEFAULT_WORKER_URL};
 use serde::Serialize;
-use std::sync::Arc;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
@@ -26,6 +29,7 @@ struct AppState {
     linker: Linker,
     device_id: String,
     status: watch::Receiver<ConnectionStatus>,
+    settings: Mutex<SettingsFile>,
 }
 
 #[derive(Serialize)]
@@ -75,6 +79,40 @@ async fn refresh_links(state: State<'_, AppState>) -> Result<Vec<LinkedInstallat
         .map_err(|e| e.to_string())
 }
 
+/// The engines found on this machine, the chosen one, and whether it answers.
+#[tauri::command]
+async fn engine_status(state: State<'_, AppState>) -> Result<EngineStatus, String> {
+    let choice = load_settings(&state)?.engine;
+    Ok(engine::status(choice, detect_engines()).await)
+}
+
+#[tauri::command]
+async fn set_engine(
+    state: State<'_, AppState>,
+    choice: EngineChoice,
+) -> Result<EngineStatus, String> {
+    {
+        let file = state.settings.lock().unwrap();
+        let mut settings = file.load().map_err(|e| e.to_string())?;
+        settings.engine = choice.clone();
+        file.save(&settings).map_err(|e| e.to_string())?;
+    }
+    Ok(engine::status(choice, detect_engines()).await)
+}
+
+fn load_settings(state: &AppState) -> Result<Settings, String> {
+    state
+        .settings
+        .lock()
+        .unwrap()
+        .load()
+        .map_err(|e| e.to_string())
+}
+
+fn detect_engines() -> Vec<engine::DetectedEngine> {
+    engine::detect(&Platform::current(), |socket| Path::new(socket).exists())
+}
+
 fn main() {
     tauri::Builder::default()
         // First, so a deep link opened while the app runs reaches the running instance.
@@ -92,7 +130,9 @@ fn main() {
             )?;
             let app_slug =
                 std::env::var("BACKYARD_CI_APP_SLUG").unwrap_or_else(|_| DEFAULT_APP_SLUG.into());
-            let links = LinksFile::new(app.path().app_data_dir()?.join("links.json"));
+            let data_dir = app.path().app_data_dir()?;
+            let links = LinksFile::new(data_dir.join("links.json"));
+            let settings = SettingsFile::new(data_dir.join("settings.json"));
 
             let worker = WorkerClient::new(worker_url);
             let connect_url = worker.connect_url(&key.device_id());
@@ -101,6 +141,7 @@ fn main() {
                 linker: Linker::new(key.clone(), worker, InstallFlow::new(app_slug), links),
                 device_id: key.device_id(),
                 status: status.clone(),
+                settings: Mutex::new(settings),
             });
 
             tauri::async_runtime::spawn(connection::run(
@@ -135,7 +176,9 @@ fn main() {
             dashboard,
             start_link,
             unlink,
-            refresh_links
+            refresh_links,
+            engine_status,
+            set_engine
         ])
         .run(tauri::generate_context!())
         .expect("error while running backyard-ci");
