@@ -295,14 +295,29 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// A Docker API client for a unix socket or a Windows named pipe.
 pub fn connect(socket: &str) -> Result<Docker, bollard::errors::Error> {
+    connect_with_version(socket, API_VERSION)
+}
+
+/// A client that speaks the newest API the engine and bollard share, for the few answers
+/// [`API_VERSION`] doesn't carry in a form bollard reads (volume sizes).
+pub async fn connect_newest(socket: &str) -> Result<Docker, bollard::errors::Error> {
+    connect_with_version(socket, bollard::API_DEFAULT_VERSION)?
+        .negotiate_version()
+        .await
+}
+
+fn connect_with_version(
+    socket: &str,
+    version: &bollard::ClientVersion,
+) -> Result<Docker, bollard::errors::Error> {
     let timeout = REQUEST_TIMEOUT.as_secs();
     #[cfg(windows)]
     {
-        Docker::connect_with_named_pipe(socket, timeout, API_VERSION)
+        Docker::connect_with_named_pipe(socket, timeout, version)
     }
     #[cfg(not(windows))]
     {
-        Docker::connect_with_socket(socket, timeout, API_VERSION)
+        Docker::connect_with_socket(socket, timeout, version)
     }
 }
 

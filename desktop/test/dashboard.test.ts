@@ -23,6 +23,12 @@ class FakeApi implements DesktopApi, EngineApi {
   imageCache = vi.fn(async () => ({ images: [], totalSize: 0 }));
   pruneImages = vi.fn(async () => ({ spaceReclaimed: 0 }));
   async onImagesChanged() {}
+  cacheSizes = vi.fn(async () => ({
+    tools: { volumes: 0, size: 0 },
+    gitAndPackages: { volumes: 0, size: 0 },
+  }));
+  clearCache = vi.fn(async () => ({ removed: 0, inUse: 0 }));
+  async onCachesChanged() {}
   state: DashboardState = {
     status: "offline",
     deviceId: "device-123",

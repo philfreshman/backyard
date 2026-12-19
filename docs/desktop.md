@@ -94,13 +94,50 @@ runner exits:
    mismatch it exits 1, so the job fails before any step runs. A job without those values is
    refused before its container is created.
 4. Nothing from this machine is mounted: no Docker socket and no home folder, only the runner
-   cache volume (read-only). The JIT config is passed in an environment variable that is unset
-   before the runner starts, so it isn't in the steps' environment. It stays in the container's
-   configuration (and its init process), but it is single-use and already taken by this job's
-   runner by the time a step runs.
+   cache volume (read-only) and the repository's own cache volumes (see [Caches](#caches)). The
+   JIT config is passed in an environment variable that is unset before the runner starts, so it
+   isn't in the steps' environment. It stays in the container's configuration (and its init
+   process), but it is single-use and already taken by this job's runner by the time a step
+   runs.
 5. When the runner exits, the container is removed and the device reports `job_finished` to the
    worker. If the runner never started (no engine, image pull failed, …) the worker re-runs the
    run on GitHub right away.
+
+## Caches
+
+Jobs keep what they download in volumes, so the next job of the same repository starts faster.
+Each repository has its own volumes (`backyard-ci-cache-<owner>--<name>-<kind>`), so a job can
+only ever change the caches of its own repository, never what a job of another repository runs.
+The volumes carry labels naming their repository and kind, and a job only mounts a volume
+labelled for its own repository: two repositories whose names give the same volume name, or a
+volume someone else created with that name, make the job fail to start instead.
+
+Within a repository the caches are shared by all of its runs, whatever the branch (unlike
+`actions/cache`, which keeps a pull request branch from changing the default branch's cache).
+Only runs the linked owner triggers reach the device, so that is one trust boundary, but a
+run's code can change what later runs of the same repository find in these folders, downloaded
+actions included. Clear the caches if a run executed code you don't trust.
+
+| Volume      | Mounted at               | What is in it                                                        |
+| ----------- | ------------------------ | -------------------------------------------------------------------- |
+| `tools`     | `/opt/hostedtoolcache`   | Versions `actions/setup-node`, `setup-python`, `setup-go`… installed |
+| `packages`  | `/opt/backyard-ci/cache` | npm, pnpm, Yarn, pip, Go, Cargo and Gradle downloads                 |
+| `workspace` | `/opt/backyard-ci/work`  | The runner's `_work` folder: earlier checkouts and actions           |
+
+- The tool cache starts with what the image ships in `/opt/hostedtoolcache` (the engine copies
+  it into the volume the first time). `RUNNER_TOOL_CACHE` and `AGENT_TOOLSDIRECTORY` point at it.
+- Package managers find their cache through `npm_config_cache`, `npm_config_store_dir` (pnpm),
+  `YARN_CACHE_FOLDER`, `PIP_CACHE_DIR`, `GOMODCACHE`, `GOCACHE` and `GRADLE_USER_HOME`. Cargo has
+  no setting for its downloads alone, so the job's `registry` and `git` folders in `CARGO_HOME`
+  are links into the volume.
+- The runner's `_work` folder is a link to the `workspace` volume, so `actions/checkout` finds
+  the repository from the last job and only fetches what changed (it cleans the folder first,
+  as on any self-hosted runner). A checkout can only be used by one job at a time: when two jobs
+  of a repository run at once, the second gets an empty work folder and checks out in full.
+
+Settings › Cache shows how much space the tool cache and the Git and package caches take over
+all repositories, and clears either. A cache a running job uses stays. Sizes need an engine
+that reports them the way Docker Engine 29 does; others show "Size unknown".
 
 ## Development settings
 

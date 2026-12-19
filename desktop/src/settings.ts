@@ -1,4 +1,14 @@
-import type { EngineApi, EngineChoice, EngineHealth, EngineStatus, ImageCache } from "./api";
+import type {
+  CacheGroup,
+  CacheGroupSize,
+  CacheSizes,
+  ClearedCaches,
+  EngineApi,
+  EngineChoice,
+  EngineHealth,
+  EngineStatus,
+  ImageCache,
+} from "./api";
 import { element, required } from "./dom";
 
 /** Renders the container engine settings into `root`. */
@@ -37,6 +47,7 @@ export async function mountEngineSettings(root: HTMLElement, api: EngineApi): Pr
   });
   show(initial);
   await mountImages(root, api);
+  await mountCaches(root, api);
 }
 
 /** The engine's image cache: what is cached, how much space it takes, and pruning. */
@@ -73,6 +84,50 @@ async function mountImages(root: HTMLElement, api: EngineApi): Promise<void> {
     refresh();
   });
   refresh();
+}
+
+/** The repositories' cache volumes: their size, and clearing them. */
+async function mountCaches(root: HTMLElement, api: EngineApi): Promise<void> {
+  const note = required(root, "[data-caches-note]");
+  const size = (group: CacheGroup) => required(root, `[data-cache="${group}"] [data-cache-size]`);
+
+  const show = (sizes: CacheSizes) => {
+    size("tools").textContent = cacheSizeLabel(sizes.tools);
+    size("gitAndPackages").textContent = cacheSizeLabel(sizes.gitAndPackages);
+  };
+  const refresh = () =>
+    api.cacheSizes().then(show, (error: unknown) => {
+      note.textContent = `Could not read caches: ${String(error)}`;
+    });
+
+  for (const group of ["tools", "gitAndPackages"] as const) {
+    required(root, `[data-cache="${group}"] button`).addEventListener("click", () => {
+      api.clearCache(group).then(
+        (cleared) => {
+          note.textContent = clearedLabel(cleared);
+          return refresh();
+        },
+        (error: unknown) => {
+          note.textContent = `Could not clear: ${String(error)}`;
+        },
+      );
+    });
+  }
+  await api.onCachesChanged(() => {
+    refresh();
+  });
+  refresh();
+}
+
+export function cacheSizeLabel({ volumes, size }: CacheGroupSize): string {
+  if (volumes === 0) return "Empty";
+  return size === null ? "Size unknown" : formatBytes(size);
+}
+
+export function clearedLabel({ removed, inUse }: ClearedCaches): string {
+  if (inUse === 0) return removed === 0 ? "Nothing to clear" : "Cleared";
+  const busy = inUse === 1 ? "1 cache is" : `${inUse} caches are`;
+  return `Cleared what no job uses; ${busy} in use by a running job and stayed`;
 }
 
 function imageRow(image: ImageCache["images"][number]): HTMLElement {
@@ -131,6 +186,23 @@ function layout(): DocumentFragment {
         <button class="secondary" type="button" data-prune-images>Prune unused</button>
         <span class="hint" data-images-note></span>
       </div>
+    </section>
+    <section class="card">
+      <h2>Cache</h2>
+      <p class="hint">Each repository keeps its own caches between jobs, so tools, packages and checkouts are not downloaded again.</p>
+      <ul class="images">
+        <li class="image" data-cache="tools">
+          <span class="image-name">Tool cache <code>/opt/hostedtoolcache</code></span>
+          <span class="hint" data-cache-size></span>
+          <button class="secondary" type="button">Clear</button>
+        </li>
+        <li class="image" data-cache="gitAndPackages">
+          <span class="image-name">Git and package caches</span>
+          <span class="hint" data-cache-size></span>
+          <button class="secondary" type="button">Clear</button>
+        </li>
+      </ul>
+      <p class="hint" data-caches-note></p>
     </section>`;
   return template.content;
 }
