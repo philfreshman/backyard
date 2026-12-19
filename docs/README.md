@@ -7,4 +7,4 @@ overview.
 - [Linking](linking.md): how a repository gets linked to a device, and what is stored
 - [Device connection](device-connection.md): WebSocket handshake, heartbeat, presence and job messages
 - [pick endpoint](pick.md): how a run is assigned to your device or `ubuntu-latest`
-- [Runners](runners.md): how a just-in-time runner is created for an approved job
+- [Runners](runners.md): how a just-in-time runner is created for an approved job, and how runs are cancelled or re-run when it can't be

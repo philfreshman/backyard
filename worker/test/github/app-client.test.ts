@@ -26,6 +26,8 @@ function fakeGitHub(overrides: Record<string, Response> = {}) {
     "POST /app/installations/555/access_tokens": () =>
       Response.json({ token: "ghs_installation" }, { status: 201 }),
     "GET /repos/octo/repo/actions/runs/42": () => Response.json(runPayload),
+    "POST /repos/octo/repo/actions/runs/42/cancel": () => Response.json({}, { status: 202 }),
+    "POST /repos/octo/repo/actions/runs/42/rerun": () => Response.json({}, { status: 201 }),
     "POST /repos/octo/repo/actions/runners/generate-jitconfig": () =>
       Response.json({ runner: { id: 23 }, encoded_jit_config: "encoded" }, { status: 201 }),
     "DELETE /repos/octo/repo/actions/runners/23": () => new Response(null, { status: 204 }),
@@ -218,5 +220,59 @@ describe("GitHubAppClient.deleteRunner", () => {
     });
 
     await expect(client(github.fetchFn).deleteRunner(runner)).rejects.toThrow(/422/);
+  });
+});
+
+describe("GitHubAppClient cancelling and re-running", () => {
+  const run = { installationId: 555, repository: "octo/repo", runId: 42 };
+
+  it("cancels a run with an actions:write token for the repository", async () => {
+    const github = fakeGitHub();
+
+    expect(await client(github.fetchFn).cancelRun(run)).toBe("done");
+
+    const [tokenRequest, cancel] = github.requests;
+    expect(await tokenRequest?.json()).toEqual({
+      repositories: ["repo"],
+      permissions: { actions: "write" },
+    });
+    expect(cancel?.url).toBe("https://api.github.com/repos/octo/repo/actions/runs/42/cancel");
+    expect(cancel?.headers.get("authorization")).toBe("Bearer ghs_installation");
+  });
+
+  it("treats cancelling a run that already finished as done", async () => {
+    const github = fakeGitHub({
+      "POST /repos/octo/repo/actions/runs/42/cancel": new Response("completed", { status: 409 }),
+    });
+
+    expect(await client(github.fetchFn).cancelRun(run)).toBe("done");
+  });
+
+  it("re-runs the whole run", async () => {
+    const github = fakeGitHub();
+
+    expect(await client(github.fetchFn).rerunRun(run)).toBe("done");
+    expect(github.requests.at(-1)?.url).toBe(
+      "https://api.github.com/repos/octo/repo/actions/runs/42/rerun",
+    );
+  });
+
+  it.each([403, 409])(
+    "asks to retry a re-run GitHub refuses with %i (still running)",
+    async (status) => {
+      const github = fakeGitHub({
+        "POST /repos/octo/repo/actions/runs/42/rerun": new Response("in progress", { status }),
+      });
+
+      expect(await client(github.fetchFn).rerunRun(run)).toBe("retry");
+    },
+  );
+
+  it("fails on other errors", async () => {
+    const github = fakeGitHub({
+      "POST /repos/octo/repo/actions/runs/42/cancel": new Response("down", { status: 502 }),
+    });
+
+    await expect(client(github.fetchFn).cancelRun(run)).rejects.toThrow(/502/);
   });
 });

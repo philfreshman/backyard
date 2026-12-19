@@ -8,6 +8,8 @@ export interface WorkflowJobEvent {
   action: WorkflowJobAction;
   jobId: number;
   runId: number;
+  /** 1 for the first attempt, higher for re-runs. */
+  runAttempt: number;
   runnerLabel: string;
   repository: { id: number; fullName: string };
   installationId: number;
@@ -53,6 +55,8 @@ export function parseWorkflowJobEvent(
     action: payload.action,
     jobId: integer(job.id, "workflow_job.id"),
     runId,
+    runAttempt:
+      job.run_attempt === undefined ? 1 : integer(job.run_attempt, "workflow_job.run_attempt"),
     runnerLabel,
     repository: {
       id: integer(repository.id, "repository.id"),
@@ -84,4 +88,15 @@ function integer(value: unknown, field: string): number {
 function text(value: unknown, field: string): string {
   if (typeof value !== "string" || value === "") throw malformed(field);
   return value;
+}
+
+/**
+ * Returns the installation ID of an `installation` `deleted` delivery (the App was uninstalled),
+ * or `null` for any other event.
+ */
+export function parseUninstall(eventName: string | null, payload: unknown): number | null {
+  if (eventName !== "installation" || !isRecord(payload) || payload.action !== "deleted") {
+    return null;
+  }
+  return integer(record(payload.installation, "installation").id, "installation.id");
 }

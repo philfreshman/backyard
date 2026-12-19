@@ -6,6 +6,7 @@ const payload = (overrides: { action?: string; labels?: string[] } = {}) => ({
   workflow_job: {
     id: 9001,
     run_id: 42,
+    run_attempt: 1,
     labels: overrides.labels ?? ["backyard-42"],
     steps: [{ name: "secret step output we must not keep" }],
   },
@@ -20,10 +21,26 @@ describe("parseWorkflowJobEvent", () => {
       action,
       jobId: 9001,
       runId: 42,
+      runAttempt: 1,
       runnerLabel: "backyard-42",
       repository: { id: 7, fullName: "octo/repo" },
       installationId: 555,
     });
+  });
+
+  it("reads the run attempt of a re-run", () => {
+    const rerun = payload();
+    rerun.workflow_job.run_attempt = 2;
+
+    expect(parseWorkflowJobEvent("workflow_job", rerun)?.runAttempt).toBe(2);
+  });
+
+  it("treats a missing run attempt as the first", () => {
+    const { run_attempt: _, ...job } = payload().workflow_job;
+
+    expect(
+      parseWorkflowJobEvent("workflow_job", { ...payload(), workflow_job: job })?.runAttempt,
+    ).toBe(1);
   });
 
   it("finds the backyard label among other labels", () => {

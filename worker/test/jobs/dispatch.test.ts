@@ -6,6 +6,7 @@ const event = (overrides: Partial<WorkflowJobEvent> = {}): WorkflowJobEvent => (
   action: "queued",
   jobId: 9001,
   runId: 42,
+  runAttempt: 1,
   runnerLabel: "backyard-42",
   repository: { id: 7, fullName: "octo/repo" },
   installationId: 555,
@@ -21,13 +22,16 @@ function setup(overrides: Partial<DispatchDependencies> = {}) {
     })),
     isOnline: vi.fn(async () => true),
     pushJob: vi.fn(async () => true),
-    pushJobStatus: vi.fn(async () => true),
+    jobStatusChanged: vi.fn(async () => true),
+    trackJob: vi.fn(async () => {}),
+    untrackJob: vi.fn(async () => {}),
   };
   const deps: DispatchDependencies = {
     getLink: vi.fn(async () => ({ installationId: 555, deviceId: "device-1", ownerId: 1001 })),
     device: vi.fn(() => device),
     createJitConfig: vi.fn(async () => ({ runnerId: 23, jitConfig: "encoded-jit-config" })),
     deleteRunner: vi.fn(async () => {}),
+    recoverRun: vi.fn(async () => {}),
     ...overrides,
   };
   return { deps, device };
@@ -132,7 +136,7 @@ describe("dispatchJobEvent", () => {
       const { deps, device } = setup();
 
       expect(await dispatchJobEvent(event({ action }), deps)).toBe("status_forwarded");
-      expect(device.pushJobStatus).toHaveBeenCalledWith({
+      expect(device.jobStatusChanged).toHaveBeenCalledWith({
         action,
         runId: 42,
         jobId: 9001,
@@ -147,8 +151,120 @@ describe("dispatchJobEvent", () => {
 
     await dispatchJobEvent(event(), deps);
 
-    expect(device.pushJobStatus).toHaveBeenCalledWith(
+    expect(device.jobStatusChanged).toHaveBeenCalledWith(
       expect.objectContaining({ action: "queued" }),
     );
+  });
+
+  const run = { runId: 42, repository: "octo/repo", installationId: 555 };
+
+  it("tracks a job handed to the device", async () => {
+    const { deps, device } = setup();
+
+    await dispatchJobEvent(event(), deps);
+
+    expect(device.trackJob).toHaveBeenCalledWith({ ...run, jobId: 9001 });
+    expect(device.untrackJob).not.toHaveBeenCalled();
+    expect(deps.recoverRun).not.toHaveBeenCalled();
+  });
+
+  it("tracks the job before the device can start it", async () => {
+    // The job's in_progress (or completed) webhook can arrive as soon as the device has the
+    // config. Tracking it afterwards would leave it looking "never started", and the start
+    // watchdog would cancel and re-run a healthy run.
+    const { deps, device } = setup();
+
+    await dispatchJobEvent(event(), deps);
+
+    const [tracked] = device.trackJob.mock.invocationCallOrder;
+    const [pushed] = device.pushJob.mock.invocationCallOrder;
+    expect(tracked).toBeLessThan(pushed ?? 0);
+  });
+
+  it("cancels a queued run pick didn't approve, without re-running it", async () => {
+    const { deps, device } = setup();
+    device.approvedRun.mockResolvedValue(undefined as never);
+
+    await dispatchJobEvent(event(), deps);
+
+    expect(deps.recoverRun).toHaveBeenCalledWith({ ...run, rerun: false });
+  });
+
+  it("cancels a queued backyard job of an installation that isn't linked", async () => {
+    const { deps } = setup({ getLink: vi.fn(async () => undefined) });
+
+    await dispatchJobEvent(event(), deps);
+
+    expect(deps.recoverRun).toHaveBeenCalledWith({ ...run, rerun: false });
+  });
+
+  it("doesn't touch runs for progress events of unlinked installations", async () => {
+    const { deps } = setup({ getLink: vi.fn(async () => undefined) });
+
+    await dispatchJobEvent(event({ action: "completed" }), deps);
+
+    expect(deps.recoverRun).not.toHaveBeenCalled();
+  });
+
+  it("re-runs on GitHub when the device is offline", async () => {
+    const { deps, device } = setup();
+    device.isOnline.mockResolvedValue(false);
+
+    await dispatchJobEvent(event(), deps);
+
+    expect(deps.recoverRun).toHaveBeenCalledWith({ ...run, rerun: true });
+  });
+
+  it("re-runs on GitHub when the device disappears before getting the job", async () => {
+    const { deps, device } = setup();
+    device.pushJob.mockResolvedValue(false);
+
+    await dispatchJobEvent(event(), deps);
+
+    expect(deps.recoverRun).toHaveBeenCalledWith({ ...run, rerun: true });
+    expect(device.untrackJob).toHaveBeenCalledWith(9001);
+  });
+
+  it("re-runs on GitHub when the runner can't be created", async () => {
+    const { deps } = setup({
+      createJitConfig: vi.fn(async () => {
+        throw new Error("GitHub API answered 502");
+      }),
+    });
+
+    expect(await dispatchJobEvent(event(), deps)).toBe("failed");
+    expect(deps.recoverRun).toHaveBeenCalledWith({ ...run, rerun: true });
+  });
+
+  describe("re-runs by someone else", () => {
+    it("are allowed by default", async () => {
+      const { deps } = setup();
+
+      expect(await dispatchJobEvent(event({ runAttempt: 2 }), deps)).toBe("dispatched");
+    });
+
+    it("can be refused when the owner didn't trigger the attempt", async () => {
+      const triggeringActor = vi.fn(async () => 2002);
+      const { deps } = setup({ triggeringActor });
+
+      expect(await dispatchJobEvent(event({ runAttempt: 2 }), deps)).toBe("not_approved");
+      expect(triggeringActor).toHaveBeenCalledWith("octo/repo", 42);
+      expect(deps.createJitConfig).not.toHaveBeenCalled();
+      expect(deps.recoverRun).toHaveBeenCalledWith({ ...run, rerun: false });
+    });
+
+    it("are still run locally when the owner triggered them", async () => {
+      const { deps } = setup({ triggeringActor: vi.fn(async () => 1001) });
+
+      expect(await dispatchJobEvent(event({ runAttempt: 2 }), deps)).toBe("dispatched");
+    });
+
+    it("don't need a lookup for the first attempt", async () => {
+      const triggeringActor = vi.fn(async () => 2002);
+      const { deps } = setup({ triggeringActor });
+
+      expect(await dispatchJobEvent(event(), deps)).toBe("dispatched");
+      expect(triggeringActor).not.toHaveBeenCalled();
+    });
   });
 });

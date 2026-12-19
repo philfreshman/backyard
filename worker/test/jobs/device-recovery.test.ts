@@ -1,0 +1,76 @@
+import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { OFFLINE_GRACE_MS, START_TIMEOUT_MS } from "../../src/jobs/active-jobs";
+import { connectAuthenticated, deviceSession, registeredDevice } from "../support/device-socket";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+function advanceClock(ms: number) {
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + ms });
+}
+
+const tracked = (runId: number) => ({
+  jobId: runId * 10,
+  runId,
+  repository: "octo/repo",
+  installationId: 555,
+});
+
+const recoveryOf = (runId: number) =>
+  runInDurableObject(env.RUNS.get(env.RUNS.idFromName(String(runId))), (recovery) =>
+    recovery.pending(),
+  );
+
+describe("DeviceSession recovering runs", () => {
+  it("re-runs active runs on GitHub when the device stays offline", async () => {
+    const device = await registeredDevice();
+    const connection = await connectAuthenticated(device);
+    await deviceSession(device.id).trackJob(tracked(101));
+    await deviceSession(device.id).jobStatusChanged({
+      jobId: 1010,
+      runId: 101,
+      repository: "octo/repo",
+      action: "in_progress",
+    });
+    connection.socket.close(1000, "bye");
+    await connection.closed;
+    await vi.waitFor(async () => expect(await deviceSession(device.id).isOnline()).toBe(false));
+    await runDurableObjectAlarm(deviceSession(device.id));
+
+    advanceClock(OFFLINE_GRACE_MS + 1);
+    await runDurableObjectAlarm(deviceSession(device.id));
+
+    expect(await recoveryOf(101)).toMatchObject({ runId: 101, rerun: true });
+  });
+
+  it("re-runs a run whose job the device never started", async () => {
+    const device = await registeredDevice();
+    const connection = await connectAuthenticated(device);
+    await deviceSession(device.id).trackJob(tracked(102));
+
+    advanceClock(START_TIMEOUT_MS + 1);
+    connection.send({ type: "ping" });
+    await connection.next();
+    await runDurableObjectAlarm(deviceSession(device.id));
+
+    expect(await recoveryOf(102)).toMatchObject({ runId: 102, rerun: true });
+  });
+
+  it("leaves runs alone while the device is online and working", async () => {
+    const device = await registeredDevice();
+    await connectAuthenticated(device);
+    await deviceSession(device.id).trackJob(tracked(103));
+    await deviceSession(device.id).jobStatusChanged({
+      jobId: 1030,
+      runId: 103,
+      repository: "octo/repo",
+      action: "in_progress",
+    });
+
+    await runDurableObjectAlarm(deviceSession(device.id));
+
+    expect(await recoveryOf(103)).toBeUndefined();
+  });
+});

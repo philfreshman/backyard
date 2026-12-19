@@ -57,3 +57,24 @@ describe("routing workflow_job events", () => {
     expect((await deliverJobEvent(777)).status).toBe(202);
   });
 });
+
+describe("uninstalling the App", () => {
+  it("removes the installation's link", async () => {
+    await registry().putLink({ installationId: 600, deviceId: "device-1", ownerId: 1001 });
+    const body = JSON.stringify({ action: "deleted", installation: { id: 600 } });
+
+    const response = await exports.default.fetch(
+      new Request("https://worker.test/github/webhook", {
+        method: "POST",
+        headers: {
+          "x-github-event": "installation",
+          "x-hub-signature-256": await sign("secret", body),
+        },
+        body,
+      }),
+    );
+
+    expect(response.status).toBe(202);
+    expect(await registry().getLink(600)).toBeUndefined();
+  });
+});
