@@ -13,6 +13,23 @@ export interface DashboardState {
   status: ConnectionStatus;
   deviceId: string;
   links: LinkedInstallation[];
+  /** Default job image per repository (`owner/name`); others use `defaultImage`. */
+  repositoryImages: Record<string, string>;
+  defaultImage: string;
+  suggestedImages: string[];
+}
+
+export interface CachedImage {
+  id: string;
+  /** `name:tag`; empty for untagged images. */
+  tags: string[];
+  size: number;
+}
+
+export interface ImageCache {
+  images: CachedImage[];
+  /** Sum of image sizes; shared layers count once per image, so disk use is at most this. */
+  totalSize: number;
 }
 
 export type EngineKind = "orbstack" | "docker-desktop" | "colima" | "podman" | "docker";
@@ -37,6 +54,11 @@ export interface EngineStatus {
 export interface EngineApi {
   engineStatus(): Promise<EngineStatus>;
   setEngine(choice: EngineChoice): Promise<EngineStatus>;
+  imageCache(): Promise<ImageCache>;
+  /** Removes every image no container uses. */
+  pruneImages(): Promise<{ spaceReclaimed: number }>;
+  /** An approved run pulled an image. */
+  onImagesChanged(listener: () => void): Promise<void>;
 }
 
 /** What the dashboard needs from the app shell. */
@@ -46,6 +68,8 @@ export interface DesktopApi {
   startLink(): Promise<void>;
   unlink(installationId: number): Promise<LinkedInstallation[]>;
   refreshLinks(): Promise<LinkedInstallation[]>;
+  /** Sets a repository's default image; `null` goes back to the default. */
+  setRepositoryImage(repository: string, image: string | null): Promise<Record<string, string>>;
   onStatus(listener: (status: ConnectionStatus) => void): Promise<void>;
   onLinks(listener: (links: LinkedInstallation[]) => void): Promise<void>;
   onLinkError(listener: (message: string) => void): Promise<void>;
@@ -63,6 +87,10 @@ export const tauriApi: DesktopApi & EngineApi = {
   refreshLinks: () => invoke("refresh_links"),
   engineStatus: () => invoke("engine_status"),
   setEngine: (choice) => invoke("set_engine", { choice }),
+  imageCache: () => invoke("image_cache"),
+  pruneImages: () => invoke("prune_images"),
+  onImagesChanged: (listener) => on("images-changed", listener),
+  setRepositoryImage: (repository, image) => invoke("set_repository_image", { repository, image }),
   onStatus: (listener) => on("status-changed", listener),
   onLinks: (listener) => on("links-changed", listener),
   onLinkError: (listener) => on("link-error", listener),

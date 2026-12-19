@@ -1,4 +1,4 @@
-import type { EngineApi, EngineChoice, EngineHealth, EngineStatus } from "./api";
+import type { EngineApi, EngineChoice, EngineHealth, EngineStatus, ImageCache } from "./api";
 import { element, required } from "./dom";
 
 /** Renders the container engine settings into `root`. */
@@ -36,6 +36,63 @@ export async function mountEngineSettings(root: HTMLElement, api: EngineApi): Pr
     api.engineStatus().then(show, showError);
   });
   show(initial);
+  await mountImages(root, api);
+}
+
+/** The engine's image cache: what is cached, how much space it takes, and pruning. */
+async function mountImages(root: HTMLElement, api: EngineApi): Promise<void> {
+  const list = required(root, "[data-images]");
+  const total = required(root, "[data-images-total]");
+  const note = required(root, "[data-images-note]");
+
+  const show = (cache: ImageCache) => {
+    list.replaceChildren(...cache.images.map(imageRow));
+    total.textContent =
+      cache.images.length === 0
+        ? "No images cached"
+        : `${cache.images.length} ${cache.images.length === 1 ? "image" : "images"} · up to ${formatBytes(cache.totalSize)} on disk`;
+  };
+  const refresh = () =>
+    api.imageCache().then(show, (error: unknown) => {
+      list.replaceChildren();
+      total.textContent = `Could not read images: ${String(error)}`;
+    });
+
+  required(root, "[data-prune-images]").addEventListener("click", () => {
+    api.pruneImages().then(
+      ({ spaceReclaimed }) => {
+        note.textContent = `Freed ${formatBytes(spaceReclaimed)}`;
+        return refresh();
+      },
+      (error: unknown) => {
+        note.textContent = `Could not prune: ${String(error)}`;
+      },
+    );
+  });
+  await api.onImagesChanged(() => {
+    refresh();
+  });
+  refresh();
+}
+
+function imageRow(image: ImageCache["images"][number]): HTMLElement {
+  const row = element("li", "image");
+  row.dataset.image = "";
+  const name = image.tags.length > 0 ? image.tags.join(", ") : `Untagged ${image.id}`;
+  row.append(element("span", "image-name", name), element("span", "hint", formatBytes(image.size)));
+  return row;
+}
+
+/** Bytes in decimal units, as engines and Finder report them. */
+export function formatBytes(bytes: number): string {
+  const units = ["B", "kB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1000;
+    unit++;
+  }
+  return unit === 0 ? `${value} B` : `${value.toFixed(1)} ${units[unit]}`;
 }
 
 export function healthLabel(health: EngineHealth): string {
@@ -64,6 +121,15 @@ function layout(): DocumentFragment {
       </dl>
       <p class="error" role="alert" data-settings-error hidden></p>
       <button class="secondary" type="button" data-check-engine>Check again</button>
+    </section>
+    <section class="card">
+      <h2>Images</h2>
+      <p class="hint" data-images-total></p>
+      <ul class="images" data-images></ul>
+      <div class="actions">
+        <button class="secondary" type="button" data-prune-images>Prune unused</button>
+        <span class="hint" data-images-note></span>
+      </div>
     </section>`;
   return template.content;
 }

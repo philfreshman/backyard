@@ -9,7 +9,7 @@ export async function mountDashboard(
   api: DesktopApi & EngineApi,
 ): Promise<void> {
   const initial = await api.dashboard();
-  root.replaceChildren(layout(initial.deviceId));
+  root.replaceChildren(layout(initial.deviceId), suggestions(initial.suggestedImages));
   setUpNavigation(root, api);
 
   const status = required(root, "[data-status]");
@@ -22,10 +22,27 @@ export async function mountDashboard(
   };
   const showLinks = (installations: LinkedInstallation[]) => {
     error.hidden = true;
-    links.replaceChildren(...linkList(installations, unlink));
+    links.replaceChildren(...linkList(installations, unlink, images));
   };
   const unlink = (installationId: number) => {
     api.unlink(installationId).then(showLinks, showError);
+  };
+  let repositoryImages = initial.repositoryImages;
+  const images: ImageControls = {
+    current: (repository) => repositoryImages[repository] ?? "",
+    placeholder: initial.defaultImage,
+    save: (repository, image) =>
+      api.setRepositoryImage(repository, image).then(
+        (saved) => {
+          error.hidden = true;
+          repositoryImages = saved;
+          return saved[repository] ?? "";
+        },
+        (failure: unknown) => {
+          showError(failure);
+          return undefined;
+        },
+      ),
   };
 
   const showStatus = (value: typeof initial.status) => {
@@ -34,7 +51,7 @@ export async function mountDashboard(
   };
 
   showStatus(initial.status);
-  links.replaceChildren(...linkList(initial.links, unlink));
+  links.replaceChildren(...linkList(initial.links, unlink, images));
   required(root, "[data-link-repository]").addEventListener("click", () => {
     api.startLink().catch(showError);
   });
@@ -105,9 +122,59 @@ function setUpNavigation(root: HTMLElement, api: EngineApi): void {
   }
 }
 
+const SUGGESTIONS_ID = "image-suggestions";
+
+/** Per-repository default image: what is saved, the fallback, and how to save. */
+interface ImageControls {
+  current(repository: string): string;
+  placeholder: string;
+  /** Resolves to the saved value, or nothing if saving failed. */
+  save(repository: string, image: string | null): Promise<string | undefined>;
+}
+
+function suggestions(images: string[]): HTMLDataListElement {
+  const list = element("datalist", "");
+  list.id = SUGGESTIONS_ID;
+  for (const image of images) {
+    const option = element("option", "");
+    option.value = image;
+    list.append(option);
+  }
+  return list;
+}
+
+function repositoryRow(repository: string, images: ImageControls): HTMLElement {
+  const name = element("span", "repository-name", repository);
+  name.dataset.repository = "";
+
+  const input = element("input", "");
+  input.type = "text";
+  input.spellcheck = false;
+  input.value = images.current(repository);
+  input.placeholder = images.placeholder;
+  input.setAttribute("list", SUGGESTIONS_ID);
+  input.setAttribute("aria-label", `Default image for ${repository}`);
+  input.dataset.imageFor = repository;
+
+  const form = element("form", "image-form");
+  form.append(input, element("button", "secondary", "Save"));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const image = input.value.trim();
+    images.save(repository, image === "" ? null : image).then((saved) => {
+      if (saved !== undefined) input.value = saved;
+    });
+  });
+
+  const row = element("li", "repository");
+  row.append(name, form);
+  return row;
+}
+
 function linkList(
   installations: LinkedInstallation[],
   unlink: (installationId: number) => void,
+  images: ImageControls,
 ): HTMLElement[] {
   if (installations.length === 0) {
     const empty = element(
@@ -124,9 +191,7 @@ function linkList(
 
     const repositories = element("ul", "repositories");
     for (const name of installation.repositories) {
-      const item = element("li", "", name);
-      item.dataset.repository = "";
-      repositories.append(item);
+      repositories.append(repositoryRow(name, images));
     }
     if (installation.repositories.length === 0) {
       repositories.append(element("li", "hint", "Repositories not loaded yet"));

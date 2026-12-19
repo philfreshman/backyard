@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { EngineApi, EngineChoice, EngineStatus } from "../src/api";
-import { mountEngineSettings } from "../src/settings";
+import type { EngineApi, EngineChoice, EngineStatus, ImageCache } from "../src/api";
+import { formatBytes, mountEngineSettings } from "../src/settings";
 
 const engines: EngineStatus["engines"] = [
   { kind: "orbstack", label: "OrbStack", socket: "/Users/me/.orbstack/run/docker.sock" },
@@ -33,6 +33,22 @@ class FakeEngineApi implements EngineApi {
     this.choice = choice;
     return statusFor(choice);
   });
+  cache: ImageCache = {
+    images: [
+      { id: "sha256:a", tags: ["ghcr.io/catthehacker/ubuntu:act-24.04"], size: 1_250_000_000 },
+      { id: "sha256:b", tags: [], size: 2_000_000 },
+    ],
+    totalSize: 1_252_000_000,
+  };
+  imageCache = vi.fn(async () => structuredClone(this.cache));
+  pruneImages = vi.fn(async () => {
+    this.cache = { images: [], totalSize: 0 };
+    return { spaceReclaimed: 1_252_000_000 };
+  });
+  imagesListener?: () => void;
+  async onImagesChanged(listener: () => void) {
+    this.imagesListener = listener;
+  }
 }
 
 let api: FakeEngineApi;
@@ -135,5 +151,62 @@ describe("engine settings", () => {
     await flush();
 
     expect(api.engineStatus).toHaveBeenCalledTimes(2);
+  });
+
+  describe("images", () => {
+    const imageRows = () =>
+      [...root.querySelectorAll("[data-image]")].map((row) => row.textContent?.trim());
+
+    it("lists cached images with their size and the total", async () => {
+      await mountEngineSettings(root, api);
+      await flush();
+
+      expect(imageRows()).toEqual([
+        expect.stringMatching(/^ghcr\.io\/catthehacker\/ubuntu:act-24\.04\s*1\.3 GB$/),
+        expect.stringMatching(/^Untagged sha256:b\s*2\.0 MB$/),
+      ]);
+      expect(text("[data-images-total]")).toBe("2 images · up to 1.3 GB on disk");
+    });
+
+    it("prunes unused images and shows what was freed", async () => {
+      await mountEngineSettings(root, api);
+      await flush();
+
+      [...root.querySelectorAll("button")].find((b) => b.textContent === "Prune unused")?.click();
+      await flush();
+
+      expect(api.pruneImages).toHaveBeenCalledOnce();
+      expect(text("[data-images-total]")).toBe("No images cached");
+      expect(text("[data-images-note]")).toBe("Freed 1.3 GB");
+    });
+
+    it("refreshes when an approved run pulled an image", async () => {
+      await mountEngineSettings(root, api);
+      await flush();
+
+      api.cache = { images: [], totalSize: 0 };
+      api.imagesListener?.();
+      await flush();
+
+      expect(text("[data-images-total]")).toBe("No images cached");
+    });
+
+    it("explains when the images can't be read", async () => {
+      api.imageCache.mockRejectedValueOnce("no container engine found");
+
+      await mountEngineSettings(root, api);
+      await flush();
+
+      expect(text("[data-images-total]")).toBe("Could not read images: no container engine found");
+    });
+  });
+});
+
+describe("formatBytes", () => {
+  it("uses decimal units", () => {
+    expect(formatBytes(0)).toBe("0 B");
+    expect(formatBytes(999)).toBe("999 B");
+    expect(formatBytes(6_760_879)).toBe("6.8 MB");
+    expect(formatBytes(1_252_000_000)).toBe("1.3 GB");
   });
 });

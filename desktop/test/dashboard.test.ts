@@ -20,7 +20,27 @@ const engineStatus: EngineStatus = {
 class FakeApi implements DesktopApi, EngineApi {
   engineStatus = vi.fn(async () => engineStatus);
   setEngine = vi.fn(async () => engineStatus);
-  state: DashboardState = { status: "offline", deviceId: "device-123", links: [] };
+  imageCache = vi.fn(async () => ({ images: [], totalSize: 0 }));
+  pruneImages = vi.fn(async () => ({ spaceReclaimed: 0 }));
+  async onImagesChanged() {}
+  state: DashboardState = {
+    status: "offline",
+    deviceId: "device-123",
+    links: [],
+    repositoryImages: {},
+    defaultImage: "ghcr.io/catthehacker/ubuntu:act-24.04",
+    suggestedImages: [
+      "ghcr.io/catthehacker/ubuntu:act-24.04",
+      "ghcr.io/catthehacker/ubuntu:full-24.04",
+    ],
+  };
+  setRepositoryImage = vi.fn(async (repository: string, image: string | null) => {
+    const images = { ...this.state.repositoryImages };
+    if (image) images[repository] = image;
+    else delete images[repository];
+    this.state.repositoryImages = images;
+    return images;
+  });
   startLink = vi.fn(async () => {});
   unlink = vi.fn(async (installationId: number) => {
     this.state.links = this.state.links.filter((l) => l.installationId !== installationId);
@@ -172,5 +192,70 @@ describe("dashboard", () => {
     nav("settings")?.click();
     expect(api.engineStatus).toHaveBeenCalledOnce();
     expect(page("settings")?.hidden).toBe(false);
+  });
+
+  describe("repository images", () => {
+    const imageInput = (repository: string) =>
+      root.querySelector<HTMLInputElement>(`[data-image-for="${repository}"]`);
+    const submit = (repository: string) => imageInput(repository)?.form?.requestSubmit();
+
+    beforeEach(() => {
+      api.state.links = [{ installationId: 5, repositories: ["octo/one", "octo/two"] }];
+      api.state.repositoryImages = { "octo/two": "node:22" };
+    });
+
+    it("shows each repository's image, with the default as placeholder", async () => {
+      await mountDashboard(root, api);
+
+      expect(imageInput("octo/one")?.value).toBe("");
+      expect(imageInput("octo/one")?.placeholder).toBe("ghcr.io/catthehacker/ubuntu:act-24.04");
+      expect(imageInput("octo/two")?.value).toBe("node:22");
+    });
+
+    it("suggests the catthehacker images", async () => {
+      await mountDashboard(root, api);
+
+      const options = [...root.querySelectorAll("datalist option")].map((o) =>
+        o.getAttribute("value"),
+      );
+      expect(options).toEqual(api.state.suggestedImages);
+      expect(imageInput("octo/one")?.getAttribute("list")).toBe(root.querySelector("datalist")?.id);
+    });
+
+    it("saves a repository's image", async () => {
+      await mountDashboard(root, api);
+      const input = imageInput("octo/one");
+      if (input) input.value = "ghcr.io/catthehacker/ubuntu:full-24.04";
+
+      submit("octo/one");
+      await flush();
+
+      expect(api.setRepositoryImage).toHaveBeenCalledWith(
+        "octo/one",
+        "ghcr.io/catthehacker/ubuntu:full-24.04",
+      );
+    });
+
+    it("clears a repository's image back to the default", async () => {
+      await mountDashboard(root, api);
+      const input = imageInput("octo/two");
+      if (input) input.value = "  ";
+
+      submit("octo/two");
+      await flush();
+
+      expect(api.setRepositoryImage).toHaveBeenCalledWith("octo/two", null);
+      expect(imageInput("octo/two")?.value).toBe("");
+    });
+
+    it("shows a refused image", async () => {
+      api.setRepositoryImage.mockRejectedValueOnce('"bad image" is not an image reference');
+      await mountDashboard(root, api);
+
+      submit("octo/one");
+      await flush();
+
+      expect(text("[data-error]")).toBe('"bad image" is not an image reference');
+    });
   });
 });

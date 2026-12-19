@@ -7,7 +7,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 use url::Url;
 
@@ -39,8 +39,25 @@ pub enum WorkerMessage {
     },
     Ready,
     Pong,
+    Prepare(RunApproval),
     #[serde(other)]
     Other,
+}
+
+/// A run `pick` approved for this device; its image should be pulled now.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunApproval {
+    pub run_id: u64,
+    pub repository: String,
+    /// The `image` input of the `pick` step, if set.
+    pub image: Option<String>,
+}
+
+/// What the device has to act on, passed on from the worker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkerEvent {
+    Prepare(RunApproval),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -92,10 +109,11 @@ pub async fn run(
     key: Arc<DeviceKey>,
     settings: ConnectionSettings,
     status: watch::Sender<ConnectionStatus>,
+    events: mpsc::UnboundedSender<WorkerEvent>,
 ) {
     let mut retry = settings.first_retry;
     loop {
-        let was_online = connect_once(&url, &key, &settings, &status)
+        let was_online = connect_once(&url, &key, &settings, &status, &events)
             .await
             .unwrap_or(false);
         status.send_replace(ConnectionStatus::Offline);
@@ -113,6 +131,7 @@ async fn connect_once(
     key: &DeviceKey,
     settings: &ConnectionSettings,
     status: &watch::Sender<ConnectionStatus>,
+    events: &mpsc::UnboundedSender<WorkerEvent>,
 ) -> Result<bool, tokio_tungstenite::tungstenite::Error> {
     let (socket, _) = tokio_tungstenite::connect_async(url.as_str()).await?;
     let (mut sink, mut stream) = socket.split();
@@ -134,6 +153,10 @@ async fn connect_once(
                     online = true;
                     status.send_replace(ConnectionStatus::Online);
                     heartbeat.reset();
+                }
+                if let WorkerMessage::Prepare(approval) = &message {
+                    // Nobody listening only means the app is shutting down.
+                    let _ = events.send(WorkerEvent::Prepare(approval.clone()));
                 }
                 if let Some(reply) = answer(&message, key) {
                     sink.send(text_frame(&reply)).await?;
@@ -185,6 +208,22 @@ mod tests {
         assert_eq!(
             parse(r#"{"type":"job","runId":1,"jitConfig":"x"}"#),
             WorkerMessage::Other
+        );
+        assert_eq!(
+            parse(r#"{"type":"prepare","runId":42,"repository":"octo/repo","image":"node:22"}"#),
+            WorkerMessage::Prepare(RunApproval {
+                run_id: 42,
+                repository: "octo/repo".into(),
+                image: Some("node:22".into())
+            })
+        );
+        assert_eq!(
+            parse(r#"{"type":"prepare","runId":42,"repository":"octo/repo"}"#),
+            WorkerMessage::Prepare(RunApproval {
+                run_id: 42,
+                repository: "octo/repo".into(),
+                image: None
+            })
         );
     }
 
@@ -293,12 +332,27 @@ mod tests {
         .unwrap();
         let key = key();
         let (status_tx, mut status) = watch::channel(ConnectionStatus::Offline);
-        let client = tokio::spawn(run(url, key.clone(), fast_settings(), status_tx));
+        let (events_tx, mut events) = mpsc::unbounded_channel();
+        let client = tokio::spawn(run(url, key.clone(), fast_settings(), status_tx, events_tx));
 
         let mut socket = accept_device(&listener, &key).await;
         wait_for(&mut status, ConnectionStatus::Online).await;
         let ping = socket.next().await.unwrap().unwrap().into_text().unwrap();
         assert_eq!(ping.as_str(), r#"{"type":"ping"}"#);
+        socket
+            .send(Message::text(
+                r#"{"type":"prepare","runId":7,"repository":"octo/repo"}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            events.recv().await,
+            Some(WorkerEvent::Prepare(RunApproval {
+                run_id: 7,
+                repository: "octo/repo".into(),
+                image: None
+            }))
+        );
 
         drop(socket);
         wait_for(&mut status, ConnectionStatus::Offline).await;
@@ -313,7 +367,8 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = Url::parse(&format!("ws://{}/", listener.local_addr().unwrap())).unwrap();
         let (status_tx, status) = watch::channel(ConnectionStatus::Offline);
-        let client = tokio::spawn(run(url, key(), fast_settings(), status_tx));
+        let (events_tx, _events) = mpsc::unbounded_channel();
+        let client = tokio::spawn(run(url, key(), fast_settings(), status_tx, events_tx));
 
         let (tcp, _) = listener.accept().await.unwrap();
         let mut socket = tokio_tungstenite::accept_async(tcp).await.unwrap();
