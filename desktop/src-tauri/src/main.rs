@@ -4,13 +4,14 @@
 mod keychain;
 mod tray;
 
+use backyard_core::cache::{self, CacheGroup, CacheSizes, Cleared, DockerCaches, WorkspaceLeases};
 use backyard_core::connection::{
     self, ConnectionSettings, ConnectionStatus, DeviceMessage, JobAssignment, RunApproval,
     WorkerEvent,
 };
 use backyard_core::device_key;
 use backyard_core::engine::{self, EngineChoice, EngineStatus, Platform};
-use backyard_core::executor::{self, DockerContainers};
+use backyard_core::executor::{self, DockerContainers, Engine};
 use backyard_core::images::{
     self, DockerImages, Ensured, ImageCache, Prefetcher, Pruned, PulledImagesFile,
 };
@@ -43,6 +44,8 @@ struct AppState {
     /// The images the app pulled: the only ones it lists and prunes.
     pulled_images: Mutex<PulledImagesFile>,
     runner_versions: RunnerVersions,
+    /// Which repositories' work folder volumes a running job uses.
+    workspaces: WorkspaceLeases,
     /// Reports for the worker, sent once the device is online.
     to_worker: mpsc::UnboundedSender<DeviceMessage>,
 }
@@ -161,6 +164,27 @@ async fn prune_images(state: State<'_, AppState>) -> Result<Pruned, String> {
     Ok(pruned)
 }
 
+/// Disk use of the repositories' cache volumes.
+#[tauri::command]
+async fn cache_sizes(state: State<'_, AppState>) -> Result<CacheSizes, String> {
+    let socket = engine_socket(&state)?;
+    let caches = DockerCaches::new(engine::connect(&socket).map_err(|e| e.to_string())?);
+    let caches = match engine::connect_newest(&socket).await {
+        Ok(newest) => caches.with_sizes_from(newest),
+        // Sizes stay unknown.
+        Err(_) => caches,
+    };
+    cache::sizes(&caches).await.map_err(|e| e.to_string())
+}
+
+/// Removes a group's cache volumes, except those a running job uses.
+#[tauri::command]
+async fn clear_cache(state: State<'_, AppState>, group: CacheGroup) -> Result<Cleared, String> {
+    cache::clear(&DockerCaches::new(docker(&state)?), group)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 fn load_pulled_images(state: &AppState) -> Result<std::collections::BTreeSet<String>, String> {
     state
         .pulled_images
@@ -177,9 +201,13 @@ fn docker_images(state: &AppState) -> Result<DockerImages, String> {
 
 /// A client for the engine chosen in Settings.
 fn docker(state: &AppState) -> Result<bollard::Docker, String> {
+    engine::connect(&engine_socket(state)?).map_err(|e| e.to_string())
+}
+
+/// The socket of the engine chosen in Settings.
+fn engine_socket(state: &AppState) -> Result<String, String> {
     let choice = load_settings(state)?.engine;
-    let socket = engine::resolve(&choice, &detect_engines()).map_err(|e| e.to_string())?;
-    engine::connect(&socket).map_err(|e| e.to_string())
+    engine::resolve(&choice, &detect_engines()).map_err(|e| e.to_string())
 }
 
 /// Acts on the worker's messages: pulls the image of each run `pick` approves, so the job can
@@ -257,10 +285,15 @@ async fn run_job(app: &AppHandle, job: JobAssignment) {
                 &job,
                 &image,
                 runner_version,
-                &DockerImages::new(docker.clone()),
-                &DockerContainers::new(docker),
+                &state.workspaces,
+                Engine {
+                    images: &DockerImages::new(docker.clone()),
+                    containers: &DockerContainers::new(docker.clone()),
+                    caches: &DockerCaches::new(docker),
+                },
             )
             .await;
+            let _ = app.emit("caches-changed", ());
             if ensured == Some(Ensured::Pulled) {
                 let recorded = state
                     .pulled_images
@@ -338,6 +371,7 @@ fn main() {
                 prefetcher: Prefetcher::default(),
                 pulled_images: Mutex::new(PulledImagesFile::new(data_dir.join("images.json"))),
                 runner_versions: RunnerVersions::new(Url::parse(LATEST_RELEASE_URL)?),
+                workspaces: WorkspaceLeases::default(),
                 to_worker,
             });
 
@@ -381,7 +415,9 @@ fn main() {
             set_engine,
             set_repository_image,
             image_cache,
-            prune_images
+            prune_images,
+            cache_sizes,
+            clear_cache
         ])
         .run(tauri::generate_context!())
         .expect("error while running backyard-ci");
