@@ -5,3 +5,4 @@ overview.
 
 - [GitHub App](github-app.md): permissions, settings and how to register it
 - [Linking](linking.md): how a repository gets linked to a device, and what is stored
+- [Device connection](device-connection.md): WebSocket handshake, heartbeat, presence and job messages
