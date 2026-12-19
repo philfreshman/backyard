@@ -276,3 +276,46 @@ describe("GitHubAppClient cancelling and re-running", () => {
     await expect(client(github.fetchFn).cancelRun(run)).rejects.toThrow(/502/);
   });
 });
+
+describe("GitHubAppClient.listRepositories", () => {
+  const page = (count: number, offset = 0) =>
+    Response.json({
+      total_count: 101,
+      repositories: Array.from({ length: count }, (_, i) => ({ full_name: `octo/r${offset + i}` })),
+    });
+
+  it("reads every page with a metadata:read installation token", async () => {
+    const github = fakeGitHub();
+    const pages = [page(100), page(1, 100)];
+    const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (new URL(request.url).pathname === "/installation/repositories") {
+        github.requests.push(request);
+        return pages.shift() ?? new Response("too many pages", { status: 599 });
+      }
+      return github.fetchFn(request);
+    });
+
+    const repositories = await client(fetchFn).listRepositories(555);
+
+    expect(repositories).toHaveLength(101);
+    expect(repositories[0]).toBe("octo/r0");
+    expect(repositories.at(-1)).toBe("octo/r100");
+    const tokenRequest = github.requests.find((r) => r.url.endsWith("/access_tokens"));
+    expect(await tokenRequest?.json()).toEqual({ permissions: { metadata: "read" } });
+    const listed = github.requests.filter((r) => r.url.includes("/installation/repositories"));
+    expect(listed.map((r) => new URL(r.url).search)).toEqual([
+      "?per_page=100&page=1",
+      "?per_page=100&page=2",
+    ]);
+    expect(listed[0]?.headers.get("authorization")).toBe("Bearer ghs_installation");
+  });
+
+  it("fails when GitHub refuses", async () => {
+    const github = fakeGitHub({
+      "GET /installation/repositories": new Response("gone", { status: 404 }),
+    });
+
+    await expect(client(github.fetchFn).listRepositories(555)).rejects.toThrow(/404/);
+  });
+});

@@ -12,7 +12,7 @@ describe("linking routes", () => {
     expect(response.status).toBe(400);
   });
 
-  it.each(["/links/confirm", "/links/unlink"])(
+  it.each(["/links/confirm", "/links/unlink", "/links/repositories"])(
     "accepts device requests on POST %s",
     async (path) => {
       expect((await call(path, { method: "POST", body: "{}" })).status).toBe(400);

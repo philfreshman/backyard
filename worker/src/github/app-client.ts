@@ -5,6 +5,8 @@ const API_URL = "https://api.github.com";
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 /** Every repository has the "Default" runner group with ID 1. */
 const DEFAULT_RUNNER_GROUP = 1;
+/** The most items GitHub returns per page. */
+const PAGE_SIZE = 100;
 
 /** The fields of a workflow run `pick` decides on. */
 export interface WorkflowRun {
@@ -130,22 +132,38 @@ export class GitHubAppClient {
     await this.request(token, "DELETE", `/repos/${repository}/actions/runners/${runnerId}`);
   }
 
+  /** Full names of every repository the installation covers. */
+  async listRepositories(installationId: number): Promise<string[]> {
+    const token = await this.installationToken(installationId, undefined, { metadata: "read" });
+    const names: string[] = [];
+    for (let page = 1; ; page++) {
+      const { repositories } = await this.request<{ repositories: { full_name: string }[] }>(
+        token,
+        "GET",
+        `/installation/repositories?per_page=${PAGE_SIZE}&page=${page}`,
+      );
+      names.push(...repositories.map((repository) => repository.full_name));
+      if (repositories.length < PAGE_SIZE) return names;
+    }
+  }
+
   private runnerAdminToken(installationId: number, repository: string): Promise<string> {
     assertRepository(repository);
     return this.installationToken(installationId, repository, { administration: "write" });
   }
 
-  /** An installation token limited to one repository and the given permissions. */
+  /** An installation token with the given permissions, limited to `repository` if given. */
   private async installationToken(
     installationId: number,
-    repository: string,
+    repository: string | undefined,
     permissions: Record<string, "read" | "write">,
   ): Promise<string> {
+    const scope = repository ? { repositories: [repository.split("/")[1]] } : {};
     const { token } = await this.request<{ token: string }>(
       await this.appJwt(),
       "POST",
       `/app/installations/${installationId}/access_tokens`,
-      { repositories: [repository.split("/")[1]], permissions },
+      { ...scope, permissions },
     );
     return token;
   }
