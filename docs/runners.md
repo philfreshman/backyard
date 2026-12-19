@@ -18,7 +18,8 @@ of its own run:
 5. The device gets
    `{"type":"job","runId","repository","labels":["backyard-<run_id>"],"image"?,"jitConfig"}` and
    starts the runner with it. The device checks that the job it runs matches `runId` and
-   `repository` (#13).
+   `repository` (#13). If the device went offline before the config reached it, the worker
+   deletes the runner again so no unused runner stays registered.
 
 The JIT config is a credential for that one runner. The worker passes it straight to the device
 and never stores or logs it.

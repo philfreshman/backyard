@@ -24,6 +24,18 @@ export interface JitRunnerRequest {
   label: string;
 }
 
+/** A registered JIT runner. `jitConfig` is a credential: pass it on, never store or log it. */
+export interface JitRunner {
+  runnerId: number;
+  jitConfig: string;
+}
+
+export interface RunnerRef {
+  installationId: number;
+  repository: string;
+  runnerId: number;
+}
+
 export interface AppCredentials {
   appId: string;
   privateKey: string;
@@ -61,27 +73,35 @@ export class GitHubAppClient {
     return { installationId, run: toWorkflowRun(run) };
   }
 
-  /**
-   * Registers a just-in-time runner that only accepts jobs with `label` and returns its encoded
-   * config. The config is a credential: pass it on, never store or log it.
-   */
-  async createJitConfig({ installationId, repository, runnerName, label }: JitRunnerRequest) {
-    assertRepository(repository);
-    const token = await this.installationToken(installationId, repository, {
-      administration: "write",
+  /** Registers a just-in-time runner that only accepts jobs with `label`. */
+  async createJitConfig({
+    installationId,
+    repository,
+    runnerName,
+    label,
+  }: JitRunnerRequest): Promise<JitRunner> {
+    const token = await this.runnerAdminToken(installationId, repository);
+    const { runner, encoded_jit_config } = await this.request<{
+      runner: { id: number };
+      encoded_jit_config: string;
+    }>(token, "POST", `/repos/${repository}/actions/runners/generate-jitconfig`, {
+      name: runnerName,
+      runner_group_id: DEFAULT_RUNNER_GROUP,
+      labels: [label],
+      work_folder: "_work",
     });
-    const { encoded_jit_config } = await this.request<{ encoded_jit_config: string }>(
-      token,
-      "POST",
-      `/repos/${repository}/actions/runners/generate-jitconfig`,
-      {
-        name: runnerName,
-        runner_group_id: DEFAULT_RUNNER_GROUP,
-        labels: [label],
-        work_folder: "_work",
-      },
-    );
-    return encoded_jit_config;
+    return { runnerId: runner.id, jitConfig: encoded_jit_config };
+  }
+
+  /** Removes a runner, e.g. a JIT runner whose config never reached the device. */
+  async deleteRunner({ installationId, repository, runnerId }: RunnerRef): Promise<void> {
+    const token = await this.runnerAdminToken(installationId, repository);
+    await this.request(token, "DELETE", `/repos/${repository}/actions/runners/${runnerId}`);
+  }
+
+  private runnerAdminToken(installationId: number, repository: string): Promise<string> {
+    assertRepository(repository);
+    return this.installationToken(installationId, repository, { administration: "write" });
   }
 
   /** An installation token limited to one repository and the given permissions. */
@@ -122,6 +142,7 @@ export class GitHubAppClient {
       body: body ? JSON.stringify(body) : undefined,
     });
     if (!response.ok) throw new Error(`GitHub API ${method} ${path} answered ${response.status}`);
+    if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
   }
 }

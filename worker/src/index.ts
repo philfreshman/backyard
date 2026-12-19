@@ -29,6 +29,7 @@ function dispatchDependencies(env: Env): DispatchDependencies {
     getLink: (installationId) => registry.getLink(installationId),
     device: (deviceId) => env.DEVICES.get(env.DEVICES.idFromName(deviceId)),
     createJitConfig: (request) => app.createJitConfig(request),
+    deleteRunner: (runner) => app.deleteRunner(runner),
   };
 }
 

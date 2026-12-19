@@ -28,6 +28,7 @@ function fakeGitHub(overrides: Record<string, Response> = {}) {
     "GET /repos/octo/repo/actions/runs/42": () => Response.json(runPayload),
     "POST /repos/octo/repo/actions/runners/generate-jitconfig": () =>
       Response.json({ runner: { id: 23 }, encoded_jit_config: "encoded" }, { status: 201 }),
+    "DELETE /repos/octo/repo/actions/runners/23": () => new Response(null, { status: 204 }),
   };
   const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
@@ -138,8 +139,11 @@ describe("GitHubAppClient.createJitConfig", () => {
     label: "backyard-42",
   };
 
-  it("returns the encoded JIT config", async () => {
-    expect(await client(fakeGitHub().fetchFn).createJitConfig(jitRequest)).toBe("encoded");
+  it("returns the encoded JIT config and the runner's ID", async () => {
+    expect(await client(fakeGitHub().fetchFn).createJitConfig(jitRequest)).toEqual({
+      runnerId: 23,
+      jitConfig: "encoded",
+    });
   });
 
   it("registers a runner with exactly the run's label", async () => {
@@ -187,5 +191,32 @@ describe("GitHubAppClient.createJitConfig", () => {
     await expect(
       client(fakeGitHub().fetchFn).createJitConfig({ ...jitRequest, repository: "a/b/c" }),
     ).rejects.toThrow(/repository/);
+  });
+});
+
+describe("GitHubAppClient.deleteRunner", () => {
+  const runner = { installationId: 555, repository: "octo/repo", runnerId: 23 };
+
+  it("removes the runner with a repository-scoped administration:write token", async () => {
+    const github = fakeGitHub();
+
+    await client(github.fetchFn).deleteRunner(runner);
+
+    const [tokenRequest, deleteRequest] = github.requests;
+    expect(await tokenRequest?.json()).toEqual({
+      repositories: ["repo"],
+      permissions: { administration: "write" },
+    });
+    expect(deleteRequest?.method).toBe("DELETE");
+    expect(deleteRequest?.url).toBe("https://api.github.com/repos/octo/repo/actions/runners/23");
+    expect(deleteRequest?.headers.get("authorization")).toBe("Bearer ghs_installation");
+  });
+
+  it("fails when GitHub refuses", async () => {
+    const github = fakeGitHub({
+      "DELETE /repos/octo/repo/actions/runners/23": new Response("busy", { status: 422 }),
+    });
+
+    await expect(client(github.fetchFn).deleteRunner(runner)).rejects.toThrow(/422/);
   });
 });
