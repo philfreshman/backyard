@@ -151,12 +151,12 @@ Do this once with **Docker Desktop** and once with **OrbStack**:
    `actions/checkout`, `setup-node`, `setup-python` and `npm install` steps, in the table below.
    Paste it into issue #14.
 
-| Run | Runner          | Job  | checkout | setup-node | setup-python | npm install |
-| --- | --------------- | ---- | -------- | ---------- | ------------ | ----------- |
-| 1   | device (cold)   |      |          |            |              |             |
-| 1   | ubuntu-latest   |      |          |            |              |             |
-| 2   | device (warm)   |      |          |            |              |             |
-| 2   | ubuntu-latest   |      |          |            |              |             |
+| Run | Runner        | Job | checkout | setup-node | setup-python | npm install |
+| --- | ------------- | --- | -------- | ---------- | ------------ | ----------- |
+| 1   | device (cold) |     |          |            |              |             |
+| 1   | ubuntu-latest |     |          |            |              |             |
+| 2   | device (warm) |     |          |            |              |             |
+| 2   | ubuntu-latest |     |          |            |              |             |
 
 Expected: on the warm run, `setup-node` and `setup-python` report a cache hit ("Found in cache")
 and `npm install` is faster than on the cold run. The first job on a new image also pays for the
