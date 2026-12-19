@@ -17,6 +17,7 @@ export interface DispatchDependencies {
     pushJob(job: JobMessage): Promise<boolean>;
     jobStatusChanged(status: JobStatusMessage): Promise<boolean>;
     trackJob(job: TrackedJob): Promise<void>;
+    untrackJob(jobId: number): Promise<void>;
   };
   createJitConfig: (request: JitRunnerRequest) => Promise<JitRunner>;
   deleteRunner: (runner: RunnerRef) => Promise<void>;
@@ -70,8 +71,7 @@ export async function dispatchJobEvent(
     console.error(`dispatching job ${event.jobId} failed`, error);
     outcome = "failed";
   }
-  if (outcome === "dispatched") await device.trackJob({ ...run, jobId: event.jobId });
-  else await deps.recoverRun({ ...run, rerun: true });
+  if (outcome !== "dispatched") await deps.recoverRun({ ...run, rerun: true });
   return outcome;
 }
 
@@ -106,6 +106,13 @@ async function startOnDevice(
     runnerName: `${event.runnerLabel}-${event.jobId}`,
     label: event.runnerLabel,
   });
+  // Tracked before the device has the config, so its in_progress/completed webhooks always find it.
+  await device.trackJob({
+    jobId: event.jobId,
+    runId: event.runId,
+    repository,
+    installationId: event.installationId,
+  });
   const delivered = await device.pushJob({
     runId: event.runId,
     repository,
@@ -116,6 +123,7 @@ async function startOnDevice(
   if (delivered) return "dispatched";
 
   // Nobody can start this runner now; don't leave it registered on the repository.
+  await device.untrackJob(event.jobId);
   await deleteRunner({ installationId: event.installationId, repository, runnerId });
   return "device_offline";
 }

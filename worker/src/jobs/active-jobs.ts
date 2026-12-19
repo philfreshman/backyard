@@ -37,6 +37,11 @@ export class ActiveJobs {
     });
   }
 
+  /** Stops tracking a job, e.g. one the device never received. */
+  async forget(jobId: number): Promise<void> {
+    await this.storage.delete(key(jobId));
+  }
+
   async update({ jobId, action }: JobStatusMessage): Promise<void> {
     if (action === "completed") {
       await this.storage.delete(key(jobId));
