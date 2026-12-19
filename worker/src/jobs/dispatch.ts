@@ -1,5 +1,5 @@
 import type { JobMessage, JobStatusMessage, RunApproval } from "../devices/protocol";
-import type { JitRunnerRequest } from "../github/app-client";
+import type { JitRunner, JitRunnerRequest, RunnerRef } from "../github/app-client";
 import type { WorkflowJobEvent } from "../github/workflow-job";
 import type { Link } from "../links/store";
 
@@ -15,7 +15,8 @@ export interface DispatchDependencies {
     pushJob(job: JobMessage): Promise<boolean>;
     pushJobStatus(status: JobStatusMessage): Promise<boolean>;
   };
-  createJitConfig: (request: JitRunnerRequest) => Promise<string>;
+  createJitConfig: (request: JitRunnerRequest) => Promise<JitRunner>;
+  deleteRunner: (runner: RunnerRef) => Promise<void>;
 }
 
 /**
@@ -24,7 +25,7 @@ export interface DispatchDependencies {
  */
 export async function dispatchJobEvent(
   event: WorkflowJobEvent,
-  { getLink, device: deviceFor, createJitConfig }: DispatchDependencies,
+  { getLink, device: deviceFor, createJitConfig, deleteRunner }: DispatchDependencies,
 ): Promise<DispatchOutcome> {
   const link = await getLink(event.installationId);
   if (!link) return "not_linked";
@@ -43,7 +44,7 @@ export async function dispatchJobEvent(
   if (approval?.repository !== repository) return "not_approved";
   if (!(await device.isOnline())) return "device_offline";
 
-  const jitConfig = await createJitConfig({
+  const { runnerId, jitConfig } = await createJitConfig({
     installationId: event.installationId,
     repository,
     runnerName: `${event.runnerLabel}-${event.jobId}`,
@@ -56,5 +57,9 @@ export async function dispatchJobEvent(
     ...(approval.image ? { image: approval.image } : {}),
     jitConfig,
   });
-  return delivered ? "dispatched" : "device_offline";
+  if (delivered) return "dispatched";
+
+  // Nobody can start this runner now; don't leave it registered on the repository.
+  await deleteRunner({ installationId: event.installationId, repository, runnerId });
+  return "device_offline";
 }

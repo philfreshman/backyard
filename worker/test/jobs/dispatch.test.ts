@@ -26,7 +26,8 @@ function setup(overrides: Partial<DispatchDependencies> = {}) {
   const deps: DispatchDependencies = {
     getLink: vi.fn(async () => ({ installationId: 555, deviceId: "device-1", ownerId: 1001 })),
     device: vi.fn(() => device),
-    createJitConfig: vi.fn(async () => "encoded-jit-config"),
+    createJitConfig: vi.fn(async () => ({ runnerId: 23, jitConfig: "encoded-jit-config" })),
+    deleteRunner: vi.fn(async () => {}),
     ...overrides,
   };
   return { deps, device };
@@ -94,6 +95,28 @@ describe("dispatchJobEvent", () => {
     device.pushJob.mockResolvedValue(false);
 
     expect(await dispatchJobEvent(event(), deps)).toBe("device_offline");
+  });
+
+  it("removes the runner it registered when the device couldn't get the config", async () => {
+    // Otherwise an unused runner stays registered on the repository.
+    const { deps, device } = setup();
+    device.pushJob.mockResolvedValue(false);
+
+    await dispatchJobEvent(event(), deps);
+
+    expect(deps.deleteRunner).toHaveBeenCalledWith({
+      installationId: 555,
+      repository: "octo/repo",
+      runnerId: 23,
+    });
+  });
+
+  it("keeps the runner once the device has its config", async () => {
+    const { deps } = setup();
+
+    await dispatchJobEvent(event(), deps);
+
+    expect(deps.deleteRunner).not.toHaveBeenCalled();
   });
 
   it("ignores installations that aren't linked", async () => {
