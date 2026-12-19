@@ -42,8 +42,8 @@ A run goes to your machine only if the `pick` job asks for it and the worker app
    re-runs the failed jobs but not `pick`, so the worker relies on the run's earlier approval.
    When someone else starts the re-run, the device refuses the job.
 
-Any error along the way sends the run to `ubuntu-latest`. It never makes a job wait for your
-machine.
+Any error in steps 1 to 3 sends the run to `ubuntu-latest`; it never makes a job wait for your
+machine. A job the device refuses in step 4 fails on GitHub instead: it doesn't fall back.
 
 ### Who triggered is not who wrote the code
 
@@ -83,8 +83,10 @@ on macOS and Windows run containers inside a Linux VM.
   secrets its workflow uses. backyard-ci doesn't see them.
 - **The runner credential** (the JIT config) goes from the worker to the device over the
   authenticated WebSocket. The device passes it to the container in an environment variable that
-  is unset before the runner starts, so steps don't see it. It works for one job only. Neither the
-  worker nor the app stores or logs it.
+  is unset before the runner starts, so it isn't in the steps' environment. A step could still
+  read it from the container's init process, but by then it is used up: it works for one job
+  only, and this job's runner has already taken it. Neither the worker nor the app stores or logs
+  it.
 
 ## Your device's identity
 
