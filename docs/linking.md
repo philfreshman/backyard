@@ -42,10 +42,10 @@ already linked moves it to the confirming device.
 
 In the `LinkRegistry` Durable Object (one instance, so every nonce is spent atomically):
 
-| Key                         | Value                                    |
-| --------------------------- | ---------------------------------------- |
-| `installation:<id>`         | installation ID, device ID, owner user ID |
-| `device:<deviceId>`         | device public key                        |
-| `pending:<nonce>`           | installation ID, owner user ID, expiry (until confirmed) |
+| Key                 | Value                                                    |
+| ------------------- | -------------------------------------------------------- |
+| `installation:<id>` | installation ID, device ID, owner user ID                |
+| `device:<deviceId>` | device public key                                        |
+| `pending:<nonce>`   | installation ID, owner user ID, expiry (until confirmed) |
 
 No logins, tokens, emails or repository contents.
