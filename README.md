@@ -1,1 +1,53 @@
 # backyard-ci
+
+Run your own GitHub Actions jobs on your own machine, and fall back to GitHub-hosted runners
+whenever that isn't safe or possible.
+
+## Architecture
+
+```
+ GitHub ──webhooks──▶ worker (Cloudflare) ◀──WebSocket── desktop app (your machine)
+   ▲                     ▲                                   │
+   │                     │ OIDC token                        │ JIT runner in a
+   │                 pick-runner action                      │ short-lived container
+   └─────────────── runner: backyard-<run_id> | ubuntu-latest ◀┘
+```
+
+1. A workflow's first job uses the **pick-runner action**. It sends the job's OIDC token to the
+   worker and gets back the runner label for the remaining jobs.
+2. The **worker** verifies the token, checks that the run was triggered by the linked owner (no
+   forks) and that the owner's device is online. If so it answers `backyard-<run_id>`, otherwise
+   `ubuntu-latest`. When the job is queued it mints a just-in-time runner config for exactly that
+   label and pushes it to the device.
+3. The **desktop app** keeps a WebSocket to the worker, runs each approved job in its own
+   short-lived container and reports back.
+
+Any error along the way means the run goes to `ubuntu-latest`.
+
+## Repository layout
+
+| Path       | What                                                 | Stack                                         |
+| ---------- | ---------------------------------------------------- | --------------------------------------------- |
+| `worker/`  | Webhook receiver, linking, `pick` endpoint, presence | Cloudflare Worker + Durable Object (Wrangler) |
+| `action/`  | `backyard-ci/pick-runner` GitHub Action              | TypeScript, bundled with esbuild              |
+| `desktop/` | Tray app and dashboard; `core/` holds GUI-free logic | Tauri 2 (Rust) + Vite web UI                  |
+| `docs/`    | User and design docs                                 | Markdown                                      |
+
+## Development
+
+Requirements: Node 22+, pnpm 10, Rust stable, and the
+[Tauri system dependencies](https://v2.tauri.app/start/prerequisites/) for the desktop app.
+
+```sh
+pnpm install
+
+pnpm lint            # Biome (lint + format check) for all TypeScript
+pnpm typecheck
+pnpm test            # all packages, including `cargo test` for the desktop crates
+
+pnpm build:worker    # wrangler dry-run bundle into worker/dist
+pnpm build:action    # bundle into action/dist (committed, CI checks it is up to date)
+pnpm build:desktop   # tauri build
+```
+
+Rust code is checked with `cargo fmt` and `cargo clippy` from `desktop/`.

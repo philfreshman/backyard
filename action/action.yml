@@ -1,0 +1,12 @@
+name: backyard-ci pick-runner
+description: Decide whether this workflow run executes on your own machine or on a GitHub-hosted runner.
+inputs:
+  image:
+    description: Optional container image to run the job in on the local device.
+    required: false
+outputs:
+  runner:
+    description: "`backyard-<run_id>` or `ubuntu-latest`"
+runs:
+  using: node24
+  main: dist/index.cjs

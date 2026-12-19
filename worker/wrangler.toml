@@ -1,0 +1,4 @@
+name = "backyard-ci"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+send_metrics = false
