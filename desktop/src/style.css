@@ -10,6 +10,11 @@ body {
   margin: 0;
 }
 
+/* `.content` sets `display`; keep `hidden` working on pages. */
+.content[hidden] {
+  display: none;
+}
+
 .app {
   display: flex;
   min-height: 100vh;
@@ -182,4 +187,85 @@ button {
 
 .empty {
   color: #a6aab2;
+}
+
+.card {
+  padding: 20px;
+  border: 1px solid #2c2e33;
+  border-radius: 12px;
+  background: #1c1d20;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 640px;
+}
+
+.card h2,
+.card p {
+  margin: 0;
+}
+
+.options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.option {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid #2c2e33;
+  border-radius: 8px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.option:has(input:disabled) {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.socket-form {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 10px;
+}
+
+.socket-form label {
+  grid-column: 1 / -1;
+}
+
+input[type="text"] {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid #45484f;
+  border-radius: 8px;
+  background: #131416;
+  color: #ecedef;
+  font:
+    13px "JetBrains Mono",
+    monospace;
+}
+
+.engine-state {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 16px;
+  font-size: 13px;
+}
+
+.engine-state dd {
+  margin: 0;
+}
+
+.health[data-state="healthy"] {
+  color: #8ccb9c;
+}
+
+.health[data-state="unreachable"] {
+  color: #f0b4b4;
 }

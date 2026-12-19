@@ -2,9 +2,12 @@
 
 pub mod connection;
 pub mod device_key;
+pub mod engine;
 pub mod install;
+pub mod json_file;
 pub mod linking;
 pub mod links;
 pub mod messages;
 pub mod runner;
+pub mod settings;
 pub mod worker_client;
