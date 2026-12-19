@@ -35,12 +35,29 @@ describe("JwksCache", () => {
       .fn()
       .mockResolvedValueOnce(jwks(["a"]))
       .mockResolvedValueOnce(jwks(["a", "b"]));
-    const cache = new JwksCache(fetchFn, () => 0);
+    let now = 0;
+    const cache = new JwksCache(fetchFn, () => now);
     await cache.keys();
 
+    now = 60_000;
     const keys = await cache.keys("b");
 
     expect(keys.map((k) => k.kid)).toEqual(["a", "b"]);
+  });
+
+  it("refetches for unknown keys at most once a minute", async () => {
+    // Otherwise every request with a made-up `kid` would make the worker call GitHub.
+    const fetchFn = vi.fn(async () => jwks(["a"]));
+    let now = 0;
+    const cache = new JwksCache(fetchFn, () => now);
+    await cache.keys();
+
+    now = 59_999;
+    const keys = await cache.keys("made-up");
+    await cache.keys("also-made-up");
+
+    expect(keys.map((k) => k.kid)).toEqual(["a"]);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 
   it("fails when GitHub's JWKS can't be fetched", async () => {
