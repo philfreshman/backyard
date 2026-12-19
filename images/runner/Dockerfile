@@ -17,7 +17,7 @@ ARG NODE_VERSION=24.22.3
 # renovate: datasource=github-releases depName=oven-sh/bun extractVersion=^bun-v(?<version>.+)$
 ARG BUN_VERSION=1.4.5
 # renovate: datasource=npm depName=playwright
-ARG PLAYWRIGHT_VERSION=1.65.1
+ARG PLAYWRIGHT_VERSION=1.65.2
 
 USER root
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
