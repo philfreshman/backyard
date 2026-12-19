@@ -9,7 +9,9 @@ use backyard_core::connection::{
 };
 use backyard_core::device_key;
 use backyard_core::engine::{self, EngineChoice, EngineStatus, Platform};
-use backyard_core::images::{self, DockerImages, ImageCache, Prefetcher, Pruned};
+use backyard_core::images::{
+    self, DockerImages, Ensured, ImageCache, Prefetcher, Pruned, PulledImagesFile,
+};
 use backyard_core::install::InstallFlow;
 use backyard_core::linking::Linker;
 use backyard_core::links::{LinkedInstallation, LinksFile};
@@ -35,6 +37,8 @@ struct AppState {
     status: watch::Receiver<ConnectionStatus>,
     settings: Mutex<SettingsFile>,
     prefetcher: Prefetcher,
+    /// The images the app pulled: the only ones it lists and prunes.
+    pulled_images: Mutex<PulledImagesFile>,
 }
 
 #[derive(Serialize)]
@@ -130,18 +134,33 @@ fn set_repository_image(
 
 #[tauri::command]
 async fn image_cache(state: State<'_, AppState>) -> Result<ImageCache, String> {
+    let pulled = load_pulled_images(&state)?;
     docker_images(&state)?
-        .cache()
+        .cache(&pulled)
         .await
         .map_err(|e| e.to_string())
 }
 
-/// Removes every image no container uses.
+/// Removes the images the app pulled that no container uses.
 #[tauri::command]
 async fn prune_images(state: State<'_, AppState>) -> Result<Pruned, String> {
-    docker_images(&state)?
-        .prune()
-        .await
+    let pulled = load_pulled_images(&state)?;
+    let (pruned, forgotten) = images::prune(&docker_images(&state)?, &pulled).await;
+    state
+        .pulled_images
+        .lock()
+        .unwrap()
+        .forget(&forgotten)
+        .map_err(|e| e.to_string())?;
+    Ok(pruned)
+}
+
+fn load_pulled_images(state: &AppState) -> Result<std::collections::BTreeSet<String>, String> {
+    state
+        .pulled_images
+        .lock()
+        .unwrap()
+        .load()
         .map_err(|e| e.to_string())
 }
 
@@ -186,13 +205,18 @@ async fn prepare_image(app: &AppHandle, approval: &RunApproval) -> Result<(), St
             .map(String::as_str),
     );
     let store = docker_images(&state)?;
-    if state
+    let ensured = state
         .prefetcher
         .prepare(&store, &image)
         .await
-        .map_err(|e| e.to_string())?
-        .is_some()
-    {
+        .map_err(|e| e.to_string())?;
+    if ensured == Some(Ensured::Pulled) {
+        state
+            .pulled_images
+            .lock()
+            .unwrap()
+            .record(&images::with_default_tag(&image))
+            .map_err(|e| e.to_string())?;
         let _ = app.emit("images-changed", ());
     }
     Ok(())
@@ -242,6 +266,7 @@ fn main() {
                 status: status.clone(),
                 settings: Mutex::new(settings),
                 prefetcher: Prefetcher::default(),
+                pulled_images: Mutex::new(PulledImagesFile::new(data_dir.join("images.json"))),
             });
 
             tauri::async_runtime::spawn(connection::run(
