@@ -1,7 +1,9 @@
 //! Runs each job in its own short-lived container: the chosen image runs `actions/runner` with
 //! the job's just-in-time config, a job-started hook refuses any job other than the approved one,
-//! and the container is removed when the runner exits.
+//! and the container is removed when the runner exits. The repository's cache volumes
+//! ([`crate::cache`]) are mounted so later jobs start faster.
 
+use crate::cache::{self, CacheStore, CacheVolume, WorkspaceLease, WorkspaceLeases};
 use crate::connection::{JobAssignment, JobOutcome};
 use crate::images::{ensure, Ensured, ImageStore};
 use bollard::models::{ContainerCreateBody, HostConfig, Mount, MountType};
@@ -164,6 +166,7 @@ pub fn entry_script(expected: &Expected, runner_version: &str) -> Result<String,
     check_runner_version(runner_version)?;
     let install_hook = install_hook(expected);
     let release_location = release_location(runner_version);
+    let cache_setup = cache::setup_script();
     Ok(format!(
         r#"set -eu
 {install_hook}
@@ -171,7 +174,7 @@ pub fn entry_script(expected: &Expected, runner_version: &str) -> Result<String,
 work=$(mktemp -d /tmp/backyard-ci-runner.XXXXXX)
 cp -a "$release/." "$work"
 cd "$work"
-if ! ldconfig -p 2>/dev/null | grep -q libicu; then
+{cache_setup}if ! ldconfig -p 2>/dev/null | grep -q libicu; then
   export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
 fi
 export RUNNER_ALLOW_RUNASROOT=1
@@ -214,6 +217,8 @@ pub struct ContainerSpec {
     pub env: Vec<String>,
     pub labels: HashMap<String, String>,
     pub runner_cache: CacheAccess,
+    /// Mounted read-write; they belong to the job's repository.
+    pub caches: Vec<CacheVolume>,
 }
 
 impl std::fmt::Debug for ContainerSpec {
@@ -224,6 +229,7 @@ impl std::fmt::Debug for ContainerSpec {
             .field("image", &self.image)
             .field("labels", &self.labels)
             .field("runner_cache", &self.runner_cache)
+            .field("caches", &self.caches)
             .finish_non_exhaustive()
     }
 }
@@ -243,6 +249,7 @@ pub fn download_spec(
         env: Vec::new(),
         labels: labels(job),
         runner_cache: CacheAccess::ReadWrite,
+        caches: Vec::new(),
     })
 }
 
@@ -254,12 +261,14 @@ fn labels(job: &JobAssignment) -> HashMap<String, String> {
     ])
 }
 
-/// The container for a job. Only the runner cache volume is mounted, read-only: no Docker
-/// socket, no home folder.
+/// The container for a job. Only the runner cache volume (read-only) and the repository's own
+/// cache volumes are mounted: no Docker socket, no home folder. The work folder volume only
+/// with `workspace`.
 pub fn container_spec(
     job: &JobAssignment,
     image: &str,
     runner_version: &str,
+    workspace: Option<&WorkspaceLease<'_>>,
 ) -> Result<ContainerSpec, RefusedJob> {
     let jit_config = job.jit_config.as_deref().ok_or(RefusedJob::NoJitConfig)?;
     let expected = Expected::of(job)?;
@@ -268,9 +277,13 @@ pub fn container_spec(
         name: format!("backyard-ci-{}-{}", job.run_id, job.job_id),
         image: image.to_string(),
         command: vec!["/bin/sh".into(), "-c".into(), script],
-        env: vec![format!("{JIT_CONFIG_ENV}={jit_config}")],
+        env: [format!("{JIT_CONFIG_ENV}={jit_config}")]
+            .into_iter()
+            .chain(cache::cache_env())
+            .collect(),
         labels: labels(job),
         runner_cache: CacheAccess::ReadOnly,
+        caches: cache::job_caches(&expected.repository, workspace),
     })
 }
 
@@ -313,21 +326,33 @@ impl JobReport {
     }
 }
 
+/// The engine side of running jobs.
+pub struct Engine<'a, I, C, S> {
+    pub images: &'a I,
+    pub containers: &'a C,
+    pub caches: &'a S,
+}
+
 /// Runs a job start to finish: makes sure the image is on disk, puts the runner release into
-/// the cache, then runs the job's container. Anything that stops the runner from starting is reported as `NotStarted`.
+/// the cache, creates the repository's cache volumes, then runs the job's container. Anything
+/// that stops the runner from starting is reported as `NotStarted`.
 pub async fn execute(
     job: &JobAssignment,
     image: &str,
     runner_version: Result<String, String>,
-    images: &impl ImageStore,
-    containers: &impl Containers,
+    workspaces: &WorkspaceLeases,
+    engine: Engine<'_, impl ImageStore, impl Containers, impl CacheStore>,
 ) -> (JobReport, Option<Ensured>) {
     let runner_version = match runner_version {
         Ok(version) => version,
         Err(error) => return (JobReport::not_started(error), None),
     };
-    let specs = download_spec(job, image, &runner_version)
-        .and_then(|download| Ok((download, container_spec(job, image, &runner_version)?)));
+    // Held until the job's container is gone.
+    let workspace = workspaces.try_lease(&job.repository);
+    let specs = download_spec(job, image, &runner_version).and_then(|download| {
+        let spec = container_spec(job, image, &runner_version, workspace.as_ref())?;
+        Ok((download, spec))
+    });
     let (download, spec) = match specs {
         Ok(specs) => specs,
         Err(refused) => {
@@ -337,7 +362,7 @@ pub async fn execute(
             )
         }
     };
-    let ensured = match ensure(images, image).await {
+    let ensured = match ensure(engine.images, image).await {
         Ok(ensured) => ensured,
         Err(error) => {
             return (
@@ -346,7 +371,7 @@ pub async fn execute(
             )
         }
     };
-    let downloaded = run_job(containers, &download).await;
+    let downloaded = run_job(engine.containers, &download).await;
     if downloaded.outcome != JobOutcome::Succeeded {
         return (
             JobReport::not_started(format!(
@@ -356,7 +381,15 @@ pub async fn execute(
             Some(ensured),
         );
     }
-    (run_job(containers, &spec).await, Some(ensured))
+    for volume in &spec.caches {
+        if let Err(error) = engine.caches.create(volume).await {
+            return (
+                JobReport::not_started(format!("could not create {}: {error}", volume.name)),
+                Some(ensured),
+            );
+        }
+    }
+    (run_job(engine.containers, &spec).await, Some(ensured))
 }
 
 /// Runs the job's container to the end and removes it. The image must already be on disk.
@@ -421,6 +454,27 @@ impl DockerContainers {
     }
 }
 
+fn mounts(spec: &ContainerSpec) -> Vec<Mount> {
+    let volume = |source: &str, target: &str, read_only: bool| Mount {
+        typ: Some(MountType::VOLUME),
+        source: Some(source.into()),
+        target: Some(target.into()),
+        read_only: Some(read_only),
+        ..Default::default()
+    };
+    std::iter::once(volume(
+        RUNNER_CACHE_VOLUME,
+        RUNNER_CACHE_PATH,
+        spec.runner_cache == CacheAccess::ReadOnly,
+    ))
+    .chain(
+        spec.caches
+            .iter()
+            .map(|cache| volume(&cache.name, cache.kind.path(), false)),
+    )
+    .collect()
+}
+
 impl Containers for DockerContainers {
     async fn create(&self, spec: &ContainerSpec) -> Result<String, ContainerError> {
         // A crash may have left the container of an earlier attempt of this job behind.
@@ -432,13 +486,7 @@ impl Containers for DockerContainers {
             env: Some(spec.env.clone()),
             labels: Some(spec.labels.clone()),
             host_config: Some(HostConfig {
-                mounts: Some(vec![Mount {
-                    typ: Some(MountType::VOLUME),
-                    source: Some(RUNNER_CACHE_VOLUME.into()),
-                    target: Some(RUNNER_CACHE_PATH.into()),
-                    read_only: Some(spec.runner_cache == CacheAccess::ReadOnly),
-                    ..Default::default()
-                }]),
+                mounts: Some(mounts(spec)),
                 init: Some(true),
                 ..Default::default()
             }),
@@ -602,7 +650,7 @@ mod tests {
         let refused = |change: fn(&mut JobAssignment)| {
             let mut job = job();
             change(&mut job);
-            container_spec(&job, "img", "2.330.0").unwrap_err()
+            container_spec(&job, "img", "2.330.0", None).unwrap_err()
         };
 
         assert_eq!(
@@ -619,7 +667,7 @@ mod tests {
             RefusedJob::BadLogin(_)
         ));
         assert_eq!(
-            container_spec(&job(), "img", "2.330.0; rm").unwrap_err(),
+            container_spec(&job(), "img", "2.330.0; rm", None).unwrap_err(),
             RefusedJob::BadRunnerVersion("2.330.0; rm".into())
         );
     }
@@ -634,8 +682,13 @@ mod tests {
 
     #[test]
     fn builds_a_container_that_runs_the_runner_with_the_hook() {
-        let spec =
-            container_spec(&job(), "ghcr.io/catthehacker/ubuntu:act-24.04", "2.330.0").unwrap();
+        let spec = container_spec(
+            &job(),
+            "ghcr.io/catthehacker/ubuntu:act-24.04",
+            "2.330.0",
+            None,
+        )
+        .unwrap();
 
         assert_eq!(spec.name, "backyard-ci-42-9001");
         assert_eq!(spec.image, "ghcr.io/catthehacker/ubuntu:act-24.04");
@@ -646,11 +699,68 @@ mod tests {
         assert!(script.contains("version=2.330.0"));
         assert!(script.contains("exec ./run.sh --jitconfig \"$jit\""));
         assert!(script.contains(&job_started_hook(&expected())));
-        assert_eq!(
-            spec.env,
-            vec!["BACKYARD_CI_JIT_CONFIG=jit-secret".to_string()]
-        );
+        assert_eq!(spec.env[0], "BACKYARD_CI_JIT_CONFIG=jit-secret");
         assert_eq!(spec.labels["dev.backyard-ci.run-id"], "42");
+    }
+
+    #[test]
+    fn job_containers_use_the_caches_of_their_repository() {
+        let leases = WorkspaceLeases::default();
+        let lease = leases.try_lease("octo/repo");
+
+        let spec = container_spec(&job(), "img", "2.330.0", lease.as_ref()).unwrap();
+
+        assert_eq!(spec.caches, cache::job_caches("octo/repo", lease.as_ref()));
+        assert_eq!(spec.caches.len(), 3);
+        for variable in cache::cache_env() {
+            assert!(spec.env.contains(&variable), "{variable}");
+        }
+        let script = &spec.command[2];
+        let setup = script.find(&cache::setup_script()).unwrap();
+        assert!(setup > script.find("cd \"$work\"").unwrap());
+        assert!(setup < script.find("exec ./run.sh").unwrap());
+    }
+
+    #[test]
+    fn the_runner_download_gets_no_caches() {
+        assert!(download_spec(&job(), "img", "2.330.0")
+            .unwrap()
+            .caches
+            .is_empty());
+    }
+
+    #[test]
+    fn mounts_the_runner_cache_read_only_and_the_repository_caches_read_write() {
+        let leases = WorkspaceLeases::default();
+        let lease = leases.try_lease("octo/repo");
+        let spec = container_spec(&job(), "img", "2.330.0", lease.as_ref()).unwrap();
+
+        let mounts: Vec<_> = mounts(&spec)
+            .into_iter()
+            .map(|m| (m.source.unwrap(), m.target.unwrap(), m.read_only.unwrap()))
+            .collect();
+
+        assert_eq!(
+            mounts,
+            [
+                (RUNNER_CACHE_VOLUME.into(), RUNNER_CACHE_PATH.into(), true),
+                (
+                    "backyard-ci-cache-octo--repo-tools".into(),
+                    "/opt/hostedtoolcache".into(),
+                    false
+                ),
+                (
+                    "backyard-ci-cache-octo--repo-packages".into(),
+                    "/opt/backyard-ci/cache".into(),
+                    false
+                ),
+                (
+                    "backyard-ci-cache-octo--repo-workspace".into(),
+                    "/opt/backyard-ci/work".into(),
+                    false
+                ),
+            ]
+        );
     }
 
     #[test]
@@ -687,7 +797,7 @@ mod tests {
 
     #[test]
     fn keeps_the_jit_config_out_of_the_script_and_logs() {
-        let spec = container_spec(&job(), "img", "2.330.0").unwrap();
+        let spec = container_spec(&job(), "img", "2.330.0", None).unwrap();
 
         assert!(!spec.command[2].contains("jit-secret"));
         assert!(spec.command[2].contains("unset BACKYARD_CI_JIT_CONFIG"));
@@ -696,7 +806,7 @@ mod tests {
 
     #[test]
     fn entry_script_is_valid_shell() {
-        let spec = container_spec(&job(), "img", "2.330.0").unwrap();
+        let spec = container_spec(&job(), "img", "2.330.0", None).unwrap();
 
         let status = Command::new("sh")
             .args(["-n", "-c", &spec.command[2]])
@@ -749,8 +859,57 @@ mod tests {
         }
     }
 
+    /// Accepts every volume.
+    struct NoopCaches;
+
+    impl CacheStore for NoopCaches {
+        async fn create(&self, _volume: &CacheVolume) -> Result<(), cache::CacheError> {
+            Ok(())
+        }
+        async fn list(&self) -> Result<Vec<cache::CacheUsage>, cache::CacheError> {
+            Ok(Vec::new())
+        }
+        async fn remove(&self, _name: &str) -> Result<cache::VolumeRemoval, cache::CacheError> {
+            Ok(cache::VolumeRemoval::Removed)
+        }
+    }
+
+    /// Records the volumes it creates, or fails.
+    #[derive(Default)]
+    struct FakeCaches {
+        created: Mutex<Vec<String>>,
+        fail: bool,
+    }
+
+    impl CacheStore for FakeCaches {
+        async fn create(&self, volume: &CacheVolume) -> Result<(), cache::CacheError> {
+            if self.fail {
+                return Err(cache::CacheError("disk full".into()));
+            }
+            self.created.lock().unwrap().push(volume.name.clone());
+            Ok(())
+        }
+        async fn list(&self) -> Result<Vec<cache::CacheUsage>, cache::CacheError> {
+            unreachable!()
+        }
+        async fn remove(&self, _name: &str) -> Result<cache::VolumeRemoval, cache::CacheError> {
+            unreachable!()
+        }
+    }
+
+    fn engine<'a>(
+        images: &'a FakeImages,
+        containers: &'a FakeContainers,
+    ) -> Engine<'a, FakeImages, FakeContainers, NoopCaches> {
+        Engine {
+            images,
+            containers,
+            caches: &NoopCaches,
+        }
+    }
+
     fn spec() -> ContainerSpec {
-        container_spec(&job(), "img", "2.330.0").unwrap()
+        container_spec(&job(), "img", "2.330.0", None).unwrap()
     }
 
     #[tokio::test]
@@ -843,8 +1002,8 @@ mod tests {
             &job(),
             "node:22",
             Ok("2.330.0".into()),
-            &images,
-            &containers,
+            &WorkspaceLeases::default(),
+            engine(&images, &containers),
         )
         .await;
 
@@ -867,6 +1026,102 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn creates_the_cache_volumes_and_frees_the_work_folder_afterwards() {
+        let (images, containers, caches) = (
+            FakeImages::default(),
+            FakeContainers::default(),
+            FakeCaches::default(),
+        );
+        let leases = WorkspaceLeases::default();
+
+        let (report, _) = execute(
+            &job(),
+            "node:22",
+            Ok("2.330.0".into()),
+            &leases,
+            Engine {
+                images: &images,
+                containers: &containers,
+                caches: &caches,
+            },
+        )
+        .await;
+
+        assert_eq!(report.outcome, JobOutcome::Succeeded);
+        assert_eq!(
+            *caches.created.lock().unwrap(),
+            [
+                "backyard-ci-cache-octo--repo-tools",
+                "backyard-ci-cache-octo--repo-packages",
+                "backyard-ci-cache-octo--repo-workspace"
+            ]
+        );
+        assert!(leases.try_lease("octo/repo").is_some());
+    }
+
+    #[tokio::test]
+    async fn a_second_job_of_the_repository_runs_without_the_work_folder() {
+        let (images, containers, caches) = (
+            FakeImages::default(),
+            FakeContainers::default(),
+            FakeCaches::default(),
+        );
+        let leases = WorkspaceLeases::default();
+        let _running = leases.try_lease("octo/repo");
+
+        execute(
+            &job(),
+            "node:22",
+            Ok("2.330.0".into()),
+            &leases,
+            Engine {
+                images: &images,
+                containers: &containers,
+                caches: &caches,
+            },
+        )
+        .await;
+
+        assert!(!caches
+            .created
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|name| name.ends_with("-workspace")));
+    }
+
+    #[tokio::test]
+    async fn a_cache_volume_that_cannot_be_created_stops_the_job() {
+        let (images, containers) = (FakeImages::default(), FakeContainers::default());
+        let caches = FakeCaches {
+            fail: true,
+            ..Default::default()
+        };
+
+        let (report, _) = execute(
+            &job(),
+            "node:22",
+            Ok("2.330.0".into()),
+            &WorkspaceLeases::default(),
+            Engine {
+                images: &images,
+                containers: &containers,
+                caches: &caches,
+            },
+        )
+        .await;
+
+        assert_eq!(report.outcome, JobOutcome::NotStarted);
+        assert_eq!(
+            report.detail,
+            "could not create backyard-ci-cache-octo--repo-tools: disk full"
+        );
+        assert!(!containers
+            .calls()
+            .contains(&"create backyard-ci-42-9001".to_string()));
+    }
+
+    #[tokio::test]
     async fn reports_a_failed_runner_download_as_not_started() {
         let containers = FakeContainers {
             exit_code: 6,
@@ -877,8 +1132,8 @@ mod tests {
             &job(),
             "node:22",
             Ok("2.330.0".into()),
-            &FakeImages::default(),
-            &containers,
+            &WorkspaceLeases::default(),
+            engine(&FakeImages::default(), &containers),
         )
         .await;
 
@@ -901,16 +1156,16 @@ mod tests {
             &job(),
             "missing:1",
             Ok("2.330.0".into()),
-            &images,
-            &containers,
+            &WorkspaceLeases::default(),
+            engine(&images, &containers),
         )
         .await;
         let no_runner = execute(
             &job(),
             "node:22",
             Err("GitHub unreachable".into()),
-            &images,
-            &containers,
+            &WorkspaceLeases::default(),
+            engine(&images, &containers),
         )
         .await;
         let mut unchecked = job();
@@ -919,8 +1174,8 @@ mod tests {
             &unchecked,
             "node:22",
             Ok("2.330.0".into()),
-            &images,
-            &containers,
+            &WorkspaceLeases::default(),
+            engine(&images, &containers),
         )
         .await;
 
@@ -948,13 +1203,17 @@ mod tests {
 
         // The real entry script up to the runner, then the hook as the runner would call it
         // for a job of another run.
-        let mut spec = container_spec(&job(), "busybox:1.36", "2.330.0").unwrap();
+        let mut spec = container_spec(&job(), "busybox:1.36", "2.330.0", None).unwrap();
         spec.command[2] = format!(
             "set -eu\n{}\nGITHUB_RUN_ID=43 GITHUB_REPOSITORY=octo/repo GITHUB_TRIGGERING_ACTOR=octocat {HOOK_PATH}",
             install_hook(&expected())
         );
 
-        // Only the runner cache volume is mounted.
+        // Only the runner cache volume and the repository's caches are mounted.
+        let caches = cache::DockerCaches::new(docker.clone());
+        for volume in &spec.caches {
+            caches.create(volume).await.unwrap();
+        }
         let id = containers.create(&spec).await.unwrap();
         let inspected = docker
             .inspect_container(
@@ -966,7 +1225,15 @@ mod tests {
         let host = inspected.host_config.unwrap();
         assert_eq!(host.binds.unwrap_or_default(), Vec::<String>::new());
         let mounts = host.mounts.unwrap();
-        assert_eq!(mounts.len(), 1);
+        // The engine reports `read_only: false` as no value.
+        let mounted = |mounts: Vec<Mount>| {
+            mounts
+                .into_iter()
+                .map(|m| (m.source, m.target, m.read_only == Some(true)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(mounted(mounts.clone()), mounted(super::mounts(&spec)));
+        assert_eq!(mounts.len(), 3);
         assert_eq!(mounts[0].source.as_deref(), Some(RUNNER_CACHE_VOLUME));
         assert_eq!(mounts[0].read_only, Some(true));
         containers.remove(&id).await.unwrap();

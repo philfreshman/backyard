@@ -1,7 +1,14 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { EngineApi, EngineChoice, EngineStatus, ImageCache } from "../src/api";
-import { formatBytes, mountEngineSettings } from "../src/settings";
+import type {
+  CacheGroup,
+  CacheSizes,
+  EngineApi,
+  EngineChoice,
+  EngineStatus,
+  ImageCache,
+} from "../src/api";
+import { cacheSizeLabel, clearedLabel, formatBytes, mountEngineSettings } from "../src/settings";
 
 const engines: EngineStatus["engines"] = [
   { kind: "orbstack", label: "OrbStack", socket: "/Users/me/.orbstack/run/docker.sock" },
@@ -48,6 +55,19 @@ class FakeEngineApi implements EngineApi {
   imagesListener?: () => void;
   async onImagesChanged(listener: () => void) {
     this.imagesListener = listener;
+  }
+  caches: CacheSizes = {
+    tools: { volumes: 2, size: 900_000_000 },
+    gitAndPackages: { volumes: 3, size: 45_000_000 },
+  };
+  cacheSizes = vi.fn(async () => structuredClone(this.caches));
+  clearCache = vi.fn(async (group: CacheGroup) => {
+    this.caches[group] = { volumes: 0, size: 0 };
+    return { removed: 2, inUse: 0 };
+  });
+  cachesListener?: () => void;
+  async onCachesChanged(listener: () => void) {
+    this.cachesListener = listener;
   }
 }
 
@@ -199,6 +219,64 @@ describe("engine settings", () => {
 
       expect(text("[data-images-total]")).toBe("Could not read images: no container engine found");
     });
+  });
+});
+
+describe("caches", () => {
+  const size = (group: string) => text(`[data-cache="${group}"] [data-cache-size]`);
+  const clear = (group: string) =>
+    root.querySelector<HTMLButtonElement>(`[data-cache="${group}"] button`)?.click();
+
+  it("shows the size of the tool cache and of the git and package caches", async () => {
+    await mountEngineSettings(root, api);
+    await flush();
+
+    expect(size("tools")).toBe("900.0 MB");
+    expect(size("gitAndPackages")).toBe("45.0 MB");
+  });
+
+  it("clears one group and shows the new size", async () => {
+    await mountEngineSettings(root, api);
+    await flush();
+
+    clear("tools");
+    await flush();
+
+    expect(api.clearCache).toHaveBeenCalledWith("tools");
+    expect(size("tools")).toBe("Empty");
+    expect(size("gitAndPackages")).toBe("45.0 MB");
+    expect(text("[data-caches-note]")).toBe("Cleared");
+  });
+
+  it("refreshes when a job ended", async () => {
+    await mountEngineSettings(root, api);
+    await flush();
+
+    api.caches.gitAndPackages = { volumes: 3, size: 60_000_000 };
+    api.cachesListener?.();
+    await flush();
+
+    expect(size("gitAndPackages")).toBe("60.0 MB");
+  });
+
+  it("explains when clearing fails", async () => {
+    api.clearCache.mockRejectedValueOnce("engine not reachable");
+    await mountEngineSettings(root, api);
+    await flush();
+
+    clear("gitAndPackages");
+    await flush();
+
+    expect(text("[data-caches-note]")).toBe("Could not clear: engine not reachable");
+  });
+
+  it("labels sizes and clear results", () => {
+    expect(cacheSizeLabel({ volumes: 0, size: 0 })).toBe("Empty");
+    expect(cacheSizeLabel({ volumes: 2, size: null })).toBe("Size unknown");
+    expect(clearedLabel({ removed: 0, inUse: 0 })).toBe("Nothing to clear");
+    expect(clearedLabel({ removed: 1, inUse: 1 })).toBe(
+      "Cleared what no job uses; 1 cache is in use by a running job and stayed",
+    );
   });
 });
 
