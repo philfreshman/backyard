@@ -1,0 +1,12 @@
+[package]
+name = "backyard-ci"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+backyard-core = { path = "../core" }
+tauri = { version = "2", features = [] }

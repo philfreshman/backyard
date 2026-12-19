@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.wrangler/
+target/
+*.log
+.DS_Store
+
+# The action runs from its committed bundle.
+!action/dist/
