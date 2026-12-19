@@ -44,9 +44,11 @@ function dispatchDependencies(env: Env): DispatchDependencies {
 function linkDependencies(env: Env): LinkDependencies {
   const { github } = loadConfig(env);
   const oauth = new GitHubOAuth(github);
+  const app = new GitHubAppClient(github);
   return {
     store: env.LINKS.get(env.LINKS.idFromName("registry")),
     resolveInstaller: (code, installationId) => oauth.resolveInstaller(code, installationId),
+    listRepositories: (installationId) => app.listRepositories(installationId),
     now: Date.now,
   };
 }
@@ -93,6 +95,9 @@ const routes: Record<string, Partial<Record<string, Handler>>> = {
   "/github/setup": { GET: (request, env) => linkRoutes(linkDependencies(env)).setup(request) },
   "/links/confirm": { POST: (request, env) => linkRoutes(linkDependencies(env)).confirm(request) },
   "/links/unlink": { POST: (request, env) => linkRoutes(linkDependencies(env)).unlink(request) },
+  "/links/repositories": {
+    POST: (request, env) => linkRoutes(linkDependencies(env)).repositories(request),
+  },
   "/devices/connect": { GET: connectDevice },
   "/pick": { POST: (request, env) => handlePick(request, pickDependencies(env)) },
 };

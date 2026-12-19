@@ -1,5 +1,13 @@
 import { InstallerNotVerifiedError } from "../github/oauth";
-import { confirmLink, type LinkDependencies, LinkError, startLink, unlink } from "./flow";
+import {
+  confirmLink,
+  type LinkDependencies,
+  LinkError,
+  listRepositories,
+  type SignedInstallationRequest,
+  startLink,
+  unlink,
+} from "./flow";
 
 const DEEP_LINK = "backyard-ci://linked";
 
@@ -60,22 +68,31 @@ export function linkRoutes(deps: LinkDependencies) {
     /** The desktop app removes one of its links. */
     unlink: (request: Request) =>
       respond(async () => {
-        const body = await jsonBody(request);
-        const installationId = positiveInteger(body.installationId);
-        const timestamp = positiveInteger(body.timestamp);
-        if (installationId === undefined) throw new BadRequest("invalid installationId");
-        if (timestamp === undefined) throw new BadRequest("invalid timestamp");
-        await unlink(
-          {
-            installationId,
-            timestamp,
-            publicKey: requiredString(body.publicKey, "publicKey"),
-            signature: requiredString(body.signature, "signature"),
-          },
-          deps,
-        );
+        await unlink(await signedInstallationRequest(request), deps);
         return new Response(null, { status: 204 });
       }),
+
+    /** The desktop app shows which repositories one of its links covers. */
+    repositories: (request: Request) =>
+      respond(async () => {
+        return Response.json(
+          await listRepositories(await signedInstallationRequest(request), deps),
+        );
+      }),
+  };
+}
+
+async function signedInstallationRequest(request: Request): Promise<SignedInstallationRequest> {
+  const body = await jsonBody(request);
+  const installationId = positiveInteger(body.installationId);
+  const timestamp = positiveInteger(body.timestamp);
+  if (installationId === undefined) throw new BadRequest("invalid installationId");
+  if (timestamp === undefined) throw new BadRequest("invalid timestamp");
+  return {
+    installationId,
+    timestamp,
+    publicKey: requiredString(body.publicKey, "publicKey"),
+    signature: requiredString(body.signature, "signature"),
   };
 }
 

@@ -4,6 +4,8 @@ import {
   type LinkDependencies,
   LinkError,
   linkMessage,
+  listRepositories,
+  repositoriesMessage,
   startLink,
   unlink,
   unlinkMessage,
@@ -26,6 +28,8 @@ beforeEach(() => {
       if (code !== "good-code" || installationId !== 555) throw new LinkError(403, "nope");
       return 1001;
     },
+    listRepositories: async (installationId) =>
+      installationId === 555 ? ["octo/one", "octo/two"] : [],
     now: () => clock,
   };
 });
@@ -177,5 +181,67 @@ describe("unlink", () => {
     const device = await createDevice();
 
     await expect(unlink(await request(device), deps)).resolves.toBeUndefined();
+  });
+});
+
+describe("listRepositories", () => {
+  async function linkedDevice() {
+    const device = await createDevice();
+    const { nonce } = await startLink({ installationId: 555, code: "good-code" }, deps);
+    await confirmWith(device, nonce);
+    return device;
+  }
+
+  const request = async (
+    device: Awaited<ReturnType<typeof createDevice>>,
+    timestamp = clock,
+    installationId = 555,
+  ) => ({
+    installationId,
+    publicKey: device.publicKeyText,
+    timestamp,
+    signature: await device.sign(repositoriesMessage(installationId, timestamp)),
+  });
+
+  it("lists the installation's repositories for the linked device", async () => {
+    const device = await linkedDevice();
+
+    await expect(listRepositories(await request(device), deps)).resolves.toEqual({
+      state: "linked",
+      repositories: ["octo/one", "octo/two"],
+    });
+  });
+
+  // Answers (not errors) the device can tell apart from a 404/403 of a worker without this route.
+  it("tells another device only that the installation is linked elsewhere", async () => {
+    await linkedDevice();
+
+    await expect(listRepositories(await request(await createDevice()), deps)).resolves.toEqual({
+      state: "linked_elsewhere",
+    });
+  });
+
+  it("says when an installation isn't linked", async () => {
+    await expect(listRepositories(await request(await createDevice()), deps)).resolves.toEqual({
+      state: "not_linked",
+    });
+  });
+
+  it("refuses a signature made for unlinking", async () => {
+    const device = await linkedDevice();
+    const forged = {
+      ...(await request(device)),
+      signature: await device.sign(unlinkMessage(555, clock)),
+    };
+
+    await expect(listRepositories(forged, deps)).rejects.toMatchObject({ status: 401 });
+  });
+
+  it("refuses a stale request", async () => {
+    const device = await linkedDevice();
+
+    await expect(
+      listRepositories(await request(device, clock + 6 * MINUTE), deps),
+    ).rejects.toMatchObject({ status: 401 });
   });
 });
