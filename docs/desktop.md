@@ -108,6 +108,15 @@ runner exits:
 Jobs keep what they download in volumes, so the next job of the same repository starts faster.
 Each repository has its own volumes (`backyard-ci-cache-<owner>--<name>-<kind>`), so a job can
 only ever change the caches of its own repository, never what a job of another repository runs.
+The volumes carry labels naming their repository and kind, and a job only mounts a volume
+labelled for its own repository: two repositories whose names give the same volume name, or a
+volume someone else created with that name, make the job fail to start instead.
+
+Within a repository the caches are shared by all of its runs, whatever the branch (unlike
+`actions/cache`, which keeps a pull request branch from changing the default branch's cache).
+Only runs the linked owner triggers reach the device, so that is one trust boundary, but a
+run's code can change what later runs of the same repository find in these folders, downloaded
+actions included. Clear the caches if a run executed code you don't trust.
 
 | Volume      | Mounted at               | What is in it                                                        |
 | ----------- | ------------------------ | -------------------------------------------------------------------- |

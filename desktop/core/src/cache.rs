@@ -88,9 +88,9 @@ pub struct CacheVolume {
 
 impl CacheVolume {
     /// The volume of `repository` (`owner/name`, already checked to hold only the characters
-    /// GitHub allows). GitHub names are case-insensitive, so the name is lowercase. Logins
-    /// never contain `--`, so the first `--` separates owner and name and no two repositories
-    /// share a volume.
+    /// GitHub allows). GitHub names are case-insensitive, so the name is lowercase. The name is
+    /// for people; it can collide (`a--b/c` and `a/b--c`), so the labels say whose a volume is
+    /// and [`check_owner`] refuses anyone else's.
     pub fn of(repository: &str, kind: CacheKind) -> Self {
         let repository = repository.to_lowercase();
         Self {
@@ -110,6 +110,26 @@ impl CacheVolume {
             (REPOSITORY_LABEL.into(), self.repository.clone()),
         ])
     }
+}
+
+/// Refuses a volume (as the engine returned it, with `labels`) that isn't labelled as
+/// `volume`'s repository and kind: it could hold what another repository's job left there.
+pub fn check_owner(
+    volume: &CacheVolume,
+    labels: &HashMap<String, String>,
+) -> Result<(), CacheError> {
+    if *labels == volume.labels() {
+        return Ok(());
+    }
+    Err(CacheError(format!(
+        "volume {} is not the {} cache of {} (it is labelled for {})",
+        volume.name,
+        volume.kind.label(),
+        volume.repository,
+        labels
+            .get(REPOSITORY_LABEL)
+            .map_or("no repository", String::as_str)
+    )))
 }
 
 /// The cache volumes a job of `repository` mounts: the work folder only with a lease.
@@ -224,7 +244,8 @@ pub enum VolumeRemoval {
 
 /// The engine operations the cache needs.
 pub trait CacheStore: Send + Sync {
-    /// Creates the volume with its labels; an existing volume is left as it is.
+    /// Creates the volume with its labels; an existing volume is used only if [`check_owner`]
+    /// accepts it.
     fn create(&self, volume: &CacheVolume) -> impl Future<Output = Result<(), CacheError>> + Send;
     /// The volumes carrying [`KIND_LABEL`].
     fn list(&self) -> impl Future<Output = Result<Vec<CacheUsage>, CacheError>> + Send;
@@ -349,14 +370,16 @@ fn volume_sizes(items: Vec<serde_json::Value>) -> HashMap<String, u64> {
 
 impl CacheStore for DockerCaches {
     async fn create(&self, volume: &CacheVolume) -> Result<(), CacheError> {
-        self.docker
+        let created = self
+            .docker
             .create_volume(VolumeCreateRequest {
                 name: Some(volume.name.clone()),
                 labels: Some(volume.labels()),
                 ..Default::default()
             })
             .await?;
-        Ok(())
+        // An existing volume comes back as it is, with its own labels.
+        check_owner(volume, &created.labels)
     }
 
     async fn list(&self) -> Result<Vec<CacheUsage>, CacheError> {
@@ -407,6 +430,23 @@ impl CacheStore for DockerCaches {
 mod tests {
     use super::*;
     use std::process::Command;
+
+    /// The engine hands back an existing volume of the same name as it is. Names can collide
+    /// (`a--b/c` and `a/b--c`), and anything else on the engine can create a volume with that
+    /// name, so a job only gets a volume labelled for its own repository and kind.
+    #[test]
+    fn only_uses_an_existing_volume_labelled_for_the_same_repository() {
+        let volume = CacheVolume::of("a/b--c", CacheKind::Packages);
+
+        assert!(check_owner(&volume, &volume.labels()).is_ok());
+        let other = CacheVolume::of("a--b/c", CacheKind::Packages);
+        assert_eq!(other.name, volume.name);
+        let error = check_owner(&volume, &other.labels()).unwrap_err();
+        assert!(error.0.contains("a--b/c"), "{error}");
+        assert!(check_owner(&volume, &HashMap::new()).is_err());
+        let tools = CacheVolume::of("a/b--c", CacheKind::Tools);
+        assert!(check_owner(&volume, &tools.labels()).is_err());
+    }
 
     #[test]
     fn names_volumes_per_repository_and_kind() {
@@ -672,6 +712,20 @@ mod tests {
             // Again, as every later job of the repository does.
             caches.create(volume).await.unwrap();
         }
+        // A volume of that name that isn't this repository's is refused.
+        let foreign = CacheVolume::of("backyard-ci-test/Real", CacheKind::Packages);
+        docker
+            .create_volume(bollard::models::VolumeCreateRequest {
+                name: Some(foreign.name.clone()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(caches.create(&foreign).await.is_err());
+        docker
+            .remove_volume(&foreign.name, None::<RemoveVolumeOptions>)
+            .await
+            .unwrap();
 
         // Write 100 kB into the tool cache, keep a container on the work folder.
         let run = |volume: &CacheVolume, command: &str| {
