@@ -159,7 +159,8 @@ mod tests {
     }
 
     fn repositories(names: &[&str]) -> ResponseTemplate {
-        ResponseTemplate::new(200).set_body_json(json!({ "repositories": names }))
+        ResponseTemplate::new(200)
+            .set_body_json(json!({ "state": "linked", "repositories": names }))
     }
 
     fn link(installation_id: u64, repositories: &[&str]) -> LinkedInstallation {
@@ -303,19 +304,36 @@ mod tests {
             &f.server,
             "/links/repositories",
             2,
-            ResponseTemplate::new(404),
+            ResponseTemplate::new(200).set_body_json(json!({ "state": "not_linked" })),
         )
         .await;
         reply(
             &f.server,
             "/links/repositories",
             3,
-            ResponseTemplate::new(403),
+            ResponseTemplate::new(200).set_body_json(json!({ "state": "linked_elsewhere" })),
         )
         .await;
 
         let links = f.linker.refresh(NOW).await.unwrap();
 
         assert_eq!(links, vec![link(1, &["octo/a"])]);
+    }
+
+    #[tokio::test]
+    async fn refresh_keeps_links_when_the_worker_answers_with_an_error() {
+        let f = fixture().await;
+        let file = LinksFile::new(f._dir.path().join("links.json"));
+        file.upsert(link(1, &["octo/a"])).unwrap();
+        reply(
+            &f.server,
+            "/links/repositories",
+            1,
+            ResponseTemplate::new(404).set_body_string("not found"),
+        )
+        .await;
+
+        assert!(f.linker.refresh(NOW).await.is_err());
+        assert_eq!(f.linker.links().unwrap(), vec![link(1, &["octo/a"])]);
     }
 }

@@ -86,16 +86,25 @@ export async function unlink(
   await store.deleteLink(request.installationId);
 }
 
+/**
+ * Where one of the device's links stands. Sent as a 200 answer, not as 404/403, so the device
+ * can't mistake an error (e.g. a worker without this route) for a removed link.
+ */
+export type LinkStatus =
+  | { state: "linked"; repositories: string[] }
+  | { state: "not_linked" }
+  | { state: "linked_elsewhere" };
+
 /** Lists the repositories of an installation, for the device it is linked to. */
 export async function listRepositories(
   request: SignedInstallationRequest,
   { store, listRepositories, now }: LinkDependencies,
-): Promise<string[]> {
+): Promise<LinkStatus> {
   const deviceId = await signingDevice(request, repositoriesMessage, now);
   const link = await store.getLink(request.installationId);
-  if (!link) throw new LinkError(404, "installation is not linked");
-  assertLinkedTo(link, deviceId);
-  return listRepositories(request.installationId);
+  if (!link) return { state: "not_linked" };
+  if (link.deviceId !== deviceId) return { state: "linked_elsewhere" };
+  return { state: "linked", repositories: await listRepositories(request.installationId) };
 }
 
 /** Checks a fresh signed request and returns the ID of the device that signed it. */
