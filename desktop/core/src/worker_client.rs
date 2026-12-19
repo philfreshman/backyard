@@ -1,0 +1,336 @@
+//! HTTP calls from the device to the worker's linking endpoints (docs/linking.md).
+
+use crate::device_key::DeviceKey;
+use crate::messages;
+use serde::Deserialize;
+use serde_json::json;
+use url::Url;
+
+/// The worker the published App and action use.
+pub const DEFAULT_WORKER_URL: &str = "https://backyard-ci.philipswiezak.workers.dev";
+
+#[derive(Debug, thiserror::Error)]
+pub enum WorkerError {
+    #[error("the link request expired or was already used; please link again")]
+    LinkExpired,
+    #[error("the worker refused the request ({status}): {message}")]
+    Refused { status: u16, message: String },
+    #[error("could not reach the worker: {0}")]
+    Unreachable(#[from] reqwest::Error),
+}
+
+/// A link the worker confirmed.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmedLink {
+    pub installation_id: u64,
+    pub device_id: String,
+}
+
+/// What the worker says about one of this device's links.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkState {
+    Linked {
+        repositories: Vec<String>,
+    },
+    /// The installation is gone (uninstalled or unlinked).
+    NotLinked,
+    /// Another device confirmed a newer link for it.
+    LinkedElsewhere,
+}
+
+pub struct WorkerClient {
+    base: Url,
+    http: reqwest::Client,
+}
+
+impl WorkerClient {
+    pub fn new(base: Url) -> Self {
+        Self {
+            base,
+            http: reqwest::Client::new(),
+        }
+    }
+
+    pub fn base_url(&self) -> &Url {
+        &self.base
+    }
+
+    /// The device's WebSocket URL (`wss://…/devices/connect?device=…`).
+    pub fn connect_url(&self, device_id: &str) -> Url {
+        let mut url = self.endpoint("devices/connect");
+        let scheme = if url.scheme() == "http" { "ws" } else { "wss" };
+        url.set_scheme(scheme).expect("http(s) maps to ws(s)");
+        url.query_pairs_mut().append_pair("device", device_id);
+        url
+    }
+
+    /// Binds the installation from a deep link to this device.
+    pub async fn confirm_link(
+        &self,
+        key: &DeviceKey,
+        nonce: &str,
+    ) -> Result<ConfirmedLink, WorkerError> {
+        let response = self
+            .post(
+                "links/confirm",
+                json!({
+                    "nonce": nonce,
+                    "publicKey": key.public_key_text(),
+                    "signature": key.sign(&messages::link(nonce)),
+                }),
+            )
+            .await?;
+        if response.status() == reqwest::StatusCode::GONE {
+            return Err(WorkerError::LinkExpired);
+        }
+        Ok(checked(response).await?.json().await?)
+    }
+
+    /// Removes the link; succeeds if it is already gone.
+    pub async fn unlink(
+        &self,
+        key: &DeviceKey,
+        installation_id: u64,
+        now_ms: u64,
+    ) -> Result<(), WorkerError> {
+        let body = signed(key, installation_id, now_ms, messages::unlink);
+        checked(self.post("links/unlink", body).await?).await?;
+        Ok(())
+    }
+
+    /// The installation's repositories, if it is still linked to this device.
+    pub async fn link_state(
+        &self,
+        key: &DeviceKey,
+        installation_id: u64,
+        now_ms: u64,
+    ) -> Result<LinkState, WorkerError> {
+        let body = signed(key, installation_id, now_ms, messages::repositories);
+        let response = self.post("links/repositories", body).await?;
+        match response.status() {
+            reqwest::StatusCode::NOT_FOUND => Ok(LinkState::NotLinked),
+            reqwest::StatusCode::FORBIDDEN => Ok(LinkState::LinkedElsewhere),
+            _ => {
+                #[derive(Deserialize)]
+                struct Answer {
+                    repositories: Vec<String>,
+                }
+                let answer: Answer = checked(response).await?.json().await?;
+                Ok(LinkState::Linked {
+                    repositories: answer.repositories,
+                })
+            }
+        }
+    }
+
+    async fn post(
+        &self,
+        path: &str,
+        body: serde_json::Value,
+    ) -> Result<reqwest::Response, WorkerError> {
+        Ok(self
+            .http
+            .post(self.endpoint(path))
+            .json(&body)
+            .send()
+            .await?)
+    }
+
+    fn endpoint(&self, path: &str) -> Url {
+        let mut base = self.base.clone();
+        if !base.path().ends_with('/') {
+            base.set_path(&format!("{}/", base.path()));
+        }
+        base.join(path).expect("relative endpoint path")
+    }
+}
+
+fn signed(
+    key: &DeviceKey,
+    installation_id: u64,
+    timestamp_ms: u64,
+    message: fn(u64, u64) -> String,
+) -> serde_json::Value {
+    json!({
+        "installationId": installation_id,
+        "publicKey": key.public_key_text(),
+        "timestamp": timestamp_ms,
+        "signature": key.sign(&message(installation_id, timestamp_ms)),
+    })
+}
+
+async fn checked(response: reqwest::Response) -> Result<reqwest::Response, WorkerError> {
+    if response.status().is_success() {
+        return Ok(response);
+    }
+    Err(WorkerError::Refused {
+        status: response.status().as_u16(),
+        message: response.text().await.unwrap_or_default(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wiremock::matchers::{body_json, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const NOW: u64 = 1_800_000_000_000;
+
+    fn key() -> DeviceKey {
+        DeviceKey::from_secret([7; 32])
+    }
+
+    async fn worker() -> (MockServer, WorkerClient) {
+        let server = MockServer::start().await;
+        let client = WorkerClient::new(Url::parse(&server.uri()).unwrap());
+        (server, client)
+    }
+
+    #[tokio::test]
+    async fn confirms_a_link_with_a_signed_nonce() {
+        let (server, client) = worker().await;
+        let key = key();
+        Mock::given(method("POST"))
+            .and(path("/links/confirm"))
+            .and(body_json(json!({
+                "nonce": "n1",
+                "publicKey": key.public_key_text(),
+                "signature": key.sign("backyard-ci:link:n1"),
+            })))
+            .respond_with(
+                ResponseTemplate::new(201)
+                    .set_body_json(json!({"installationId": 555, "deviceId": key.device_id()})),
+            )
+            .mount(&server)
+            .await;
+
+        let link = client.confirm_link(&key, "n1").await.unwrap();
+
+        assert_eq!(
+            link,
+            ConfirmedLink {
+                installation_id: 555,
+                device_id: key.device_id()
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn reports_a_spent_nonce() {
+        let (server, client) = worker().await;
+        Mock::given(path("/links/confirm"))
+            .respond_with(ResponseTemplate::new(410))
+            .mount(&server)
+            .await;
+
+        assert!(matches!(
+            client.confirm_link(&key(), "n1").await,
+            Err(WorkerError::LinkExpired)
+        ));
+    }
+
+    #[tokio::test]
+    async fn unlinks_with_a_signed_timestamp() {
+        let (server, client) = worker().await;
+        let key = key();
+        Mock::given(method("POST"))
+            .and(path("/links/unlink"))
+            .and(body_json(json!({
+                "installationId": 555,
+                "publicKey": key.public_key_text(),
+                "timestamp": NOW,
+                "signature": key.sign(&format!("backyard-ci:unlink:555:{NOW}")),
+            })))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        client.unlink(&key, 555, NOW).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn reports_a_refused_unlink() {
+        let (server, client) = worker().await;
+        Mock::given(path("/links/unlink"))
+            .respond_with(ResponseTemplate::new(403).set_body_string("another device"))
+            .mount(&server)
+            .await;
+
+        let error = client.unlink(&key(), 555, NOW).await.unwrap_err();
+
+        assert!(
+            matches!(error, WorkerError::Refused { status: 403, ref message } if message == "another device")
+        );
+    }
+
+    #[tokio::test]
+    async fn lists_the_repositories_of_a_link() {
+        let (server, client) = worker().await;
+        let key = key();
+        Mock::given(path("/links/repositories"))
+            .and(body_json(json!({
+                "installationId": 555,
+                "publicKey": key.public_key_text(),
+                "timestamp": NOW,
+                "signature": key.sign(&format!("backyard-ci:repositories:555:{NOW}")),
+            })))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"repositories": ["octo/one"]})),
+            )
+            .mount(&server)
+            .await;
+
+        assert_eq!(
+            client.link_state(&key, 555, NOW).await.unwrap(),
+            LinkState::Linked {
+                repositories: vec!["octo/one".into()]
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn tells_gone_and_moved_links_apart() {
+        let (server, client) = worker().await;
+        Mock::given(path("/links/repositories"))
+            .and(wiremock::matchers::body_partial_json(
+                json!({"installationId": 1}),
+            ))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        Mock::given(path("/links/repositories"))
+            .and(wiremock::matchers::body_partial_json(
+                json!({"installationId": 2}),
+            ))
+            .respond_with(ResponseTemplate::new(403))
+            .mount(&server)
+            .await;
+
+        assert_eq!(
+            client.link_state(&key(), 1, NOW).await.unwrap(),
+            LinkState::NotLinked
+        );
+        assert_eq!(
+            client.link_state(&key(), 2, NOW).await.unwrap(),
+            LinkState::LinkedElsewhere
+        );
+    }
+
+    #[test]
+    fn builds_the_device_websocket_url() {
+        let client = WorkerClient::new(Url::parse("https://worker.test").unwrap());
+        assert_eq!(
+            client.connect_url("dev-1").as_str(),
+            "wss://worker.test/devices/connect?device=dev-1"
+        );
+
+        let local = WorkerClient::new(Url::parse("http://127.0.0.1:8787/base").unwrap());
+        assert_eq!(
+            local.connect_url("dev-1").as_str(),
+            "ws://127.0.0.1:8787/base/devices/connect?device=dev-1"
+        );
+    }
+}

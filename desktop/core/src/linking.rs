@@ -1,0 +1,321 @@
+//! The dashboard's linking actions: start an installation, complete it from the deep link,
+//! unlink, and refresh which repositories each link covers.
+
+use crate::device_key::DeviceKey;
+use crate::install::{DeepLinkError, InstallFlow};
+use crate::links::{LinkedInstallation, LinksError, LinksFile};
+use crate::worker_client::{LinkState, WorkerClient, WorkerError};
+use std::sync::{Arc, Mutex};
+
+#[derive(Debug, thiserror::Error)]
+pub enum LinkingError {
+    #[error(transparent)]
+    DeepLink(#[from] DeepLinkError),
+    #[error(transparent)]
+    Worker(#[from] WorkerError),
+    #[error(transparent)]
+    Links(#[from] LinksError),
+}
+
+pub struct Linker {
+    key: Arc<DeviceKey>,
+    worker: WorkerClient,
+    install: Mutex<InstallFlow>,
+    links: Mutex<LinksFile>,
+}
+
+impl Linker {
+    pub fn new(
+        key: Arc<DeviceKey>,
+        worker: WorkerClient,
+        install: InstallFlow,
+        links: LinksFile,
+    ) -> Self {
+        Self {
+            key,
+            worker,
+            install: Mutex::new(install),
+            links: Mutex::new(links),
+        }
+    }
+
+    /// The GitHub URL that installs the App; its deep link is accepted for a while.
+    pub fn start(&self, now_ms: u64) -> String {
+        self.install.lock().unwrap().start(now_ms)
+    }
+
+    pub fn links(&self) -> Result<Vec<LinkedInstallation>, LinkingError> {
+        Ok(self.links.lock().unwrap().load()?)
+    }
+
+    /// Confirms the installation from a `backyard-ci://linked` deep link this app started.
+    pub async fn complete(
+        &self,
+        deep_link: &str,
+        now_ms: u64,
+    ) -> Result<Vec<LinkedInstallation>, LinkingError> {
+        let callback = self.install.lock().unwrap().accept(deep_link, now_ms)?;
+        let link = self.worker.confirm_link(&self.key, &callback.nonce).await?;
+        // Linked from here on; the repository names are a nice-to-have that a refresh retries.
+        let repositories = match self
+            .worker
+            .link_state(&self.key, link.installation_id, now_ms)
+            .await
+        {
+            Ok(LinkState::Linked { repositories }) => repositories,
+            _ => Vec::new(),
+        };
+        Ok(self.links.lock().unwrap().upsert(LinkedInstallation {
+            installation_id: link.installation_id,
+            repositories,
+        })?)
+    }
+
+    /// Removes the link on the worker, then here.
+    pub async fn unlink(
+        &self,
+        installation_id: u64,
+        now_ms: u64,
+    ) -> Result<Vec<LinkedInstallation>, LinkingError> {
+        match self.worker.unlink(&self.key, installation_id, now_ms).await {
+            // Already linked to another device: nothing left to remove on the worker.
+            Ok(()) | Err(WorkerError::Refused { status: 403, .. }) => {}
+            Err(error) => return Err(error.into()),
+        }
+        Ok(self.links.lock().unwrap().remove(installation_id)?)
+    }
+
+    /// Asks the worker about every link: updates repositories, drops links that are gone or moved.
+    pub async fn refresh(&self, now_ms: u64) -> Result<Vec<LinkedInstallation>, LinkingError> {
+        let mut states = Vec::new();
+        for link in self.links()? {
+            let state = self
+                .worker
+                .link_state(&self.key, link.installation_id, now_ms)
+                .await?;
+            states.push((link.installation_id, state));
+        }
+        let file = self.links.lock().unwrap();
+        for (installation_id, state) in states {
+            match state {
+                LinkState::Linked { repositories } => file.upsert(LinkedInstallation {
+                    installation_id,
+                    repositories,
+                })?,
+                LinkState::NotLinked | LinkState::LinkedElsewhere => {
+                    file.remove(installation_id)?
+                }
+            };
+        }
+        Ok(file.load()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use url::Url;
+    use wiremock::matchers::{body_partial_json, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const NOW: u64 = 1_800_000_000_000;
+
+    struct Fixture {
+        server: MockServer,
+        linker: Linker,
+        _dir: tempfile::TempDir,
+    }
+
+    async fn fixture() -> Fixture {
+        let server = MockServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let linker = Linker::new(
+            Arc::new(DeviceKey::from_secret([7; 32])),
+            WorkerClient::new(Url::parse(&server.uri()).unwrap()),
+            InstallFlow::new("backyard-ci"),
+            LinksFile::new(dir.path().join("links.json")),
+        );
+        Fixture {
+            server,
+            linker,
+            _dir: dir,
+        }
+    }
+
+    async fn reply(
+        server: &MockServer,
+        endpoint: &str,
+        installation_id: u64,
+        answer: ResponseTemplate,
+    ) {
+        Mock::given(path(endpoint))
+            .and(body_partial_json(
+                json!({ "installationId": installation_id }),
+            ))
+            .respond_with(answer)
+            .mount(server)
+            .await;
+    }
+
+    fn repositories(names: &[&str]) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(json!({ "repositories": names }))
+    }
+
+    fn link(installation_id: u64, repositories: &[&str]) -> LinkedInstallation {
+        LinkedInstallation {
+            installation_id,
+            repositories: repositories.iter().map(|r| r.to_string()).collect(),
+        }
+    }
+
+    fn deep_link_for(install_url: &str) -> String {
+        let state = install_url.split("state=").nth(1).unwrap();
+        format!("backyard-ci://linked?nonce=n1&installation_id=555&state={state}")
+    }
+
+    async fn confirm_succeeds(server: &MockServer) {
+        Mock::given(path("/links/confirm"))
+            .and(body_partial_json(json!({ "nonce": "n1" })))
+            .respond_with(
+                ResponseTemplate::new(201)
+                    .set_body_json(json!({ "installationId": 555, "deviceId": "d" })),
+            )
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn completes_a_link_it_started_and_remembers_its_repositories() {
+        let f = fixture().await;
+        confirm_succeeds(&f.server).await;
+        reply(
+            &f.server,
+            "/links/repositories",
+            555,
+            repositories(&["octo/one"]),
+        )
+        .await;
+        let url = f.linker.start(NOW);
+
+        let links = f.linker.complete(&deep_link_for(&url), NOW).await.unwrap();
+
+        assert_eq!(links, vec![link(555, &["octo/one"])]);
+        assert_eq!(f.linker.links().unwrap(), links);
+    }
+
+    #[tokio::test]
+    async fn keeps_the_link_when_its_repositories_cannot_be_read_yet() {
+        let f = fixture().await;
+        confirm_succeeds(&f.server).await;
+        reply(
+            &f.server,
+            "/links/repositories",
+            555,
+            ResponseTemplate::new(500),
+        )
+        .await;
+        let url = f.linker.start(NOW);
+
+        let links = f.linker.complete(&deep_link_for(&url), NOW).await.unwrap();
+
+        assert_eq!(links, vec![link(555, &[])]);
+    }
+
+    #[tokio::test]
+    async fn never_confirms_a_deep_link_it_did_not_start() {
+        let f = fixture().await;
+        Mock::given(path("/links/confirm"))
+            .respond_with(ResponseTemplate::new(201))
+            .expect(0)
+            .mount(&f.server)
+            .await;
+
+        let result = f
+            .linker
+            .complete(
+                "backyard-ci://linked?nonce=n1&installation_id=555&state=forged",
+                NOW,
+            )
+            .await;
+
+        assert!(matches!(
+            result,
+            Err(LinkingError::DeepLink(DeepLinkError::UnknownState))
+        ));
+        assert_eq!(f.linker.links().unwrap(), vec![]);
+    }
+
+    #[tokio::test]
+    async fn unlinks_on_the_worker_and_locally() {
+        let f = fixture().await;
+        confirm_succeeds(&f.server).await;
+        reply(&f.server, "/links/repositories", 555, repositories(&[])).await;
+        f.linker
+            .complete(&deep_link_for(&f.linker.start(NOW)), NOW)
+            .await
+            .unwrap();
+        reply(&f.server, "/links/unlink", 555, ResponseTemplate::new(204)).await;
+
+        assert_eq!(f.linker.unlink(555, NOW).await.unwrap(), vec![]);
+    }
+
+    #[tokio::test]
+    async fn forgets_a_link_that_moved_to_another_device() {
+        let f = fixture().await;
+        let file = LinksFile::new(f._dir.path().join("links.json"));
+        file.upsert(link(555, &[])).unwrap();
+        reply(&f.server, "/links/unlink", 555, ResponseTemplate::new(403)).await;
+
+        assert_eq!(f.linker.unlink(555, NOW).await.unwrap(), vec![]);
+    }
+
+    #[tokio::test]
+    async fn keeps_the_link_when_the_worker_cannot_be_reached() {
+        let f = fixture().await;
+        confirm_succeeds(&f.server).await;
+        reply(&f.server, "/links/repositories", 555, repositories(&[])).await;
+        f.linker
+            .complete(&deep_link_for(&f.linker.start(NOW)), NOW)
+            .await
+            .unwrap();
+        reply(&f.server, "/links/unlink", 555, ResponseTemplate::new(502)).await;
+
+        assert!(f.linker.unlink(555, NOW).await.is_err());
+        assert_eq!(f.linker.links().unwrap(), vec![link(555, &[])]);
+    }
+
+    #[tokio::test]
+    async fn refresh_updates_repositories_and_drops_gone_or_moved_links() {
+        let f = fixture().await;
+        let file = LinksFile::new(f._dir.path().join("links.json"));
+        for id in [1, 2, 3] {
+            file.upsert(link(id, &[])).unwrap();
+        }
+        reply(
+            &f.server,
+            "/links/repositories",
+            1,
+            repositories(&["octo/a"]),
+        )
+        .await;
+        reply(
+            &f.server,
+            "/links/repositories",
+            2,
+            ResponseTemplate::new(404),
+        )
+        .await;
+        reply(
+            &f.server,
+            "/links/repositories",
+            3,
+            ResponseTemplate::new(403),
+        )
+        .await;
+
+        let links = f.linker.refresh(NOW).await.unwrap();
+
+        assert_eq!(links, vec![link(1, &["octo/a"])]);
+    }
+}
