@@ -1,0 +1,147 @@
+import { describe, expect, it, vi } from "vitest";
+import { InvalidTokenError } from "../../src/github/oidc";
+import { handlePick, type PickDependencies } from "../../src/pick/handler";
+
+const run = {
+  id: 42,
+  event: "push",
+  actorId: 1001,
+  triggeringActorId: 1001,
+  repositoryId: 7,
+  headRepositoryId: 7,
+};
+
+function setup(overrides: Partial<PickDependencies> = {}) {
+  const device = {
+    isOnline: vi.fn(async () => true),
+    approveRun: vi.fn(async () => {}),
+  };
+  const deps: PickDependencies = {
+    verifyToken: vi.fn(async () => ({ runId: 42, repository: "octo/repo", repositoryId: 7 })),
+    fetchRun: vi.fn(async () => ({ installationId: 555, run })),
+    getLink: vi.fn(async () => ({ installationId: 555, deviceId: "device-1", ownerId: 1001 })),
+    device: vi.fn(() => device),
+    ...overrides,
+  };
+  return { deps, device };
+}
+
+const pick = (deps: PickDependencies, body: unknown = {}, token: string | null = "oidc-token") =>
+  handlePick(
+    new Request("https://worker.test/pick", {
+      method: "POST",
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+      body: JSON.stringify(body),
+    }),
+    deps,
+  );
+
+describe("handlePick", () => {
+  it("answers backyard-<run_id> for an approved run", async () => {
+    const { deps } = setup();
+
+    const response = await pick(deps);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ runner: "backyard-42" });
+  });
+
+  it("verifies the token, then looks up the run it names", async () => {
+    const { deps } = setup();
+
+    await pick(deps);
+
+    expect(deps.verifyToken).toHaveBeenCalledWith("oidc-token");
+    expect(deps.fetchRun).toHaveBeenCalledWith("octo/repo", 42);
+    expect(deps.getLink).toHaveBeenCalledWith(555);
+    expect(deps.device).toHaveBeenCalledWith("device-1");
+  });
+
+  it("records the approval with the image so the device can pre-pull it", async () => {
+    const { deps, device } = setup();
+
+    await pick(deps, { image: "ghcr.io/catthehacker/ubuntu:act-24.04" });
+
+    expect(device.approveRun).toHaveBeenCalledWith({
+      runId: 42,
+      repository: "octo/repo",
+      image: "ghcr.io/catthehacker/ubuntu:act-24.04",
+    });
+  });
+
+  it("approves without an image when none is given", async () => {
+    const { deps, device } = setup();
+
+    await pick(deps);
+
+    expect(device.approveRun).toHaveBeenCalledWith({ runId: 42, repository: "octo/repo" });
+  });
+
+  it("doesn't record anything for a refused run", async () => {
+    const { deps, device } = setup();
+    device.isOnline.mockResolvedValue(false);
+
+    expect(await (await pick(deps)).json()).toEqual({
+      runner: "ubuntu-latest",
+      reason: "device_offline",
+    });
+    expect(device.approveRun).not.toHaveBeenCalled();
+  });
+
+  it("falls back when the installation isn't linked", async () => {
+    const { deps } = setup({ getLink: vi.fn(async () => undefined) });
+
+    expect(await (await pick(deps)).json()).toEqual({
+      runner: "ubuntu-latest",
+      reason: "not_linked",
+    });
+  });
+
+  it("falls back without a token", async () => {
+    const { deps } = setup();
+
+    expect(await (await pick(deps, {}, null)).json()).toEqual({
+      runner: "ubuntu-latest",
+      reason: "missing_token",
+    });
+  });
+
+  it("falls back for an invalid token", async () => {
+    const { deps } = setup({
+      verifyToken: vi.fn(async () => {
+        throw new InvalidTokenError("expired");
+      }),
+    });
+
+    expect(await (await pick(deps)).json()).toEqual({
+      runner: "ubuntu-latest",
+      reason: "invalid_token",
+    });
+  });
+
+  it.each([
+    ["a malformed body", "{"],
+    ["an image that isn't a string", { image: 42 }],
+    ["an image with whitespace", { image: "ubuntu; rm -rf /" }],
+  ])("falls back for %s", async (_case, body) => {
+    const { deps } = setup();
+
+    expect(await (await pick(deps, body)).json()).toEqual({
+      runner: "ubuntu-latest",
+      reason: "invalid_request",
+    });
+  });
+
+  it("falls back on any unexpected error", async () => {
+    const { deps } = setup({
+      fetchRun: vi.fn(async () => {
+        throw new Error("GitHub is down");
+      }),
+    });
+
+    const response = await pick(deps);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ runner: "ubuntu-latest", reason: "error" });
+  });
+});

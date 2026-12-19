@@ -1,7 +1,7 @@
 /**
  * WebSocket protocol between the worker and a device. All frames are JSON text.
  *
- *   worker → device: challenge, ready, pong, job, job_status
+ *   worker → device: challenge, ready, pong, prepare, job, job_status
  *   device → worker: auth (signed challenge), ping (heartbeat)
  */
 
@@ -39,12 +39,20 @@ export interface JobStatusMessage {
   action: "queued" | "in_progress" | "completed";
 }
 
+/** A run `pick` approved for this device; the device pre-pulls `image`. */
+export interface RunApproval {
+  runId: number;
+  repository: string;
+  image?: string;
+}
+
 export type WorkerMessage =
   | { type: "challenge"; nonce: string }
   | { type: "ready" }
   | { type: "pong" }
   | ({ type: "job" } & JobMessage)
-  | ({ type: "job_status" } & JobStatusMessage);
+  | ({ type: "job_status" } & JobStatusMessage)
+  | ({ type: "prepare" } & RunApproval);
 
 /** What the device signs to answer a challenge. */
 export const connectMessage = (deviceId: string, nonce: string) =>

@@ -1,12 +1,16 @@
 import { loadConfig, type SecretsEnv } from "./config";
 import type { DeviceSession } from "./devices/session";
+import { GitHubAppClient } from "./github/app-client";
+import { JwksCache } from "./github/jwks";
 import { GitHubOAuth } from "./github/oauth";
+import { verifyActionsToken } from "./github/oidc";
 import { handleWebhook } from "./github/webhook";
 import type { WorkflowJobEvent } from "./github/workflow-job";
 import { isDeviceId } from "./links/device-key";
 import type { LinkDependencies } from "./links/flow";
 import type { LinkRegistry } from "./links/registry";
 import { linkRoutes } from "./links/routes";
+import { handlePick, type PickDependencies } from "./pick/handler";
 
 export { DeviceSession } from "./devices/session";
 export { LinkRegistry } from "./links/registry";
@@ -40,6 +44,22 @@ function linkDependencies(env: Env): LinkDependencies {
   };
 }
 
+// Module scope, so GitHub's signing keys are cached across requests in this isolate.
+const githubJwks = new JwksCache();
+
+function pickDependencies(env: Env): PickDependencies {
+  const { github } = loadConfig(env);
+  const app = new GitHubAppClient(github);
+  const registry = env.LINKS.get(env.LINKS.idFromName("registry"));
+  return {
+    verifyToken: (token) =>
+      verifyActionsToken(token, { keys: (kid) => githubJwks.keys(kid), now: Date.now }),
+    fetchRun: (repository, runId) => app.fetchRun(repository, runId),
+    getLink: (installationId) => registry.getLink(installationId),
+    device: (deviceId) => env.DEVICES.get(env.DEVICES.idFromName(deviceId)),
+  };
+}
+
 /** Hands a device's WebSocket upgrade to its DeviceSession. */
 function connectDevice(request: Request, env: Env): Promise<Response> | Response {
   const deviceId = new URL(request.url).searchParams.get("device") ?? "";
@@ -63,6 +83,7 @@ const routes: Record<string, Partial<Record<string, Handler>>> = {
   "/links/confirm": { POST: (request, env) => linkRoutes(linkDependencies(env)).confirm(request) },
   "/links/unlink": { POST: (request, env) => linkRoutes(linkDependencies(env)).unlink(request) },
   "/devices/connect": { GET: connectDevice },
+  "/pick": { POST: (request, env) => handlePick(request, pickDependencies(env)) },
 };
 
 export default {

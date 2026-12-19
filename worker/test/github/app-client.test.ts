@@ -1,0 +1,129 @@
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { decodeBase64Url } from "../../src/encoding";
+import { GitHubAppClient } from "../../src/github/app-client";
+import { createRsaKey, type RsaKey } from "../support/rsa";
+
+const NOW = 1_800_000_000_000;
+let key: RsaKey;
+
+beforeAll(async () => {
+  key = await createRsaKey();
+});
+
+const runPayload = {
+  id: 42,
+  event: "push",
+  actor: { id: 1001, login: "octocat" },
+  triggering_actor: { id: 1001, login: "octocat" },
+  repository: { id: 7, full_name: "octo/repo" },
+  head_repository: { id: 7, full_name: "octo/repo" },
+};
+
+function fakeGitHub(overrides: Record<string, Response> = {}) {
+  const requests: Request[] = [];
+  const replies: Record<string, () => Response> = {
+    "GET /repos/octo/repo/installation": () => Response.json({ id: 555 }),
+    "POST /app/installations/555/access_tokens": () =>
+      Response.json({ token: "ghs_installation" }, { status: 201 }),
+    "GET /repos/octo/repo/actions/runs/42": () => Response.json(runPayload),
+  };
+  const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    requests.push(request);
+    const url = new URL(request.url);
+    const route = `${request.method} ${url.pathname}`;
+    return overrides[route] ?? replies[route]?.() ?? new Response("unexpected", { status: 599 });
+  });
+  return { fetchFn, requests };
+}
+
+const client = (fetchFn: typeof fetch, privateKey = key.pkcs1Pem) =>
+  new GitHubAppClient({ appId: "123", privateKey }, fetchFn, () => NOW);
+
+async function verifyAppJwt(authorization: string | null) {
+  const token = authorization?.replace(/^Bearer /, "") ?? "";
+  const [header, payload, signature] = token.split(".");
+  const valid = await crypto.subtle.verify(
+    "RSASSA-PKCS1-v1_5",
+    key.publicKey,
+    decodeBase64Url(signature ?? "") ?? new Uint8Array(),
+    new TextEncoder().encode(`${header}.${payload}`),
+  );
+  const decode = (part = "") =>
+    JSON.parse(new TextDecoder().decode(decodeBase64Url(part) ?? new Uint8Array()));
+  return { valid, header: decode(header), claims: decode(payload) };
+}
+
+describe("GitHubAppClient.fetchRun", () => {
+  it("returns the run and the installation of its repository", async () => {
+    const github = fakeGitHub();
+
+    expect(await client(github.fetchFn).fetchRun("octo/repo", 42)).toEqual({
+      installationId: 555,
+      run: {
+        id: 42,
+        event: "push",
+        actorId: 1001,
+        triggeringActorId: 1001,
+        repositoryId: 7,
+        headRepositoryId: 7,
+      },
+    });
+  });
+
+  it.each([
+    ["PKCS#1 (as GitHub hands it out)", () => key.pkcs1Pem],
+    ["PKCS#8", () => key.pkcs8Pem],
+  ])("authenticates as the App with an RS256 JWT from a %s key", async (_case, pem) => {
+    const github = fakeGitHub();
+
+    await client(github.fetchFn, pem()).fetchRun("octo/repo", 42);
+
+    const jwt = await verifyAppJwt(github.requests[0]?.headers.get("authorization") ?? null);
+    expect(jwt.valid).toBe(true);
+    expect(jwt.header).toMatchObject({ alg: "RS256" });
+    expect(jwt.claims).toEqual({ iss: "123", iat: NOW / 1000 - 60, exp: NOW / 1000 + 540 });
+  });
+
+  it("reads the run with an installation token limited to the repository", async () => {
+    const github = fakeGitHub();
+
+    await client(github.fetchFn).fetchRun("octo/repo", 42);
+
+    const [, tokenRequest, runRequest] = github.requests;
+    expect(await tokenRequest?.json()).toEqual({
+      repositories: ["repo"],
+      permissions: { actions: "read" },
+    });
+    expect(runRequest?.headers.get("authorization")).toBe("Bearer ghs_installation");
+    expect(runRequest?.headers.get("user-agent")).toBe("backyard-ci");
+  });
+
+  it("reports a missing head repository (deleted fork) as null", async () => {
+    const github = fakeGitHub({
+      "GET /repos/octo/repo/actions/runs/42": Response.json({
+        ...runPayload,
+        event: "pull_request",
+        head_repository: null,
+      }),
+    });
+
+    const { run } = await client(github.fetchFn).fetchRun("octo/repo", 42);
+
+    expect(run.headRepositoryId).toBeNull();
+  });
+
+  it("fails when GitHub answers with an error", async () => {
+    const github = fakeGitHub({
+      "GET /repos/octo/repo/installation": new Response("not found", { status: 404 }),
+    });
+
+    await expect(client(github.fetchFn).fetchRun("octo/repo", 42)).rejects.toThrow(/404/);
+  });
+
+  it("rejects a repository name that isn't owner/name", async () => {
+    await expect(client(fakeGitHub().fetchFn).fetchRun("../../app", 42)).rejects.toThrow(
+      /repository/,
+    );
+  });
+});
