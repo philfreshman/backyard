@@ -1,15 +1,44 @@
 //! The user's settings, kept in `settings.json` in the app's data folder.
 
 use crate::engine::EngineChoice;
+use crate::images::is_valid_reference;
 use crate::json_file::{self, JsonFileError};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub engine: EngineChoice,
+    /// Default job image per linked repository (`owner/name` → image reference).
+    pub repository_images: BTreeMap<String, String>,
 }
+
+impl Settings {
+    /// Sets or (with `None` or an empty string) clears a repository's default image.
+    pub fn set_repository_image(
+        &mut self,
+        repository: &str,
+        image: Option<&str>,
+    ) -> Result<(), InvalidImage> {
+        match image.map(str::trim).filter(|image| !image.is_empty()) {
+            None => {
+                self.repository_images.remove(repository);
+            }
+            Some(image) if is_valid_reference(image) => {
+                self.repository_images
+                    .insert(repository.to_string(), image.to_string());
+            }
+            Some(image) => return Err(InvalidImage(image.to_string())),
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("\"{0}\" is not an image reference")]
+pub struct InvalidImage(pub String);
 
 pub struct SettingsFile {
     path: PathBuf,
@@ -54,11 +83,38 @@ mod tests {
             engine: EngineChoice::Engine {
                 kind: EngineKind::OrbStack,
             },
+            repository_images: BTreeMap::from([("octo/repo".into(), "node:22".into())]),
         };
 
         file.save(&settings).unwrap();
 
         assert_eq!(file.load().unwrap(), settings);
+    }
+
+    #[test]
+    fn sets_and_clears_a_repository_image() {
+        let mut settings = Settings::default();
+
+        settings
+            .set_repository_image("octo/repo", Some(" node:22 "))
+            .unwrap();
+        assert_eq!(settings.repository_images["octo/repo"], "node:22");
+
+        settings
+            .set_repository_image("octo/repo", Some(""))
+            .unwrap();
+        assert!(settings.repository_images.is_empty());
+    }
+
+    #[test]
+    fn refuses_an_invalid_repository_image() {
+        let mut settings = Settings::default();
+
+        assert_eq!(
+            settings.set_repository_image("octo/repo", Some("node 22")),
+            Err(InvalidImage("node 22".into()))
+        );
+        assert!(settings.repository_images.is_empty());
     }
 
     #[test]
