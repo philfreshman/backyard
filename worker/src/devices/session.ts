@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { randomToken } from "../encoding";
 import type { Env } from "../index";
 import { verifyDeviceSignature } from "../links/device-key";
+import { RunApprovals } from "./approvals";
 import {
   AUTH_TIMEOUT_MS,
   CloseCode,
@@ -10,6 +11,7 @@ import {
   type JobStatusMessage,
   OFFLINE_AFTER_MS,
   parseDeviceMessage,
+  type RunApproval,
   type WorkerMessage,
 } from "./protocol";
 
@@ -24,9 +26,12 @@ interface Connection {
 
 /**
  * One instance per device (named by device ID). Holds the device's WebSocket, authenticates it
- * with a signed challenge, tracks its heartbeat and pushes job messages to it.
+ * with a signed challenge, tracks its heartbeat, pushes job messages to it and remembers the
+ * runs `pick` approved for it.
  */
 export class DeviceSession extends DurableObject<Env> {
+  private readonly approvals = new RunApprovals(this.ctx.storage);
+
   override async fetch(request: Request): Promise<Response> {
     const deviceId = new URL(request.url).searchParams.get("device") ?? "";
     const registry = this.env.LINKS.get(this.env.LINKS.idFromName("registry"));
@@ -92,6 +97,18 @@ export class DeviceSession extends DurableObject<Env> {
     return this.onlineSocket() !== undefined;
   }
 
+  /** Records a run `pick` approved and tells the device to prepare it (pre-pull the image). */
+  async approveRun(approval: RunApproval): Promise<void> {
+    await this.approvals.add(approval);
+    this.sendToDevice({ type: "prepare", ...approval });
+    await this.scheduleCheck();
+  }
+
+  /** The approval for a run, if `pick` approved it for this device and it hasn't expired. */
+  async approvedRun(runId: number): Promise<RunApproval | undefined> {
+    return this.approvals.get(runId);
+  }
+
   /** Sends a job to the device. Returns false if the device is offline. */
   async pushJob(job: JobMessage): Promise<boolean> {
     return this.sendToDevice({ type: "job", ...job });
@@ -132,8 +149,11 @@ export class DeviceSession extends DurableObject<Env> {
     }
   }
 
+  /** Schedules the alarm for the next socket deadline or approval expiry, sweeping expired ones. */
   private async scheduleCheck(): Promise<void> {
+    const nextApprovalExpiry = await this.approvals.sweep();
     const deadlines = this.ctx.getWebSockets().map((socket) => deadline(attachment(socket)));
+    if (nextApprovalExpiry !== undefined) deadlines.push(nextApprovalExpiry);
     if (deadlines.length === 0) await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(Math.min(...deadlines));
   }
