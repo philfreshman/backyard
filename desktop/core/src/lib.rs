@@ -3,6 +3,7 @@
 pub mod connection;
 pub mod device_key;
 pub mod engine;
+pub mod images;
 pub mod install;
 pub mod json_file;
 pub mod linking;

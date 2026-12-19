@@ -269,3 +269,50 @@ input[type="text"] {
 .health[data-state="unreachable"] {
   color: #f0b4b4;
 }
+
+[data-settings] {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.repository {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(0, 2fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.image-form {
+  display: flex;
+  gap: 8px;
+}
+
+.image-form input {
+  flex: 1;
+  min-width: 0;
+}
+
+.images {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.image {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-family: "JetBrains Mono", monospace;
+  word-break: break-all;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
