@@ -1,0 +1,124 @@
+# Security model
+
+backyard-ci runs workflow jobs on your machine. This page says which jobs can get there, what
+they can reach once they do, and what the worker keeps about you.
+
+## The short version
+
+- Only runs **you** start and trigger go to your machine. Never runs from forks, and never runs
+  someone else started or re-ran.
+- That is a check on **who triggered a run, not on who wrote the code**. A run you trigger runs
+  the code of the commit it is for, including every commit a collaborator pushed to that branch,
+  the workflow file in that commit, and every dependency it installs.
+- Each job runs in its own container, which is removed afterwards. It gets no Docker socket and no
+  folder of your machine. It can write only to its own repository's cache volumes.
+- The worker stores IDs, your device's public key and short-lived run bookkeeping. It never stores
+  tokens, runner credentials, code, logs or secrets.
+
+## Which runs reach your machine
+
+A run goes to your machine only if the `pick` job asks for it and the worker approves it
+([pick](pick.md)):
+
+1. **The run proves who it is.** `pick` sends the run's GitHub Actions OIDC token. The worker
+   verifies its signature against GitHub's keys, plus issuer, audience, expiry and the run and
+   repository it names. A request from outside GitHub Actions can't pass.
+2. **The worker asks GitHub about the run** (as the App, with a token limited to that repository)
+   and refuses it unless:
+   - the repository is linked to a device, and the run is for that repository;
+   - `actor` (who started the run) is the owner, the person who installed the App and linked the
+     device. The check uses the numeric user ID, so renaming an account changes nothing;
+   - `triggering_actor` (who started this attempt, for example a re-run) is the owner too;
+   - it is not a `pull_request` or `pull_request_target` run from a fork. Fork runs don't even get
+     an OIDC token, so they fall back before asking;
+   - the device is online.
+3. **Only approved runs get a runner.** When a job labelled `backyard-<run_id>` is queued, the
+   worker creates a single-use just-in-time runner for that label only, and only for an approved
+   run. A queued job of a run that wasn't approved (for example a workflow edited to hard-code the
+   label) is cancelled.
+4. **The device checks again.** Before the job's first step, a hook in the job's container compares
+   `GITHUB_RUN_ID`, `GITHUB_REPOSITORY` and `GITHUB_TRIGGERING_ACTOR` with what the worker
+   approved, and fails the job on any difference. This matters for **Re-run failed jobs**: that
+   re-runs the failed jobs but not `pick`, so the worker relies on the run's earlier approval.
+   When someone else starts the re-run, the device refuses the job.
+
+Any error along the way sends the run to `ubuntu-latest`. It never makes a job wait for your
+machine.
+
+### Who triggered is not who wrote the code
+
+backyard-ci trusts you, not the code. You run other people's code on your machine whenever you
+trigger a run that contains it, for example when you:
+
+- push a branch that has a collaborator's commits, or merge a pull request and push the result;
+- push to a pull request branch that someone else opened (your push makes you the run's
+  `actor`);
+- run a workflow whose dependencies (npm, pip, actions…) changed upstream.
+
+Only opt in repositories whose code you would also run with `make test` on your laptop. The
+container limits what a job can reach (next section), but it is a container, not a VM: on Linux
+with Docker Engine it shares your machine's kernel. Docker Desktop, OrbStack, Colima and Podman
+on macOS and Windows run containers inside a Linux VM.
+
+## What a job can reach on your machine
+
+- **A fresh container per job**, from the run's image, removed when the runner exits. Jobs run as
+  the image's user (root in the default catthehacker images), with the engine's default
+  isolation and normal network access, like on a GitHub-hosted runner.
+- **No Docker socket, no home folder, no bind mounts.** The only mounts are volumes:
+  - `backyard-ci-runners`, **read-only**, shared by all jobs. Only a separate container that runs
+    nothing but the runner download writes it, so a job can't replace the runner that later jobs
+    (of any repository) start.
+  - The repository's own cache volumes, read-write, shared only with jobs of the same
+    repository.
+- **Caches are per repository.** Tool cache, package caches and the work folder
+  ([caches](desktop.md#caches)) are volumes of one repository, labelled with its name and kind.
+  The app refuses to mount a volume whose labels name another repository, so a job can't change
+  what another repository's jobs run.
+- **Within a repository, caches are shared by all branches.** Unlike `actions/cache`, which keeps a
+  pull request from changing the default branch's cache, a job on any branch can change what a
+  later `main` job finds in the caches. Clear them in Settings › Cache if a branch may have left
+  something behind.
+- **Secrets** reach the job the way they reach any self-hosted runner: GitHub sends the job the
+  secrets its workflow uses. backyard-ci doesn't see them.
+- **The runner credential** (the JIT config) goes from the worker to the device over the
+  authenticated WebSocket. The device passes it to the container in an environment variable that
+  is unset before the runner starts, so steps don't see it. It works for one job only. Neither the
+  worker nor the app stores or logs it.
+
+## Your device's identity
+
+The app creates an Ed25519 key pair on first start and keeps the private key in the OS keychain.
+The device ID is the SHA-256 of the public key. Linking, unlinking and every connection are signed
+with the key, and connections answer a fresh challenge, so a device ID can't be used without the
+key ([linking](linking.md), [device connection](device-connection.md)).
+
+## What the worker stores
+
+All state lives in Durable Objects of the worker.
+
+| Where                        | What                                                                                  | How long                             |
+| ---------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------ |
+| `LinkRegistry`               | Per installation: installation ID, device ID, owner's numeric user ID                 | Until unlinked or the App is removed |
+|                              | Per device: its public key                                                            | Kept                                 |
+|                              | Pending links: installation ID, owner's user ID, expiry                               | 10 minutes, or until confirmed       |
+| `DeviceSession` (per device) | Approved runs: run ID, repository, login of who triggered it, image                   | 24 hours (the image is used 10 min)  |
+|                              | Jobs handed to the device: installation ID, repository, run ID, job ID, start time    | Until the job finishes               |
+|                              | When the device went offline                                                          | Until it is back                     |
+| `RunRecovery` (per run)      | Installation ID, repository, run ID, whether to re-run, progress of cancel and re-run | 24 hours after it finished           |
+
+The worker **never stores**: OIDC tokens or installation tokens (used for one request), JIT
+runner configs, your email, repository contents, workflow logs, or secrets. The only login it
+stores is the triggering actor's, which the device needs for its own check. Errors go to the
+worker's Cloudflare log with the run or job ID and the error message.
+
+The worker's own secrets (the App's private key, webhook secret and OAuth client secret) are
+Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
+
+## What the app stores on your machine
+
+- The device's private key, in the OS keychain.
+- In the app's data folder: `links.json` (linked installations and their repositories),
+  `settings.json` (engine, default image per repository) and `images.json` (images the app pulled,
+  so it only ever prunes those).
+- Images and volumes on your container engine, which Settings shows and clears.

@@ -24,7 +24,9 @@ whenever that isn't safe or possible.
 
 Any error along the way means the run goes to `ubuntu-latest`.
 
-To opt a workflow in, see the [pick-runner action](action/README.md).
+To get started, see [getting started](docs/getting-started.md). Read the
+[security model](docs/security.md) first: runs you trigger run their code on your machine, and
+backyard-ci checks who triggered a run, not who wrote the code.
 
 ## Repository layout
 
