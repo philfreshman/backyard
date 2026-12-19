@@ -13,8 +13,34 @@ describe("parseDeviceMessage", () => {
     expect(parseDeviceMessage('{"type":"ping"}')).toEqual({ type: "ping" });
   });
 
+  it.each(["succeeded", "failed", "not_started"] as const)(
+    "parses a finished job (%s)",
+    (outcome) => {
+      expect(
+        parseDeviceMessage(
+          `{"type":"job_finished","runId":42,"jobId":9001,"outcome":"${outcome}","detail":"exit 1"}`,
+        ),
+      ).toEqual({ type: "job_finished", runId: 42, jobId: 9001, outcome, detail: "exit 1" });
+    },
+  );
+
+  it("parses a finished job without detail", () => {
+    expect(
+      parseDeviceMessage('{"type":"job_finished","runId":42,"jobId":9001,"outcome":"failed"}'),
+    ).toEqual({ type: "job_finished", runId: 42, jobId: 9001, outcome: "failed" });
+  });
+
   it.each([
     ["binary", new ArrayBuffer(2)],
+    ["job_finished without jobId", '{"type":"job_finished","runId":42,"outcome":"failed"}'],
+    [
+      "job_finished with unknown outcome",
+      '{"type":"job_finished","runId":42,"jobId":1,"outcome":"meh"}',
+    ],
+    [
+      "job_finished with a long detail",
+      `{"type":"job_finished","runId":42,"jobId":1,"outcome":"failed","detail":"${"x".repeat(1001)}"}`,
+    ],
     ["not JSON", "{"],
     ["not an object", "[]"],
     ["unknown type", '{"type":"hello"}'],

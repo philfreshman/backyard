@@ -16,10 +16,15 @@ of its own run:
    `name: backyard-<run_id>-<job_id>`, `runner_group_id: 1` and exactly one label,
    `backyard-<run_id>`.
 5. The device gets
-   `{"type":"job","runId","repository","labels":["backyard-<run_id>"],"image"?,"jitConfig"}` and
-   starts the runner with it. The device checks that the job it runs matches `runId` and
-   `repository` (#13). If the device went offline before the config reached it, the worker
-   deletes the runner again so no unused runner stays registered.
+   `{"type":"job","runId","jobId","repository","triggeringActor","labels":["backyard-<run_id>"],"image"?,"jitConfig"}`
+   and starts the runner with it in its own container (see [desktop app](desktop.md#running-jobs)).
+   `triggeringActor` is the login of whoever triggered the run `pick` approved. Before any step
+   runs, the device checks that the job's run ID, repository and triggering actor match. If the
+   device went offline before the config reached it, the worker deletes the runner again so no
+   unused runner stays registered.
+6. When the runner exits, the device reports
+   `{"type":"job_finished","runId","jobId","outcome","detail"?}` with `outcome` `succeeded`,
+   `failed` or `not_started`.
 
 The JIT config is a credential for that one runner. The worker passes it straight to the device
 and never stores or logs it.
@@ -39,6 +44,7 @@ it wait for GitHub's 24-hour queue timeout.
 | Queued job of a run `pick` didn't approve (e.g. an edited workflow forcing the label) | Cancel              |
 | Device offline when the job is queued                                                 | Cancel, then re-run |
 | Creating the runner fails, or the device drops before getting it                      | Cancel, then re-run |
+| Device reports the runner never started (e.g. the image couldn't be pulled)           | Cancel, then re-run |
 | Device handed the job but it didn't start within 10 minutes                           | Cancel, then re-run |
 | Device offline for more than 2 minutes with jobs queued or running                    | Cancel, then re-run |
 
@@ -59,6 +65,9 @@ A re-run of a run `pick` approved reuses that approval for 24 hours, even if som
 started the re-run. This is allowed for now. Setting `triggeringActor` in
 `dispatchDependencies` (`worker/src/index.ts`) refuses re-runs (attempt > 1) that the owner
 didn't trigger: they are then cancelled like other refused runs.
+
+The device's job-started check compares `GITHUB_TRIGGERING_ACTOR` with the login `pick` approved,
+so on the device such a re-run fails before its first step either way.
 
 ## Uninstalling
 

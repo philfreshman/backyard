@@ -61,6 +61,7 @@ async function pick(request: Request, deps: PickDependencies) {
   await device?.approveRun({
     runId: run.id,
     repository: claims.repository,
+    triggeringActor: run.triggeringActor,
     ...(image ? { image } : {}),
   });
   return { runner: decision.runner };

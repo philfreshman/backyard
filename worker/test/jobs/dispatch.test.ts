@@ -18,6 +18,7 @@ function setup(overrides: Partial<DispatchDependencies> = {}) {
     approvedRun: vi.fn(async () => ({
       runId: 42,
       repository: "octo/repo",
+      triggeringActor: "octocat",
       image: "ghcr.io/x/y:1",
     })),
     isOnline: vi.fn(async () => true),
@@ -51,7 +52,9 @@ describe("dispatchJobEvent", () => {
     });
     expect(device.pushJob).toHaveBeenCalledWith({
       runId: 42,
+      jobId: 9001,
       repository: "octo/repo",
+      triggeringActor: "octocat",
       labels: ["backyard-42"],
       image: "ghcr.io/x/y:1",
       jitConfig: "encoded-jit-config",

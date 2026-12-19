@@ -1,0 +1,852 @@
+//! Runs each job in its own short-lived container: the chosen image runs `actions/runner` with
+//! the job's just-in-time config, a job-started hook refuses any job other than the approved one,
+//! and the container is removed when the runner exits.
+
+use crate::connection::{JobAssignment, JobOutcome};
+use crate::images::{ensure, Ensured, ImageStore};
+use bollard::models::{ContainerCreateBody, HostConfig, Mount, MountType};
+use bollard::query_parameters::{
+    CreateContainerOptions, RemoveContainerOptions, StartContainerOptions, WaitContainerOptions,
+};
+use bollard::Docker;
+use futures_util::StreamExt;
+use std::collections::HashMap;
+use std::future::Future;
+
+/// Docker volume that caches downloaded runner releases between jobs.
+pub const RUNNER_CACHE_VOLUME: &str = "backyard-ci-runners";
+const RUNNER_CACHE_PATH: &str = "/opt/backyard-ci/runners";
+/// Path of the job-started hook inside the container.
+pub const HOOK_PATH: &str = "/tmp/backyard-ci/job-started.sh";
+/// Carries the JIT config into the container; the entry script unsets it before the runner starts.
+const JIT_CONFIG_ENV: &str = "BACKYARD_CI_JIT_CONFIG";
+
+/// What the job-started hook compares the job against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expected {
+    pub run_id: u64,
+    pub repository: String,
+    pub triggering_actor: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RefusedJob {
+    #[error("the job has no runner config")]
+    NoJitConfig,
+    #[error("the job doesn't say who may trigger it")]
+    NoTriggeringActor,
+    #[error("unexpected repository name {0:?}")]
+    BadRepository(String),
+    #[error("unexpected GitHub login {0:?}")]
+    BadLogin(String),
+    #[error("unexpected runner version {0:?}")]
+    BadRunnerVersion(String),
+}
+
+impl Expected {
+    /// The values the worker approved. Every one is checked, so they are safe in a shell script.
+    pub fn of(job: &JobAssignment) -> Result<Self, RefusedJob> {
+        let triggering_actor = job
+            .triggering_actor
+            .clone()
+            .ok_or(RefusedJob::NoTriggeringActor)?;
+        if !is_repository(&job.repository) {
+            return Err(RefusedJob::BadRepository(job.repository.clone()));
+        }
+        if !is_login(&triggering_actor) {
+            return Err(RefusedJob::BadLogin(triggering_actor));
+        }
+        Ok(Self {
+            run_id: job.run_id,
+            repository: job.repository.clone(),
+            triggering_actor,
+        })
+    }
+}
+
+fn is_repository(name: &str) -> bool {
+    let mut parts = name.split('/');
+    let valid = |part: Option<&str>| {
+        part.is_some_and(|p| {
+            !p.is_empty()
+                && p != "."
+                && p != ".."
+                && p.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        })
+    };
+    valid(parts.next()) && valid(parts.next()) && parts.next().is_none()
+}
+
+/// A GitHub login, or an app's bot login such as `dependabot[bot]`.
+fn is_login(login: &str) -> bool {
+    let name = login.strip_suffix("[bot]").unwrap_or(login);
+    !name.is_empty()
+        && name.len() <= 39
+        && !name.starts_with('-')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// The `ACTIONS_RUNNER_HOOK_JOB_STARTED` script: exits 1, so the job fails before its first
+/// step, unless the job is the approved run of the approved repository, triggered by the
+/// approved user.
+pub fn job_started_hook(expected: &Expected) -> String {
+    format!(
+        r#"#!/bin/sh
+# backyard-ci: only run the job the worker approved for this device.
+lower() {{ printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }}
+refuse() {{
+  echo "backyard-ci: $1. This runner only runs the approved job; stopping before any step." >&2
+  exit 1
+}}
+[ "${{GITHUB_RUN_ID:-}}" = '{run_id}' ] ||
+  refuse "run ID ${{GITHUB_RUN_ID:-(none)}} is not the approved run {run_id}"
+[ "$(lower "${{GITHUB_REPOSITORY:-}}")" = '{repository}' ] ||
+  refuse "repository ${{GITHUB_REPOSITORY:-(none)}} is not {repository}"
+[ "$(lower "${{GITHUB_TRIGGERING_ACTOR:-}}")" = '{actor}' ] ||
+  refuse "run was triggered by ${{GITHUB_TRIGGERING_ACTOR:-(nobody)}}, not {actor}"
+exit 0
+"#,
+        run_id = expected.run_id,
+        repository = expected.repository.to_lowercase(),
+        actor = expected.triggering_actor.to_lowercase(),
+    )
+}
+
+/// The container's entry script: install the hook, fetch the runner release into the cache
+/// volume once, copy it to a scratch folder and start it with the JIT config.
+pub fn entry_script(expected: &Expected, runner_version: &str) -> Result<String, RefusedJob> {
+    let valid_version = runner_version.split('.').count() == 3
+        && runner_version
+            .split('.')
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    if !valid_version {
+        return Err(RefusedJob::BadRunnerVersion(runner_version.to_string()));
+    }
+    let install_hook = install_hook(expected);
+    Ok(format!(
+        r#"set -eu
+{install_hook}
+case "$(uname -m)" in
+  x86_64 | amd64) arch=x64 ;;
+  aarch64 | arm64) arch=arm64 ;;
+  *) echo "backyard-ci: unsupported architecture $(uname -m)" >&2; exit 1 ;;
+esac
+version={runner_version}
+release="{RUNNER_CACHE_PATH}/$version-$arch"
+if [ ! -x "$release/run.sh" ]; then
+  echo "backyard-ci: downloading actions/runner $version ($arch)"
+  download=$(mktemp -d "{RUNNER_CACHE_PATH}/.download.XXXXXX")
+  curl -fsSL "https://github.com/actions/runner/releases/download/v$version/actions-runner-linux-$arch-$version.tar.gz" |
+    tar -xz -C "$download"
+  # Another job may have finished the same download first.
+  mv "$download" "$release" 2>/dev/null || rm -rf "$download"
+fi
+
+work=$(mktemp -d /tmp/backyard-ci-runner.XXXXXX)
+cp -a "$release/." "$work"
+cd "$work"
+if ! ldconfig -p 2>/dev/null | grep -q libicu; then
+  export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+fi
+export RUNNER_ALLOW_RUNASROOT=1
+export ACTIONS_RUNNER_HOOK_JOB_STARTED={HOOK_PATH}
+jit="${JIT_CONFIG_ENV}"
+unset {JIT_CONFIG_ENV}
+exec ./run.sh --jitconfig "$jit"
+"#
+    ))
+}
+
+/// Shell commands that write the job-started hook to [`HOOK_PATH`].
+pub fn install_hook(expected: &Expected) -> String {
+    let hook = job_started_hook(expected);
+    format!(
+        r#"mkdir -p "$(dirname {HOOK_PATH})"
+cat > {HOOK_PATH} <<'BACKYARD_CI_HOOK'
+{hook}BACKYARD_CI_HOOK
+chmod 555 {HOOK_PATH}
+"#
+    )
+}
+
+/// Everything needed to create a job's container.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ContainerSpec {
+    pub name: String,
+    pub image: String,
+    pub command: Vec<String>,
+    pub env: Vec<String>,
+    pub labels: HashMap<String, String>,
+}
+
+impl std::fmt::Debug for ContainerSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // `env` holds the JIT config.
+        f.debug_struct("ContainerSpec")
+            .field("name", &self.name)
+            .field("image", &self.image)
+            .field("labels", &self.labels)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The container for a job. Only the runner cache volume is mounted: no Docker socket, no home
+/// folder.
+pub fn container_spec(
+    job: &JobAssignment,
+    image: &str,
+    runner_version: &str,
+) -> Result<ContainerSpec, RefusedJob> {
+    let jit_config = job.jit_config.as_deref().ok_or(RefusedJob::NoJitConfig)?;
+    let expected = Expected::of(job)?;
+    let script = entry_script(&expected, runner_version)?;
+    Ok(ContainerSpec {
+        name: format!("backyard-ci-{}-{}", job.run_id, job.job_id),
+        image: image.to_string(),
+        command: vec!["/bin/sh".into(), "-c".into(), script],
+        env: vec![format!("{JIT_CONFIG_ENV}={jit_config}")],
+        labels: HashMap::from([
+            ("dev.backyard-ci.run-id".into(), job.run_id.to_string()),
+            ("dev.backyard-ci.job-id".into(), job.job_id.to_string()),
+            ("dev.backyard-ci.repository".into(), job.repository.clone()),
+        ]),
+    })
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct ContainerError(pub String);
+
+impl From<bollard::errors::Error> for ContainerError {
+    fn from(error: bollard::errors::Error) -> Self {
+        Self(error.to_string())
+    }
+}
+
+/// The engine operations running a job needs.
+pub trait Containers: Send + Sync {
+    /// Creates the container (removing a leftover one with the same name) and returns its ID.
+    fn create(
+        &self,
+        spec: &ContainerSpec,
+    ) -> impl Future<Output = Result<String, ContainerError>> + Send;
+    fn start(&self, id: &str) -> impl Future<Output = Result<(), ContainerError>> + Send;
+    /// Waits for the container to exit and returns its exit code.
+    fn wait(&self, id: &str) -> impl Future<Output = Result<i64, ContainerError>> + Send;
+    fn remove(&self, id: &str) -> impl Future<Output = Result<(), ContainerError>> + Send;
+}
+
+/// How a job ended, for the worker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobReport {
+    pub outcome: JobOutcome,
+    pub detail: String,
+}
+
+impl JobReport {
+    fn not_started(detail: impl std::fmt::Display) -> Self {
+        Self {
+            outcome: JobOutcome::NotStarted,
+            detail: detail.to_string(),
+        }
+    }
+}
+
+/// Runs a job start to finish: makes sure the image is on disk, builds the container and runs
+/// it. Anything that stops the runner from starting is reported as `NotStarted`.
+pub async fn execute(
+    job: &JobAssignment,
+    image: &str,
+    runner_version: Result<String, String>,
+    images: &impl ImageStore,
+    containers: &impl Containers,
+) -> (JobReport, Option<Ensured>) {
+    let runner_version = match runner_version {
+        Ok(version) => version,
+        Err(error) => return (JobReport::not_started(error), None),
+    };
+    let spec = match container_spec(job, image, &runner_version) {
+        Ok(spec) => spec,
+        Err(refused) => {
+            return (
+                JobReport::not_started(format!("refused the job: {refused}")),
+                None,
+            )
+        }
+    };
+    let ensured = match ensure(images, image).await {
+        Ok(ensured) => ensured,
+        Err(error) => {
+            return (
+                JobReport::not_started(format!("could not pull {image}: {error}")),
+                None,
+            )
+        }
+    };
+    (run_job(containers, &spec).await, Some(ensured))
+}
+
+/// Runs the job's container to the end and removes it. The image must already be on disk.
+pub async fn run_job(containers: &impl Containers, spec: &ContainerSpec) -> JobReport {
+    let id = match containers.create(spec).await {
+        Ok(id) => id,
+        Err(error) => {
+            return JobReport::not_started(format!("could not create the container: {error}"))
+        }
+    };
+    let report = match containers.start(&id).await {
+        Err(error) => JobReport::not_started(format!("could not start the container: {error}")),
+        Ok(()) => match containers.wait(&id).await {
+            Ok(0) => JobReport {
+                outcome: JobOutcome::Succeeded,
+                detail: "runner exited with 0".into(),
+            },
+            Ok(code) => JobReport {
+                outcome: JobOutcome::Failed,
+                detail: format!("runner exited with {code}"),
+            },
+            Err(error) => JobReport {
+                outcome: JobOutcome::Failed,
+                detail: format!("lost the container: {error}"),
+            },
+        },
+    };
+    if let Err(error) = containers.remove(&id).await {
+        eprintln!("could not remove container {}: {error}", spec.name);
+    }
+    report
+}
+
+/// Job containers on a Docker-compatible engine.
+pub struct DockerContainers {
+    docker: Docker,
+}
+
+impl DockerContainers {
+    pub fn new(docker: Docker) -> Self {
+        Self { docker }
+    }
+
+    async fn remove_by_name(&self, name: &str) -> Result<(), ContainerError> {
+        match self
+            .docker
+            .remove_container(
+                name,
+                Some(RemoveContainerOptions {
+                    force: true,
+                    ..Default::default()
+                }),
+            )
+            .await
+        {
+            Ok(())
+            | Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
+impl Containers for DockerContainers {
+    async fn create(&self, spec: &ContainerSpec) -> Result<String, ContainerError> {
+        // A crash may have left the container of an earlier attempt of this job behind.
+        self.remove_by_name(&spec.name).await?;
+        let body = ContainerCreateBody {
+            image: Some(spec.image.clone()),
+            cmd: Some(spec.command.clone()),
+            entrypoint: Some(Vec::new()),
+            env: Some(spec.env.clone()),
+            labels: Some(spec.labels.clone()),
+            host_config: Some(HostConfig {
+                mounts: Some(vec![Mount {
+                    typ: Some(MountType::VOLUME),
+                    source: Some(RUNNER_CACHE_VOLUME.into()),
+                    target: Some(RUNNER_CACHE_PATH.into()),
+                    ..Default::default()
+                }]),
+                init: Some(true),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let created = self
+            .docker
+            .create_container(
+                Some(CreateContainerOptions {
+                    name: Some(spec.name.clone()),
+                    ..Default::default()
+                }),
+                body,
+            )
+            .await?;
+        Ok(created.id)
+    }
+
+    async fn start(&self, id: &str) -> Result<(), ContainerError> {
+        self.docker
+            .start_container(id, None::<StartContainerOptions>)
+            .await?;
+        Ok(())
+    }
+
+    async fn wait(&self, id: &str) -> Result<i64, ContainerError> {
+        let mut waits = self.docker.wait_container(id, None::<WaitContainerOptions>);
+        match waits.next().await {
+            Some(Ok(response)) => Ok(response.status_code),
+            // bollard reports a non-zero exit as an error carrying the code.
+            Some(Err(bollard::errors::Error::DockerContainerWaitError { code, .. })) => Ok(code),
+            Some(Err(error)) => Err(error.into()),
+            None => Err(ContainerError("the engine stopped reporting".into())),
+        }
+    }
+
+    async fn remove(&self, id: &str) -> Result<(), ContainerError> {
+        self.remove_by_name(id).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+    use std::sync::Mutex;
+
+    fn job() -> JobAssignment {
+        JobAssignment {
+            run_id: 42,
+            job_id: 9001,
+            repository: "octo/repo".into(),
+            triggering_actor: Some("OctoCat".into()),
+            labels: vec!["backyard-42".into()],
+            image: None,
+            jit_config: Some("jit-secret".into()),
+        }
+    }
+
+    fn expected() -> Expected {
+        Expected::of(&job()).unwrap()
+    }
+
+    /// Runs the hook with `sh` and the given job environment; returns (exit code, stderr).
+    fn run_hook(env: &[(&str, &str)]) -> (i32, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hook.sh");
+        std::fs::write(&path, job_started_hook(&expected())).unwrap();
+        let output = Command::new("sh")
+            .arg(&path)
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap())
+            .envs(env.iter().copied())
+            .output()
+            .unwrap();
+        (
+            output.status.code().unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    }
+
+    const APPROVED: [(&str, &str); 3] = [
+        ("GITHUB_RUN_ID", "42"),
+        ("GITHUB_REPOSITORY", "octo/repo"),
+        ("GITHUB_TRIGGERING_ACTOR", "octocat"),
+    ];
+
+    fn with(name: &str, value: &str) -> Vec<(&'static str, String)> {
+        APPROVED
+            .iter()
+            .map(|(k, v)| {
+                (
+                    *k,
+                    if *k == name {
+                        value.to_string()
+                    } else {
+                        v.to_string()
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn run_hook_with(name: &str, value: &str) -> (i32, String) {
+        let env = with(name, value);
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        run_hook(&env)
+    }
+
+    #[test]
+    fn hook_lets_the_approved_job_run() {
+        assert_eq!(run_hook(&APPROVED).0, 0);
+    }
+
+    #[test]
+    fn hook_compares_repository_and_login_case_insensitively() {
+        assert_eq!(run_hook_with("GITHUB_REPOSITORY", "Octo/Repo").0, 0);
+        assert_eq!(run_hook_with("GITHUB_TRIGGERING_ACTOR", "OCTOCAT").0, 0);
+    }
+
+    #[test]
+    fn hook_fails_a_job_of_another_run() {
+        let (code, stderr) = run_hook_with("GITHUB_RUN_ID", "43");
+
+        assert_eq!(code, 1);
+        assert!(
+            stderr.contains("run ID 43 is not the approved run 42"),
+            "{stderr}"
+        );
+    }
+
+    #[test]
+    fn hook_fails_a_job_of_another_repository() {
+        let (code, stderr) = run_hook_with("GITHUB_REPOSITORY", "octo/other");
+
+        assert_eq!(code, 1);
+        assert!(
+            stderr.contains("repository octo/other is not octo/repo"),
+            "{stderr}"
+        );
+    }
+
+    #[test]
+    fn hook_fails_a_run_someone_else_triggered() {
+        let (code, stderr) = run_hook_with("GITHUB_TRIGGERING_ACTOR", "mallory");
+
+        assert_eq!(code, 1);
+        assert!(
+            stderr.contains("triggered by mallory, not octocat"),
+            "{stderr}"
+        );
+    }
+
+    #[test]
+    fn hook_fails_when_the_job_environment_is_missing() {
+        assert_eq!(run_hook(&[]).0, 1);
+    }
+
+    #[test]
+    fn refuses_jobs_it_cannot_check() {
+        let refused = |change: fn(&mut JobAssignment)| {
+            let mut job = job();
+            change(&mut job);
+            container_spec(&job, "img", "2.330.0").unwrap_err()
+        };
+
+        assert_eq!(
+            refused(|j| j.triggering_actor = None),
+            RefusedJob::NoTriggeringActor
+        );
+        assert_eq!(refused(|j| j.jit_config = None), RefusedJob::NoJitConfig);
+        assert!(matches!(
+            refused(|j| j.repository = "octo/repo';rm -rf /'".into()),
+            RefusedJob::BadRepository(_)
+        ));
+        assert!(matches!(
+            refused(|j| j.triggering_actor = Some("x' || true '".into())),
+            RefusedJob::BadLogin(_)
+        ));
+        assert_eq!(
+            container_spec(&job(), "img", "2.330.0; rm").unwrap_err(),
+            RefusedJob::BadRunnerVersion("2.330.0; rm".into())
+        );
+    }
+
+    #[test]
+    fn accepts_bot_logins() {
+        let mut job = job();
+        job.triggering_actor = Some("dependabot[bot]".into());
+
+        assert!(Expected::of(&job).is_ok());
+    }
+
+    #[test]
+    fn builds_a_container_that_runs_the_runner_with_the_hook() {
+        let spec =
+            container_spec(&job(), "ghcr.io/catthehacker/ubuntu:act-24.04", "2.330.0").unwrap();
+
+        assert_eq!(spec.name, "backyard-ci-42-9001");
+        assert_eq!(spec.image, "ghcr.io/catthehacker/ubuntu:act-24.04");
+        assert_eq!(spec.command[..2], ["/bin/sh".to_string(), "-c".to_string()]);
+        let script = &spec.command[2];
+        assert!(script
+            .contains("export ACTIONS_RUNNER_HOOK_JOB_STARTED=/tmp/backyard-ci/job-started.sh"));
+        assert!(script.contains("actions-runner-linux-$arch-$version.tar.gz"));
+        assert!(script.contains("version=2.330.0"));
+        assert!(script.contains("exec ./run.sh --jitconfig \"$jit\""));
+        assert!(script.contains(&job_started_hook(&expected())));
+        assert_eq!(
+            spec.env,
+            vec!["BACKYARD_CI_JIT_CONFIG=jit-secret".to_string()]
+        );
+        assert_eq!(spec.labels["dev.backyard-ci.run-id"], "42");
+    }
+
+    #[test]
+    fn keeps_the_jit_config_out_of_the_script_and_logs() {
+        let spec = container_spec(&job(), "img", "2.330.0").unwrap();
+
+        assert!(!spec.command[2].contains("jit-secret"));
+        assert!(spec.command[2].contains("unset BACKYARD_CI_JIT_CONFIG"));
+        assert!(!format!("{spec:?}").contains("jit-secret"));
+    }
+
+    #[test]
+    fn entry_script_is_valid_shell() {
+        let spec = container_spec(&job(), "img", "2.330.0").unwrap();
+
+        let status = Command::new("sh")
+            .args(["-n", "-c", &spec.command[2]])
+            .status()
+            .unwrap();
+
+        assert!(status.success());
+    }
+
+    /// Records calls; `wait` returns `exit_code`.
+    #[derive(Default)]
+    struct FakeContainers {
+        calls: Mutex<Vec<String>>,
+        exit_code: i64,
+        fail_create: bool,
+        fail_start: bool,
+    }
+
+    impl FakeContainers {
+        fn record(&self, call: String) {
+            self.calls.lock().unwrap().push(call);
+        }
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+    }
+
+    impl Containers for FakeContainers {
+        async fn create(&self, spec: &ContainerSpec) -> Result<String, ContainerError> {
+            self.record(format!("create {}", spec.name));
+            if self.fail_create {
+                return Err(ContainerError("no such image".into()));
+            }
+            Ok("c1".into())
+        }
+        async fn start(&self, id: &str) -> Result<(), ContainerError> {
+            self.record(format!("start {id}"));
+            if self.fail_start {
+                return Err(ContainerError("port in use".into()));
+            }
+            Ok(())
+        }
+        async fn wait(&self, id: &str) -> Result<i64, ContainerError> {
+            self.record(format!("wait {id}"));
+            Ok(self.exit_code)
+        }
+        async fn remove(&self, id: &str) -> Result<(), ContainerError> {
+            self.record(format!("remove {id}"));
+            Ok(())
+        }
+    }
+
+    fn spec() -> ContainerSpec {
+        container_spec(&job(), "img", "2.330.0").unwrap()
+    }
+
+    #[tokio::test]
+    async fn runs_the_container_to_the_end_and_removes_it() {
+        let containers = FakeContainers::default();
+
+        let report = run_job(&containers, &spec()).await;
+
+        assert_eq!(report.outcome, JobOutcome::Succeeded);
+        assert_eq!(
+            containers.calls(),
+            [
+                "create backyard-ci-42-9001",
+                "start c1",
+                "wait c1",
+                "remove c1"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn reports_a_failed_runner() {
+        let containers = FakeContainers {
+            exit_code: 1,
+            ..Default::default()
+        };
+
+        let report = run_job(&containers, &spec()).await;
+
+        assert_eq!(report.outcome, JobOutcome::Failed);
+        assert_eq!(report.detail, "runner exited with 1");
+        assert_eq!(containers.calls().last().unwrap(), "remove c1");
+    }
+
+    #[tokio::test]
+    async fn reports_a_container_that_never_started() {
+        let create_fails = FakeContainers {
+            fail_create: true,
+            ..Default::default()
+        };
+        let start_fails = FakeContainers {
+            fail_start: true,
+            ..Default::default()
+        };
+
+        assert_eq!(
+            run_job(&create_fails, &spec()).await.outcome,
+            JobOutcome::NotStarted
+        );
+        let report = run_job(&start_fails, &spec()).await;
+        assert_eq!(report.outcome, JobOutcome::NotStarted);
+        assert_eq!(start_fails.calls().last().unwrap(), "remove c1");
+    }
+
+    /// Knows no images; pulls succeed unless the image starts with "missing".
+    #[derive(Default)]
+    struct FakeImages {
+        pulled: Mutex<Vec<String>>,
+    }
+
+    impl ImageStore for FakeImages {
+        async fn exists(&self, _reference: &str) -> Result<bool, crate::images::ImageError> {
+            Ok(false)
+        }
+        async fn pull(&self, reference: &str) -> Result<(), crate::images::ImageError> {
+            if reference.starts_with("missing") {
+                return Err(crate::images::ImageError::from(
+                    bollard::errors::Error::DockerResponseServerError {
+                        status_code: 404,
+                        message: "manifest unknown".into(),
+                    },
+                ));
+            }
+            self.pulled.lock().unwrap().push(reference.into());
+            Ok(())
+        }
+        async fn remove(
+            &self,
+            _reference: &str,
+        ) -> Result<crate::images::Removal, crate::images::ImageError> {
+            unreachable!("jobs never remove images")
+        }
+    }
+
+    #[tokio::test]
+    async fn executes_a_job_with_its_image() {
+        let (images, containers) = (FakeImages::default(), FakeContainers::default());
+
+        let (report, ensured) = execute(
+            &job(),
+            "node:22",
+            Ok("2.330.0".into()),
+            &images,
+            &containers,
+        )
+        .await;
+
+        assert_eq!(report.outcome, JobOutcome::Succeeded);
+        assert_eq!(ensured, Some(Ensured::Pulled));
+        assert_eq!(*images.pulled.lock().unwrap(), ["node:22"]);
+    }
+
+    #[tokio::test]
+    async fn reports_jobs_that_cannot_start() {
+        let containers = FakeContainers::default();
+        let images = FakeImages::default();
+
+        let pull_failed = execute(
+            &job(),
+            "missing:1",
+            Ok("2.330.0".into()),
+            &images,
+            &containers,
+        )
+        .await;
+        let no_runner = execute(
+            &job(),
+            "node:22",
+            Err("GitHub unreachable".into()),
+            &images,
+            &containers,
+        )
+        .await;
+        let mut unchecked = job();
+        unchecked.triggering_actor = None;
+        let refused = execute(
+            &unchecked,
+            "node:22",
+            Ok("2.330.0".into()),
+            &images,
+            &containers,
+        )
+        .await;
+
+        for (report, _) in [&pull_failed, &no_runner, &refused] {
+            assert_eq!(report.outcome, JobOutcome::NotStarted);
+        }
+        assert!(pull_failed.0.detail.starts_with("could not pull missing:1"));
+        assert_eq!(no_runner.0.detail, "GitHub unreachable");
+        assert!(refused.0.detail.contains("doesn't say who may trigger it"));
+        assert!(containers.calls().is_empty());
+    }
+
+    /// Needs a running engine that can pull from Docker Hub:
+    /// `BACKYARD_CI_ENGINE_SOCKET=/var/run/docker.sock cargo test -- --ignored real_engine_job`
+    #[tokio::test]
+    #[ignore = "needs a running container engine"]
+    async fn real_engine_job() {
+        use crate::images::{ensure, DockerImages};
+        let socket = std::env::var("BACKYARD_CI_ENGINE_SOCKET").unwrap();
+        let docker = crate::engine::connect(&socket).unwrap();
+        ensure(&DockerImages::new(docker.clone()), "busybox:1.36")
+            .await
+            .unwrap();
+        let containers = DockerContainers::new(docker.clone());
+
+        // The real entry script up to the runner, then the hook as the runner would call it
+        // for a job of another run.
+        let mut spec = container_spec(&job(), "busybox:1.36", "2.330.0").unwrap();
+        spec.command[2] = format!(
+            "set -eu\n{}\nGITHUB_RUN_ID=43 GITHUB_REPOSITORY=octo/repo GITHUB_TRIGGERING_ACTOR=octocat {HOOK_PATH}",
+            install_hook(&expected())
+        );
+
+        // Only the runner cache volume is mounted.
+        let id = containers.create(&spec).await.unwrap();
+        let inspected = docker
+            .inspect_container(
+                &id,
+                None::<bollard::query_parameters::InspectContainerOptions>,
+            )
+            .await
+            .unwrap();
+        let host = inspected.host_config.unwrap();
+        assert_eq!(host.binds.unwrap_or_default(), Vec::<String>::new());
+        let mounts = host.mounts.unwrap();
+        assert_eq!(mounts.len(), 1);
+        assert_eq!(mounts[0].source.as_deref(), Some(RUNNER_CACHE_VOLUME));
+        containers.remove(&id).await.unwrap();
+
+        let report = run_job(&containers, &spec).await;
+
+        println!("{report:?}");
+        assert_eq!(report.outcome, JobOutcome::Failed);
+        assert_eq!(report.detail, "runner exited with 1");
+        assert!(docker
+            .inspect_container(
+                &spec.name,
+                None::<bollard::query_parameters::InspectContainerOptions>
+            )
+            .await
+            .is_err());
+
+        spec.command[2] = format!(
+            "set -eu\n{}\nGITHUB_RUN_ID=42 GITHUB_REPOSITORY=octo/repo GITHUB_TRIGGERING_ACTOR=octocat {HOOK_PATH}",
+            install_hook(&expected())
+        );
+        assert_eq!(
+            run_job(&containers, &spec).await.outcome,
+            JobOutcome::Succeeded
+        );
+    }
+}

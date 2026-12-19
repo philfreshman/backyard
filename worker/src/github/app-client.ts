@@ -14,6 +14,8 @@ export interface WorkflowRun {
   event: string;
   actorId: number;
   triggeringActorId: number;
+  /** Login of whoever started this attempt; what `GITHUB_TRIGGERING_ACTOR` holds in the job. */
+  triggeringActor: string;
   repositoryId: number;
   /** `null` when the head repository is gone (e.g. a deleted fork). */
   headRepositoryId: number | null;
@@ -210,7 +212,7 @@ interface RunPayload {
   id: number;
   event: string;
   actor: { id: number };
-  triggering_actor: { id: number };
+  triggering_actor: { id: number; login: string };
   repository: { id: number };
   head_repository: { id: number } | null;
 }
@@ -220,6 +222,7 @@ const toWorkflowRun = (run: RunPayload): WorkflowRun => ({
   event: run.event,
   actorId: run.actor.id,
   triggeringActorId: run.triggering_actor.id,
+  triggeringActor: run.triggering_actor.login,
   repositoryId: run.repository.id,
   headRepositoryId: run.head_repository?.id ?? null,
 });

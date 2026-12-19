@@ -8,6 +8,7 @@ import {
   AUTH_TIMEOUT_MS,
   CloseCode,
   connectMessage,
+  type JobFinishedMessage,
   type JobMessage,
   type JobStatusMessage,
   OFFLINE_AFTER_MS,
@@ -78,6 +79,7 @@ export class DeviceSession extends DurableObject<Env> {
 
     socket.serializeAttachment({ ...connection, lastSeen: Date.now() });
     if (message.type === "ping") send(socket, { type: "pong" });
+    if (message.type === "job_finished") await this.jobFinished(message);
   }
 
   /** Completes the closing handshake the device started. */
@@ -137,6 +139,25 @@ export class DeviceSession extends DurableObject<Env> {
     await this.jobs.update(status);
     await this.scheduleCheck();
     return this.sendToDevice({ type: "job_status", ...status });
+  }
+
+  /**
+   * The device is done with a job. GitHub reports the result itself; a job the device couldn't
+   * start is still queued there, so its run is re-run on GitHub now instead of after the
+   * start timeout.
+   */
+  private async jobFinished({ jobId, outcome }: JobFinishedMessage): Promise<void> {
+    const job = await this.jobs.take(jobId);
+    if (job && outcome === "not_started") {
+      const { runId, repository, installationId } = job;
+      await this.env.RUNS.get(this.env.RUNS.idFromName(String(runId))).start({
+        runId,
+        repository,
+        installationId,
+        rerun: true,
+      });
+    }
+    await this.scheduleCheck();
   }
 
   /** Hands runs the device can't finish (offline too long, job never started) to RunRecovery. */
