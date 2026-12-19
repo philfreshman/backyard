@@ -3,9 +3,11 @@
 User guides and design notes live here. See the [root README](../README.md) for the architecture
 overview.
 
+- [Getting started](getting-started.md): link a repository and opt a workflow in
+- [Security model](security.md): which runs reach your machine, what jobs can reach there, and what the worker stores
 - [GitHub App](github-app.md): permissions, settings and how to register it
 - [Linking](linking.md): how a repository gets linked to a device, and what is stored
 - [Device connection](device-connection.md): WebSocket handshake, heartbeat, presence and job messages
 - [pick endpoint](pick.md): how a run is assigned to your device or `ubuntu-latest`
 - [Runners](runners.md): how a just-in-time runner is created for an approved job, and how runs are cancelled or re-run when it can't be
-- [Desktop app](desktop.md): device key, linking from the dashboard, online status and tray
+- [Desktop app](desktop.md): device key, linking from the dashboard, online status, tray, engine, images, jobs and caches
