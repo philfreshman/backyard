@@ -1,0 +1,63 @@
+# GitHub App
+
+backyard-ci talks to GitHub through its own GitHub App. The source of truth for its settings is
+[`worker/src/github/app-manifest.ts`](../worker/src/github/app-manifest.ts); this page explains
+them and how to register the App.
+
+## Permissions
+
+Repository permissions only. No organization or account permissions.
+
+| Permission     | Access       | Why                                                             |
+| -------------- | ------------ | --------------------------------------------------------------- |
+| Actions        | Read         | Read workflow runs; cancel refused runs and re-run offline ones |
+| Administration | Read & write | Generate just-in-time (JIT) runner configs for approved runs    |
+| Contents       | Read         | Later: parse a job's `container:` and `services:`               |
+| Metadata       | Read         | Mandatory for every GitHub App                                  |
+
+Events: `workflow_job` only.
+
+## Settings
+
+| Setting                                                | Value                                     |
+| ------------------------------------------------------ | ----------------------------------------- |
+| Webhook URL                                            | `<worker-url>/github/webhook`             |
+| Webhook secret                                         | Random, stored as `GITHUB_WEBHOOK_SECRET` |
+| Callback URL                                           | `<worker-url>/github/setup`               |
+| Setup URL                                              | `<worker-url>/github/setup`               |
+| Request user authorization (OAuth) during installation | On                                        |
+| Where can this App be installed?                       | Any account                               |
+
+With OAuth during installation enabled, GitHub sends the installer to the **callback URL** (with
+`code` and `installation_id`) instead of the setup URL. The worker exchanges the code to learn
+the installer's numeric GitHub user ID, which becomes the owner of the linked repository.
+
+## Register the App
+
+1. Deploy the worker once (`pnpm --filter @backyard-ci/worker exec wrangler deploy`) to get its
+   URL, then print the settings for it:
+
+   ```sh
+   pnpm --filter @backyard-ci/worker app-manifest https://backyard-ci.<account>.workers.dev
+   ```
+
+2. On GitHub go to **Settings → Developer settings → GitHub Apps → New GitHub App** and fill in
+   the values from the manifest (name, URLs, permissions, events, OAuth during installation).
+   Generate a random webhook secret, for example with `openssl rand -hex 32`.
+3. After creating the App, generate a client secret and a private key.
+4. Store everything as Worker secrets. Never commit them; `.dev.vars` and `*.pem` are ignored.
+
+   ```sh
+   cd worker
+   wrangler secret put GITHUB_APP_ID
+   wrangler secret put GITHUB_APP_PRIVATE_KEY < backyard-ci.private-key.pem
+   wrangler secret put GITHUB_WEBHOOK_SECRET
+   wrangler secret put GITHUB_CLIENT_ID
+   wrangler secret put GITHUB_CLIENT_SECRET
+   ```
+
+   Then delete the downloaded `.pem`. For local development copy
+   [`worker/.dev.vars.example`](../worker/.dev.vars.example) to `worker/.dev.vars`.
+
+[`loadConfig`](../worker/src/config.ts) validates these secrets and fails with the names (never
+the values) of any that are missing. The GitHub routes use it from #3 and #4 on.
