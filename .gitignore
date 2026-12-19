@@ -7,3 +7,5 @@ target/
 
 # The action runs from its committed bundle.
 !action/dist/
+.dev.vars
+*.pem
