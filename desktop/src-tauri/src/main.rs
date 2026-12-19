@@ -4,22 +4,28 @@
 mod keychain;
 mod tray;
 
-use backyard_core::connection::{self, ConnectionSettings, ConnectionStatus};
+use backyard_core::connection::{
+    self, ConnectionSettings, ConnectionStatus, RunApproval, WorkerEvent,
+};
 use backyard_core::device_key;
 use backyard_core::engine::{self, EngineChoice, EngineStatus, Platform};
+use backyard_core::images::{
+    self, DockerImages, Ensured, ImageCache, Prefetcher, Pruned, PulledImagesFile,
+};
 use backyard_core::install::InstallFlow;
 use backyard_core::linking::Linker;
 use backyard_core::links::{LinkedInstallation, LinksFile};
 use backyard_core::settings::{Settings, SettingsFile};
 use backyard_core::worker_client::{WorkerClient, DEFAULT_WORKER_URL};
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use url::Url;
 
 /// The GitHub App's URL name (github.com/apps/<slug>).
@@ -30,6 +36,9 @@ struct AppState {
     device_id: String,
     status: watch::Receiver<ConnectionStatus>,
     settings: Mutex<SettingsFile>,
+    prefetcher: Prefetcher,
+    /// The images the app pulled: the only ones it lists and prunes.
+    pulled_images: Mutex<PulledImagesFile>,
 }
 
 #[derive(Serialize)]
@@ -38,6 +47,10 @@ struct Dashboard {
     status: ConnectionStatus,
     device_id: String,
     links: Vec<LinkedInstallation>,
+    /// Default image per repository; repositories without one use `default_image`.
+    repository_images: BTreeMap<String, String>,
+    default_image: &'static str,
+    suggested_images: [&'static str; 2],
 }
 
 #[tauri::command]
@@ -46,6 +59,9 @@ fn dashboard(state: State<'_, AppState>) -> Result<Dashboard, String> {
         status: *state.status.borrow(),
         device_id: state.device_id.clone(),
         links: state.linker.links().map_err(|e| e.to_string())?,
+        repository_images: load_settings(&state)?.repository_images,
+        default_image: images::DEFAULT_IMAGE,
+        suggested_images: images::SUGGESTED_IMAGES,
     })
 }
 
@@ -100,6 +116,112 @@ async fn set_engine(
     Ok(engine::status(choice, detect_engines()).await)
 }
 
+/// Sets or clears (`None`) the default image of a linked repository.
+#[tauri::command]
+fn set_repository_image(
+    state: State<'_, AppState>,
+    repository: String,
+    image: Option<String>,
+) -> Result<BTreeMap<String, String>, String> {
+    let file = state.settings.lock().unwrap();
+    let mut settings = file.load().map_err(|e| e.to_string())?;
+    settings
+        .set_repository_image(&repository, image.as_deref())
+        .map_err(|e| e.to_string())?;
+    file.save(&settings).map_err(|e| e.to_string())?;
+    Ok(settings.repository_images)
+}
+
+#[tauri::command]
+async fn image_cache(state: State<'_, AppState>) -> Result<ImageCache, String> {
+    let pulled = load_pulled_images(&state)?;
+    docker_images(&state)?
+        .cache(&pulled)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Removes the images the app pulled that no container uses.
+#[tauri::command]
+async fn prune_images(state: State<'_, AppState>) -> Result<Pruned, String> {
+    let pulled = load_pulled_images(&state)?;
+    let (pruned, forgotten) = images::prune(&docker_images(&state)?, &pulled).await;
+    state
+        .pulled_images
+        .lock()
+        .unwrap()
+        .forget(&forgotten)
+        .map_err(|e| e.to_string())?;
+    Ok(pruned)
+}
+
+fn load_pulled_images(state: &AppState) -> Result<std::collections::BTreeSet<String>, String> {
+    state
+        .pulled_images
+        .lock()
+        .unwrap()
+        .load()
+        .map_err(|e| e.to_string())
+}
+
+/// The images of the engine chosen in Settings.
+fn docker_images(state: &AppState) -> Result<DockerImages, String> {
+    let choice = load_settings(state)?.engine;
+    let socket = engine::resolve(&choice, &detect_engines()).map_err(|e| e.to_string())?;
+    Ok(DockerImages::new(
+        engine::connect(&socket).map_err(|e| e.to_string())?,
+    ))
+}
+
+/// Pulls the image of each run `pick` approves, so the job can start right away.
+fn prepare_images(app: AppHandle, mut events: mpsc::UnboundedReceiver<WorkerEvent>) {
+    tauri::async_runtime::spawn(async move {
+        while let Some(event) = events.recv().await {
+            match event {
+                WorkerEvent::Prepare(approval) => {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(error) = prepare_image(&app, &approval).await {
+                            eprintln!(
+                                "could not pull the image for run {}: {error}",
+                                approval.run_id
+                            );
+                        }
+                    });
+                }
+            }
+        }
+    });
+}
+
+async fn prepare_image(app: &AppHandle, approval: &RunApproval) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let settings = load_settings(&state)?;
+    let image = images::choose_image(
+        approval.image.as_deref(),
+        settings
+            .repository_images
+            .get(&approval.repository)
+            .map(String::as_str),
+    );
+    let store = docker_images(&state)?;
+    let ensured = state
+        .prefetcher
+        .prepare(&store, &image)
+        .await
+        .map_err(|e| e.to_string())?;
+    if ensured == Some(Ensured::Pulled) {
+        state
+            .pulled_images
+            .lock()
+            .unwrap()
+            .record(&images::with_default_tag(&image))
+            .map_err(|e| e.to_string())?;
+        let _ = app.emit("images-changed", ());
+    }
+    Ok(())
+}
+
 fn load_settings(state: &AppState) -> Result<Settings, String> {
     state
         .settings
@@ -137,11 +259,14 @@ fn main() {
             let worker = WorkerClient::new(worker_url);
             let connect_url = worker.connect_url(&key.device_id());
             let (status_tx, status) = watch::channel(ConnectionStatus::Offline);
+            let (events_tx, events) = mpsc::unbounded_channel();
             app.manage(AppState {
                 linker: Linker::new(key.clone(), worker, InstallFlow::new(app_slug), links),
                 device_id: key.device_id(),
                 status: status.clone(),
                 settings: Mutex::new(settings),
+                prefetcher: Prefetcher::default(),
+                pulled_images: Mutex::new(PulledImagesFile::new(data_dir.join("images.json"))),
             });
 
             tauri::async_runtime::spawn(connection::run(
@@ -149,7 +274,9 @@ fn main() {
                 key,
                 ConnectionSettings::default(),
                 status_tx,
+                events_tx,
             ));
+            prepare_images(handle.clone(), events);
             report_status(handle.clone(), status, tray::Tray::build(handle)?);
 
             #[cfg(any(windows, target_os = "linux"))]
@@ -178,7 +305,10 @@ fn main() {
             unlink,
             refresh_links,
             engine_status,
-            set_engine
+            set_engine,
+            set_repository_image,
+            image_cache,
+            prune_images
         ])
         .run(tauri::generate_context!())
         .expect("error while running backyard-ci");

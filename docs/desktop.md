@@ -56,6 +56,27 @@ folder.
 The app speaks Docker API 1.41 (Docker 20.10), which all of these engines accept. An engine
 refuses clients that ask for a newer API than its own, so the newest version is not used.
 
+## Images
+
+Each job runs in a container image, chosen in this order:
+
+1. the `image` input of the `pick` step (passed on by the worker, see [pick](pick.md));
+2. the repository's default image, set next to the repository on the dashboard;
+3. `ghcr.io/catthehacker/ubuntu:act-24.04`, an Ubuntu 24.04 image with the tools `ubuntu-latest`
+   jobs usually expect (`ghcr.io/catthehacker/ubuntu:full-24.04` is suggested for more).
+
+When `pick` approves a run the worker sends `prepare`, and the app pulls that image right away,
+so the job doesn't wait for it. An image already on disk is not pulled again, and the same image
+is never pulled twice at once. A reference without tag or digest means `:latest`.
+
+The engine is usually shared with the user's own work, so the app remembers the images it pulled
+(`images.json` in its data folder) and only ever lists and removes those. An image that was
+already on disk when a run needed it is not the app's and stays.
+
+**Settings → Images** lists those images with their sizes. The total counts layers shared
+between images once per image, so the space on disk is at most that. **Prune unused** removes
+the ones no container uses; they are pulled again when needed.
+
 ## Development settings
 
 | Variable                 | Default                                         |
