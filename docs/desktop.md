@@ -31,6 +31,31 @@ The app keeps the WebSocket from [device connection](device-connection.md) open,
 **Online** once the worker has accepted the challenge. A device that was never linked can't
 connect (the worker answers `404`) and stays offline.
 
+## Container engine
+
+Jobs run on a Docker-compatible engine. **Settings → Container engine** lists the engines the
+app looks for, marks the ones it found, and checks the one in use by asking it for its version
+(shown as **Connected** or **Not reachable** with the reason).
+
+Sockets it looks for, in this order:
+
+- **OrbStack** (macOS): `~/.orbstack/run/docker.sock`
+- **Docker Desktop**: `~/.docker/run/docker.sock` (macOS), `~/.docker/desktop/docker.sock`
+  (Linux), `\\.\pipe\docker_engine` (Windows)
+- **Colima**: `~/.colima/default/docker.sock`, `~/.config/colima/default/docker.sock`
+- **Podman**: `~/.local/share/containers/podman/machine/podman.sock` and `…/machine/qemu/podman.sock`
+  (macOS), `$XDG_RUNTIME_DIR/podman/podman.sock`, `/run/podman/podman.sock` (Linux),
+  `\\.\pipe\podman-machine-default` (Windows)
+- **Docker Engine** (Linux): `/var/run/docker.sock`
+
+**Automatic** (the default) uses the first engine found in that order. Picking an engine uses its
+socket; **Custom socket** takes any path, e.g. a Podman machine socket elsewhere or a remote
+engine forwarded to a local socket. The choice is saved in `settings.json` in the app's data
+folder.
+
+The app speaks Docker API 1.41 (Docker 20.10), which all of these engines accept. An engine
+refuses clients that ask for a newer API than its own, so the newest version is not used.
+
 ## Development settings
 
 | Variable                 | Default                                         |

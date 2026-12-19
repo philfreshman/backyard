@@ -1,0 +1,75 @@
+//! The user's settings, kept in `settings.json` in the app's data folder.
+
+use crate::engine::EngineChoice;
+use crate::json_file::{self, JsonFileError};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub engine: EngineChoice,
+}
+
+pub struct SettingsFile {
+    path: PathBuf,
+}
+
+impl SettingsFile {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
+    }
+
+    /// The saved settings; defaults before the first save.
+    pub fn load(&self) -> Result<Settings, JsonFileError> {
+        Ok(json_file::read(&self.path)?.unwrap_or_default())
+    }
+
+    pub fn save(&self, settings: &Settings) -> Result<(), JsonFileError> {
+        json_file::write(&self.path, settings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::EngineKind;
+
+    #[test]
+    fn defaults_to_automatic_engine_detection() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let settings = SettingsFile::new(dir.path().join("settings.json"))
+            .load()
+            .unwrap();
+
+        assert_eq!(settings.engine, EngineChoice::Auto);
+    }
+
+    #[test]
+    fn keeps_the_engine_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = SettingsFile::new(dir.path().join("settings.json"));
+        let settings = Settings {
+            engine: EngineChoice::Engine {
+                kind: EngineKind::OrbStack,
+            },
+        };
+
+        file.save(&settings).unwrap();
+
+        assert_eq!(file.load().unwrap(), settings);
+    }
+
+    #[test]
+    fn fills_in_settings_added_later() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("settings.json"), "{}").unwrap();
+
+        let settings = SettingsFile::new(dir.path().join("settings.json"))
+            .load()
+            .unwrap();
+
+        assert_eq!(settings, Settings::default());
+    }
+}
