@@ -31,7 +31,7 @@ export function linkRoutes(deps: LinkDependencies) {
         if (installationId === undefined) throw new BadRequest("missing installation_id");
         const code = params.get("code");
         if (!code) {
-          throw new BadRequest("Please authorize Backyard when installing it, then try again.");
+          throw new BadRequest("Please authorize Backyard CI when installing it, then try again.");
         }
         // Without it the app couldn't tell its own install from one an attacker sent it to.
         const state = params.get("state");
