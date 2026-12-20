@@ -21,7 +21,7 @@ impl Tray {
             None::<&str>,
         )?;
         let open = MenuItem::with_id(app, "open", "Open dashboard", true, None::<&str>)?;
-        let quit = MenuItem::with_id(app, "quit", "Quit backyard-ci", true, None::<&str>)?;
+        let quit = MenuItem::with_id(app, "quit", "Quit Backyard", true, None::<&str>)?;
         let separator = PredefinedMenuItem::separator(app)?;
         let menu = Menu::with_items(app, &[&status, &open, &separator, &quit])?;
 
@@ -72,5 +72,5 @@ fn label(status: ConnectionStatus) -> String {
 }
 
 fn tooltip(status: ConnectionStatus) -> String {
-    format!("backyard-ci: {}", status.label())
+    format!("Backyard: {}", status.label())
 }

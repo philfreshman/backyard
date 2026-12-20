@@ -179,7 +179,7 @@ function layout(): DocumentFragment {
     </section>
     <section class="card">
       <h2>Images</h2>
-      <p class="hint">Images backyard-ci pulled for jobs. Your own images are not listed or pruned.</p>
+      <p class="hint">Images Backyard pulled for jobs. Your own images are not listed or pruned.</p>
       <p class="hint" data-images-total></p>
       <ul class="images" data-images></ul>
       <div class="actions">
