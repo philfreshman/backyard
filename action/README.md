@@ -19,7 +19,7 @@ jobs:
       runner: ${{ steps.pick.outputs.runner }}
     steps:
       - id: pick
-        uses: philfreshman/backyard-ci/action@main
+        uses: philfreshman/backyard-ci@v1
         with:
           image: ghcr.io/catthehacker/ubuntu:act-24.04 # optional
 
@@ -34,7 +34,7 @@ jobs:
 Every job that should be able to run on your device uses
 `runs-on: ${{ needs.pick.outputs.runner }}`.
 
-Which runs may use your device, and what a job can reach there: [security model](../docs/security.md).
+Which runs may use your device, and what a job can reach there: [security model](https://github.com/philfreshman/backyard/blob/main/docs/security.md).
 
 ## Inputs
 
@@ -58,11 +58,15 @@ The action never fails the job. The log line `Jobs run on ubuntu-latest (<reason
 | `timeout`                            | The worker didn't answer within `timeout-seconds`                  |
 | `worker_unreachable`, `worker_error` | The worker is down or answered with an error                       |
 | `invalid_response`                   | The worker answered with something other than this run's label     |
-| anything else                        | The worker's refusal, see [the pick endpoint](../docs/pick.md)     |
+| anything else                        | The worker's refusal, see [the pick endpoint][pick]                |
 
-## Development
+[pick]: https://github.com/philfreshman/backyard/blob/main/docs/pick.md
 
-```sh
-pnpm --filter @backyard-ci/pick-runner test
-pnpm build:action   # rebuilds dist/index.cjs, which must be committed
-```
+## Source
+
+This action is developed in [`action/` of philfreshman/backyard](https://github.com/philfreshman/backyard/tree/main/action),
+together with the worker and the desktop app. Please open issues and pull requests there.
+
+## License
+
+[MIT](LICENSE)
