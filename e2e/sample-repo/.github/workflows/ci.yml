@@ -18,7 +18,7 @@ jobs:
       runner: ${{ steps.pick.outputs.runner }}
     steps:
       - id: pick
-        uses: philfreshman/backyard-ci/action@main
+        uses: philfreshman/backyard-ci@v1
 
   test:
     needs: pick
