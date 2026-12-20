@@ -1,0 +1,16 @@
+<!-- The source of the app's icons: a dark tile on Apple's 1024 px icon grid with a prompt. The
+     other files in this folder are generated from it; "App icons" in docs/desktop.md has the
+     commands. The tray draws the same prompt in desktop/core/src/tray_icon.rs. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>backyard-ci</title>
+  <defs>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#18181b" filter="url(#shadow)"/>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="#2f2f35" stroke-width="3"/>
+  <!-- The prompt: a chevron, then the bar, ▮, as a block cursor. -->
+  <polyline points="329,372 489,512 329,652" fill="none" stroke="#6cc7ff" stroke-width="64" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="577" y="352" width="150" height="320" rx="14" fill="#6cc7ff"/>
+</svg>
