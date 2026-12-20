@@ -35,7 +35,7 @@ jobs:
       runner: ${{ steps.pick.outputs.runner }}
     steps:
       - id: pick
-        uses: philfreshman/backyard-ci/action@main
+        uses: philfreshman/backyard-ci@v1
         with:
           image: ghcr.io/catthehacker/ubuntu:act-24.04 # optional
 
