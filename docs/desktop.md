@@ -149,3 +149,18 @@ that reports them the way Docker Engine 29 does; others show "Size unknown".
 `pnpm --filter @backyard-ci/desktop tauri dev` runs the app against them. On Linux and Windows
 the `backyard-ci://` scheme is registered when the app starts; on macOS it is registered by the
 bundled app (`pnpm build:desktop`).
+
+## App icons
+
+`desktop/src-tauri/icons/icon.svg` is the source of the app's icons; the other files in that
+folder are generated from it. After changing it, render it at 1024 × 1024 with Chromium or Chrome
+and let Tauri make the rest. From `desktop/src-tauri/icons`:
+
+```sh
+chromium --headless --window-size=1024,1024 --default-background-color=00000000 \
+  --screenshot=/tmp/icon.png icon.svg
+pnpm tauri icon /tmp/icon.png --output /tmp/icons
+cp /tmp/icons/{32x32.png,128x128.png,128x128@2x.png,icon.png,icon.icns,icon.ico} .
+```
+
+Tauri also makes mobile and Windows Store icons, which the app doesn't use.
