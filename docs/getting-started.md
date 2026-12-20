@@ -9,7 +9,7 @@ your machine.
 
 1. Install and start the [desktop app](desktop.md). It lives in the tray and needs a
    Docker-compatible engine (OrbStack, Docker Desktop, Colima, Podman or Docker Engine).
-2. On the dashboard, choose **Link repository**. GitHub opens the backyard-ci App's install
+2. On the dashboard, choose **Link repository**. GitHub opens the Backyard App's install
    page. Install it on the repositories that may run on this machine.
 3. GitHub sends you back to the app, which confirms the link. The repositories appear on the
    dashboard. Details: [linking](linking.md).

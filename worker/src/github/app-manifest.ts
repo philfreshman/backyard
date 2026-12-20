@@ -1,5 +1,5 @@
 /**
- * GitHub App manifest for backyard-ci.
+ * GitHub App manifest for Backyard.
  * See https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest
  */
 export interface AppManifest {
@@ -17,7 +17,7 @@ export interface AppManifest {
 export const WEBHOOK_PATH = "/github/webhook";
 export const SETUP_PATH = "/github/setup";
 
-export function appManifest(workerUrl: string, name = "backyard-ci"): AppManifest {
+export function appManifest(workerUrl: string, name = "Backyard"): AppManifest {
   const base = new URL(workerUrl);
   if (base.protocol !== "https:") throw new Error(`worker URL must use https: ${workerUrl}`);
   const origin = base.href.replace(/\/+$/, "");

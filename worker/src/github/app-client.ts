@@ -53,7 +53,7 @@ export interface AppCredentials {
 
 type Fetch = typeof fetch;
 
-/** Calls the GitHub API as the backyard-ci App. */
+/** Calls the GitHub API as the Backyard App. */
 export class GitHubAppClient {
   private signingKey?: Promise<CryptoKey>;
 

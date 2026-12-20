@@ -32,8 +32,8 @@ use tauri_plugin_opener::OpenerExt;
 use tokio::sync::{mpsc, watch};
 use url::Url;
 
-/// The GitHub App's URL name (github.com/apps/<slug>).
-const DEFAULT_APP_SLUG: &str = "backyard-ci";
+/// The GitHub App's URL name (github.com/apps/<slug>). GitHub derives it from the App's name, Backyard.
+const DEFAULT_APP_SLUG: &str = "backyard";
 
 struct AppState {
     linker: Linker,
