@@ -56,7 +56,7 @@ Each run is handled by its own `RunRecovery` Durable Object. It cancels first, t
 re-run with backoff until the cancelled run has finished (at most 20 attempts per step). It
 remembers the run for 24 hours, so the worker re-runs a run at most once: no re-run loops.
 
-Refused runs are only cancelled. The run's page shows it was cancelled by the backyard-ci App.
+Refused runs are only cancelled. The run's page shows it was cancelled by the Backyard App.
 (A check run with a written explanation would need the App's `checks: write` permission.)
 
 ### Re-runs by someone else
