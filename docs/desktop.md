@@ -31,6 +31,11 @@ The app keeps the WebSocket from [device connection](device-connection.md) open,
 **Online** once the worker has accepted the challenge. A device that was never linked can't
 connect (the worker answers `404`) and stays offline.
 
+The tray icon is the app icon's prompt, `>▮`. Its bar is filled while the device is online and
+hollow while it is offline. On macOS the system colours it to suit the menu bar; on Windows and
+Linux it is sky blue. It is drawn in `desktop/core/src/tray_icon.rs`, so there are no image files
+for it.
+
 ## Container engine
 
 Jobs run on a Docker-compatible engine. **Settings → Container engine** lists the engines the
