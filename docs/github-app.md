@@ -4,7 +4,7 @@ backyard-ci talks to GitHub through its own GitHub App. The source of truth for 
 [`worker/src/github/app-manifest.ts`](../worker/src/github/app-manifest.ts); this page explains
 them and how to register the App.
 
-The App is registered as [backyard-ci](https://github.com/apps/backyard-ci). Its `<worker-url>` is
+The App is registered as [Backyard](https://github.com/apps/backyard). Its `<worker-url>` is
 `https://backyard-ci.philipswiezak.workers.dev`.
 
 ## Permissions
@@ -61,6 +61,20 @@ the installer's numeric GitHub user ID, which becomes the owner of the linked re
 
    Then delete the downloaded `.pem`. For local development copy
    [`worker/.dev.vars.example`](../worker/.dev.vars.example) to `worker/.dev.vars`.
+5. Give the App the desktop app's logo (the manifest can't carry one): in the App's settings,
+   under **Display information**, upload
+   [`github-app-logo.png`](../desktop/src-tauri/icons/github-app-logo.png) and set the badge
+   background colour to `#18181b`.
 
 [`loadConfig`](../worker/src/config.ts) validates these secrets and fails with the names (never
 the values) of any that are missing. The GitHub routes use it from #3 and #4 on.
+
+## GitHub App logo
+
+[`github-app-logo.svg`](../desktop/src-tauri/icons/github-app-logo.svg) is the source of the
+logo. After changing it, render it again from `desktop/src-tauri/icons`:
+
+```sh
+chromium --headless --window-size=1024,1024 --screenshot="$PWD/github-app-logo.png" \
+  "file://$PWD/github-app-logo.svg"
+```

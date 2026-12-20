@@ -31,12 +31,12 @@ export function linkRoutes(deps: LinkDependencies) {
         if (installationId === undefined) throw new BadRequest("missing installation_id");
         const code = params.get("code");
         if (!code) {
-          throw new BadRequest("Please authorize backyard-ci when installing it, then try again.");
+          throw new BadRequest("Please authorize Backyard when installing it, then try again.");
         }
         // Without it the app couldn't tell its own install from one an attacker sent it to.
         const state = params.get("state");
         if (!state || !STATE.test(state)) {
-          throw new BadRequest("Start linking from the backyard-ci app.");
+          throw new BadRequest("Start linking from the Backyard app.");
         }
 
         const { nonce } = await startLink({ installationId, code }, deps);

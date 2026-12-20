@@ -63,7 +63,7 @@ docker ps -a --filter label=dev.backyard-ci.run-id
 
 ### B. Device offline goes to ubuntu-latest
 
-1. Quit the app (tray › **Quit backyard-ci**), then push a commit.
+1. Quit the app (tray › **Quit Backyard**), then push a commit.
 2. Expected:
    - [ ] `pick` says `ubuntu-latest (device_offline)`, and `test` runs on a GitHub-hosted runner.
 3. Start the app again.

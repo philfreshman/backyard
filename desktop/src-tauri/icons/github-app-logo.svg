@@ -1,0 +1,11 @@
+<!-- The GitHub App's logo: the app icon's prompt on a square that the tile's colour fills to the
+     edge. GitHub crops App logos into a circle, so the rounded tile, border and shadow of icon.svg
+     would leave a thin ring of badge colour around a small icon. "GitHub App logo" in
+     docs/github-app.md has the commands to render it. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Backyard</title>
+  <rect width="1024" height="1024" fill="#18181b"/>
+  <!-- Same prompt and position as icon.svg; it stays well inside the circle GitHub shows. -->
+  <polyline points="329,372 489,512 329,652" fill="none" stroke="#6cc7ff" stroke-width="64" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="577" y="352" width="150" height="320" rx="14" fill="#6cc7ff"/>
+</svg>
