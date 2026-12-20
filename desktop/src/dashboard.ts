@@ -65,7 +65,7 @@ function layout(deviceId: string): DocumentFragment {
   const template = document.createElement("template");
   template.innerHTML = `
     <aside class="sidebar">
-      <div class="brand">backyard-ci</div>
+      <div class="brand">Backyard</div>
       <nav>
         <a class="nav active" href="#dashboard" data-nav="dashboard">Dashboard</a>
         <a class="nav" href="#settings" data-nav="settings">Settings</a>
