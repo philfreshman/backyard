@@ -15,8 +15,8 @@ describe("appManifest", () => {
     });
   });
 
-  it("names the App Backyard", () => {
-    expect(manifest.name).toBe("Backyard");
+  it("names the App Backyard CI", () => {
+    expect(manifest.name).toBe("Backyard CI");
   });
 
   it("subscribes only to workflow_job events", () => {
