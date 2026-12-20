@@ -16,7 +16,8 @@ type Fetch = typeof fetch;
 export class GitHubOAuth {
   constructor(
     private readonly credentials: OAuthCredentials,
-    private readonly fetchFn: Fetch = fetch,
+    // Wrapped, because Workers' `fetch` throws when called as a method of another object.
+    private readonly fetchFn: Fetch = (input, init) => fetch(input, init),
   ) {}
 
   /**

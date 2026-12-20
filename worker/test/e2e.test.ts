@@ -9,6 +9,7 @@ import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OFFLINE_GRACE_MS } from "../src/jobs/active-jobs";
 import { connectAuthenticated, deviceSession, registeredDevice } from "./support/device-socket";
+import { mockGlobalFetch } from "./support/global-fetch";
 import { createRsaKey, type RsaKey } from "./support/rsa";
 import { sign } from "./support/sign";
 
@@ -91,9 +92,7 @@ let github: FakeGitHub;
 beforeEach(async () => {
   oidcKey ??= await createRsaKey("actions-key");
   github = new FakeGitHub(oidcKey);
-  vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
-    github.handle(new Request(input, init)),
-  );
+  mockGlobalFetch((input, init) => github.handle(new Request(input, init)));
 });
 
 afterEach(() => {

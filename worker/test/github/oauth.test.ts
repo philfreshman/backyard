@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { GitHubOAuth, InstallerNotVerifiedError } from "../../src/github/oauth";
+import { mockGlobalFetch } from "../support/global-fetch";
 
 const credentials = { clientId: "Iv23abc", clientSecret: "client-secret" };
 
@@ -33,12 +34,22 @@ const happyGitHub = (installationIds: number[] = [555]) =>
     [installationsPage(1)]: { body: { installations: installationIds.map((id) => ({ id })) } },
   });
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 describe("GitHubOAuth.resolveInstaller", () => {
   it("returns the numeric user ID of the installer", async () => {
     const github = happyGitHub();
     const oauth = new GitHubOAuth(credentials, github.fetch);
 
     expect(await oauth.resolveInstaller("code-123", 555)).toBe(1001);
+  });
+
+  it("uses the global fetch by default", async () => {
+    mockGlobalFetch(happyGitHub().fetch);
+
+    expect(await new GitHubOAuth(credentials).resolveInstaller("code-123", 555)).toBe(1001);
   });
 
   it("exchanges the code with the App's client credentials", async () => {
