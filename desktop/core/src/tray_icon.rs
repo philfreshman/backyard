@@ -145,7 +145,13 @@ mod tests {
     /// The alpha of each pixel, row after row.
     fn alphas(status: ConnectionStatus) -> Vec<Vec<u8>> {
         let image = draw(status, TEMPLATE_INK);
-        let alphas: Vec<u8> = image.rgba.chunks_exact(4).map(|pixel| pixel[3]).collect();
+        let alphas: Vec<u8> = image
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|pixel| pixel[3])
+            .collect();
         alphas
             .chunks_exact(image.width as usize)
             .map(<[u8]>::to_vec)
@@ -189,7 +195,12 @@ mod tests {
         for ink in [TEMPLATE_INK, PROMPT_INK] {
             let image = draw(ConnectionStatus::Online, ink);
             assert!(!image.rgba.is_empty());
-            assert!(image.rgba.chunks_exact(4).all(|pixel| pixel[..3] == ink));
+            assert!(image
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[..3] == ink));
         }
     }
 
