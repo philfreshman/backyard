@@ -1,6 +1,7 @@
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { decodeBase64Url } from "../../src/encoding";
 import { GitHubAppClient } from "../../src/github/app-client";
+import { mockGlobalFetch } from "../support/global-fetch";
 import { createRsaKey, type RsaKey } from "../support/rsa";
 
 const NOW = 1_800_000_000_000;
@@ -8,6 +9,10 @@ let key: RsaKey;
 
 beforeAll(async () => {
   key = await createRsaKey();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 const runPayload = {
@@ -75,6 +80,13 @@ describe("GitHubAppClient.fetchRun", () => {
         headRepositoryId: 7,
       },
     });
+  });
+
+  it("uses the global fetch by default", async () => {
+    mockGlobalFetch(fakeGitHub().fetchFn);
+    const app = new GitHubAppClient({ appId: "123", privateKey: key.pkcs1Pem });
+
+    expect(await app.fetchRun("octo/repo", 42)).toMatchObject({ installationId: 555 });
   });
 
   it.each([
