@@ -25,7 +25,7 @@ export function appManifest(workerUrl: string, name = "backyard-ci"): AppManifes
 
   return {
     name,
-    url: "https://github.com/philfreshman/backyard-ci",
+    url: "https://github.com/philfreshman/backyard",
     public: true,
     hook_attributes: { url: `${origin}${WEBHOOK_PATH}`, active: true },
     setup_url: setupUrl,
