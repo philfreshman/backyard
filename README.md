@@ -33,10 +33,12 @@ backyard-ci checks who triggered a run, not who wrote the code.
 | Path       | What                                                 | Stack                                         |
 | ---------- | ---------------------------------------------------- | --------------------------------------------- |
 | `worker/`  | Webhook receiver, linking, `pick` endpoint, presence | Cloudflare Worker + Durable Object (Wrangler) |
-| `action/`  | `backyard-ci/pick-runner` GitHub Action              | TypeScript, bundled with esbuild              |
+| `action/`  | Source of the [pick-runner action][action]           | TypeScript, bundled with esbuild              |
 | `desktop/` | Tray app and dashboard; `core/` holds GUI-free logic | Tauri 2 (Rust) + Vite web UI                  |
 | `docs/`    | User and design docs                                 | Markdown                                      |
 | `e2e/`     | Sample repository for the end-to-end test            | GitHub Actions workflows                      |
+
+[action]: https://github.com/philfreshman/backyard-ci
 
 ## Development
 
