@@ -15,6 +15,10 @@ describe("appManifest", () => {
     });
   });
 
+  it("names the App Backyard", () => {
+    expect(manifest.name).toBe("Backyard");
+  });
+
   it("subscribes only to workflow_job events", () => {
     expect(manifest.default_events).toEqual(["workflow_job"]);
   });
