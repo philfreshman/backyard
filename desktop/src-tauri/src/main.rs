@@ -32,7 +32,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Notify};
 use url::Url;
 
 /// The GitHub App's URL name (github.com/apps/<slug>). GitHub derives it from the App's name,
@@ -52,6 +52,8 @@ struct AppState {
     workspaces: WorkspaceLeases,
     /// Reports for the worker, sent once the device is online.
     to_worker: mpsc::UnboundedSender<DeviceMessage>,
+    /// Ends the wait before the next connection attempt.
+    connect_now: Arc<Notify>,
 }
 
 #[derive(Serialize)]
@@ -290,6 +292,9 @@ fn handle_worker_events(app: AppHandle, mut events: mpsc::UnboundedReceiver<Work
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move { run_job(&app, job).await });
                 }
+                WorkerEvent::Ready { .. }
+                | WorkerEvent::RunRefused(_)
+                | WorkerEvent::JobStatus(_) => {}
             }
         }
     });
@@ -423,6 +428,7 @@ fn main() {
             let (status_tx, status) = watch::channel(ConnectionStatus::Offline);
             let (events_tx, events) = mpsc::unbounded_channel();
             let (to_worker, outgoing) = mpsc::unbounded_channel();
+            let connect_now = Arc::new(Notify::new());
             app.manage(AppState {
                 linker: Linker::new(key.clone(), worker, InstallFlow::new(app_slug), links),
                 device_id: key.device_id(),
@@ -433,6 +439,7 @@ fn main() {
                 runner_versions: RunnerVersions::new(Url::parse(LATEST_RELEASE_URL)?),
                 workspaces: WorkspaceLeases::default(),
                 to_worker,
+                connect_now: connect_now.clone(),
             });
 
             tauri::async_runtime::spawn(connection::run(
@@ -442,6 +449,7 @@ fn main() {
                 status_tx,
                 events_tx,
                 outgoing,
+                connect_now,
             ));
             handle_worker_events(handle.clone(), events);
             report_status(handle.clone(), status, tray::Tray::build(handle)?);
@@ -505,13 +513,10 @@ fn complete_links(app: &AppHandle, urls: Vec<Url>) {
     for url in urls {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            let result = app
-                .state::<AppState>()
-                .linker
-                .complete(url.as_str(), now_ms())
-                .await;
-            match result {
+            let state = app.state::<AppState>();
+            match state.linker.complete(url.as_str(), now_ms()).await {
                 Ok(links) => {
+                    state.connect_now.notify_one();
                     let _ = app.emit("links-changed", links);
                 }
                 Err(error) => {
