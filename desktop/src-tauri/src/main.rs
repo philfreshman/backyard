@@ -4,10 +4,11 @@
 mod keychain;
 mod tray;
 
+use backyard_core::activity::{Activity, InProgress, Work};
 use backyard_core::cache::{self, CacheGroup, CacheSizes, Cleared, DockerCaches, WorkspaceLeases};
 use backyard_core::connection::{
-    self, ConnectionSettings, ConnectionStatus, DeviceMessage, JobAssignment, RunApproval,
-    WorkerEvent,
+    self, ConnectionSettings, ConnectionStatus, DeviceMessage, JobAssignment, Outgoing,
+    RunApproval, WorkerEvent,
 };
 use backyard_core::device_key;
 use backyard_core::engine::{self, EngineChoice, EngineId, EngineKind, EngineStatus, Platform};
@@ -67,7 +68,9 @@ struct AppState {
     /// Which repositories' work folder volumes a running job uses.
     workspaces: WorkspaceLeases,
     /// Reports for the worker, sent once the device is online.
-    to_worker: mpsc::UnboundedSender<DeviceMessage>,
+    to_worker: mpsc::UnboundedSender<Outgoing>,
+    /// What a restart for an update has to wait for.
+    activity: Activity,
     /// Ends the wait before the next connection attempt.
     connect_now: Arc<Notify>,
 }
@@ -108,6 +111,7 @@ async fn unlink(
     state: State<'_, AppState>,
     installation_id: u64,
 ) -> Result<Vec<LinkedInstallation>, String> {
+    let _work = state.activity.begin(Work::Request);
     let links = state
         .linker
         .unlink(installation_id, now_ms())
@@ -157,6 +161,7 @@ fn choose_guide_repository(
 /// Downloads the default image unless it is there. The guide shows how far it is.
 #[tauri::command]
 async fn fetch_default_image(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let _work = state.activity.begin(Work::ImageDownload);
     let engine = engine_in_use(&state).await?;
     let store = DockerImages::new(engine.docker);
     let ensured = state
@@ -178,7 +183,8 @@ fn engine_options() -> Vec<EngineOption> {
 
 /// Starts an installed engine. Only ever called when the user asks for it.
 #[tauri::command]
-async fn start_engine(kind: EngineKind) -> Result<(), String> {
+async fn start_engine(state: State<'_, AppState>, kind: EngineKind) -> Result<(), String> {
+    let _work = state.activity.begin(Work::EngineStart);
     engine_start::start_command(&Platform::current(), kind, |path| Path::new(path).exists())
         .ok_or_else(|| format!("{} can't be started from here", kind.label()))?
         .run()
@@ -299,6 +305,7 @@ async fn start_pull_request_sign_in(state: State<'_, AppState>) -> Result<String
 /// Ends when the user has typed the code on GitHub, or gave up.
 #[tauri::command]
 async fn finish_pull_request_sign_in(state: State<'_, AppState>) -> Result<SignInEnd, String> {
+    let _work = state.activity.begin(Work::Request);
     let sign_in = state.pull_requests.sign_in().map_err(|e| e.to_string())?;
     sign_in.finish(now_ms).await.map_err(|e| e.to_string())
 }
@@ -339,6 +346,7 @@ async fn open_pull_request(
     choice: WorkflowChoice,
     version: String,
 ) -> Result<PullRequestAnswer, String> {
+    let _work = state.activity.begin(Work::Request);
     state
         .linker
         .require_linked(&choice)
@@ -410,6 +418,7 @@ async fn image_cache(state: State<'_, AppState>) -> Result<ImageCache, String> {
 /// Removes the images the app pulled that no container uses.
 #[tauri::command]
 async fn prune_images(state: State<'_, AppState>) -> Result<Pruned, String> {
+    let _work = state.activity.begin(Work::Request);
     let engine = engine_in_use(&state).await?;
     let id = engine.id?;
     let pulled = load_pulled_images(&state, &id)?;
@@ -439,6 +448,7 @@ async fn cache_sizes(state: State<'_, AppState>) -> Result<CacheSizes, String> {
 /// Removes a group's cache volumes, except those a running job uses.
 #[tauri::command]
 async fn clear_cache(state: State<'_, AppState>, group: CacheGroup) -> Result<Cleared, String> {
+    let _work = state.activity.begin(Work::Request);
     let docker = engine::connect(&engine_socket(&state).await?).map_err(|e| e.to_string())?;
     cache::clear(&DockerCaches::new(docker), group)
         .await
@@ -484,10 +494,15 @@ fn handle_worker_events(app: AppHandle, mut events: mpsc::UnboundedReceiver<Work
         while let Some(event) = events.recv().await {
             app.state::<AppState>().guide.on_event(&event);
             announce_guide(&app);
+            // Work counts from here on, not from when its task starts: the next event may be the
+            // worker's word that nothing is left to do.
+            let activity = &app.state::<AppState>().activity;
             match event {
                 WorkerEvent::Prepare(approval) => {
+                    let work = activity.begin(Work::ImageDownload);
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move {
+                        let _work = work;
                         if let Err(error) = prepare_image(&app, &approval).await {
                             eprintln!(
                                 "could not pull the image for run {}: {error}",
@@ -497,13 +512,15 @@ fn handle_worker_events(app: AppHandle, mut events: mpsc::UnboundedReceiver<Work
                     });
                 }
                 WorkerEvent::Job(job) => {
+                    let work = activity.begin(Work::Job);
                     let app = app.clone();
-                    tauri::async_runtime::spawn(async move { run_job(&app, job).await });
+                    tauri::async_runtime::spawn(async move { run_job(&app, job, work).await });
                 }
                 // The guide has taken these in.
                 WorkerEvent::Ready { .. }
                 | WorkerEvent::RunRefused(_)
-                | WorkerEvent::JobStatus(_) => {}
+                | WorkerEvent::JobStatus(_)
+                | WorkerEvent::PauseState(_) => {}
             }
         }
     });
@@ -547,8 +564,8 @@ fn record_pulled_image(app: &AppHandle, engine: Result<EngineId, String>, image:
     let _ = app.emit("images-changed", ());
 }
 
-/// Runs one job in its container and tells the worker how it ended.
-async fn run_job(app: &AppHandle, job: JobAssignment) {
+/// Runs one job in its container and tells the worker how it ended. `work` is the job itself.
+async fn run_job(app: &AppHandle, job: JobAssignment, work: InProgress) {
     let state = app.state::<AppState>();
     let report = match (load_settings(&state), engine_in_use(&state).await) {
         (Ok(settings), Ok(EngineInUse { docker, id })) => {
@@ -595,12 +612,17 @@ async fn run_job(app: &AppHandle, job: JobAssignment) {
         .guide
         .job_ended(job.run_id, job.job_id, report.outcome, &report.detail);
     announce_guide(app);
-    let _ = state.to_worker.send(DeviceMessage::JobFinished {
+    let finished = DeviceMessage::JobFinished {
         run_id: job.run_id,
         job_id: job.job_id,
         outcome: report.outcome,
         detail: Some(report.detail),
-    });
+    };
+    let _ = state
+        .to_worker
+        .send(Outgoing::report(finished, &state.activity));
+    // The report counts before the job stops counting, so the app is never idle in between.
+    drop(work);
 }
 
 fn load_settings(state: &AppState) -> Result<Settings, String> {
@@ -672,6 +694,7 @@ fn main() {
                 runner_versions: RunnerVersions::new(Url::parse(LATEST_RELEASE_URL)?),
                 workspaces: WorkspaceLeases::default(),
                 to_worker,
+                activity: Activity::default(),
                 connect_now: connect_now.clone(),
             });
 
@@ -765,6 +788,7 @@ fn complete_links(app: &AppHandle, urls: Vec<Url>) {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             let state = app.state::<AppState>();
+            let _work = state.activity.begin(Work::Request);
             match state.linker.complete(url.as_str(), now_ms()).await {
                 Ok(links) => {
                     state.connect_now.notify_one();
