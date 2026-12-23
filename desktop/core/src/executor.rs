@@ -362,7 +362,7 @@ pub async fn execute(
             )
         }
     };
-    let ensured = match ensure(engine.images, image).await {
+    let ensured = match ensure(engine.images, image, &|_| {}).await {
         Ok(ensured) => ensured,
         Err(error) => {
             return (
@@ -974,7 +974,11 @@ mod tests {
         async fn exists(&self, _reference: &str) -> Result<bool, crate::images::ImageError> {
             Ok(false)
         }
-        async fn pull(&self, reference: &str) -> Result<(), crate::images::ImageError> {
+        async fn pull(
+            &self,
+            reference: &str,
+            _: &crate::image_download::OnProgress<'_>,
+        ) -> Result<(), crate::images::ImageError> {
             if reference.starts_with("missing") {
                 return Err(crate::images::ImageError::from(
                     bollard::errors::Error::DockerResponseServerError {
@@ -1196,7 +1200,7 @@ mod tests {
         use crate::images::{ensure, DockerImages};
         let socket = std::env::var("BACKYARD_CI_ENGINE_SOCKET").unwrap();
         let docker = crate::engine::connect(&socket).unwrap();
-        ensure(&DockerImages::new(docker.clone()), "busybox:1.36")
+        ensure(&DockerImages::new(docker.clone()), "busybox:1.36", &|_| {})
             .await
             .unwrap();
         let containers = DockerContainers::new(docker.clone());

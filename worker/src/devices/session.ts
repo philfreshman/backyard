@@ -8,12 +8,14 @@ import {
   AUTH_TIMEOUT_MS,
   CloseCode,
   connectMessage,
+  FEATURES,
   type JobFinishedMessage,
   type JobMessage,
   type JobStatusMessage,
   OFFLINE_AFTER_MS,
   parseDeviceMessage,
   type RunApproval,
+  type RunRefusal,
   type WorkerMessage,
 } from "./protocol";
 
@@ -71,7 +73,7 @@ export class DeviceSession extends DurableObject<Env> {
       }
       this.closeOthers(socket);
       socket.serializeAttachment({ ...connection, authenticated: true, lastSeen: Date.now() });
-      send(socket, { type: "ready" });
+      send(socket, { type: "ready", features: FEATURES });
       await this.checkJobs();
       await this.scheduleCheck();
       return;
@@ -110,6 +112,11 @@ export class DeviceSession extends DurableObject<Env> {
     await this.approvals.add(approval);
     this.sendToDevice({ type: "prepare", ...approval });
     await this.scheduleCheck();
+  }
+
+  /** Tells the device why a run went to GitHub. Nothing is stored: an offline device misses it. */
+  async runRefused(refusal: RunRefusal): Promise<void> {
+    this.sendToDevice({ type: "run_refused", ...refusal });
   }
 
   /** The approval for a run, if `pick` approved it for this device and it hasn't expired. */

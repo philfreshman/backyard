@@ -52,6 +52,21 @@ or
 Other fallbacks: `missing_token`, `invalid_token`, `invalid_request` and `error` (anything
 unexpected, such as GitHub being unreachable).
 
+## Telling the device
+
+If the run's repository is linked and the device is connected, the device gets
+`{"type":"run_refused","runId","repository","reason"}`, so the app can say why the run went to
+GitHub ([setup guide](setup-guide.md)). It names neither who started the run nor anything else about
+it. The worker stores nothing for this, so a device that is offline never hears of it.
+
+Not every run can be explained this way:
+
+- `not_linked`: there is no device to tell. `run_mismatch`: it isn't clear whose run it is.
+- `device_offline`: the device can't be reached.
+- `missing_token`, `invalid_token`, `invalid_request` and `error`: the worker doesn't know, or can't
+  prove, which run is asking.
+- The run never asked, for example because its `pick` job failed or has no `id-token: write`.
+
 ## Approval
 
 An approved run is recorded in the device's `DeviceSession` for 24 hours (GitHub's queue

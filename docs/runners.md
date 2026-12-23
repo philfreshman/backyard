@@ -30,7 +30,9 @@ The JIT config is a credential for that one runner. The worker passes it straigh
 and never stores or logs it.
 
 Every `workflow_job` event (queued, in progress, completed) is also forwarded to the device as
-`job_status`.
+`job_status`. For a completed job it carries GitHub's result as `conclusion`, such as `success` or
+`failure`. That is the job's real result: GitHub's runner exits with 0 even when the job failed, so
+`outcome` in `job_finished` only says whether the runner ran.
 
 ## No job waits for a runner
 

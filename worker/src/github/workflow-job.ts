@@ -11,6 +11,8 @@ export interface WorkflowJobEvent {
   /** 1 for the first attempt, higher for re-runs. */
   runAttempt: number;
   runnerLabel: string;
+  /** GitHub's result of a completed job, e.g. `success` or `failure`. */
+  conclusion?: string;
   repository: { id: number; fullName: string };
   installationId: number;
 }
@@ -58,6 +60,7 @@ export function parseWorkflowJobEvent(
     runAttempt:
       job.run_attempt === undefined ? 1 : integer(job.run_attempt, "workflow_job.run_attempt"),
     runnerLabel,
+    ...(typeof job.conclusion === "string" ? { conclusion: job.conclusion } : {}),
     repository: {
       id: integer(repository.id, "repository.id"),
       fullName: text(repository.full_name, "repository.full_name"),
