@@ -22,6 +22,7 @@ is done by [`release.yml`](../.github/workflows/release.yml).
 
 4. Watch the **Release** run in the Actions tab. Most of the time goes into the builds and into
    waiting for Apple. The first check of a new app can take Apple much longer than later ones.
+5. After the first normal release only: [switch the website to its downloads](website.md#after-the-first-release).
 
 To try a release first, use a version like `0.1.0-beta.1` (tag `v0.1.0-beta.1`). It is published
 as a pre-release, so the download links in [getting started](getting-started.md) don't change and
