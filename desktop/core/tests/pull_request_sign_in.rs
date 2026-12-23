@@ -183,6 +183,22 @@ async fn uses_a_token_until_shortly_before_it_expires() {
 }
 
 #[tokio::test]
+async fn renews_only_once_when_two_ask_at_the_same_time() {
+    let github = Github::start().await;
+    let sign_in = github.signed_in().await;
+    github
+        .token_answers(RENEWAL_GRANT, 1, tokens("second"))
+        .await;
+
+    let later = NOW + 9 * HOUR;
+    let (one, two) = tokio::join!(sign_in.token(later), sign_in.token(later));
+
+    for token in [one, two] {
+        assert_eq!(token.unwrap().unwrap().expose(), "second pass");
+    }
+}
+
+#[tokio::test]
 async fn is_signed_out_when_github_no_longer_renews() {
     let github = Github::start().await;
     let sign_in = github.signed_in().await;
