@@ -61,6 +61,10 @@ class FakeApi extends FakePullRequests implements DesktopApi, EngineApi, GuideAp
   }));
   proposeWorkflow = vi.fn(async () => Promise.reject("not expected"));
   editWorkflowOnGithub = vi.fn(async () => Promise.reject("not expected"));
+  previewForClaude = vi.fn(async () => Promise.reject("not expected"));
+  askClaude = vi.fn(async () => Promise.reject("not expected"));
+  cancelClaude = vi.fn(async () => {});
+  editClaudeProposalOnGithub = vi.fn(async () => Promise.reject("not expected"));
   createWorkflowOnGithub = vi.fn(async () => Promise.reject("not expected"));
   startLink = vi.fn(async () => {});
   unlink = vi.fn(async (installationId: number) => {

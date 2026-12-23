@@ -9,6 +9,7 @@ import type {
   WorkflowFileCheck,
 } from "../src/api";
 import { type SetupApi, setupView } from "../src/workflow-setup";
+import { claudeApi } from "./support/claude";
 import { pullRequestApi } from "./support/pull-requests";
 
 const FILE: WorkflowFileCheck = {
@@ -19,6 +20,7 @@ const FILE: WorkflowFileCheck = {
 
 const proposal = (version: string, line = "needs: pick"): SetupAnswer => ({
   version,
+  claudeCanTry: false,
   outcome: {
     proposal: {
       text: "new file",
@@ -36,6 +38,7 @@ function fakeApi() {
     })),
     openOnGithub: vi.fn<SetupApi["openOnGithub"]>(async () => {}),
     ...pullRequestApi(),
+    ...claudeApi(),
   };
 }
 

@@ -1,4 +1,5 @@
 import type {
+  ClaudeApi,
   ChosenRepository,
   ConnectionStatus,
   DesktopApi,
@@ -34,6 +35,7 @@ import { Poller } from "./polling";
 export type SetupGuideApi = GuideApi &
   Pick<EngineApi, "engineStatus" | "setEngine"> &
   PullRequestApi &
+  ClaudeApi &
   Pick<
     DesktopApi,
     | "startLink"

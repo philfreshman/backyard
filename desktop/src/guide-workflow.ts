@@ -1,7 +1,7 @@
 import type { ChosenRepository, RepositoryCheck, WorkflowFileCheck } from "./api";
 import { actionButton, paragraph } from "./guide-parts";
 import { type StarterApi, starterView } from "./starter-workflow";
-import { type SetupApi, setupView } from "./workflow-setup";
+import { canBeTicked, type SetupApi, setupView } from "./workflow-setup";
 import { summaryText } from "./workflow-texts";
 import { fileDetails } from "./workflows";
 
@@ -73,7 +73,7 @@ function checkResult(
 }
 
 const hasAvailableJob = ({ setup }: WorkflowFileCheck) =>
-  setup?.refusal === null && setup.jobs.some(({ choice }) => choice === "available");
+  setup?.refusal === null && setup.jobs.some(({ choice }) => canBeTicked(choice));
 
 /** For a repository without any workflow. */
 function noWorkflow(

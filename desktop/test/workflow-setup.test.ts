@@ -10,6 +10,7 @@ import type {
   WorkflowFileCheck,
 } from "../src/api";
 import { type SetupApi, setupView } from "../src/workflow-setup";
+import { claudeApi } from "./support/claude";
 import { pullRequestApi } from "./support/pull-requests";
 
 const refusal = (overrides: Partial<Refusal>): Refusal => ({
@@ -33,6 +34,7 @@ const file = (setup: SetupOptions | null, jobs: JobCheck[] = []): WorkflowFileCh
 
 const proposal = (version = "v1", newLine = "    needs: pick"): SetupAnswer => ({
   version,
+  claudeCanTry: false,
   outcome: {
     proposal: {
       text: "new file",
@@ -57,7 +59,7 @@ beforeEach(() => {
   edit = vi.fn<SetupApi["editWorkflowOnGithub"]>(async () => ({ opened: { isEditor: true } }));
 });
 
-const withoutPullRequests = { ...pullRequestApi(), openOnGithub: async () => {} };
+const withoutPullRequests = { ...pullRequestApi(), ...claudeApi(), openOnGithub: async () => {} };
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function show(shown: WorkflowFileCheck): HTMLElement {
@@ -183,6 +185,7 @@ describe("the proposal", () => {
   it("says why there is none, and offers nothing to copy", async () => {
     propose.mockResolvedValue({
       version: "v1",
+      claudeCanTry: false,
       outcome: {
         refused: refusal({
           code: "still_has_problems",
@@ -305,7 +308,13 @@ describe("handing the file over", () => {
     ["the button for the new change", { outdated: proposal("v2") }, COPY],
     [
       "the button for another try",
-      { outdated: { version: "v2", outcome: { refused: refusal({ code: "unknown_job" }) } } },
+      {
+        outdated: {
+          version: "v2",
+          claudeCanTry: false,
+          outcome: { refused: refusal({ code: "unknown_job" }) },
+        },
+      },
       PROPOSE,
     ],
   ])("puts the keyboard focus on %s when the old one is gone", async (_case, handover, label) => {
