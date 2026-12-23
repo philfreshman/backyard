@@ -25,7 +25,8 @@ or moved to another device. **Unlink** removes a link on the worker and on this 
 Links are cached in `links.json` in the app's data folder; the worker is the source of truth.
 
 Next to each repository the dashboard shows whether its workflows can use this machine, with the
-exact problem if they can't ([workflow check](workflow-check.md)).
+exact problem if they can't ([workflow check](workflow-check.md)). It can also work out the change
+a workflow needs and copy the new file for GitHub's editor ([workflow setup](workflow-setup.md)).
 
 ## Online status
 

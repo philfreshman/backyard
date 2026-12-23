@@ -26,7 +26,11 @@ backyard-ci. Only that person's runs go to the linked machine.
 
 ## 2. Opt a workflow in
 
-Add a `pick` job and let every other job run where it says:
+On the dashboard, open a workflow file below its repository, tick the jobs that should run on your
+machine and choose **Show the change**. The app then copies the changed file and opens GitHub's
+editor, where you paste and commit it ([workflow setup](workflow-setup.md)).
+
+You can also do it by hand. Add a `pick` job and let every other job run where it says:
 
 ```yaml
 name: CI
