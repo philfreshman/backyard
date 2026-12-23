@@ -40,6 +40,9 @@ importers:
       '@tauri-apps/cli':
         specifier: ^2.13.1
         version: 2.13.1
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.8
       happy-dom:
         specifier: ^21.0.4
         version: 21.0.4
