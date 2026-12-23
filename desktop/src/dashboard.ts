@@ -1,17 +1,28 @@
-import type { DesktopApi, EngineApi, LinkedInstallation } from "./api";
+import type {
+  DashboardState,
+  DesktopApi,
+  EngineApi,
+  GuideApi,
+  GuideSnapshot,
+  LinkedInstallation,
+} from "./api";
 import { element, required } from "./dom";
+import { SetupGuide } from "./guide";
 import { mountEngineSettings } from "./settings";
 import { statusLabel } from "./status";
 import { WorkflowChecks } from "./workflows";
 
-/** Renders the app (dashboard and settings) into `root` and keeps it up to date. */
+/** Renders the app (dashboard, setup guide and settings) into `root` and keeps it up to date. */
 export async function mountDashboard(
   root: HTMLElement,
-  api: DesktopApi & EngineApi,
+  api: DesktopApi & EngineApi & GuideApi,
 ): Promise<void> {
-  const initial = await api.dashboard();
+  const [initial, guideSnapshot] = await Promise.all([
+    api.dashboard(),
+    // The dashboard is worth more than the guide, so it also starts without one.
+    api.guide().catch(() => null),
+  ]);
   root.replaceChildren(layout(initial.deviceId), suggestions(initial.suggestedImages));
-  setUpNavigation(root, api);
 
   const status = required(root, "[data-status]");
   const links = required(root, "[data-links]");
@@ -22,13 +33,20 @@ export async function mountDashboard(
     error.hidden = false;
   };
   const workflows = new WorkflowChecks(api);
+  let currentLinks = initial.links;
+  // Drawing the list checks its workflows. That waits until someone looks, since the guide
+  // checks the one it is about itself.
+  let isDashboardSeen = guideSnapshot?.view !== "open";
   const drawLinks = (installations: LinkedInstallation[]) => {
+    currentLinks = installations;
+    if (!isDashboardSeen) return;
     workflows.keepOnly(installations);
     links.replaceChildren(...linkList(installations, unlink, images, workflows));
   };
   const showLinks = (installations: LinkedInstallation[]) => {
     error.hidden = true;
     drawLinks(installations);
+    guide?.showLinks(installations);
   };
   const unlink = (installationId: number) => {
     api.unlink(installationId).then(showLinks, showError);
@@ -54,7 +72,29 @@ export async function mountDashboard(
   const showStatus = (value: typeof initial.status) => {
     status.textContent = statusLabel(value);
     status.dataset.status = value;
+    guide?.showStatus(value);
   };
+  const showLinkError = (message: string) => {
+    showError(message);
+    guide?.showLinkError(message);
+  };
+
+  const navigation = new Navigation(root, (page) => {
+    guide?.setShown(page === "guide");
+    if (page === "settings") loadSettings(root, api);
+    if (page === "guide") guide?.resume().catch(() => {});
+    if (page !== "dashboard") return;
+    drawBanner(root, guide);
+    if (isDashboardSeen) return;
+    isDashboardSeen = true;
+    drawLinks(currentLinks);
+  });
+  const guide =
+    guideSnapshot &&
+    createGuide(root, api, guideSnapshot, initial, {
+      onLeave: () => navigation.openWithFocus("dashboard"),
+      onLinks: (installations) => drawLinks(installations),
+    });
 
   showStatus(initial.status);
   drawLinks(initial.links);
@@ -62,7 +102,21 @@ export async function mountDashboard(
     api.startLink().catch(showError);
   });
 
-  await Promise.all([api.onStatus(showStatus), api.onLinks(showLinks), api.onLinkError(showError)]);
+  if (!guide) root.querySelector('[data-nav="guide"]')?.remove();
+  required(root, "[data-continue-guide]").addEventListener("click", () => {
+    navigation.openWithFocus("guide");
+  });
+  required(root, "[data-dismiss-guide]").addEventListener("click", () => {
+    guide?.dismiss().then(() => drawBanner(root, guide), showError);
+  });
+
+  await Promise.all([
+    api.onStatus(showStatus),
+    api.onLinks(showLinks),
+    api.onLinkError(showLinkError),
+    guide?.listen(),
+  ]);
+  navigation.open(guide?.view === "open" ? "guide" : "dashboard");
   // The worker knows best: drop links that were uninstalled or moved, and fill in repositories.
   api.refreshLinks().then(showLinks, () => {});
 }
@@ -74,6 +128,7 @@ function layout(deviceId: string): DocumentFragment {
       <div class="brand">Backyard</div>
       <nav>
         <a class="nav active" href="#dashboard" data-nav="dashboard">Dashboard</a>
+        <a class="nav" href="#guide" data-nav="guide">Setup guide</a>
         <a class="nav" href="#settings" data-nav="settings">Settings</a>
       </nav>
       <div class="presence">
@@ -84,17 +139,25 @@ function layout(deviceId: string): DocumentFragment {
     <main class="content" data-page="dashboard">
       <header>
         <div>
-          <h1>Dashboard</h1>
+          <h1 tabindex="-1">Dashboard</h1>
           <p class="hint">Runs you trigger execute here. Everything else falls back to GitHub.</p>
         </div>
         <button class="primary" type="button" data-link-repository>Link repository</button>
       </header>
       <p class="error" role="alert" data-error hidden></p>
+      <section class="card" aria-label="Setup guide" data-guide-banner hidden>
+        <p>Your first job hasn't run on this machine yet. The setup guide goes on where you left it.</p>
+        <div class="actions">
+          <button class="primary" type="button" data-continue-guide>Continue setup</button>
+          <button class="secondary" type="button" data-dismiss-guide>Dismiss</button>
+        </div>
+      </section>
       <section>
         <h2>Linked repositories</h2>
         <div class="links" data-links></div>
       </section>
     </main>
+    <main class="content" data-page="guide" hidden></main>
     <main class="content" data-page="settings" hidden>
       <header><h1>Settings</h1></header>
       <div data-settings></div>
@@ -104,28 +167,70 @@ function layout(deviceId: string): DocumentFragment {
   return fragment;
 }
 
-/** Switches pages from the sidebar; settings load (and check the engine) when first opened. */
-function setUpNavigation(root: HTMLElement, api: EngineApi): void {
-  let settingsLoaded = false;
-  for (const link of root.querySelectorAll<HTMLElement>("[data-nav]")) {
-    link.addEventListener("click", (event) => {
-      event.preventDefault();
-      const page = link.dataset.nav;
-      for (const other of root.querySelectorAll<HTMLElement>("[data-nav]")) {
-        other.classList.toggle("active", other === link);
-      }
-      for (const section of root.querySelectorAll<HTMLElement>("[data-page]")) {
-        section.hidden = section.dataset.page !== page;
-      }
-      if (page === "settings" && !settingsLoaded) {
-        settingsLoaded = true;
-        const container = required(root, "[data-settings]");
-        mountEngineSettings(container, api).catch((error: unknown) => {
-          container.textContent = `Could not load settings: ${String(error)}`;
-        });
-      }
-    });
+type Page = "dashboard" | "guide" | "settings";
+
+/** Switches pages, from the sidebar or from a button on another page. */
+class Navigation {
+  constructor(
+    private readonly root: HTMLElement,
+    private readonly onOpen: (page: Page) => void,
+  ) {
+    for (const link of this.links()) {
+      link.addEventListener("click", (event) => {
+        event.preventDefault();
+        this.open(link.dataset.nav as Page);
+      });
+    }
   }
+
+  open(page: Page): void {
+    for (const link of this.links()) {
+      const isOpen = link.dataset.nav === page;
+      link.classList.toggle("active", isOpen);
+      if (isOpen) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
+    for (const section of this.root.querySelectorAll<HTMLElement>("[data-page]")) {
+      section.hidden = section.dataset.page !== page;
+    }
+    this.onOpen(page);
+  }
+
+  /** For a button that disappears with its page, and would take the keyboard focus with it. */
+  openWithFocus(page: Page): void {
+    this.open(page);
+    this.root.querySelector<HTMLElement>(`[data-page="${page}"] h1`)?.focus();
+  }
+
+  private links(): NodeListOf<HTMLElement> {
+    return this.root.querySelectorAll<HTMLElement>("[data-nav]");
+  }
+}
+
+function createGuide(
+  root: HTMLElement,
+  api: DesktopApi & EngineApi & GuideApi,
+  guide: GuideSnapshot,
+  { links, status }: DashboardState,
+  listeners: { onLeave(): void; onLinks(links: LinkedInstallation[]): void },
+): SetupGuide {
+  const page = required(root, '[data-page="guide"]');
+  return new SetupGuide(page, api, { guide, links, status, ...listeners });
+}
+
+/** Offers to go on with a guide that was set aside. */
+function drawBanner(root: HTMLElement, guide: SetupGuide | null): void {
+  required(root, "[data-guide-banner]").hidden = guide?.view !== "setAside";
+}
+
+/** Loads the settings (and checks the engine) when they are first opened. */
+function loadSettings(root: HTMLElement, api: EngineApi): void {
+  const container = required(root, "[data-settings]");
+  if (container.dataset.loaded !== undefined) return;
+  container.dataset.loaded = "";
+  mountEngineSettings(container, api).catch((error: unknown) => {
+    container.textContent = `Could not load settings: ${String(error)}`;
+  });
 }
 
 const SUGGESTIONS_ID = "image-suggestions";
