@@ -13,7 +13,7 @@ they can reach once they do, and what the worker keeps about you.
 - Each job runs in its own container, which is removed afterwards. It gets no Docker socket and no
   folder of your machine. It can write only to its own repository's cache volumes.
 - The worker stores IDs, your device's public key and short-lived run bookkeeping. It never stores
-  tokens, runner credentials, code, logs or secrets.
+  tokens, runner credentials, code, logs or secrets. Workflow files only pass through it.
 
 ## Which runs reach your machine
 
@@ -95,6 +95,22 @@ The device ID is the SHA-256 of the public key. Linking, unlinking and every con
 with the key, and connections answer a fresh challenge, so a device ID can't be used without the
 key ([linking](linking.md), [device connection](device-connection.md)).
 
+## Which files Backyard reads
+
+The dashboard shows whether a repository's workflows can use your machine
+([workflow check](workflow-check.md)). For that the worker reads the files in
+`.github/workflows/` of the default branch, and nothing else in the repository:
+
+- Only the device the repository is linked to can ask, with a request signed for that one
+  repository. The check happens before GitHub is asked.
+- The token the worker uses is limited to that repository and to reading contents.
+- The files only pass through: the worker neither stores nor logs them, and the app keeps only
+  the result of the check, in memory.
+
+Like every request to the worker, the files are readable to the worker while it handles them, and
+so to whoever runs it. The App's Contents permission itself covers all files of the repositories
+it is installed on.
+
 ## What the worker stores
 
 All state lives in Durable Objects of the worker.
@@ -112,7 +128,7 @@ All state lives in Durable Objects of the worker.
 The worker **never stores**: OIDC tokens or installation tokens (used for one request), JIT
 runner configs, your email, repository contents, workflow logs, or secrets. The only login it
 stores is the triggering actor's, which the device needs for its own check. Errors go to the
-worker's Cloudflare log with the run or job ID and the error message.
+worker's Cloudflare log with the run ID, job ID or repository and the error message.
 
 The worker's own secrets (the App's private key, webhook secret and OAuth client secret) are
 Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
