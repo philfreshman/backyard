@@ -66,6 +66,7 @@ async fn repository_on(github: &Github) {
         .answers("GET", &format!("{COMMITS}/head-commit"), 200, commit)
         .await;
     github.answers("GET", FILE, 200, file(WORKFLOW)).await;
+    has_file_with_mode(github, "100644").await;
     github
         .answers("POST", TREES, 201, json!({ "sha": "new-tree" }))
         .await;
@@ -78,6 +79,22 @@ async fn repository_on(github: &Github) {
         .answers("POST", PULLS, 201, json!({ "number": 12 }))
         .await;
     github.answers("GET", PULLS, 200, json!([])).await;
+}
+
+/// The folders of the head commit, down to ci.yml.
+async fn has_file_with_mode(github: &Github, mode: &str) {
+    for (tree, name, mode, sha) in [
+        ("old-tree", ".github", "040000", "github-folder"),
+        ("github-folder", "workflows", "040000", "workflows-folder"),
+        ("workflows-folder", "ci.yml", mode, "ci-file"),
+    ] {
+        let other = json!({ "path": "other", "mode": "100644", "sha": "other-file" });
+        let entry = json!({ "path": name, "mode": mode, "sha": sha });
+        let folder = json!({ "tree": [other, entry], "truncated": false });
+        github
+            .answers("GET", &format!("{TREES}/{tree}"), 200, folder)
+            .await;
+    }
 }
 
 async fn open(github: &Github) -> PullRequestAnswer {
@@ -181,6 +198,44 @@ async fn opens_a_pull_request_with_exactly_the_change_that_was_shown() {
     assert_eq!(pull_request["base"], "trunk");
     let expected = [TREES, COMMITS, REFS, PULLS].map(|at| format!("POST {at}"));
     assert_eq!(github.changes().await, expected);
+}
+
+#[tokio::test]
+async fn leaves_a_file_executable() {
+    let github = Github::start().await;
+    has_file_with_mode(&github, "100755").await;
+    repository_on(&github).await;
+
+    open(&github).await;
+
+    let tree = body_sent_to(&github, TREES).await;
+    assert_eq!(tree["tree"][0]["mode"], "100755");
+}
+
+#[tokio::test]
+async fn does_not_replace_a_link_with_a_file() {
+    let github = Github::start().await;
+    has_file_with_mode(&github, "120000").await;
+    repository_on(&github).await;
+
+    assert_eq!(refusal(&github).await.reason, RefusalReason::NotAPlainFile);
+
+    assert!(github.changes().await.is_empty());
+}
+
+#[tokio::test]
+async fn changes_nothing_in_an_archived_repository() {
+    let github = Github::start().await;
+    let mut archived = repository(true);
+    archived["archived"] = json!(true);
+    github
+        .now_answers("GET", "/repos/octo/one", 200, archived)
+        .await;
+    repository_on(&github).await;
+
+    assert_eq!(refusal(&github).await.reason, RefusalReason::Archived);
+
+    assert!(github.changes().await.is_empty());
 }
 
 #[tokio::test]
@@ -488,6 +543,13 @@ async fn tells_the_other_reasons_apart() {
             RefusalReason::RateLimited,
         ),
         (ResponseTemplate::new(429), RefusalReason::RateLimited),
+        (
+            // GitHub doesn't always send a header with this one.
+            ResponseTemplate::new(403).set_body_json(
+                json!({ "message": "You have exceeded a secondary rate limit. Please wait." }),
+            ),
+            RefusalReason::RateLimited,
+        ),
         (
             ResponseTemplate::new(301).insert_header("location", "https://evil.test/"),
             RefusalReason::Moved,

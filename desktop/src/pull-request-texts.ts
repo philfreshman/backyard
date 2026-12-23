@@ -47,7 +47,7 @@ type RefusalText = (repository: string, owner: string) => string;
 
 const REFUSAL_TEXTS: Record<PullRequestRefusalReason, RefusalText> = {
   app_not_installed: (repository, owner) =>
-    `Backyard's App for pull requests isn't installed for ${owner} yet. Choose ${repository} on GitHub and try again. In an organization, an owner may have to approve it first.`,
+    `Backyard's App for pull requests isn't installed for ${owner} yet. Choose ${repository} on GitHub and try again. In an organization, an owner may have to approve it first. If it is installed already, the organization may want you to sign in to it on GitHub, and then again here.`,
   repository_not_selected: (repository) =>
     `Backyard's App for pull requests has no access to ${repository}. Add the repository on GitHub and try again.`,
   no_write_access: (repository) =>
@@ -55,6 +55,9 @@ const REFUSAL_TEXTS: Record<PullRequestRefusalReason, RefusalText> = {
   organization_sign_in: (_repository, owner) =>
     `${owner} wants you to sign in to the organization on GitHub first. Do that in your browser, then sign out in Backyard's settings and try again.`,
   file_gone: () => "The file is no longer on the default branch. Check the repository again.",
+  not_a_plain_file: () =>
+    "The file is a link to another file on GitHub, so Backyard can't change it for you.",
+  archived: (repository) => `${repository} is archived on GitHub, so nothing can be changed there.`,
   moved: (repository) => `${repository} was renamed or moved. Link the repository again.`,
   rate_limited: () => "GitHub got too many requests. Try again in a few minutes.",
   branch_refused: () =>

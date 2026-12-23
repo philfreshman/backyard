@@ -52,6 +52,8 @@ run **on your machine** before you merge. With another account they run on GitHu
 | The App isn't installed, or an owner hasn't approved it   | Says so and opens the page where you choose repositories         |
 | You can't write to the repository                         | Says so                                                          |
 | The organization wants you to sign in to it first         | Says so                                                          |
+| The repository is archived, or was renamed or moved       | Says so                                                          |
+| The file is a link to another file                        | Says so. A file that is marked as executable stays that way      |
 | A rule for branches forbids the new branch                | Shows what GitHub said. A protected default branch is no problem |
 | GitHub refuses the pull request after the branch was made | Removes the branch, or names it if that fails                    |
 | Only GitHub's answer got lost                             | Looks for the pull request before it removes anything            |

@@ -46,6 +46,9 @@ pub enum RefusalReason {
     /// The organization wants the user to sign in to it first.
     OrganizationSignIn,
     FileGone,
+    /// Such as a link to another file.
+    NotAPlainFile,
+    Archived,
     Moved,
     RateLimited,
     BranchRefused,
@@ -105,6 +108,9 @@ async fn open_in(
     choice: &WorkflowChoice,
     version: &str,
 ) -> Result<PullRequestAnswer, Stop> {
+    if repository.archived {
+        return Err(refused(RefusalReason::Archived).into());
+    }
     let path = path_of(choice);
     let base = base_commit(github, repository).await?;
     let current = match github.file(&path, &base.sha).await {
@@ -118,7 +124,11 @@ async fn open_in(
     };
     // The commit is made first and the branch points at it from the start. So the branch never has
     // the old file, and its first push starts one run and not two.
-    let tree = github.create_tree(&base.tree.sha, &path, text).await?;
+    let mode = github.plain_file_mode(&base.tree.sha, &path).await?;
+    let mode = mode.ok_or_else(|| refused(RefusalReason::NotAPlainFile))?;
+    let tree = github
+        .create_tree(&base.tree.sha, &path, &mode, text)
+        .await?;
     let spot = find_branch(github, repository, &base, &tree.sha, choice, text).await?;
     let branch = match spot {
         Spot::HasPullRequest(PullRequest { number }) => {
