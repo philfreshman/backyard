@@ -1,11 +1,14 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   ConnectionStatus,
   DashboardState,
   DesktopApi,
   EngineApi,
   EngineStatus,
+  GuideApi,
+  GuideSnapshot,
+  GuideView,
   LinkedInstallation,
   RepositoryCheck,
 } from "../src/api";
@@ -18,7 +21,7 @@ const engineStatus: EngineStatus = {
   health: { state: "healthy", product: "OrbStack", version: "27.3.1", apiVersion: "1.47" },
 };
 
-class FakeApi implements DesktopApi, EngineApi {
+class FakeApi implements DesktopApi, EngineApi, GuideApi {
   engineStatus = vi.fn(async () => engineStatus);
   setEngine = vi.fn(async () => engineStatus);
   imageCache = vi.fn(async () => ({ images: [], totalSize: 0 }));
@@ -60,6 +63,28 @@ class FakeApi implements DesktopApi, EngineApi {
     return this.state.links;
   });
   refreshLinks = vi.fn(async () => this.state.links);
+  guideState: GuideSnapshot = {
+    revision: 1,
+    view: "closed",
+    repository: null,
+    firstJobRan: false,
+    run: null,
+    worker: null,
+    image: { name: "ready" },
+  };
+  guide = vi.fn(async () => this.guideState);
+  showGuide = vi.fn(async (view: GuideView) => {
+    this.guideState = { ...this.guideState, revision: this.guideState.revision + 1, view };
+    return this.guideState;
+  });
+  chooseGuideRepository = vi.fn(async () => this.guideState);
+  async onGuide() {}
+  async onWindowShown() {}
+  fetchDefaultImage = vi.fn(async () => {});
+  engineOptions = vi.fn(async () => []);
+  startEngine = vi.fn(async () => {});
+  openInstallPage = vi.fn(async () => {});
+  openOnGithub = vi.fn(async () => {});
   statusListener?: (status: ConnectionStatus) => void;
   linksListener?: (links: LinkedInstallation[]) => void;
   errorListener?: (message: string) => void;
@@ -219,6 +244,117 @@ describe("dashboard", () => {
     nav("settings")?.click();
     expect(api.engineStatus).toHaveBeenCalledOnce();
     expect(page("settings")?.hidden).toBe(false);
+  });
+
+  describe("setup guide", () => {
+    const page = (name: string) => root.querySelector<HTMLElement>(`[data-page="${name}"]`);
+    const shownPages = () =>
+      [...root.querySelectorAll<HTMLElement>("[data-page]")]
+        .filter((section) => !section.hidden)
+        .map((section) => section.dataset.page);
+    const banner = () => root.querySelector<HTMLElement>("[data-guide-banner]");
+    const openFromSidebar = () => root.querySelector<HTMLElement>('[data-nav="guide"]')?.click();
+
+    // Its timers would go on after the test.
+    afterEach(() => root.querySelector<HTMLElement>('[data-nav="dashboard"]')?.click());
+
+    it("opens on the first start", async () => {
+      api.guideState.view = "open";
+
+      await mountDashboard(root, api);
+
+      expect(shownPages()).toEqual(["guide"]);
+      expect(page("guide")?.textContent).toMatch(/Container engine/);
+    });
+
+    it("stays out of the way of someone who is set up", async () => {
+      await mountDashboard(root, api);
+
+      expect(shownPages()).toEqual(["dashboard"]);
+      expect(banner()?.hidden).toBe(true);
+      expect(api.fetchDefaultImage).not.toHaveBeenCalled();
+      expect(api.engineStatus).not.toHaveBeenCalled();
+    });
+
+    it("can be set aside and continued from the dashboard", async () => {
+      api.guideState.view = "open";
+      await mountDashboard(root, api);
+
+      button("Finish later")?.click();
+      await flush();
+      expect(shownPages()).toEqual(["dashboard"]);
+      expect(document.activeElement?.textContent).toBe("Dashboard");
+      expect(banner()?.hidden).toBe(false);
+
+      button("Continue setup")?.click();
+      await flush();
+      expect(api.showGuide).toHaveBeenLastCalledWith("open");
+      expect(shownPages()).toEqual(["guide"]);
+    });
+
+    it("can be dismissed for good", async () => {
+      api.guideState.view = "setAside";
+      await mountDashboard(root, api);
+
+      button("Dismiss")?.click();
+      await flush();
+
+      expect(api.showGuide).toHaveBeenLastCalledWith("closed");
+      expect(banner()?.hidden).toBe(true);
+    });
+
+    it("opens from the sidebar any time, without starting over", async () => {
+      await mountDashboard(root, api);
+
+      openFromSidebar();
+      await flush();
+
+      expect(shownPages()).toEqual(["guide"]);
+      expect(api.showGuide).not.toHaveBeenCalled();
+    });
+
+    it("continues when it is opened from the sidebar after being set aside", async () => {
+      api.guideState.view = "setAside";
+      await mountDashboard(root, api);
+
+      openFromSidebar();
+      await flush();
+
+      expect(api.showGuide).toHaveBeenLastCalledWith("open");
+    });
+
+    it("shows links and link errors that arrive while it is open", async () => {
+      api.guideState.view = "open";
+      await mountDashboard(root, api);
+      await flush();
+
+      api.errorListener?.("this link wasn't started from this app");
+      expect(page("guide")?.textContent).toMatch(/this link wasn't started from this app/);
+
+      api.linksListener?.([{ installationId: 5, repositories: ["octo/one", "octo/two"] }]);
+      expect(page("guide")?.textContent).toMatch(/octo\/two/);
+    });
+
+    it("leaves the dashboard's workflow checks until the dashboard is shown", async () => {
+      api.guideState.view = "open";
+      api.state.links = [{ installationId: 5, repositories: ["octo/one", "octo/two"] }];
+      await mountDashboard(root, api);
+      await flush();
+      expect(api.checkWorkflows).not.toHaveBeenCalled();
+
+      root.querySelector<HTMLElement>('[data-nav="dashboard"]')?.click();
+
+      expect(api.checkWorkflows).toHaveBeenCalledTimes(2);
+    });
+
+    it("never keeps the dashboard from starting", async () => {
+      api.guide.mockRejectedValueOnce("unreadable");
+
+      await mountDashboard(root, api);
+
+      expect(shownPages()).toEqual(["dashboard"]);
+      expect(root.querySelector('[data-nav="guide"]')).toBeNull();
+    });
   });
 
   describe("repository images", () => {
