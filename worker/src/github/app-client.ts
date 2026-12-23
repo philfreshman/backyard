@@ -1,5 +1,6 @@
 import { signRs256Jwt } from "../jwt";
 import { importAppPrivateKey } from "./private-key";
+import { type ProjectFiles, readablePackageJson, tellingFiles } from "./project-files";
 import {
   type DirectoryEntry,
   planReads,
@@ -13,6 +14,8 @@ const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const DEFAULT_RUNNER_GROUP = 1;
 /** The most items GitHub returns per page. */
 const PAGE_SIZE = 100;
+
+const ROOT_FOLDER = "";
 
 /** Asks GitHub for a file as it is, instead of base64 in JSON. */
 const RAW_CONTENT = "application/vnd.github.raw+json";
@@ -182,7 +185,8 @@ export class GitHubAppClient {
 
   /**
    * The files in the default branch's `.github/workflows`, or nothing if the installation doesn't
-   * cover the repository. Their text is only passed on: never store or log it.
+   * cover the repository. If there are none, also what kind of project the repository has. Their
+   * text is only passed on: never store or log it.
    */
   async readWorkflows(
     installationId: number,
@@ -193,13 +197,22 @@ export class GitHubAppClient {
     if (access === undefined) return undefined;
     const { token, defaultBranch } = access;
     const files = await Promise.all(
-      planReads(await this.listWorkflowFolder(token, repository)).map(async (file) =>
+      planReads(await this.listFolder(token, repository, WORKFLOW_FOLDER)).map(async (file) =>
         "skipped" in file
           ? file
           : { name: file.name, text: await this.readBlob(token, repository, file.sha) },
       ),
     );
-    return { defaultBranch, files };
+    if (files.length > 0) return { defaultBranch, files };
+    return { defaultBranch, files, project: await this.readProject(token, repository) };
+  }
+
+  private async readProject(token: string, repository: string): Promise<ProjectFiles> {
+    const entries = tellingFiles(await this.listFolder(token, repository, ROOT_FOLDER));
+    const files = entries.map(({ name }) => name);
+    const packageJson = readablePackageJson(entries);
+    if (!packageJson) return { files };
+    return { files, packageJson: await this.readBlob(token, repository, packageJson.sha) };
   }
 
   /**
@@ -226,10 +239,14 @@ export class GitHubAppClient {
     }
   }
 
-  private async listWorkflowFolder(token: string, repository: string): Promise<DirectoryEntry[]> {
-    const path = `/repos/${repository}/contents/${WORKFLOW_FOLDER}`;
+  private async listFolder(
+    token: string,
+    repository: string,
+    folder: string,
+  ): Promise<DirectoryEntry[]> {
+    const path = `/repos/${repository}/contents/${folder}`;
     const response = await this.send(token, "GET", path);
-    // The token proves the repository is there, so only the folder is missing.
+    // The token proves the repository is there, so only the folder is missing, or every file.
     if (response.status === 404) return [];
     if (!response.ok) throw new GitHubApiError("GET", path, response.status);
     const listing = (await response.json()) as DirectoryEntry[] | DirectoryEntry;
