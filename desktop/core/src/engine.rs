@@ -119,7 +119,12 @@ impl Platform {
             Os::Windows => vec![
                 (
                     EngineKind::DockerDesktop,
-                    vec![r"\\.\pipe\docker_engine".into()],
+                    vec![
+                        // Always leads to Linux containers. The other one follows Docker
+                        // Desktop's setting, which can be Windows containers.
+                        r"\\.\pipe\dockerDesktopLinuxEngine".into(),
+                        r"\\.\pipe\docker_engine".into(),
+                    ],
                 ),
                 (
                     EngineKind::Podman,
@@ -141,6 +146,36 @@ pub struct DetectedEngine {
     pub kind: EngineKind,
     pub label: &'static str,
     pub socket: Option<String>,
+}
+
+/// Whether there is a socket, or on Windows a named pipe, at `path`.
+pub fn socket_exists(path: &str) -> bool {
+    #[cfg(windows)]
+    if let Some(name) = pipe_name(path) {
+        return pipe_exists(name);
+    }
+    Path::new(path).exists()
+}
+
+#[cfg(windows)]
+const PIPE_FOLDER: &str = r"\\.\pipe\";
+
+/// Windows doesn't care about capital letters in the path of a pipe.
+#[cfg(windows)]
+fn pipe_name(path: &str) -> Option<&str> {
+    let (folder, name) = path.split_at_checked(PIPE_FOLDER.len())?;
+    folder.eq_ignore_ascii_case(PIPE_FOLDER).then_some(name)
+}
+
+/// Looks the pipe up in the list of all pipes. Asking for the pipe itself would connect to it, and
+/// say there is none while all its connections are taken.
+#[cfg(windows)]
+fn pipe_exists(name: &str) -> bool {
+    std::fs::read_dir(PIPE_FOLDER).is_ok_and(|pipes| {
+        pipes
+            .flatten()
+            .any(|pipe| pipe.file_name().eq_ignore_ascii_case(name))
+    })
 }
 
 /// Looks for each known engine's socket; `exists` checks a path (injected for tests).
@@ -239,6 +274,9 @@ pub enum EngineHealth {
     },
 }
 
+/// What the engine says it runs on when its containers are Windows ones.
+const WINDOWS_CONTAINERS: &str = "windows";
+
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Connects to the engine's Docker API and reads its version.
@@ -255,6 +293,11 @@ pub async fn check_health(socket: &str) -> EngineHealth {
 async fn version(socket: &str) -> Result<EngineHealth, bollard::errors::Error> {
     let docker = connect(socket)?;
     let version = docker.version().await?;
+    if version.os.as_deref() == Some(WINDOWS_CONTAINERS) {
+        return Ok(EngineHealth::Unreachable {
+            error: "This engine runs Windows containers, but jobs need Linux containers. Choose \"Switch to Linux containers\" in Docker Desktop's menu.".into(),
+        });
+    }
     let product = version
         .platform
         .map(|platform| platform.name)
@@ -423,6 +466,8 @@ mod tests {
         move |path| sockets.contains(&path)
     }
 
+    // Unix only, like the others about Mac and Linux: Windows joins paths with a backslash.
+    #[cfg(unix)]
     #[test]
     fn finds_docker_desktop_and_orbstack_on_macos() {
         let detected = detect(
@@ -463,6 +508,7 @@ mod tests {
         assert_eq!(labels, ["OrbStack", "Docker Desktop", "Colima", "Podman"]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn finds_colima_under_xdg_config_too() {
         let detected = detect(
@@ -476,6 +522,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn finds_rootless_podman_and_docker_engine_on_linux() {
         let detected = detect(
@@ -519,6 +566,73 @@ mod tests {
         );
     }
 
+    /// Docker Desktop's other pipe leads to Windows containers once the user switches to those.
+    #[test]
+    fn prefers_docker_desktops_pipe_for_linux_containers() {
+        let windows = Platform {
+            os: Os::Windows,
+            home: r"C:\Users\me".into(),
+            runtime_dir: None,
+        };
+        let pipes = [
+            r"\\.\pipe\docker_engine",
+            r"\\.\pipe\dockerDesktopLinuxEngine",
+        ];
+
+        assert_eq!(
+            resolve(&EngineChoice::Auto, &detect(&windows, found(&pipes))),
+            Ok(r"\\.\pipe\dockerDesktopLinuxEngine".into())
+        );
+    }
+
+    #[test]
+    fn finds_a_socket_only_where_there_is_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("docker.sock");
+        assert!(!socket_exists(&path_text(&socket)));
+
+        std::fs::write(&socket, "").unwrap();
+        assert!(socket_exists(&path_text(&socket)));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn finds_a_named_pipe_even_while_all_its_connections_are_taken() {
+        use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
+        let name = format!(r"\\.\pipe\backyard-ci-test-{}", std::process::id());
+        assert!(!socket_exists(&name));
+
+        let _server = ServerOptions::new().max_instances(1).create(&name).unwrap();
+        assert!(socket_exists(&name));
+        let client = ClientOptions::new()
+            .open(&name)
+            .expect("looking takes no connection");
+
+        assert!(socket_exists(&name));
+        assert!(socket_exists(&name.to_uppercase()));
+        drop(client);
+    }
+
+    /// GitHub's Windows machines have a Docker for Windows containers.
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "needs a Docker that runs Windows containers"]
+    async fn finds_a_real_docker_and_sees_that_it_cannot_run_jobs() {
+        let status = status(
+            EngineChoice::Auto,
+            detect(&Platform::current(), socket_exists),
+        )
+        .await;
+
+        assert_eq!(status.socket.as_deref(), Some(r"\\.\pipe\docker_engine"));
+        assert!(
+            matches!(&status.health, EngineHealth::Unreachable { error } if error.contains("Windows containers")),
+            "{:?}",
+            status.health
+        );
+    }
+
+    #[cfg(unix)]
     #[test]
     fn auto_prefers_orbstack_then_docker_desktop() {
         let both = detect(
@@ -647,6 +761,23 @@ mod tests {
                     api_version: "1.47".into()
                 }
             );
+        }
+
+        /// Docker Desktop on Windows can be switched to Windows containers, which can't run jobs.
+        #[tokio::test]
+        async fn refuses_an_engine_that_runs_windows_containers() {
+            let dir = tempfile::tempdir().unwrap();
+            let socket = path_text(&dir.path().join("docker.sock"));
+            fake_engine(
+                Path::new(&socket),
+                r#"{"Platform":{"Name":"Docker Desktop"},"Version":"29.1.0","ApiVersion":"1.52","Os":"windows"}"#,
+            );
+
+            let EngineHealth::Unreachable { error } = check_health(&socket).await else {
+                panic!("it can't run a job");
+            };
+
+            assert!(error.contains("Switch to Linux containers"), "{error}");
         }
 
         #[tokio::test]

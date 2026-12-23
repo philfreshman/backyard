@@ -685,7 +685,7 @@ fn load_settings(state: &AppState) -> Result<Settings, String> {
 }
 
 fn detect_engines() -> Vec<engine::DetectedEngine> {
-    engine::detect(&Platform::current(), |socket| Path::new(socket).exists())
+    engine::detect(&Platform::current(), engine::socket_exists)
 }
 
 /// A value from the environment, for trying the app with another worker or App.
