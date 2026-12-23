@@ -43,6 +43,10 @@ export class ClaudePanel {
   private readonly title = element("h3", "");
   private readonly note = element("textarea", "");
   private isWaiting = false;
+  /** Notices when the page is drawn anew without this panel, as after another check. */
+  private readonly page = new MutationObserver(() => {
+    if (!this.node.isConnected) this.close();
+  });
 
   constructor(
     private readonly choice: WorkflowChoice,
@@ -63,7 +67,14 @@ export class ClaudePanel {
 
   /** Ends a question that is still waiting, because the user does something else. */
   close(): void {
-    if (this.isWaiting) this.cancel();
+    if (!this.isWaiting) return;
+    this.stopWaiting();
+    this.cancel();
+  }
+
+  private stopWaiting(): void {
+    this.isWaiting = false;
+    this.page.disconnect();
   }
 
   private cancel(): void {
@@ -117,17 +128,18 @@ export class ClaudePanel {
       this.show("Claude is working on it", [cancel]);
       cancel.focus();
       this.isWaiting = true;
+      this.page.observe(document, { childList: true, subtree: true });
       const { version } = preview;
       try {
         const answer = await this.api.askClaude(this.choice, version, this.note.value);
-        this.isWaiting = false;
+        this.stopWaiting();
         if (!isCurrent()) return;
         if ("proposed" in answer) this.showAnswer(answer.proposed);
         else if ("outdated" in answer)
           this.host.showOutdated(answer.outdated, CHANGED_BEFORE_SENDING);
         else this.showFailure(preview, failureText(answer.failed));
       } catch (error) {
-        this.isWaiting = false;
+        this.stopWaiting();
         if (isCurrent()) this.showFailure(preview, `Nothing was sent: ${String(error)}`);
       }
     });

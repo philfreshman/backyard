@@ -18,6 +18,27 @@ pub enum Processor {
     X64,
 }
 
+impl Processor {
+    /// The app's own one can be another than the computer's: Apple silicon also runs programs that
+    /// were built for Intel.
+    fn of(app: &str, has_apple_silicon: impl FnOnce() -> bool) -> Self {
+        if app == "aarch64" || has_apple_silicon() {
+            Self::Arm
+        } else {
+            Self::X64
+        }
+    }
+}
+
+fn has_apple_silicon() -> bool {
+    let asked = || {
+        std::process::Command::new("/usr/sbin/sysctl")
+            .args(["-n", "hw.optional.arm64"])
+            .output()
+    };
+    cfg!(target_os = "macos") && asked().is_ok_and(|said| said.stdout.starts_with(b"1"))
+}
+
 /// The user's computer, as far as it matters for a job.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Computer {
@@ -33,10 +54,7 @@ impl Computer {
                 "windows" => "Windows",
                 _ => "Linux",
             },
-            processor: match std::env::consts::ARCH {
-                "aarch64" => Processor::Arm,
-                _ => Processor::X64,
-            },
+            processor: Processor::of(std::env::consts::ARCH, has_apple_silicon),
         }
     }
 
@@ -112,6 +130,13 @@ mod tests {
 
         assert!(instructions.contains("computer: macOS with an Apple silicon (ARM64) processor\n"));
         assert!(!instructions.contains("{{computer}}"));
+    }
+
+    #[test]
+    fn an_app_for_intel_can_run_on_apple_silicon() {
+        assert_eq!(Processor::of("x86_64", || true), Processor::Arm);
+        assert_eq!(Processor::of("aarch64", || false), Processor::Arm);
+        assert_eq!(Processor::of("x86_64", || false), Processor::X64);
     }
 
     /// The rules compare it word for word.

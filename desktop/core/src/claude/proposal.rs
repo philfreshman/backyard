@@ -10,7 +10,6 @@ use serde::Serialize;
 #[serde(rename_all = "camelCase")]
 pub struct Preview {
     pub version: String,
-    pub file: String,
     pub instructions: String,
     pub message: String,
     pub is_installed: bool,
@@ -61,7 +60,6 @@ pub fn preview(claude: &Claude, choice: &WorkflowChoice, text: &str) -> PreviewO
         version: version_of(text),
         instructions: request.instructions(),
         message: request.message(None),
-        file: request.file,
         is_installed: claude.is_installed(),
     })
 }

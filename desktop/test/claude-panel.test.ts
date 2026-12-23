@@ -37,7 +37,6 @@ const FIXED: SetupAnswer = {
 };
 const PREVIEW: ClaudePreview = {
   version: "v1",
-  file: "on: push\n",
   instructions: "Backyard's rules",
   message: 'The jobs the user chose: ["test"]\non: push\n',
   isInstalled: true,
@@ -231,10 +230,26 @@ describe("while Claude thinks", () => {
     expect(status()).toBe("");
   });
 
+  it("ends when the panel goes away, as after another check of the repository", async () => {
+    await waiting();
+
+    // Drawing the list again takes it out and puts it back.
+    document.body.replaceChildren();
+    document.body.replaceChildren(view);
+    await flush();
+    expect(api.cancelClaude).not.toHaveBeenCalled();
+
+    view.remove();
+    await flush();
+    expect(api.cancelClaude).toHaveBeenCalledOnce();
+  });
+
   it("is only cancelled if there is something to cancel", async () => {
     await answered();
 
     box("lint").click();
+    view.remove();
+    await flush();
 
     expect(api.cancelClaude).not.toHaveBeenCalled();
   });
