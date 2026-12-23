@@ -552,6 +552,12 @@ fn finds_every_change_that_is_not_allowed() {
             "        uses: philfreshman/backyard-ci@v1\n      - run: make x\n",
         ),
         ("philfreshman/backyard-ci@v1", "someone/backyard-ci@v1"),
+        // Comments and YAML extras could say anything there.
+        ("  pick:\n", "  pick: # more\n"),
+        ("      - id: pick\n", "      # more\n      - id: pick\n"),
+        ("which run is asking", "who is asking"),
+        ("id-token: write", "id-token: !!binary write"),
+        ("id-token: write", "id-token: &write write"),
         // One more job.
         ("  lint:", "  more:\n    runs-on: ubuntu-latest\n  lint:"),
         // Not a workflow any more.
@@ -565,6 +571,87 @@ fn finds_every_change_that_is_not_allowed() {
             "{from:?} became {to:?}"
         );
     }
+}
+
+/// Whether the job `test` may change from one body to the other, next to an added `pick` job.
+fn may_become(before: &str, after: &str) -> bool {
+    const STEPS: &str = "    steps: [{ run: make }]\n";
+    let (_, with_pick) = propose(NO_PICK_JOB, &["test"])
+        .map(|proposal| proposal.text)
+        .unwrap()
+        .split_once("jobs:\n")
+        .map(|(on, jobs)| (on.to_owned(), jobs.to_owned()))
+        .unwrap();
+    let (pick, _) = with_pick.split_once("  lint:").unwrap();
+    let old = with_job(&format!("{before}{STEPS}"));
+    let new = with_job(&format!("{after}{STEPS}")).replace("jobs:\n", &format!("jobs:\n{pick}"));
+    compare_setup(&old, &new, &["test".into()]).is_ok()
+}
+
+#[test]
+fn a_ticked_job_may_only_wait_for_pick_as_well() {
+    let needs = |needs: &str| {
+        may_become(
+            "    needs: a\n    runs-on: ubuntu-latest\n",
+            &format!("    needs: {needs}\n    runs-on: ${{{{ needs.pick.outputs.runner }}}}\n"),
+        )
+    };
+
+    assert!(needs("[a, pick]"));
+    for other in [
+        "[a, b]",
+        "[a, test]",
+        "[a, pick, b]",
+        "[a, pick, ~]",
+        "[a, pick, { b: c }]",
+        "[a, &x pick]",
+        "[a, !x pick]",
+        "a",
+        "{ a: pick }",
+    ] {
+        assert!(!needs(other), "{other}");
+    }
+}
+
+#[test]
+fn a_ticked_job_may_only_run_where_pick_says_or_where_it_ran_before() {
+    const MATRIX: &str = "    strategy: { matrix: { os: [ubuntu-latest, macos-latest] } }\n";
+    let becomes = |old: &str, new: &str| {
+        may_become(
+            &format!("{MATRIX}    runs-on: {old}\n"),
+            &format!("{MATRIX}    needs: pick\n    runs-on: {new}\n"),
+        )
+    };
+
+    for allowed in [
+        "${{ needs.pick.outputs.runner }}",
+        "[\"${{ needs['pick'].outputs.runner }}\"]",
+        "${{ matrix.os == 'ubuntu-latest' && needs.pick.outputs.runner || matrix.os }}",
+        "${{ startsWith(matrix.os, 'ubuntu') && needs.pick.outputs.runner || matrix['os'] }}",
+    ] {
+        assert!(becomes("${{ matrix.os }}", allowed), "{allowed}");
+    }
+    for forbidden in [
+        "someone-elses",
+        "${{ needs.pick.outputs.runner || 'someone-elses' }}",
+        "${{ needs.pick.outputs.runner || vars.RUNNER }}",
+        "${{ github.actor == 'ubuntu' && needs.pick.outputs.runner || matrix.os }}",
+        "${{ needs.pick.outputs.runner || toJSON(secrets) }}",
+        "${{ needs.pick.outputs.runner || secrets['ubuntu'] }}",
+        "${{ needs.pick.outputs.runner || needs.a.outputs.runner }}",
+        "${{ needs.pick.outputs.other }}",
+        "someone-elses-${{ needs.pick.outputs.runner }}",
+        "[someone-elses, \"${{ needs.pick.outputs.runner }}\"]",
+        "{ group: someone-elses, labels: \"${{ needs.pick.outputs.runner }}\" }",
+    ] {
+        assert!(!becomes("${{ matrix.os }}", forbidden), "{forbidden}");
+    }
+    // Without waiting for `pick`, there is no answer.
+    assert!(!may_become(
+        "    runs-on: ubuntu-latest\n",
+        "    runs-on: ${{ needs.pick.outputs.runner }}\n",
+    ));
+    assert!(!may_become("    runs-on: ubuntu-latest\n", ""));
 }
 
 /// Some YAML readers, GitHub's among them, start a new line at these. No editor shows it, so what

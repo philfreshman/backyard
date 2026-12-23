@@ -12,6 +12,7 @@ mod notes;
 mod pick_job;
 mod refusal;
 mod text;
+mod ticked_job;
 
 use super::jobs::Job;
 use super::verdict::{JobCheck, Placement, SetupState, WorkflowCheck};

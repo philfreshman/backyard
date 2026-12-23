@@ -6,6 +6,8 @@ use super::text::{self, Edit};
 use super::File;
 
 pub const RUNNER_OUTPUT: &str = "runner";
+/// The only comment in the job.
+pub const COMMENT: &str = "# lets the action prove which run is asking";
 const DEFAULT_INDENT: usize = 2;
 
 /// How deep the file indents what is inside something else.
@@ -51,10 +53,7 @@ fn lines(source: &str, jobs: &[Job]) -> Vec<String> {
         (job, format!("{DEFAULT_PICK_ID}:")),
         (key, "runs-on: ubuntu-latest".into()),
         (key, "permissions:".into()),
-        (
-            value,
-            "id-token: write # lets the action prove which run is asking".into(),
-        ),
+        (value, format!("id-token: write {COMMENT}")),
         (key, "outputs:".into()),
         (
             value,
@@ -69,13 +68,22 @@ fn lines(source: &str, jobs: &[Job]) -> Vec<String> {
     .collect()
 }
 
-/// Whether an added job is exactly the one written here, however it is laid out.
+/// Whether an added job is exactly the one written here, however it is laid out. Leaves out its
+/// comments, as a node doesn't know them.
 pub fn is_unchanged(body: &Node) -> bool {
+    if has_mark(body) {
+        return false;
+    }
     let own = format!("jobs:\n{}", lines("", &[]).join("\n"));
     let own = yaml::parse(&own).ok().flatten();
     own.as_ref()
         .and_then(|own| own.get("jobs")?.get(DEFAULT_PICK_ID))
         .is_some_and(|own| own.means_the_same_as(body))
+}
+
+/// Whether an anchor, an alias or a tag is anywhere in it.
+fn has_mark(node: &Node) -> bool {
+    node.source.is_marked || node.children().into_iter().any(has_mark)
 }
 
 /// Puts Backyard's job in front of the others. Directly below `jobs:`, so that a comment above the
