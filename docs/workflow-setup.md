@@ -13,7 +13,8 @@ app never changes anything on GitHub, and needs no new permission for this.
 3. **Copy the new file and open GitHub** copies the whole new file and opens the file in GitHub's
    editor, on the default branch. Select everything there, paste, look at the change under
    **Preview**, and commit it.
-4. Once the change is on the default branch, choose **Check again**.
+4. Once the change is on the default branch, choose **Check again**. In the
+   [setup guide](setup-guide.md) you don't need to: it notices the change by itself.
 
 The app reads the file once more before it copies. If the file changed on GitHub since you saw the
 change, it copies nothing and shows the change for the new file. If copying fails, it says so and

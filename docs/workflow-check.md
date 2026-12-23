@@ -96,7 +96,7 @@ The app asks the worker ([route](linking.md#reading-a-repositorys-workflows)), w
 files on without storing them. The app checks them in memory and keeps only the result, until it
 is closed. A change that you asked for stays in the window while it is shown.
 
-The app checks the first 25 repositories when it starts. **Check again** repeats the check, for
+The app checks the first 25 repositories when the dashboard is first shown. **Check again** repeats the check, for
 example after you changed a workflow.
 
 ## For developers
