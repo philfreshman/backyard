@@ -28,6 +28,10 @@ pub enum PullRequestAccess {
     SignedIn {
         login: Option<String>,
     },
+    /// The keychain is locked or the user didn't allow it, so nobody knows.
+    Unreadable {
+        error: String,
+    },
 }
 
 pub struct PullRequests {
@@ -60,8 +64,10 @@ impl PullRequests {
         };
         match sign_in.user().await {
             Ok(Some(user)) => PullRequestAccess::SignedIn { login: user.login },
-            // A keychain that can't be read shows its error when the user signs in.
-            Ok(None) | Err(_) => PullRequestAccess::SignedOut,
+            Ok(None) => PullRequestAccess::SignedOut,
+            Err(error) => PullRequestAccess::Unreadable {
+                error: error.to_string(),
+            },
         }
     }
 

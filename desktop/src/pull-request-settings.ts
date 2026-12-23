@@ -85,6 +85,7 @@ export class PullRequestSettings {
 }
 
 function stateText(access: PullRequestAccess): string {
+  if (access.state === "unreadable") return `Backyard can't tell who is signed in: ${access.error}`;
   if (access.state !== "signedIn") return SIGNED_OUT;
   return access.login === null ? "Signed in." : `Signed in as ${access.login}.`;
 }

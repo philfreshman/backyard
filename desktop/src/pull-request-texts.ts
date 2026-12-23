@@ -35,6 +35,8 @@ export const END_TEXTS: Record<Exclude<SignInEnd, "signed_in">, string> = {
   cancelled: "",
 };
 
+export const notOpenedText = (error: string) => `The pull request was not opened: ${error}`;
+
 export function openedText({ number, isNew }: { number: number; isNew: boolean }): string {
   return isNew
     ? `Pull request #${number} is open.`

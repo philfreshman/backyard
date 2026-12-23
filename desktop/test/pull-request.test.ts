@@ -95,6 +95,17 @@ describe("the button", () => {
     expect(status()).toMatch(/clipboard/);
   });
 
+  it("asks for no new sign-in while the keychain can't be read", async () => {
+    api.pullRequestAccess.mockResolvedValue({ state: "unreadable", error: "it is locked" });
+    await showChange();
+
+    await click(OPEN);
+
+    expect(status()).toMatch(/not opened.*it is locked/);
+    expect(button(GO_ON)).toBeUndefined();
+    expect(api.openPullRequest).not.toHaveBeenCalled();
+  });
+
   it("opens the pull request with one click", async () => {
     signedIn();
     await showChange();

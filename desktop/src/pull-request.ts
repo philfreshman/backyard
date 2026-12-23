@@ -18,6 +18,7 @@ import {
   LIMITS,
   leftBranchText,
   needsRepositoryChoice,
+  notOpenedText,
   OPENING,
   OWN_RUN,
   openedText,
@@ -87,8 +88,9 @@ export class PullRequestPanel {
   }
 
   private async start(): Promise<void> {
-    const { state } = await this.access();
-    if (state === "signedIn") await this.open();
+    const access = await this.access();
+    if (access.state === "signedIn") await this.open();
+    else if (access.state === "unreadable") this.host.say(notOpenedText(access.error));
     else this.explain();
   }
 
@@ -167,7 +169,7 @@ export class PullRequestPanel {
         if (isCurrent()) await this.showAnswer(answer);
         else this.showLateAnswer(answer);
       } catch (error) {
-        if (isCurrent()) this.host.say(`The pull request was not opened: ${String(error)}`);
+        if (isCurrent()) this.host.say(notOpenedText(String(error)));
       }
     });
   }

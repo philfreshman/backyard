@@ -17,7 +17,10 @@ pub const CLIENT_ID: &str = "test-client";
 #[derive(Default)]
 pub struct MemoryStore {
     pub kept: Mutex<Option<Vec<u8>>>,
+    /// It can be read, but not changed.
     pub is_broken: bool,
+    /// It can't even be read.
+    pub is_locked: bool,
 }
 
 impl MemoryStore {
@@ -36,7 +39,10 @@ impl MemoryStore {
 
 impl SecretStore for MemoryStore {
     fn load(&self) -> Result<Option<Vec<u8>>, KeyError> {
-        Ok(self.kept.lock().unwrap().clone())
+        match self.is_locked {
+            true => Err(KeyError::Store("locked".into())),
+            false => Ok(self.kept.lock().unwrap().clone()),
+        }
     }
 
     fn save(&self, secret: &[u8]) -> Result<(), KeyError> {

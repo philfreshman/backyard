@@ -29,7 +29,7 @@ pub enum SignInError {
     Status(u16),
     #[error("GitHub refused the sign-in ({0})")]
     Refused(String),
-    #[error("the sign-in couldn't be kept in the keychain: {0}")]
+    #[error("the keychain with the sign-in can't be used: {0}")]
     Store(#[from] KeyError),
     #[error("the keychain didn't answer")]
     StoreCrashed,
