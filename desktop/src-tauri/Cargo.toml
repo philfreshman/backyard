@@ -18,9 +18,19 @@ tauri-plugin-clipboard-manager = "2"
 tauri-plugin-deep-link = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+tauri-plugin-updater = "2.14"
 tokio = { version = "1", features = ["sync"] }
 url = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Must be the version Tauri uses, as the tray passes its types to Tauri.
 tray-icon = { version = "0.27", default-features = false }
+rustix = { version = "1", features = ["fs"] }
+
+[dev-dependencies]
+# Signs updates in the tests like `tauri signer` does, with a key made for each run.
+base64 = "0.22"
+minisign = "0.7"
+tauri = { version = "2", features = ["test"] }
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
