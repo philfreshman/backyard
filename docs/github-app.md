@@ -88,7 +88,7 @@ To register it, go to **Settings → Developer settings → GitHub Apps → New 
 | Description                                            | Opens the pull request with a changed workflow file, when you ask Backyard to |
 | Homepage URL                                           | `https://github.com/philfreshman/backyard`                                    |
 | Callback URL                                           | Empty                                                                         |
-| Expire user authorization tokens                       | On                                                                            |
+| Expire user authorization tokens                       | On. New Apps no longer have this choice from 5 January 2027: it is always on  |
 | Request user authorization (OAuth) during installation | Off                                                                           |
 | Enable Device Flow                                     | **On**. The sign-in doesn't work without it                                   |
 | Setup URL                                              | Empty                                                                         |
@@ -108,7 +108,9 @@ repository admins from installing an App with these permissions; an owner then h
 Then:
 
 1. **Don't create a client secret or a private key.** The app needs neither. Without a private key
-   nobody can act as the App itself, only as a user who signed in.
+   nobody can act as the App itself, only as a user who signed in. GitHub may insist on a private key
+   before the App can be installed; its documentation doesn't say. If it does, generate one and delete
+   the downloaded `.pem` right away. GitHub keeps only the public half, so nobody can use the key then.
 2. Copy the **Client ID** from the App's page (not the App ID). It is no secret. Put it into
    `PULL_REQUEST_CLIENT_ID` in [`desktop/src-tauri/src/main.rs`](../desktop/src-tauri/src/main.rs).
 3. Look at the App's public link, `github.com/apps/<slug>`. If the slug isn't
