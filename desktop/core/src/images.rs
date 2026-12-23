@@ -3,14 +3,16 @@
 //!
 //! The engine is usually shared with the user's own work, so the app only lists and prunes the
 //! images it pulled itself ([`PulledImagesFile`]); everything else on the engine is left alone.
+//! That is noted per engine: the user may have pulled the same image on another one.
 
+use crate::engine::EngineId;
 use crate::image_download::{Layers, OnProgress, PullProgress};
 use crate::json_file::{self, JsonFileError};
 use bollard::query_parameters::{CreateImageOptions, ListImagesOptions, RemoveImageOptions};
 use bollard::Docker;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -215,14 +217,18 @@ pub async fn prune(
     (Pruned { space_reclaimed }, forgotten)
 }
 
-/// The references of the images the app pulled, kept in `images.json` in the app's data folder.
+/// The references of the images the app pulled on each engine, kept in `images.json` in the app's
+/// data folder.
 pub struct PulledImagesFile {
     path: PathBuf,
 }
 
+/// Earlier versions kept one list, `pulled`, without saying on which engine. It is ignored: losing
+/// track of an image is better than removing one that the user pulled.
 #[derive(Default, Serialize, Deserialize)]
 struct PulledImages {
-    pulled: BTreeSet<String>,
+    #[serde(default)]
+    engines: BTreeMap<EngineId, BTreeSet<String>>,
 }
 
 impl PulledImagesFile {
@@ -230,27 +236,35 @@ impl PulledImagesFile {
         Self { path: path.into() }
     }
 
-    pub fn load(&self) -> Result<BTreeSet<String>, JsonFileError> {
-        Ok(json_file::read::<PulledImages>(&self.path)?
-            .unwrap_or_default()
-            .pulled)
+    /// The images the app pulled on `engine`.
+    pub fn load(&self, engine: &EngineId) -> Result<BTreeSet<String>, JsonFileError> {
+        Ok(self.read()?.engines.remove(engine).unwrap_or_default())
     }
 
-    pub fn record(&self, reference: &str) -> Result<(), JsonFileError> {
-        let mut pulled = self.load()?;
+    pub fn record(&self, engine: &EngineId, reference: &str) -> Result<(), JsonFileError> {
+        let mut images = self.read()?;
+        let pulled = images.engines.entry(engine.clone()).or_default();
         if pulled.insert(reference.to_string()) {
-            self.save(pulled)?;
+            json_file::write(&self.path, &images)?;
         }
         Ok(())
     }
 
-    pub fn forget(&self, references: &BTreeSet<String>) -> Result<(), JsonFileError> {
-        let pulled = self.load()?;
-        self.save(pulled.difference(references).cloned().collect())
+    pub fn forget(
+        &self,
+        engine: &EngineId,
+        references: &BTreeSet<String>,
+    ) -> Result<(), JsonFileError> {
+        let mut images = self.read()?;
+        if let Some(pulled) = images.engines.get_mut(engine) {
+            pulled.retain(|reference| !references.contains(reference));
+            json_file::write(&self.path, &images)?;
+        }
+        Ok(())
     }
 
-    fn save(&self, pulled: BTreeSet<String>) -> Result<(), JsonFileError> {
-        json_file::write(&self.path, &PulledImages { pulled })
+    fn read(&self) -> Result<PulledImages, JsonFileError> {
+        Ok(json_file::read(&self.path)?.unwrap_or_default())
     }
 }
 
@@ -511,13 +525,52 @@ mod tests {
     fn remembers_the_images_it_pulled() {
         let dir = tempfile::tempdir().unwrap();
         let file = PulledImagesFile::new(dir.path().join("images.json"));
-        assert!(file.load().unwrap().is_empty());
+        let engine = EngineId("orbstack".into());
+        assert!(file.load(&engine).unwrap().is_empty());
 
-        file.record("node:22").unwrap();
-        file.record("ruby:3").unwrap();
-        file.forget(&references(&["node:22"])).unwrap();
+        file.record(&engine, "node:22").unwrap();
+        file.record(&engine, "ruby:3").unwrap();
+        file.forget(&engine, &references(&["node:22"])).unwrap();
 
-        assert_eq!(file.load().unwrap(), references(&["ruby:3"]));
+        assert_eq!(file.load(&engine).unwrap(), references(&["ruby:3"]));
+    }
+
+    #[tokio::test]
+    async fn leaves_an_image_alone_that_it_pulled_on_another_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = PulledImagesFile::new(dir.path().join("images.json"));
+        let (first, second) = (EngineId("orbstack".into()), EngineId("docker".into()));
+        file.record(&first, "node:22").unwrap();
+        file.record(&second, "ruby:3").unwrap();
+        // The user pulled node:22 on the second engine.
+        let store = FakeStore {
+            cached: Mutex::new(HashSet::from(["node:22".into(), "ruby:3".into()])),
+            ..Default::default()
+        };
+
+        let (_, forgotten) = prune(&store, &file.load(&second).unwrap()).await;
+        file.forget(&second, &forgotten).unwrap();
+
+        assert_eq!(
+            *store.cached.lock().unwrap(),
+            HashSet::from(["node:22".to_string()])
+        );
+        assert_eq!(file.load(&first).unwrap(), references(&["node:22"]));
+        assert!(file.load(&second).unwrap().is_empty());
+    }
+
+    #[test]
+    fn does_not_claim_images_recorded_without_an_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("images.json");
+        std::fs::write(&path, r#"{"pulled":["node:22"]}"#).unwrap();
+        let file = PulledImagesFile::new(path);
+        let engine = EngineId("orbstack".into());
+
+        assert!(file.load(&engine).unwrap().is_empty());
+        file.record(&engine, "ruby:3").unwrap();
+
+        assert_eq!(file.load(&engine).unwrap(), references(&["ruby:3"]));
     }
 
     #[tokio::test]

@@ -10,7 +10,7 @@ use backyard_core::connection::{
     WorkerEvent,
 };
 use backyard_core::device_key;
-use backyard_core::engine::{self, EngineChoice, EngineKind, EngineStatus, Platform};
+use backyard_core::engine::{self, EngineChoice, EngineId, EngineKind, EngineStatus, Platform};
 use backyard_core::engine_start::{self, EngineOption};
 use backyard_core::executor::{self, DockerContainers, Engine};
 use backyard_core::github_page::RepositoryPage;
@@ -27,7 +27,7 @@ use backyard_core::worker_client::{WorkerClient, DEFAULT_WORKER_URL};
 use backyard_core::workflow::RepositoryCheck;
 use backyard_core::workflow_edit::{Handover, SetupAnswer, WorkflowChoice};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -145,14 +145,15 @@ fn choose_guide_repository(
 /// Downloads the default image unless it is there. The guide shows how far it is.
 #[tauri::command]
 async fn fetch_default_image(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let store = docker_images(&state).await?;
+    let engine = engine_in_use(&state).await?;
+    let store = DockerImages::new(engine.docker);
     let ensured = state
         .guide
         .image
         .fetch(&state.prefetcher, &store, &|| announce_guide(&app))
         .await;
     if ensured == Some(Ensured::Pulled) {
-        record_pulled_image(&app, images::DEFAULT_IMAGE)?;
+        record_pulled_image(&app, engine.id, images::DEFAULT_IMAGE);
     }
     Ok(())
 }
@@ -263,6 +264,7 @@ async fn engine_status(state: State<'_, AppState>) -> Result<EngineStatus, Strin
 
 #[tauri::command]
 async fn set_engine(
+    app: AppHandle,
     state: State<'_, AppState>,
     choice: EngineChoice,
 ) -> Result<EngineStatus, String> {
@@ -272,6 +274,8 @@ async fn set_engine(
         settings.engine = choice.clone();
         file.save(&settings).map_err(|e| e.to_string())?;
     }
+    // Settings lists the images of the engine in use.
+    let _ = app.emit("images-changed", ());
     Ok(engine::status(choice, detect_engines()).await)
 }
 
@@ -293,9 +297,9 @@ fn set_repository_image(
 
 #[tauri::command]
 async fn image_cache(state: State<'_, AppState>) -> Result<ImageCache, String> {
-    let pulled = load_pulled_images(&state)?;
-    docker_images(&state)
-        .await?
+    let engine = engine_in_use(&state).await?;
+    let pulled = load_pulled_images(&state, &engine.id?)?;
+    DockerImages::new(engine.docker)
         .cache(&pulled)
         .await
         .map_err(|e| e.to_string())
@@ -304,13 +308,15 @@ async fn image_cache(state: State<'_, AppState>) -> Result<ImageCache, String> {
 /// Removes the images the app pulled that no container uses.
 #[tauri::command]
 async fn prune_images(state: State<'_, AppState>) -> Result<Pruned, String> {
-    let pulled = load_pulled_images(&state)?;
-    let (pruned, forgotten) = images::prune(&docker_images(&state).await?, &pulled).await;
+    let engine = engine_in_use(&state).await?;
+    let id = engine.id?;
+    let pulled = load_pulled_images(&state, &id)?;
+    let (pruned, forgotten) = images::prune(&DockerImages::new(engine.docker), &pulled).await;
     state
         .pulled_images
         .lock()
         .unwrap()
-        .forget(&forgotten)
+        .forget(&id, &forgotten)
         .map_err(|e| e.to_string())?;
     Ok(pruned)
 }
@@ -331,28 +337,34 @@ async fn cache_sizes(state: State<'_, AppState>) -> Result<CacheSizes, String> {
 /// Removes a group's cache volumes, except those a running job uses.
 #[tauri::command]
 async fn clear_cache(state: State<'_, AppState>, group: CacheGroup) -> Result<Cleared, String> {
-    cache::clear(&DockerCaches::new(docker(&state).await?), group)
+    let docker = engine::connect(&engine_socket(&state).await?).map_err(|e| e.to_string())?;
+    cache::clear(&DockerCaches::new(docker), group)
         .await
         .map_err(|e| e.to_string())
 }
 
-fn load_pulled_images(state: &AppState) -> Result<std::collections::BTreeSet<String>, String> {
+fn load_pulled_images(state: &AppState, engine: &EngineId) -> Result<BTreeSet<String>, String> {
     state
         .pulled_images
         .lock()
         .unwrap()
-        .load()
+        .load(engine)
         .map_err(|e| e.to_string())
 }
 
-/// The images of the engine chosen in Settings.
-async fn docker_images(state: &AppState) -> Result<DockerImages, String> {
-    Ok(DockerImages::new(docker(state).await?))
+struct EngineInUse {
+    docker: bollard::Docker,
+    /// Asked before anything is pulled, since the socket may lead to another engine afterwards.
+    /// An engine that can't be told from others still runs jobs.
+    id: Result<EngineId, String>,
 }
 
-/// A client for the engine chosen in Settings.
-async fn docker(state: &AppState) -> Result<bollard::Docker, String> {
-    engine::connect(&engine_socket(state).await?).map_err(|e| e.to_string())
+/// The engine chosen in Settings.
+async fn engine_in_use(state: &AppState) -> Result<EngineInUse, String> {
+    let socket = engine_socket(state).await?;
+    let docker = engine::connect(&socket).map_err(|e| e.to_string())?;
+    let id = engine::identify(&docker, &socket).await;
+    Ok(EngineInUse { docker, id })
 }
 
 /// The socket of the engine chosen in Settings.
@@ -405,36 +417,39 @@ async fn prepare_image(app: &AppHandle, approval: &RunApproval) -> Result<(), St
             .get(&approval.repository)
             .map(String::as_str),
     );
-    let store = docker_images(&state).await?;
+    let engine = engine_in_use(&state).await?;
+    let store = DockerImages::new(engine.docker);
     let ensured = state
         .prefetcher
         .prepare(&store, &image, &|_| {})
         .await
         .map_err(|e| e.to_string())?;
     if ensured == Some(Ensured::Pulled) {
-        record_pulled_image(app, &image)?;
+        record_pulled_image(app, engine.id, &image);
     }
     Ok(())
 }
 
-/// Remembers that the app pulled this image, so that Settings lists it and may remove it.
-fn record_pulled_image(app: &AppHandle, image: &str) -> Result<(), String> {
-    let recorded = app
-        .state::<AppState>()
-        .pulled_images
-        .lock()
-        .unwrap()
-        .record(&images::with_default_tag(image))
-        .map_err(|e| e.to_string());
+/// Remembers that the app pulled this image on `engine`, so that Settings lists it and may remove
+/// it. If that fails, the image can still be used, and is left to the user.
+fn record_pulled_image(app: &AppHandle, engine: Result<EngineId, String>, image: &str) {
+    let state = app.state::<AppState>();
+    let recorded = engine.and_then(|engine| {
+        let file = state.pulled_images.lock().unwrap();
+        file.record(&engine, &images::with_default_tag(image))
+            .map_err(|e| e.to_string())
+    });
+    if let Err(error) = recorded {
+        eprintln!("could not record the pulled image {image}: {error}");
+    }
     let _ = app.emit("images-changed", ());
-    recorded
 }
 
 /// Runs one job in its container and tells the worker how it ended.
 async fn run_job(app: &AppHandle, job: JobAssignment) {
     let state = app.state::<AppState>();
-    let report = match (load_settings(&state), docker(&state).await) {
-        (Ok(settings), Ok(docker)) => {
+    let report = match (load_settings(&state), engine_in_use(&state).await) {
+        (Ok(settings), Ok(EngineInUse { docker, id })) => {
             let image = images::choose_image(
                 job.image.as_deref(),
                 settings
@@ -461,9 +476,7 @@ async fn run_job(app: &AppHandle, job: JobAssignment) {
             .await;
             let _ = app.emit("caches-changed", ());
             if ensured == Some(Ensured::Pulled) {
-                if let Err(error) = record_pulled_image(app, &image) {
-                    eprintln!("could not record the pulled image {image}: {error}");
-                }
+                record_pulled_image(app, id, &image);
             }
             report
         }
