@@ -6,6 +6,9 @@ import { readPublicKey, readSignature, type UpdatePublicKey } from "./update-sig
 const UPDATE_FILES = {
   "darwin-aarch64": "Backyard-mac-apple-silicon.app.tar.gz",
   "darwin-x86_64": "Backyard-mac-intel.app.tar.gz",
+  "windows-x86_64": "Backyard-windows-x64-setup.exe",
+  // Also what the .deb finds. It only shows the version and leaves installing to the user.
+  "linux-x86_64": "Backyard-linux-x64.AppImage",
 };
 
 export interface UpdateRelease {

@@ -869,18 +869,19 @@ fn start_updates(
     app: &AppHandle,
     setup: updates::Setup,
 ) -> (Updates, Option<Arc<updater::PluginUpdater<Wry>>>) {
-    let off_reason = if !updater::has_public_key(app) {
-        Some(OffReason::NoKey)
-    } else if !updater::is_installed() {
-        Some(OffReason::NotInstalled)
+    let updatable = if updater::has_public_key(app) {
+        updater::Installed::find().ok_or(OffReason::NotInstalled)
     } else {
-        None
+        Err(OffReason::NoKey)
     };
-    if let Some(reason) = off_reason {
-        let updates = Updates::off(&setup.current_version, setup.automatic, reason);
-        return (updates, None);
-    }
-    let updater = Arc::new(updater::PluginUpdater::new(app.clone()));
+    let installed = match updatable {
+        Ok(installed) => installed,
+        Err(reason) => {
+            let updates = Updates::off(&setup.current_version, setup.automatic, reason);
+            return (updates, None);
+        }
+    };
+    let updater = Arc::new(updater::PluginUpdater::new(app.clone(), installed));
     let (updates, service) = updates::Service::new(updater.clone(), setup);
     tauri::async_runtime::spawn(service.run());
     (updates, Some(updater))
