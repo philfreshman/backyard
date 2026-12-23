@@ -11,9 +11,11 @@ import type {
   GuideView,
   LinkedInstallation,
   RepositoryCheck,
+  UpdateApi,
 } from "../src/api";
 import { mountDashboard } from "../src/dashboard";
 import { FakePullRequests } from "./support/pull-requests";
+import { FakeUpdates, offer } from "./support/updates";
 
 const engineStatus: EngineStatus = {
   choice: { mode: "auto" },
@@ -109,11 +111,13 @@ class FakeApi extends FakePullRequests implements DesktopApi, EngineApi, GuideAp
   }
 }
 
-let api: FakeApi;
+let api: FakeApi & UpdateApi;
+let updates: FakeUpdates;
 let root: HTMLElement;
 
 beforeEach(() => {
-  api = new FakeApi();
+  updates = new FakeUpdates();
+  api = Object.assign(new FakeApi(), updates.api);
   document.body.innerHTML = "";
   root = document.createElement("div");
   document.body.append(root);
@@ -145,6 +149,46 @@ describe("dashboard", () => {
     await flush();
 
     expect(text("[data-pull-requests]")).toMatch(/Signed in as octo/);
+  });
+
+  it("points to an update that needs the user, and to why no new runs come", async () => {
+    const banner = () => root.querySelector<HTMLElement>("[data-update-banner]");
+    await mountDashboard(root, api);
+    expect(banner()?.hidden).toBe(true);
+
+    updates.report({ offer, phase: { state: "waiting", oldWorker: false } });
+    expect(banner()?.hidden).toBe(true);
+
+    updates.report({ phase: { state: "finishing", jobs: 1, openRuns: 1 } });
+    expect(banner()?.hidden).toBe(false);
+    expect(text("[data-update-banner] p")).toMatch(/New runs go to GitHub until/);
+
+    updates.report({ phase: { state: "available", place: "needsPermission" } });
+    expect(text("[data-update-banner] p")).toMatch(/Backyard 0\.2\.0 is available/);
+
+    button("Show update")?.click();
+    const page = root.querySelector<HTMLElement>('[data-page="settings"]');
+    expect(page?.hidden).toBe(false);
+    expect(document.activeElement?.textContent).toBe("Updates");
+  });
+
+  it("points to an update that was refused, but not to a check that failed", async () => {
+    await mountDashboard(root, api);
+
+    updates.report({ problem: { kind: "check", detail: "no network" } });
+    expect(root.querySelector<HTMLElement>("[data-update-banner]")?.hidden).toBe(true);
+
+    updates.report({ problem: { kind: "refused", detail: "bad signature" } });
+    expect(text("[data-update-banner] p")).toMatch(/Nothing was installed/);
+  });
+
+  it("starts when the app can't tell about updates", async () => {
+    updates.api.updateState.mockRejectedValue("no such command");
+
+    await mountDashboard(root, api);
+
+    expect(text("[data-status]")).toBe("Offline");
+    expect(root.querySelector<HTMLElement>("[data-updates]")?.hidden).toBe(true);
   });
 
   it("invites linking when nothing is linked", async () => {
