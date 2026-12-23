@@ -708,13 +708,18 @@ fn a_repository_whose_workflows_were_not_read_has_no_state() {
         name: "ci.yml".into(),
         content: FileContent::Text(read("ready.yml")),
     };
+    let needs_fix = WorkflowFile {
+        name: "ci.yml".into(),
+        content: FileContent::Text(read("no-id-token.yml")),
+    };
 
-    // The file that was skipped may be the one that uses Backyard.
+    // The file that was skipped may be the one that uses Backyard, or have a problem.
     assert_eq!(check_repository(vec![skipped()]).state, None);
     assert_eq!(check_repository(vec![not_set_up, skipped()]).state, None);
+    assert_eq!(check_repository(vec![ready, skipped()]).state, None);
     assert_eq!(
-        check_repository(vec![ready, skipped()]).state,
-        Some(SetupState::Ready)
+        check_repository(vec![needs_fix, skipped()]).state,
+        Some(SetupState::NeedsFix)
     );
 }
 

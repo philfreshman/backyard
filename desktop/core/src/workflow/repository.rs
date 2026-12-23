@@ -78,10 +78,10 @@ fn overall_state(workflows: &[FileCheck]) -> Option<SetupState> {
         .any(|file| matches!(file.outcome, FileOutcome::Skipped(_)));
     if any(SetupState::NeedsFix) {
         Some(SetupState::NeedsFix)
-    } else if any(SetupState::Ready) {
-        Some(SetupState::Ready)
     } else if is_any_skipped {
         None
+    } else if any(SetupState::Ready) {
+        Some(SetupState::Ready)
     } else {
         Some(SetupState::NotSetUp)
     }
