@@ -400,3 +400,210 @@ input[type="text"] {
 .check-problem {
   color: #ecedef;
 }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.setup {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 8px 0 12px 18px;
+}
+
+.setup p,
+.setup-refusal {
+  margin: 0;
+}
+
+.setup-refusal {
+  padding: 4px 0 12px 18px;
+  color: #a6aab2;
+}
+
+.setup-status:empty,
+.setup-result:empty {
+  display: none;
+}
+
+.setup-jobs {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.setup-jobs legend {
+  padding: 0 0 4px;
+  font-weight: 600;
+}
+
+.setup-job {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 10px;
+}
+
+.setup-job label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  cursor: pointer;
+}
+
+.setup-job:has(input:disabled) {
+  color: #a6aab2;
+}
+
+.setup-job:has(input:disabled) label {
+  cursor: default;
+}
+
+.setup-result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.setup-notes {
+  margin: 0;
+  padding-left: 18px;
+}
+
+/* Lines stand below each other, as in a unified diff, until there is room for two columns. */
+.before-after-container {
+  container-type: inline-size;
+  align-self: stretch;
+  border: 1px solid #2c2e33;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.before-after,
+.before-after tbody,
+.before-after tr,
+.before-after td {
+  display: block;
+}
+
+.before-after {
+  position: relative;
+  border-collapse: collapse;
+  background: #131416;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* Each line says itself whether it is old or new. */
+.before-after thead {
+  position: absolute;
+  clip-path: inset(50%);
+}
+
+.before-after td {
+  position: relative;
+  box-sizing: border-box;
+  /* Keeps empty lines visible; a table cell takes `height` as its minimum. */
+  min-height: 1.6em;
+  padding: 0 8px 0 56px;
+}
+
+.before-after .no-line,
+.before-after [data-change="same"] .before {
+  display: none;
+}
+
+.before-after td.left-out {
+  padding: 4px 8px;
+  background: #1c1d20;
+  color: #a6aab2;
+  text-align: center;
+}
+
+.before-after code {
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+
+.line-number,
+.line-mark {
+  position: absolute;
+  top: 0;
+  color: #a6aab2;
+  font-family: "JetBrains Mono", monospace;
+  user-select: none;
+}
+
+.line-number {
+  left: 0;
+  width: 32px;
+  text-align: right;
+}
+
+.line-mark {
+  left: 40px;
+}
+
+.before-after [data-change]:not([data-change="same"]) .before:not(.no-line) {
+  background: #3a2222;
+}
+
+.before-after [data-change]:not([data-change="same"]) .after:not(.no-line) {
+  background: #1e3526;
+}
+
+@container (min-width: 640px) {
+  .before-after {
+    display: table;
+    width: 100%;
+    table-layout: fixed;
+  }
+
+  .before-after thead {
+    display: table-header-group;
+    position: static;
+    clip-path: none;
+  }
+
+  .before-after tbody {
+    display: table-row-group;
+  }
+
+  .before-after tr {
+    display: table-row;
+  }
+
+  .before-after th,
+  .before-after td,
+  .before-after .no-line,
+  .before-after [data-change="same"] .before {
+    display: table-cell;
+    height: 1.6em;
+    vertical-align: top;
+  }
+
+  .before-after th {
+    padding: 6px 8px;
+    background: #1c1d20;
+    text-align: left;
+  }
+
+  .before-after .after,
+  .before-after th + th {
+    border-left: 1px solid #2c2e33;
+  }
+
+  .before-after .no-line {
+    background: #1c1d20;
+  }
+}

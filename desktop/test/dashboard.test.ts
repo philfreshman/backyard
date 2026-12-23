@@ -52,6 +52,8 @@ class FakeApi implements DesktopApi, EngineApi {
     state: "not_set_up",
     workflows: [],
   }));
+  proposeWorkflow = vi.fn(async () => Promise.reject("not expected"));
+  editWorkflowOnGithub = vi.fn(async () => Promise.reject("not expected"));
   startLink = vi.fn(async () => {});
   unlink = vi.fn(async (installationId: number) => {
     this.state.links = this.state.links.filter((l) => l.installationId !== installationId);
