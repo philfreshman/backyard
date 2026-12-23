@@ -3,14 +3,15 @@ export interface Browser {
   userAgent: string;
   platform: string;
   maxTouchPoints: number;
-  /** Chromium's more exact answer, such as "macOS" and "arm"; null in other browsers. */
+  /** What Chromium says about the processor when asked, such as "arm"; null in other browsers. */
   hints: Hints | null;
 }
 
 interface Hints {
-  platform: string;
   architecture: string;
 }
+
+const ARM = /aarch64|arm/i;
 
 /** `navigator`, with the part that only Chromium has and TypeScript doesn't know. */
 type BrowserNavigator = Pick<Navigator, "userAgent" | "platform" | "maxTouchPoints"> & {
@@ -37,14 +38,16 @@ export function visitorSystem(browser: Browser): VisitorSystem {
   return "unknown";
 }
 
-function isPhoneOrTablet({ userAgent, maxTouchPoints, hints }: Browser): boolean {
-  // An Android tablet can ask for desktop pages, and then only the hints say Android.
-  if (/iPhone|iPad|iPod|Android/.test(`${userAgent} ${hints?.platform}`)) return true;
+function isPhoneOrTablet({ userAgent, platform, maxTouchPoints, hints }: Browser): boolean {
+  if (/iPhone|iPad|iPod|Android/.test(userAgent)) return true;
+  // Chrome on an Android tablet asks for desktop pages and then calls itself Linux on x86. Only
+  // `platform` still says ARM, which it never does on a computer, whatever the processor.
+  if (hints && ARM.test(platform)) return true;
   // iPads call themselves Macs. The touch screen gives them away, and that they give no hints.
   return userAgent.includes("Macintosh") && maxTouchPoints > 1 && !hints;
 }
 
 function isOnArm({ userAgent, platform, hints }: Browser): boolean {
   // Chromium's user agent says x86 on every processor, so its hints go first.
-  return /aarch64|arm/i.test(hints?.architecture || `${userAgent} ${platform}`);
+  return ARM.test(hints?.architecture || `${userAgent} ${platform}`);
 }
