@@ -8,7 +8,7 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-const WORKFLOW_FOLDER: [&str; 2] = [".github", "workflows"];
+pub(crate) const WORKFLOW_FOLDER: [&str; 2] = [".github", "workflows"];
 /// GitHub shows a file of the default branch under this name, but doesn't edit it there.
 const DEFAULT_BRANCH: &str = "HEAD";
 

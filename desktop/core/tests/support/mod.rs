@@ -3,7 +3,7 @@
 #![allow(dead_code)] // Each test file uses its own part.
 
 use backyard_core::device_key::{KeyError, SecretStore};
-use backyard_core::pull_request::{Endpoints, SignIn, TokenStore};
+use backyard_core::pull_request::{Endpoints, PullRequests, SignIn, TokenStore};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use url::Url;
@@ -92,6 +92,16 @@ impl Github {
             .await;
     }
 
+    /// Like `answers`, but instead of what was said before.
+    pub async fn now_answers(&self, verb: &str, at: &str, status: u16, body: Value) {
+        Mock::given(method(verb))
+            .and(path(at))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .with_priority(1)
+            .mount(&self.server)
+            .await;
+    }
+
     pub async fn hands_out_codes(&self, valid_for: u64) {
         let code = json!({
             "device_code": "device words",
@@ -133,6 +143,23 @@ impl Github {
         sign_in.start().await.unwrap();
         sign_in.finish(|| NOW).await.unwrap();
         sign_in
+    }
+
+    /// The app after a start, with somebody signed in.
+    pub async fn pull_requests(&self) -> PullRequests {
+        self.signed_in().await;
+        PullRequests::new(CLIENT_ID, self.endpoints(), self.store.clone())
+    }
+
+    /// Everything that changed something in a repository, as `POST /repos/…`.
+    pub async fn changes(&self) -> Vec<String> {
+        let requests = self.server.received_requests().await.unwrap();
+        requests
+            .iter()
+            .filter(|request| request.url.path().starts_with("/repos/"))
+            .filter(|request| request.method.as_str() != "GET")
+            .map(|request| format!("{} {}", request.method, request.url.path()))
+            .collect()
     }
 
     /// The bodies sent to `at`, in order.
