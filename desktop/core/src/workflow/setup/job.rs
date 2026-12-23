@@ -1,7 +1,6 @@
 //! The changes in a single job.
 
 use super::super::jobs::Job;
-use super::super::verdict::Placement;
 use super::super::yaml::{Node, Value};
 use super::text::{self, Edit};
 use super::{File, Refusal, RefusalCode};
@@ -49,7 +48,7 @@ fn obstacle(file: &File, job: &Job) -> Option<RefusalCode> {
     let asks_already = runs_on.is_some_and(|runs_on| file.answer.is_asked_by(runs_on));
     let waits_anew = !job.waits_for(&file.answer.job);
 
-    if file.placement(job) == Some(Placement::CannotRunHere) {
+    if !file.can_run_here(job) {
         Some(RefusalCode::CannotRunHere)
     } else if is_shared {
         Some(RefusalCode::SharedText)

@@ -11,6 +11,8 @@ pub enum RefusalCode {
     NotAWorkflow,
     /// Something is written in a way that can't be changed line by line, such as `{ … }`.
     UnusualLayout,
+    /// The file isn't UTF-8, so the text here isn't quite the text on GitHub.
+    UnreadableCharacters,
     /// The job shares text with other parts of the file through a YAML anchor.
     SharedText,
     /// Another workflow calls this one, and may not let it ask for `id-token: write`.

@@ -1,6 +1,7 @@
 //! The verdict on all workflow files of a repository together.
 
 use super::check_workflow;
+use super::setup::{setup_options, SetupOptions};
 use super::verdict::{SetupState, WorkflowCheck};
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +32,8 @@ pub enum FileContent {
 pub struct FileCheck {
     pub name: String,
     pub outcome: FileOutcome,
+    /// What the app can change in the file. None if it was skipped.
+    pub setup: Option<SetupOptions>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -51,12 +54,19 @@ pub struct RepositoryCheck {
 pub fn check_repository(files: Vec<WorkflowFile>) -> RepositoryCheck {
     let workflows: Vec<FileCheck> = files
         .into_iter()
-        .map(|file| FileCheck {
-            name: file.name,
-            outcome: match file.content {
-                FileContent::Text(text) => FileOutcome::Checked(check_workflow(&text)),
-                FileContent::Skipped(reason) => FileOutcome::Skipped(reason),
-            },
+        .map(|file| {
+            let (outcome, setup) = match file.content {
+                FileContent::Text(text) => (
+                    FileOutcome::Checked(check_workflow(&text)),
+                    Some(setup_options(&text)),
+                ),
+                FileContent::Skipped(reason) => (FileOutcome::Skipped(reason), None),
+            };
+            FileCheck {
+                name: file.name,
+                outcome,
+                setup,
+            }
         })
         .collect();
     RepositoryCheck {

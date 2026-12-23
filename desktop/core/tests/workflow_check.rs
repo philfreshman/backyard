@@ -857,7 +857,13 @@ fn the_app_gets_the_result_with_stable_names() {
                             "partialBlockers": []
                         }
                     ]
-                } }
+                } },
+                "setup": {
+                    "refusal": null,
+                    "jobs": [{ "id": "integration", "choice": { "refused": {
+                        "code": "cannot_run_here", "job": "integration", "line": 17, "problems": []
+                    } } }]
+                }
             }]
         })
     );
