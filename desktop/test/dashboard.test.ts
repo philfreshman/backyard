@@ -135,6 +135,16 @@ describe("dashboard", () => {
     expect(root.querySelector("[data-status]")?.getAttribute("data-status")).toBe("online");
   });
 
+  it("shows the sign-in for pull requests in the settings, as it is when they open", async () => {
+    await mountDashboard(root, api);
+    api.pullRequestAccess.mockResolvedValue({ state: "signedIn", login: "octo" });
+
+    root.querySelector<HTMLElement>('[data-nav="settings"]')?.click();
+    await flush();
+
+    expect(text("[data-pull-requests]")).toMatch(/Signed in as octo/);
+  });
+
   it("invites linking when nothing is linked", async () => {
     await mountDashboard(root, api);
 

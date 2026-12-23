@@ -8,6 +8,7 @@ import type {
 } from "./api";
 import { element, required } from "./dom";
 import { type GuideStart, SetupGuide } from "./guide";
+import { PullRequestSettings } from "./pull-request-settings";
 import { mountEngineSettings } from "./settings";
 import { statusLabel } from "./status";
 import { WorkflowChecks } from "./workflows";
@@ -79,9 +80,13 @@ export async function mountDashboard(
     guide?.showLinkError(message);
   };
 
+  const pullRequests = new PullRequestSettings(required(root, "[data-pull-requests]"), api);
   const navigation = new Navigation(root, (page) => {
     guide?.setShown(page === "guide");
-    if (page === "settings") loadSettings(root, api);
+    if (page === "settings") {
+      loadSettings(root, api);
+      void pullRequests.refresh();
+    }
     if (page === "guide") guide?.resume().catch(() => {});
     if (page !== "dashboard") return;
     drawBanner(root, guide);
@@ -162,6 +167,7 @@ function layout(deviceId: string): DocumentFragment {
     <main class="content" data-page="settings" hidden>
       <header><h1>Settings</h1></header>
       <div data-settings></div>
+      <section class="card" data-pull-requests hidden></section>
     </main>`;
   const fragment = template.content;
   required(fragment, "[data-device-id]").textContent = deviceId;
