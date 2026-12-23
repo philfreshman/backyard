@@ -2,6 +2,7 @@
 //! uses Docker internally can't be seen from here.
 
 use super::expression::{job_outputs, references};
+use super::jobs::Picks;
 use super::yaml::Node;
 
 const PROGRAMS: [&str; 3] = ["docker", "docker-compose", "podman"];
@@ -18,11 +19,11 @@ const COMMAND_ENDS: [&str; 7] = ["&&", "||", ";", "|", "$(", "(", "`"];
 const MAX_CAUSE_LENGTH: usize = 60;
 
 /// The first action or command of the job that needs Docker.
-pub fn first_use(job: &Node) -> Option<String> {
+pub fn first_use(job: &Node, picks: &Picks) -> Option<String> {
     let steps = job.get("steps")?.items();
     steps
         .iter()
-        .filter(|step| !skips_own_machine(step))
+        .filter(|step| !skips_own_machine(step, picks))
         .find_map(|step| {
             let action = step.get("uses").and_then(Node::text);
             let script = step.get("run").and_then(Node::text);
@@ -35,12 +36,15 @@ pub fn first_use(job: &Node) -> Option<String> {
 }
 
 /// Whether the step's `if` looks at where the job runs, so its author has thought of that.
-fn skips_own_machine(step: &Node) -> bool {
+fn skips_own_machine(step: &Node, picks: &Picks) -> bool {
     let condition = step.get("if").and_then(Node::text).unwrap_or_default();
     let asks_runner = references(condition, "runner")
         .iter()
         .any(|path| path.first().is_some_and(|field| field == "environment"));
-    asks_runner || !job_outputs(condition).is_empty()
+    let asks_pick = job_outputs(condition)
+        .iter()
+        .any(|(id, _)| picks.contains(id));
+    asks_runner || asks_pick
 }
 
 fn needs_docker(action: &str) -> bool {
@@ -72,11 +76,15 @@ fn commands(line: &str) -> Vec<&str> {
         .collect()
 }
 
-/// The program a command starts, without prefixes such as `sudo` and `NAME=value`.
+/// The program a command starts, without prefixes such as `sudo -E` and `NAME=value`.
 fn program(command: &str) -> Option<&str> {
-    command
-        .split_whitespace()
-        .find(|word| !PREFIXES.contains(word) && !word.contains('='))
+    let mut has_prefix = false;
+    command.split_whitespace().find(|word| {
+        let is_prefix = PREFIXES.contains(word);
+        has_prefix |= is_prefix;
+        let is_option_of_prefix = has_prefix && word.starts_with('-');
+        !is_prefix && !is_option_of_prefix && !word.contains('=')
+    })
 }
 
 fn shorten(cause: String) -> String {

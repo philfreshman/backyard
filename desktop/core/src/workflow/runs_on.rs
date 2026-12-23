@@ -1,7 +1,9 @@
 //! Which runners a job's `runs-on` can mean, with the values of its matrix filled in.
 
 use super::blockers::{Blocker, BlockerCode};
-use super::expression::{expressions, job_outputs, only_reference, references, whole_expression};
+use super::expression::{
+    expressions, job_outputs, only_reference, references, resulting_job_outputs, whole_expression,
+};
 use super::yaml::{Node, Value};
 
 /// GitHub allows at most this many jobs per matrix.
@@ -26,6 +28,7 @@ pub fn choices(job: &Node) -> Vec<Choice> {
         .get("strategy")
         .and_then(|strategy| strategy.get("matrix"));
     job.get("runs-on")
+        .filter(|runs_on| !runs_on.is_empty())
         .map(|runs_on| resolve(runs_on, matrix))
         .unwrap_or_default()
 }
@@ -80,6 +83,7 @@ fn values_at<'a>(path: &[String], matrix: &'a Node) -> Option<Vec<&'a Node>> {
     let values: Vec<&Node> = listed
         .chain(included)
         .filter_map(|value| rest.iter().try_fold(value, |value, key| value.get(key)))
+        .take(MAX_VARIANTS)
         .collect();
     (!values.is_empty()).then_some(values)
 }
@@ -133,10 +137,22 @@ impl Choice {
         }
     }
 
-    /// The outputs of other jobs it uses.
+    /// The outputs of other jobs that can be its label.
     pub fn asked_outputs(&self) -> Vec<(String, String)> {
         let labels = self.labels().iter();
-        labels.flat_map(|label| outputs_in(label)).collect()
+        labels
+            .flat_map(|label| expressions(label))
+            .flat_map(resulting_job_outputs)
+            .collect()
+    }
+
+    /// The outputs of other jobs it names without a complete `${{ … }}` around them.
+    pub fn outputs_outside_braces(&self) -> Vec<(String, String)> {
+        let labels = self.labels().iter();
+        labels
+            .filter(|label| expressions(label).is_empty())
+            .flat_map(|label| job_outputs(label))
+            .collect()
     }
 
     /// Whether it asks for something besides what the other job answers. Backyard's runners have

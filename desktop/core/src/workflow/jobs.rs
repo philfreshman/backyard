@@ -40,20 +40,24 @@ impl<'a> Job<'a> {
 
     /// Whether GitHub knows where to run it.
     pub fn has_runner(&self) -> bool {
-        self.body.get("runs-on").or(self.body.get("uses")).is_some()
+        ["runs-on", "uses"]
+            .iter()
+            .filter_map(|key| self.body.get(key))
+            .any(|value| !value.is_empty())
     }
 
-    fn needs(&self, id: &str) -> bool {
-        self.body.get("needs").is_some_and(|needs| {
-            needs.items().iter().any(|need| {
-                need.text()
-                    .is_some_and(|need| need.eq_ignore_ascii_case(id))
-            })
-        })
+    /// The jobs it waits for.
+    pub fn needs(&self) -> impl Iterator<Item = &'a str> {
+        let needs = self.body.get("needs").map(Node::items).unwrap_or_default();
+        needs.iter().filter_map(Node::text)
     }
 
-    /// A job that collects the results of others waits for `pick` like for any other job.
-    pub fn collects_results(&self) -> bool {
+    fn waits_for(&self, id: &str) -> bool {
+        self.needs().any(|need| need.eq_ignore_ascii_case(id))
+    }
+
+    /// Whether it also runs after the jobs it waits for failed.
+    fn runs_after_failures(&self) -> bool {
         let condition = self.body.get("if").and_then(Node::text).unwrap_or_default();
         let condition: String = condition.split_whitespace().collect();
         STATUS_FUNCTIONS
@@ -132,7 +136,7 @@ impl<'a> Picks<'a> {
     pub fn are_asked_too_early_by(&self, job: &Job) -> bool {
         job.asked_outputs()
             .iter()
-            .any(|(id, _)| self.contains(id) && !job.needs(id))
+            .any(|(id, _)| self.contains(id) && !job.waits_for(id))
     }
 
     /// Whether the job asks for an output that doesn't name the runner. One that asks a `pick` job
@@ -148,7 +152,20 @@ impl<'a> Picks<'a> {
     }
 
     pub fn are_needed_by(&self, job: &Job) -> bool {
-        self.picks.iter().any(|pick| job.needs(pick.id))
+        self.picks.iter().any(|pick| job.waits_for(pick.id))
+    }
+
+    /// Whether the job names an answer of these jobs without a complete `${{ … }}` around it.
+    pub fn are_named_outside_braces_by(&self, job: &Job) -> bool {
+        job.runner_choices()
+            .iter()
+            .flat_map(Choice::outputs_outside_braces)
+            .any(|(id, _)| self.contains(&id))
+    }
+
+    /// Whether the job collects the results of others, and so waits for these jobs like for any.
+    pub fn are_only_reported_by(&self, job: &Job) -> bool {
+        job.runs_after_failures() && job.needs().any(|need| !self.contains(need))
     }
 }
 
@@ -157,7 +174,7 @@ pub fn rely_on_missing_pick(jobs: &[Job]) -> bool {
     let is_missing = !jobs.iter().any(|job| job.id == DEFAULT_PICK_ID);
     is_missing
         && jobs.iter().any(|job| {
-            job.needs(DEFAULT_PICK_ID)
+            job.waits_for(DEFAULT_PICK_ID)
                 || job
                     .asked_outputs()
                     .iter()

@@ -242,7 +242,13 @@ fn jobs_that_ask_a_missing_pick_job_need_a_fix() {
     let check = check_workflow(&format!("{before}{after}"));
 
     assert_eq!(check.state, SetupState::NeedsFix);
-    assert_eq!(problems(&check), vec![(ProblemCode::NoPickJob, None)]);
+    assert_eq!(
+        problems(&check),
+        vec![
+            (ProblemCode::NoPickJob, None),
+            (ProblemCode::UnknownNeed, Some("test"))
+        ]
+    );
 }
 
 #[test]
@@ -486,6 +492,28 @@ fn a_docker_step_only_for_github_is_fine() {
 }
 
 #[test]
+fn a_docker_step_that_asks_another_job_is_not_only_for_github() {
+    let check = ready_with_steps(
+        "      - run: docker build .\n        if: needs.changes.outputs.image == 'true'\n",
+    );
+
+    assert_eq!(
+        problems(&check),
+        vec![(ProblemCode::CannotRunHere, Some("test"))]
+    );
+}
+
+#[test]
+fn finds_docker_behind_the_options_of_sudo() {
+    let check = ready_with_steps("      - run: sudo -E docker build .\n");
+
+    assert_eq!(
+        problems(&check),
+        vec![(ProblemCode::CannotRunHere, Some("test"))]
+    );
+}
+
+#[test]
 fn docker_as_an_argument_is_not_a_command() {
     let check = ready_with_steps(
         "      - run: |\n          sudo apt-get install -y \\\n            docker \\\n            curl\n",
@@ -535,6 +563,7 @@ fn a_called_workflow_can_be_told_where_to_run() {
 
     assert_eq!(check.state, SetupState::Ready);
     assert_eq!(placements(&check)[1], ("test", Placement::FollowsPick));
+    assert_eq!(blockers(&check)[1], ("test", vec![]));
 }
 
 #[test]
@@ -589,9 +618,90 @@ fn a_file_github_cannot_run_needs_a_fix() {
 
 #[test]
 fn a_job_without_a_runner_needs_a_fix() {
-    let check = ready_but("    runs-on: ${{ needs.pick.outputs.runner }}\n", "");
+    for runs_on in ["", "    runs-on:\n", "    runs-on: []\n"] {
+        let check = ready_with_job(&format!("    needs: pick\n{runs_on}"));
 
-    assert!(problems(&check).contains(&(ProblemCode::NoRunsOn, Some("test"))));
+        assert_eq!(
+            problems(&check),
+            vec![(ProblemCode::NoRunsOn, Some("other"))],
+            "{runs_on}"
+        );
+    }
+}
+
+/// `ready.yml` with one more job, called `other`.
+fn ready_with_job(body: &str) -> WorkflowCheck {
+    check_workflow(&format!("{}  other:\n{body}", read("ready.yml")))
+}
+
+#[test]
+fn an_answer_outside_an_expression_needs_a_fix() {
+    for runs_on in [
+        "needs.pick.outputs.runner",
+        "${{ needs.pick.outputs.runner }",
+        "[needs.pick.outputs.runner]",
+    ] {
+        let check = ready_with_job(&format!("    needs: pick\n    runs-on: {runs_on}\n"));
+
+        assert_eq!(
+            problems(&check),
+            vec![(ProblemCode::MissingBraces, Some("other"))],
+            "{runs_on}"
+        );
+    }
+}
+
+#[test]
+fn a_job_that_only_compares_the_answer_does_not_go_there() {
+    for runs_on in [
+        "${{ needs.pick.outputs.runner == 'ubuntu-latest' && 'a' || 'b' }}",
+        "${{ 'ubuntu-latest' != needs.pick.outputs.runner && 'a' || 'b' }}",
+        "${{ needs.pick.outputs.runner && 'self-hosted' || 'ubuntu-latest' }}",
+        "${{ !needs.pick.outputs.runner && 'self-hosted' || 'ubuntu-latest' }}",
+    ] {
+        let check = ready_but("${{ needs.pick.outputs.runner }}", runs_on);
+
+        assert_eq!(check.state, SetupState::NeedsFix, "{runs_on}");
+        assert_eq!(
+            placements(&check)[1],
+            ("test", Placement::CannotRunHere),
+            "{runs_on}"
+        );
+    }
+}
+
+#[test]
+fn reads_an_expression_with_braces_in_quotes() {
+    let check = ready_but(
+        "${{ needs.pick.outputs.runner }}",
+        "${{ fromJSON('{\"a\":{\"b\":\"\"}}').a.b || needs.pick.outputs.runner }}",
+    );
+
+    assert_eq!(check.state, SetupState::Ready);
+}
+
+#[test]
+fn a_job_that_waits_for_a_missing_job_needs_a_fix() {
+    let check = ready_but("needs: pick", "needs: [PICK, lnt]");
+
+    assert_eq!(
+        problems(&check),
+        vec![(ProblemCode::UnknownNeed, Some("test"))]
+    );
+    assert_eq!(check.problems[0].detail.as_deref(), Some("lnt"));
+}
+
+#[test]
+fn only_a_job_that_waits_for_others_collects_results() {
+    let job = |needs: &str| {
+        let body = format!(
+            "    needs: {needs}\n    if: ${{{{ !cancelled() }}}}\n    runs-on: ubuntu-latest\n"
+        );
+        problems(&ready_with_job(&body)).len()
+    };
+
+    assert_eq!(job("[pick, test]"), 0);
+    assert_eq!(job("pick"), 1);
 }
 
 #[test]

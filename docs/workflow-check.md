@@ -24,8 +24,8 @@ follows `pick`:
 - a job with a fixed `runs-on` that doesn't name `pick` in `needs` is fine and listed as
   "always runs on GitHub";
 - a job that names `pick` in `needs` but has a fixed `ubuntu-…` in `runs-on` is a problem: it
-  waits for the answer and then ignores it. The exception is a job whose `if` uses `always()`,
-  `cancelled()` or `failure()`, which only collects the results of the others.
+  waits for the answer and then ignores it. The exception is a job that also waits for other jobs
+  and whose `if` uses `always()`, `cancelled()` or `failure()`: it only collects their results.
 
 If there is a `pick` job and no job follows it, every job that could run on your machine is a
 problem.
@@ -37,18 +37,26 @@ as Not set up and doesn't change the state of the repository.
 
 | Code                  | Problem                                                                                  |
 | --------------------- | ---------------------------------------------------------------------------------------- |
-| `invalid_yaml`        | The file isn't valid YAML                                                                |
+| `invalid_yaml`        | The file isn't valid YAML, or uses YAML that GitHub refuses (see below)                  |
 | `not_a_workflow`      | `on` or `jobs` is missing                                                                |
 | `no_runs_on`          | A job has neither `runs-on` nor `uses`                                                   |
+| `unknown_need`        | A job names a job in `needs` that isn't there, so GitHub refuses the whole file          |
 | `no_pick_job`         | No job runs `philfreshman/backyard-ci`                                                   |
 | `no_id_token`         | The `pick` job lacks `id-token: write`, on the job or on the workflow                    |
 | `no_runner_output`    | The `pick` job doesn't pass on the `runner` output of its step                           |
 | `nobody_asks_pick`    | There is a `pick` job, but no job that uses its answer or could use it                   |
 | `no_needs_pick`       | A job uses the answer of `pick` but doesn't name it in `needs`                           |
 | `fixed_runs_on`       | A job could run on your machine but has a fixed `runs-on`                                |
+| `missing_braces`      | A job names the answer of `pick` without `${{ }}` around it, so no runner ever fits      |
 | `unknown_output`      | A job asks `pick` for an output that doesn't name the runner                             |
 | `extra_runner_labels` | A job asks for more labels than the answer of `pick`, so no runner ever fits             |
 | `cannot_run_here`     | A job goes where `pick` says, but can't run on your machine for one of the reasons below |
+
+GitHub refuses a second document in the file, merge keys (`<<`), and two keys that differ only in
+upper and lower case, although all three are valid YAML.
+
+A job goes where `pick` says only if its `runs-on` can result in the answer. One that only looks at
+it, such as `${{ needs.pick.outputs.runner == 'ubuntu-latest' && 'a' || 'b' }}`, doesn't.
 
 A job counts as the `pick` job because of the action it runs, not because of its name. A job
 called `pick` that does something else is an ordinary job.
@@ -61,9 +69,12 @@ called `pick` that does something else is an ordinary job.
 | `services`          | It uses `services:`, which needs a Docker socket. Jobs here get none ([security](security.md)).                              |
 | `container`         | It uses `container:`, for the same reason                                                                                    |
 | `docker`            | It runs Docker: a `docker/…` or `docker://` action, or a `docker` or `podman` command                                        |
-| `reusable_workflow` | It calls another workflow, whose jobs choose their own runner                                                                |
+| `reusable_workflow` | It calls another workflow, whose jobs choose their own runner, and doesn't pass on the answer of `pick`                      |
 | `special_runner`    | It needs an ARM, larger, self-hosted or grouped runner, or any label but `ubuntu-latest` and versions such as `ubuntu-24.04` |
 | `unknown_runner`    | Its `runs-on` is an expression the check can't work out                                                                      |
+
+A Docker step doesn't count if its `if` looks at `runner.environment` or at the answer of `pick`,
+as it can then be left out on your machine.
 
 With a matrix, a job can run here if at least one variant can. The other variants are listed with
 their reason.
@@ -73,6 +84,9 @@ their reason.
 - Only the default branch is checked. A run uses the workflow of its own commit.
 - An action or a script in the repository that uses Docker on its own isn't noticed.
 - The workflow behind a reusable workflow isn't read.
+- Entries under `exclude` in a matrix are ignored, so a variant that never runs still counts.
+- Only what matters for Backyard is checked. GitHub can refuse a file for other mistakes, such as a
+  misspelled key.
 
 ## How the files get to the app
 

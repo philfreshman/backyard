@@ -74,7 +74,11 @@ fn check_job(job: &Job, picks: &Picks) -> JobCheck {
     let is_pick = picks.contains(job.id);
     let follows_pick = picks.are_asked_by(job);
     let choices = job.runner_choices();
-    let mut blockers = blockers::job_blockers(job.body);
+    let mut blockers = blockers::job_blockers(job.body, picks);
+    if follows_pick {
+        // A called workflow that is told where to run can do so on the user's machine.
+        blockers.retain(|blocker| blocker.code != BlockerCode::ReusableWorkflow);
+    }
     let mut partial_blockers = vec![];
     if !is_pick {
         let runner_blockers = runner_blockers(&choices, picks);
@@ -122,7 +126,18 @@ fn problems(workflow: &Node, jobs: &[Job], picks: &Picks) -> Vec<Problem> {
     };
     let without_runner = jobs.iter().filter(|job| !job.has_runner());
     problems.extend(without_runner.map(|job| job.problem(ProblemCode::NoRunsOn)));
+    problems.extend(jobs.iter().flat_map(|job| unknown_needs(job, jobs)));
     problems
+}
+
+fn unknown_needs(job: &Job, jobs: &[Job]) -> Vec<Problem> {
+    job.needs()
+        .filter(|need| !jobs.iter().any(|job| job.id.eq_ignore_ascii_case(need)))
+        .map(|need| Problem {
+            detail: Some(need.to_owned()),
+            ..job.problem(ProblemCode::UnknownNeed)
+        })
+        .collect()
 }
 
 /// What keeps a workflow that has a `pick` job from using it.
@@ -131,11 +146,14 @@ fn setup_problems(workflow: &Node, jobs: &[Job], picks: &Picks) -> Vec<Problem> 
     let mut problems: Vec<Problem> = jobs
         .iter()
         .flat_map(|job| match check_job(job, picks).placement {
+            _ if picks.are_named_outside_braces_by(job) => {
+                vec![job.problem(ProblemCode::MissingBraces)]
+            }
             Placement::Pick => pick_problems(workflow, job),
             Placement::FollowsPick => follower_problems(job, picks),
             Placement::StaysOnGithub => {
                 let forgot_to_ask = nobody_asks || picks.are_needed_by(job);
-                if forgot_to_ask && !job.collects_results() {
+                if forgot_to_ask && job.has_runner() && !picks.are_only_reported_by(job) {
                     vec![job.problem(ProblemCode::FixedRunsOn)]
                 } else {
                     vec![]
@@ -144,7 +162,8 @@ fn setup_problems(workflow: &Node, jobs: &[Job], picks: &Picks) -> Vec<Problem> 
             Placement::CannotRunHere => vec![],
         })
         .collect();
-    let is_explained = problems.iter().any(|p| p.code == ProblemCode::FixedRunsOn);
+    let explains = |code| matches!(code, ProblemCode::FixedRunsOn | ProblemCode::MissingBraces);
+    let is_explained = problems.iter().any(|problem| explains(problem.code));
     if nobody_asks && !is_explained {
         problems.push(Problem::with_file(ProblemCode::NobodyAsksPick));
     }
@@ -167,11 +186,7 @@ fn follower_problems(job: &Job, picks: &Picks) -> Vec<Problem> {
         .runner_choices()
         .iter()
         .any(|choice| picks.are_asked_for(choice) && choice.asks_for_more_than_an_output());
-    // A called workflow that is told where to run can do so on the user's machine.
-    let cannot_run_here = check_job(job, picks)
-        .blockers
-        .iter()
-        .any(|blocker| blocker.code != BlockerCode::ReusableWorkflow);
+    let cannot_run_here = !check_job(job, picks).blockers.is_empty();
     [
         (picks.are_asked_too_early_by(job), ProblemCode::NoNeedsPick),
         (picks.are_asked_wrongly_by(job), ProblemCode::UnknownOutput),

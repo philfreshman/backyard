@@ -2,14 +2,32 @@
 
 const OPEN: &str = "${{";
 const CLOSE: &str = "}}";
+/// After one of these, a value is only looked at.
+const LOOKS_AT_NEXT: [&str; 5] = ["==", "!=", "<", ">", "!"];
+/// Before one of these, a value is only looked at. `a && b` gives `b`, or something empty.
+const LOOKS_AT_PREVIOUS: [&str; 5] = ["==", "!=", "<", ">", "&&"];
 
 /// The expressions inside `${{ … }}`.
 pub fn expressions(text: &str) -> Vec<&str> {
-    text.split(OPEN)
-        .skip(1)
-        .filter_map(|part| part.split_once(CLOSE))
-        .map(|(expression, _)| expression)
-        .collect()
+    let mut found = vec![];
+    let mut rest = text;
+    while let Some((_, after_open)) = rest.split_once(OPEN) {
+        let Some(end) = find_close(after_open) else {
+            break;
+        };
+        found.push(&after_open[..end]);
+        rest = &after_open[end + CLOSE.len()..];
+    }
+    found
+}
+
+/// Where the expression ends. Quoted text can have braces of its own, such as JSON.
+fn find_close(text: &str) -> Option<usize> {
+    let mut is_quoted = false;
+    text.char_indices().find_map(|(index, c)| {
+        is_quoted ^= c == '\'';
+        (!is_quoted && text[index..].starts_with(CLOSE)).then_some(index)
+    })
 }
 
 /// The expression, if the text is nothing but one `${{ … }}`.
@@ -50,15 +68,40 @@ fn path_in(path: &str, context: &str) -> Option<Vec<String>> {
 
 /// The jobs and outputs (`needs.<job>.outputs.<output>`) an expression uses.
 pub fn job_outputs(expression: &str) -> Vec<(String, String)> {
-    references(expression, "needs")
-        .into_iter()
-        .filter_map(|path| match path.as_slice() {
-            [job, outputs, output] if outputs.eq_ignore_ascii_case("outputs") => {
-                Some((job.clone(), output.clone()))
-            }
-            _ => None,
-        })
-        .collect()
+    let paths = references(expression, "needs");
+    paths.iter().filter_map(|path| job_output(path)).collect()
+}
+
+/// Like [`job_outputs`], without those the expression only looks at: in `a && b || c`, the result
+/// is never `a`.
+pub fn resulting_job_outputs(expression: &str) -> Vec<(String, String)> {
+    let expression = with_dots_only(expression);
+    let mut outputs = vec![];
+    let mut start = 0;
+    for path in expression.split(|c| !is_path_character(c)) {
+        let end = start + path.len();
+        let (before, after) = (&expression[..start], &expression[end..]);
+        if !is_only_looked_at(before, after) {
+            outputs.extend(path_in(path, "needs").and_then(|path| job_output(&path)));
+        }
+        start = end + after.chars().next().map_or(0, char::len_utf8);
+    }
+    outputs
+}
+
+fn is_only_looked_at(before: &str, after: &str) -> bool {
+    let (before, after) = (before.trim_end(), after.trim_start());
+    LOOKS_AT_NEXT.iter().any(|sign| before.ends_with(sign))
+        || LOOKS_AT_PREVIOUS.iter().any(|sign| after.starts_with(sign))
+}
+
+fn job_output(path: &[String]) -> Option<(String, String)> {
+    match path {
+        [job, outputs, output] if outputs.eq_ignore_ascii_case("outputs") => {
+            Some((job.clone(), output.clone()))
+        }
+        _ => None,
+    }
 }
 
 /// Rewrites `a['b']` as `a.b`, and drops the content of every other quoted text.
