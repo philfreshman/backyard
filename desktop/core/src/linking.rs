@@ -708,7 +708,9 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     const FOR_CLAUDE: &str = include_str!("../tests/workflows/several-systems.yml");
+    #[cfg(unix)]
     const FROM_CLAUDE: &str = include_str!("../tests/proposals/several-systems.yml");
 
     /// A stand-in for Claude Code that proposes `FROM_CLAUDE` and counts its starts.
