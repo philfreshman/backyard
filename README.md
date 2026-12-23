@@ -55,6 +55,8 @@ pnpm test            # all packages, including `cargo test` for the desktop crat
 pnpm build:worker    # wrangler dry-run bundle into worker/dist
 pnpm build:action    # bundle into action/dist (committed, CI checks it is up to date)
 pnpm build:desktop   # tauri build
+
+pnpm test:mac-installers   # builds and checks both Mac installers; only on a Mac, not in CI
 ```
 
 Rust code is checked with `cargo fmt` and `cargo clippy` from `desktop/`.

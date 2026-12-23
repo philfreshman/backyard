@@ -8,7 +8,9 @@ and publishes both installers on
 ## Make a release
 
 1. Set the new version in `desktop/src-tauri/tauri.conf.json` and merge that to `main`.
-2. Tag the merged commit with the same version and push the tag:
+2. On a Mac, run `pnpm test:mac-installers` on that commit. CI doesn't build the Mac app, so this is
+   what shows that both installers still build.
+3. Tag the merged commit with the same version and push the tag:
 
    ```sh
    git switch main && git pull
@@ -16,7 +18,7 @@ and publishes both installers on
    git push origin v0.1.0
    ```
 
-3. Watch the **Release** run in the Actions tab. Most of the time goes into the two builds and into
+4. Watch the **Release** run in the Actions tab. Most of the time goes into the two builds and into
    waiting for Apple. The first check of a new app can take Apple much longer than later ones.
 
 To try a release first, use a version like `0.1.0-beta.1` (tag `v0.1.0-beta.1`). It is published
@@ -44,11 +46,15 @@ git tag -d v0.1.0
 From then on, a run that built the old commit refuses to publish, even when it is still busy or you
 re-run it.
 
-Before a release, [`mac-installer.yml`](../.github/workflows/mac-installer.yml) builds both
-installers without signing them, on every change to the app. Both workflows run
-`desktop/scripts/check-mac-installer.sh`, which opens the installer and checks that the app is for
-the right processor and opens `backyard-ci://` links. For a release it also requires the signature
-and Apple's approval (called notarization), because Tauri only prints a warning when it skips them.
+`pnpm test:mac-installers` builds both installers on your own Mac without signing them. It isn't part
+of CI, because GitHub often has no Mac free. Run it before a release, and after a change to the
+app's Rust code, the Tauri settings or `release.yml`. If Rust can't build for one of the processors
+yet, it tells you what to run. The installers stay in `desktop/target`; nothing is installed.
+
+Both that command and the release workflow run `desktop/scripts/check-mac-installer.sh`, which opens
+the installer and checks that the app is for the right processor and opens `backyard-ci://` links.
+For a release it also requires the signature and Apple's approval (called notarization), because
+Tauri only prints a warning when it skips them.
 
 ## Set up signing (once)
 
