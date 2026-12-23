@@ -99,7 +99,15 @@ key ([linking](linking.md), [device connection](device-connection.md)).
 
 The dashboard shows whether a repository's workflows can use your machine
 ([workflow check](workflow-check.md)). For that the worker reads the files in
-`.github/workflows/` of the default branch, and nothing else in the repository:
+`.github/workflows/` of the default branch.
+
+Only if there are none, it also looks at the main folder, to suggest a
+[first workflow](starter-workflow.md). It lists the names there, and tells the app only which files
+from [a fixed list](../worker/src/github/project-files.ts) it found, such as `Cargo.toml` or `yarn.lock`.
+The one file it reads there is `package.json`, for the test script and the package manager. It passes on
+its text unless it is larger than 256 KiB. It reads nothing else in the repository.
+
+For all of this:
 
 - Only the device the repository is linked to can ask, with a request signed for that one
   repository. The check happens before GitHub is asked.
@@ -109,7 +117,10 @@ The dashboard shows whether a repository's workflows can use your machine
   shown.
 - Neither the worker nor the Backyard CI App can write to your files. The app copies a changed
   workflow to the clipboard when you ask for it, and you commit it on GitHub yourself
-  ([workflow setup](workflow-setup.md)). The next section is the one exception.
+  ([workflow setup](workflow-setup.md)). A first workflow goes to GitHub's page for a new file in the
+  address that your browser opens, so it is in the browser's history. It holds the suggested file and
+  the names of the repository and its branch, and no text from your files. The next section is the one
+  exception.
 
 Like every request to the worker, the files are readable to the worker while it handles them, and
 so to whoever runs it. The App's Contents permission itself covers all files of the repositories

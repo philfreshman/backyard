@@ -13,6 +13,7 @@ overview.
 - [Runners](runners.md): how a just-in-time runner is created for an approved job, and how runs are cancelled or re-run when it can't be
 - [Workflow check](workflow-check.md): how the app tells whether a repository's workflows can use your machine
 - [Workflow setup](workflow-setup.md): how the app works out the change that lets jobs run on your machine
+- [Starter workflow](starter-workflow.md): the workflow that the app suggests for a repository without one
 - [Opening the pull request](pull-request.md): how the app can open the pull request for you, which access that takes, and why it is a second GitHub App
 - [Desktop app](desktop.md): device key, linking from the dashboard, online status, tray, engine, images, jobs and caches
 - [Releasing the action](releasing-action.md): how `action/` gets to the `backyard-ci` repository and the Marketplace
