@@ -109,7 +109,10 @@ jobs:
         include:
           - { system: "fedora:latest", format: AppImage }
     runs-on: ubuntu-latest
-    container: ${{ matrix.system }}
+    container:
+      image: ${{ matrix.system }}
+      # Fedora's password store locks its memory, and doesn't start without this.
+      options: --cap-add=IPC_LOCK
     env:
       INSTALLER: Backyard-linux-x64.${{ matrix.format }}
       # A container can't mount the file, so it unpacks itself.
@@ -145,10 +148,12 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with: { name: linux-installers }
-      - name: Install a password store
+      # GitHub's machine has no desktop either.
+      - name: Install a password store and a screen
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gnome-keyring libsecret-tools xvfb x11-utils
+          sudo apt-get install -y --no-install-recommends gnome-keyring libsecret-tools xvfb x11-utils \
+            xdg-utils libegl1 libgl1 libgbm1
       - name: The app starts
         run: |
           chmod +x Backyard-linux-x64.AppImage
