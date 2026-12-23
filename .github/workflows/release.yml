@@ -106,7 +106,19 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
+      # Someone may have moved the tag to a newer commit while this run was busy, or re-run an old
+      # run after that. The release would then offer an app that isn't built from its tag.
+      - name: The tag still points to the commit that was built
+        run: |
+          tagged_commit=$(gh api "repos/$GH_REPO/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)
+          if [[ $tagged_commit != "$GITHUB_SHA" ]]; then
+            echo "::error::$GITHUB_REF_NAME now points to $tagged_commit, but this run built $GITHUB_SHA."
+            exit 1
+          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { merge-multiple: true }
       # gh makes a draft, uploads the files and only then publishes it. If an upload fails, it
@@ -119,6 +131,3 @@ jobs:
           gh release create "$GITHUB_REF_NAME" "${options[@]}" \
             Backyard-mac-apple-silicon.dmg \
             Backyard-mac-intel.dmg
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
