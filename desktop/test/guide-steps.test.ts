@@ -68,6 +68,17 @@ describe("currentStep", () => {
       "firstRun",
     ],
     [
+      "only someone else's run asked, and the default branch isn't set up",
+      {
+        ...linked,
+        guide: guide({
+          repository,
+          run: { ...run("approved"), state: { name: "refused", reason: "actor_not_owner" } },
+        }),
+      },
+      "workflow",
+    ],
+    [
       "the user wants another repository",
       { ...linked, workflows: check("ready"), isChoosingRepository: true },
       "repository",
