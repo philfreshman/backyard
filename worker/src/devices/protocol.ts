@@ -1,7 +1,7 @@
 /**
  * WebSocket protocol between the worker and a device. All frames are JSON text.
  *
- *   worker → device: challenge, ready, pong, prepare, job, job_status
+ *   worker → device: challenge, ready, pong, prepare, run_refused, job, job_status
  *   device → worker: auth (signed challenge), ping (heartbeat), job_finished
  */
 
@@ -59,6 +59,8 @@ export interface JobStatusMessage {
   jobId: number;
   repository: string;
   action: "queued" | "in_progress" | "completed";
+  /** GitHub's result of a completed job, e.g. `success`. The runner exits with 0 either way. */
+  conclusion?: string;
 }
 
 /** A run `pick` approved for this device; the device pre-pulls `image`. */
@@ -70,13 +72,28 @@ export interface RunApproval {
   image?: string;
 }
 
+/** A run of one of the device's repositories that `pick` sent to GitHub. */
+export interface RunRefusal {
+  runId: number;
+  repository: string;
+  /** One of `pick`'s refusal reasons. Says nothing about who started the run. */
+  reason: string;
+}
+
+/**
+ * What this worker can tell a device that older ones couldn't. `ready` names it, so that the app
+ * can tell a worker with nothing to say from one that is too old to say it.
+ */
+export const FEATURES = ["run_refused", "job_conclusion"] as const;
+
 export type WorkerMessage =
   | { type: "challenge"; nonce: string }
-  | { type: "ready" }
+  | { type: "ready"; features: readonly string[] }
   | { type: "pong" }
   | ({ type: "job" } & JobMessage)
   | ({ type: "job_status" } & JobStatusMessage)
-  | ({ type: "prepare" } & RunApproval);
+  | ({ type: "prepare" } & RunApproval)
+  | ({ type: "run_refused" } & RunRefusal);
 
 /** What the device signs to answer a challenge. */
 export const connectMessage = (deviceId: string, nonce: string) =>

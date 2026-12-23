@@ -1,8 +1,8 @@
-import type { RunApproval } from "../devices/protocol";
+import type { RunApproval, RunRefusal } from "../devices/protocol";
 import type { WorkflowRun } from "../github/app-client";
 import { type ActionsTokenClaims, InvalidTokenError } from "../github/oidc";
 import type { Link } from "../links/store";
-import { decide, FALLBACK_RUNNER } from "./decide";
+import { decide, FALLBACK_RUNNER, type RefusalReason } from "./decide";
 
 /** A container image reference: no whitespace or shell metacharacters, at most 255 characters. */
 const IMAGE = /^[A-Za-z0-9][A-Za-z0-9._\-/:@]{0,254}$/;
@@ -17,6 +17,7 @@ export interface PickDependencies {
   device: (deviceId: string) => {
     isOnline(): Promise<boolean>;
     approveRun(approval: RunApproval): Promise<void>;
+    runRefused(refusal: RunRefusal): Promise<void>;
   };
 }
 
@@ -56,7 +57,13 @@ async function pick(request: Request, deps: PickDependencies) {
     ownerId: link?.ownerId,
     deviceOnline: (await device?.isOnline()) ?? false,
   });
-  if (!decision.approved) return { runner: decision.runner, reason: decision.reason };
+  if (!decision.approved) {
+    const { runner, reason } = decision;
+    if (device && belongsToDevice(reason)) {
+      await tellDevice(device, { runId: run.id, repository: claims.repository, reason });
+    }
+    return { runner, reason };
+  }
 
   await device?.approveRun({
     runId: run.id,
@@ -65,6 +72,22 @@ async function pick(request: Request, deps: PickDependencies) {
     ...(image ? { image } : {}),
   });
   return { runner: decision.runner };
+}
+
+/** A mismatched run may be from a repository that isn't the device's. */
+const belongsToDevice = (reason: RefusalReason) =>
+  reason !== "not_linked" && reason !== "run_mismatch";
+
+/** Only informs the user, so a failure must not change where the run goes. */
+async function tellDevice(
+  device: ReturnType<PickDependencies["device"]>,
+  refusal: RunRefusal,
+): Promise<void> {
+  try {
+    await device.runRefused(refusal);
+  } catch (error) {
+    console.error(`telling the device about run ${refusal.runId} failed`, error);
+  }
 }
 
 async function imageInput(request: Request): Promise<string | undefined> {

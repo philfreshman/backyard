@@ -137,11 +137,17 @@ async function pick(runId: number, body: Record<string, unknown> = {}) {
 /** GitHub delivering a `workflow_job` webhook. */
 async function jobEvent(
   action: "queued" | "in_progress" | "completed",
-  job: { id: number; runId: number; labels: string[] },
+  job: { id: number; runId: number; labels: string[]; conclusion?: string },
 ) {
   const body = JSON.stringify({
     action,
-    workflow_job: { id: job.id, run_id: job.runId, run_attempt: 1, labels: job.labels },
+    workflow_job: {
+      id: job.id,
+      run_id: job.runId,
+      run_attempt: 1,
+      labels: job.labels,
+      conclusion: job.conclusion ?? null,
+    },
     repository: { id: REPOSITORY_ID, full_name: REPOSITORY },
     installation: { id: INSTALLATION_ID },
   });
@@ -203,7 +209,22 @@ describe("end to end", () => {
 
     await jobEvent("in_progress", { id: 1011, runId: 101, labels: ["backyard-101"] });
     connection.send({ type: "job_finished", runId: 101, jobId: 1011, outcome: "succeeded" });
-    await jobEvent("completed", { id: 1011, runId: 101, labels: ["backyard-101"] });
+    // GitHub's result, not the runner's exit code, says how the job ended.
+    await jobEvent("completed", {
+      id: 1011,
+      runId: 101,
+      labels: ["backyard-101"],
+      conclusion: "failure",
+    });
+    expect(await connection.next()).toMatchObject({ type: "job_status", action: "in_progress" });
+    expect(await connection.next()).toEqual({
+      type: "job_status",
+      action: "completed",
+      runId: 101,
+      jobId: 1011,
+      repository: REPOSITORY,
+      conclusion: "failure",
+    });
 
     expect(github.writes).toContain(`POST /repos/${REPOSITORY}/actions/runners/generate-jitconfig`);
     expect(runWrites(101)).toEqual([]);
@@ -227,6 +248,21 @@ describe("end to end", () => {
     expect(await pick(104)).toEqual({
       runner: "ubuntu-latest",
       reason: "triggering_actor_not_owner",
+    });
+  });
+
+  it("tells the device why a run went to GitHub, without naming who started it", async () => {
+    const device = await linkedDevice();
+    const connection = await connectAuthenticated(device);
+    github.run(111, { actor: STRANGER, triggering_actor: STRANGER });
+
+    await pick(111);
+
+    expect(await connection.next()).toEqual({
+      type: "run_refused",
+      runId: 111,
+      repository: REPOSITORY,
+      reason: "actor_not_owner",
     });
   });
 

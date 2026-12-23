@@ -238,6 +238,49 @@ describe("pushJob", () => {
   });
 });
 
+describe("what the worker can tell", () => {
+  it("is named once the device is online", async () => {
+    const device = await registeredDevice();
+    const connection = await openSocket(device.id);
+    const { nonce } = await connection.next();
+
+    connection.send({
+      type: "auth",
+      signature: await device.sign(`backyard-ci:connect:${device.id}:${nonce}`),
+    });
+
+    expect(await connection.next()).toEqual({
+      type: "ready",
+      features: ["run_refused", "job_conclusion"],
+    });
+  });
+});
+
+describe("runRefused", () => {
+  const refusal = { runId: 42, repository: "octo/repo", reason: "actor_not_owner" };
+
+  it("tells the connected device", async () => {
+    const device = await registeredDevice();
+    const connection = await connectAuthenticated(device);
+
+    await deviceSession(device.id).runRefused(refusal);
+
+    expect(await connection.next()).toEqual({ type: "run_refused", ...refusal });
+  });
+
+  it("stores nothing for a device that is offline", async () => {
+    const device = await registeredDevice();
+
+    await deviceSession(device.id).runRefused(refusal);
+
+    const stored = await runInDurableObject(
+      deviceSession(device.id),
+      async (_session, state) => (await state.storage.list()).size,
+    );
+    expect(stored).toBe(0);
+  });
+});
+
 describe("JIT configs", () => {
   it("are sent to the device but never stored", async () => {
     const device = await registeredDevice();

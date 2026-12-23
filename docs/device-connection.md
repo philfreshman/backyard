@@ -21,7 +21,9 @@ All frames are JSON text.
 1. Worker → device: `{"type":"challenge","nonce":"…"}`
 2. Device → worker: `{"type":"auth","signature":"…"}`, the base64url Ed25519 signature over
    `backyard-ci:connect:<deviceId>:<nonce>` with the device key.
-3. Worker → device: `{"type":"ready"}`. From now on the device is online.
+3. Worker → device: `{"type":"ready","features":["run_refused","job_conclusion"]}`. From now on the
+   device is online. `features` names what this worker can tell that older ones couldn't. It is
+   missing with an older worker, and an older app ignores it.
 
 Anything other than a valid `auth` as the first message closes the socket with `4001`. A socket
 that doesn't authenticate within 10 seconds is closed with `4003`.
@@ -34,7 +36,10 @@ After `ready`:
 | worker → device | `{"type":"job","runId","jobId","repository","triggeringActor"?,"labels","image"?,"jitConfig"?}` |
 | device → worker | `{"type":"job_finished","runId","jobId","outcome","detail"?}` when a job's runner exits         |
 | worker → device | `{"type":"prepare","runId","repository","image"?}` after `pick` approves a run                  |
-| worker → device | `{"type":"job_status","runId","jobId","repository","action"}` from webhooks                     |
+| worker → device | `{"type":"run_refused","runId","repository","reason"}` when `pick` sends a run to GitHub        |
+| worker → device | `{"type":"job_status","runId","jobId","repository","action","conclusion"?}` from webhooks       |
+
+A device ignores messages it doesn't know, so the worker can be newer than the app.
 
 ## Presence
 
