@@ -9,7 +9,7 @@ machine, in five steps. The app ticks each one off by itself, so there is no "ch
 | ---------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | Container engine | an engine answers                                                                 | asks every 3 seconds, then every 30 to see that it still runs                                                |
 | GitHub           | an installation of the App is linked                                              | GitHub sends you back to the app                                                                             |
-| Repository       | one is chosen; a single one is chosen for you                                     | your click; asks for the list again (5 to 60 seconds apart) while it is empty                                |
+| Repository       | one is chosen; a single one is chosen for you and stays so if you link more       | your click; asks for the list again (5 to 60 seconds apart) while it is empty                                |
 | Workflow file    | one workflow file on the default branch is **Ready**, or a run has asked Backyard | reads the files after 15, 30, 60 and 120 seconds, then every 5 minutes, and when you come back to the window |
 | First run        | a job has started on this machine                                                 | the worker and the job's container tell the app                                                              |
 

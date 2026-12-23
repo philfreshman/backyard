@@ -153,6 +153,7 @@ impl Guide {
     }
 
     pub fn snapshot(&self, links: &[LinkedInstallation]) -> GuideSnapshot {
+        self.settle_on_only_repository(links);
         let mut state = self.state.lock().unwrap();
         state.revision += 1;
         let repository = state
@@ -171,6 +172,20 @@ impl Guide {
             first_job_ran: state.saved.first_job_ran,
             worker: state.worker,
             image: self.image.state(),
+        }
+    }
+
+    /// The only repository counts as chosen from then on. Otherwise linking a second one would
+    /// take the user back to the choice.
+    fn settle_on_only_repository(&self, links: &[LinkedInstallation]) {
+        if self.state.lock().unwrap().saved.repository.is_some() {
+            return;
+        }
+        let Some(repository) = only_repository(links) else {
+            return;
+        };
+        if let Err(error) = self.choose(repository) {
+            eprintln!("could not remember the guide's repository: {error}");
         }
     }
 
@@ -365,8 +380,27 @@ mod tests {
 
         assert_eq!(repository(&[]), None);
         assert_eq!(repository(&[link(5, &[])]), None);
-        assert_eq!(repository(&one_repository()), Some(chosen(5, REPOSITORY)));
         assert_eq!(repository(&two_repositories()), None);
+        assert_eq!(repository(&one_repository()), Some(chosen(5, REPOSITORY)));
+    }
+
+    #[test]
+    fn keeps_the_only_repository_when_more_are_linked_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let guide = start(dir.path(), &[]);
+        guide.snapshot(&one_repository());
+
+        // Else the user would be back at the third step, just for giving access to another one.
+        assert_eq!(
+            guide.snapshot(&two_repositories()).repository,
+            Some(chosen(5, REPOSITORY))
+        );
+        assert_eq!(
+            start(dir.path(), &two_repositories())
+                .snapshot(&two_repositories())
+                .repository,
+            Some(chosen(5, REPOSITORY))
+        );
     }
 
     #[test]
@@ -386,6 +420,11 @@ mod tests {
         assert_eq!(
             guide.snapshot(&one_repository()).repository,
             Some(chosen(5, REPOSITORY))
+        );
+        // It was only out of reach for a moment. The user's own choice still counts.
+        assert_eq!(
+            guide.snapshot(&two_repositories()).repository,
+            Some(chosen(9, "acme/two"))
         );
     }
 
