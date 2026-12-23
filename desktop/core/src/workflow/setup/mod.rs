@@ -26,7 +26,7 @@ pub use comparison::{compare_setup, Line, LineChange, Row};
 use notes::Moved;
 pub use notes::{Note, NoteCode};
 pub use refusal::{Refusal, RefusalCode};
-pub use review::{review_setup, Change, ChangedFile, LeftAlone, Reviewed};
+pub use review::{plain_sentence, review_setup, Change, ChangedFile, LeftAlone, Reviewed};
 pub use rule::{BrokenRule, RuleCode};
 use serde::Serialize;
 use text::Edit;

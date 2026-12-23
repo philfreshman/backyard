@@ -118,7 +118,7 @@ pub fn review_setup(
         unsure: answer
             .unsure
             .iter()
-            .map(|point| plain(point))
+            .map(|point| plain_sentence(point))
             .filter(|point| !point.is_empty())
             .take(MAX_POINTS)
             .collect(),
@@ -191,7 +191,7 @@ impl Report<'_> {
     ) -> Result<(), BrokenRule> {
         let has_reason = |id: &String| {
             let mut reasons = unchanged.iter();
-            reasons.any(|job| job.job == *id && !plain(&job.why).is_empty())
+            reasons.any(|job| job.job == *id && !plain_sentence(&job.why).is_empty())
         };
         match stays.find(|id| !has_reason(id)) {
             Some(id) => Err(BrokenRule::of_job(RuleCode::MissingReason, id)),
@@ -228,21 +228,21 @@ fn laid_out_like(before: &str, mut after: String) -> String {
 
 fn plain_change(change: Change) -> Change {
     Change {
-        what: plain(&change.what),
-        why: plain(&change.why),
+        what: plain_sentence(&change.what),
+        why: plain_sentence(&change.why),
         ..change
     }
 }
 
 fn plain_reason(left: LeftAlone) -> LeftAlone {
     LeftAlone {
-        why: plain(&left.why),
+        why: plain_sentence(&left.why),
         ..left
     }
 }
 
 /// One line of limited length, without characters that nobody sees or that turn text around.
-fn plain(sentence: &str) -> String {
+pub fn plain_sentence(sentence: &str) -> String {
     let is_unseen = |c: char| {
         matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
             | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')

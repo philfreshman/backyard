@@ -4,6 +4,7 @@ pub mod activity;
 #[cfg(unix)]
 pub mod app_image;
 pub mod cache;
+pub mod claude;
 pub mod connection;
 pub mod device_key;
 pub mod engine;
