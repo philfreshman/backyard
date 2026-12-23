@@ -1,4 +1,5 @@
 import { decodeBase64Url, randomToken } from "../encoding";
+import type { WorkflowFile } from "../github/workflow-files";
 import { deviceIdFor, verifyDeviceSignature } from "./device-key";
 import type { Link, LinkStore } from "./store";
 
@@ -21,6 +22,11 @@ export interface LinkDependencies {
   resolveInstaller: (code: string, installationId: number) => Promise<number>;
   /** Full names (`owner/name`) of the repositories an installation covers. */
   listRepositories: (installationId: number) => Promise<string[]>;
+  /** A repository's workflow files; nothing if the installation doesn't cover it. */
+  readWorkflows: (
+    installationId: number,
+    repository: string,
+  ) => Promise<WorkflowFile[] | undefined>;
   now: () => number;
 }
 
@@ -34,6 +40,10 @@ export const unlinkMessage = (installationId: number, timestamp: number) =>
 /** What the device signs to list a linked installation's repositories. */
 export const repositoriesMessage = (installationId: number, timestamp: number) =>
   `backyard-ci:repositories:${installationId}:${timestamp}`;
+
+/** What the device signs to read the workflow files of one repository. */
+export const workflowsMessage = (installationId: number, repository: string, timestamp: number) =>
+  `backyard-ci:workflows:${installationId}:${repository}:${timestamp}`;
 
 /** A request the device signs over `<action>:<installationId>:<timestamp>`. */
 export interface SignedInstallationRequest {
@@ -105,6 +115,32 @@ export async function listRepositories(
   if (!link) return { state: "not_linked" };
   if (link.deviceId !== deviceId) return { state: "linked_elsewhere" };
   return { state: "linked", repositories: await listRepositories(request.installationId) };
+}
+
+export type WorkflowFiles =
+  | { state: "linked"; files: WorkflowFile[] }
+  /** The App may not read this repository (anymore). */
+  | { state: "no_access" }
+  | { state: "not_linked" }
+  | { state: "linked_elsewhere" };
+
+/** Passes on a repository's workflow files to the device it is linked to, without keeping them. */
+export async function readWorkflows(
+  request: SignedInstallationRequest,
+  repository: string,
+  { store, readWorkflows, now }: LinkDependencies,
+): Promise<WorkflowFiles> {
+  const message = (installationId: number, timestamp: number) =>
+    workflowsMessage(installationId, repository, timestamp);
+  const deviceId = await signingDevice(request, message, now);
+  const link = await store.getLink(request.installationId);
+  if (!link) return { state: "not_linked" };
+  if (link.deviceId !== deviceId) return { state: "linked_elsewhere" };
+  const files = await readWorkflows(request.installationId, repository).catch((error: unknown) => {
+    console.error("reading workflow files failed", error);
+    throw new LinkError(502, "GitHub didn't hand out the workflow files, please try again later");
+  });
+  return files ? { state: "linked", files } : { state: "no_access" };
 }
 
 /** Checks a fresh signed request and returns the ID of the device that signed it. */

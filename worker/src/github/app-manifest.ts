@@ -36,7 +36,7 @@ export function appManifest(workerUrl: string, name = "Backyard CI"): AppManifes
     default_permissions: {
       actions: "write", // read runs, cancel and re-run them (both need write)
       administration: "write", // generate JIT runner configs
-      contents: "read", // parse `container:` / `services:` later
+      contents: "read", // pass the workflow files on to the app, which checks them
       metadata: "read",
     },
     default_events: ["workflow_job"],
