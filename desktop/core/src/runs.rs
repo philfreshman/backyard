@@ -257,6 +257,10 @@ impl RunTracker {
             .map(Run::view)
     }
 
+    pub fn any_ran_here(&self) -> bool {
+        self.runs.iter().any(Run::ran_here)
+    }
+
     /// Adds the run as the newest one, without what was known of an earlier attempt.
     fn start_over(&mut self, run_id: u64, repository: &str) -> &mut Run {
         self.runs.retain(|run| run.run_id != run_id);

@@ -6,6 +6,8 @@ pub mod device_key;
 pub mod engine;
 pub mod engine_start;
 pub mod executor;
+pub mod github_page;
+pub mod guide;
 pub mod image_download;
 pub mod images;
 pub mod install;
