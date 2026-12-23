@@ -52,7 +52,9 @@ export interface ClearedCaches {
 export type EngineKind = "orbstack" | "docker-desktop" | "colima" | "podman" | "docker";
 
 export type EngineChoice =
-  { mode: "auto" } | { mode: "engine"; kind: EngineKind } | { mode: "socket"; path: string };
+  | { mode: "auto" }
+  | { mode: "engine"; kind: EngineKind }
+  | { mode: "socket"; path: string };
 
 export type EngineHealth =
   | { state: "healthy"; product: string; version: string; apiVersion: string }

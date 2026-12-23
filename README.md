@@ -48,7 +48,7 @@ Requirements: Node 22+, pnpm 10, Rust stable, and the
 ```sh
 pnpm install
 
-pnpm lint            # Biome (lint + format check) for all TypeScript
+pnpm lint            # lint + format check: oxlint and oxfmt for desktop/, Biome for the rest
 pnpm typecheck
 pnpm test            # all packages, including `cargo test` for the desktop crates
 
