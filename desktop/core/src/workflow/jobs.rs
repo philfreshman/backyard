@@ -1,17 +1,21 @@
 //! One job of a workflow, and the jobs around it that matter for `pick`.
 
+use super::expression::{expressions, uses_all_needs};
 use super::pick;
 use super::runs_on::{self, outputs_in, Choice};
 use super::verdict::{Problem, ProblemCode};
 use super::yaml::Node;
 
 /// The name the docs give Backyard's job.
-const DEFAULT_PICK_ID: &str = "pick";
+pub const DEFAULT_PICK_ID: &str = "pick";
 /// With one of these in its `if`, a job also runs after other jobs failed.
+/// In lower case, as GitHub doesn't tell upper and lower case apart in them.
 const STATUS_FUNCTIONS: [&str; 3] = ["always()", "cancelled()", "failure()"];
 
 pub struct Job<'a> {
     pub id: &'a str,
+    /// Where its ID stands in the text.
+    pub start: usize,
     pub line: usize,
     pub body: &'a Node,
 }
@@ -23,6 +27,7 @@ impl<'a> Job<'a> {
             .filter_map(|(id, body)| {
                 Some(Self {
                     id: id.text()?,
+                    start: id.source.range.start,
                     line: id.line,
                     body,
                 })
@@ -52,17 +57,60 @@ impl<'a> Job<'a> {
         needs.iter().filter_map(Node::text)
     }
 
-    fn waits_for(&self, id: &str) -> bool {
+    pub fn waits_for(&self, id: &str) -> bool {
         self.needs().any(|need| need.eq_ignore_ascii_case(id))
     }
 
     /// Whether it also runs after the jobs it waits for failed.
     fn runs_after_failures(&self) -> bool {
-        let condition = self.body.get("if").and_then(Node::text).unwrap_or_default();
-        let condition: String = condition.split_whitespace().collect();
+        let condition = self.condition();
         STATUS_FUNCTIONS
             .iter()
             .any(|function| condition.contains(function))
+    }
+
+    /// Whether it also runs when jobs before it were skipped, without GitHub telling it that one of
+    /// them failed, as `failure()` does.
+    pub fn runs_whatever_happened(&self) -> bool {
+        let condition = self.condition();
+        ["always()", "cancelled()"]
+            .iter()
+            .any(|function| condition.contains(function))
+    }
+
+    /// Its `if` without white space, in lower case.
+    fn condition(&self) -> String {
+        let condition = self.body.get("if").and_then(Node::text).unwrap_or_default();
+        let condition: String = condition.split_whitespace().collect();
+        condition.to_ascii_lowercase()
+    }
+
+    /// Whether it may run although a job it waits for didn't succeed. Also true if that is hard to
+    /// tell, as with `!success()` or `success() || …`.
+    pub fn may_run_without_success(&self) -> bool {
+        const SUCCESS: &str = "success()";
+        let condition = self.condition();
+        let condition = condition.trim_start_matches("${{");
+        let demands_success = condition.starts_with(SUCCESS)
+            && !condition.contains("||")
+            && !condition.starts_with("success()=")
+            && !condition.starts_with("success()!=");
+        self.runs_after_failures() || condition.contains(SUCCESS) && !demands_success
+    }
+
+    /// Whether `runs-on` is worked out only when the workflow runs.
+    pub fn has_computed_runner(&self) -> bool {
+        let runs_on = self.body.get("runs-on").map(Node::items);
+        runs_on
+            .unwrap_or_default()
+            .iter()
+            .filter_map(Node::text)
+            .any(|label| !expressions(label).is_empty())
+    }
+
+    /// Whether some expression looks at everything the job waits for, such as `needs.*.result`.
+    pub fn looks_at_all_needs(&self) -> bool {
+        looks_at_all_needs(self.body)
     }
 
     pub fn runner_choices(&self) -> Vec<Choice> {
@@ -83,6 +131,17 @@ impl<'a> Job<'a> {
             .chain(from_inputs)
             .collect()
     }
+}
+
+fn looks_at_all_needs(node: &Node) -> bool {
+    let in_braces = |text| expressions(text).into_iter().any(uses_all_needs);
+    // An `if` is an expression even without braces.
+    let is_condition = |key: &Node| key.text() == Some("if");
+    let in_condition =
+        |(key, value): &(Node, Node)| is_condition(key) && value.text().is_some_and(uses_all_needs);
+    node.text().is_some_and(in_braces)
+        || node.entries().iter().any(in_condition)
+        || node.children().into_iter().any(looks_at_all_needs)
 }
 
 /// Backyard's own jobs in a workflow. Usually one; a workflow may have more.

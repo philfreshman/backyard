@@ -6,8 +6,9 @@
 //! Refuses what GitHub refuses, even if it is valid YAML: a file that GitHub doesn't run must
 //! never look fine.
 
-use saphyr_parser::{Event, Parser, ScalarStyle, ScanError};
+use saphyr_parser::{Event, Parser, ScalarStyle, ScanError, Span};
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 /// Deeper than any workflow GitHub accepts; keeps hostile files from exhausting the stack.
 const MAX_DEPTH: usize = 100;
@@ -15,12 +16,27 @@ const MAX_DEPTH: usize = 100;
 const MAX_NODES: usize = 100_000;
 /// Copies the keys of another map in some YAML tools. GitHub takes it for an unknown key.
 const MERGE_KEY: &str = "<<";
+/// What the parser numbers a node without an anchor.
+const NO_ANCHOR: usize = 0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
     /// Counted from 1.
     pub line: usize,
     pub value: Value,
+    pub source: Source,
+}
+
+/// Where a node stands in the text, for those who want to change it there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    /// In bytes. An indented list or map starts at its first entry and ends with its last one.
+    pub range: Range<usize>,
+    /// Written with brackets or braces.
+    pub is_flow: bool,
+    /// Has an anchor or a tag, or is an alias. Other parts of the file can then depend on this
+    /// text, and the nodes inside an alias stand where its anchor is.
+    pub is_marked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,10 +64,15 @@ impl Node {
 
     /// The value of `key`, if this is a map that has it.
     pub fn get(&self, key: &str) -> Option<&Node> {
+        self.entry(key).map(|(_, value)| value)
+    }
+
+    /// Like [`Node::get`], with the key itself.
+    pub fn entry(&self, key: &str) -> Option<(&Node, &Node)> {
         self.entries()
             .iter()
             .find(|(name, _)| name.text() == Some(key))
-            .map(|(_, value)| value)
+            .map(|(name, value)| (name, value))
     }
 
     /// The keys and values of a map; none for anything else.
@@ -79,7 +100,24 @@ impl Node {
         }
     }
 
-    fn children(&self) -> Vec<&Node> {
+    /// Whether both mean the same, wherever they stand in their files.
+    pub fn means_the_same_as(&self, other: &Node) -> bool {
+        match (&self.value, &other.value) {
+            (Value::Text(one), Value::Text(two)) => one == two,
+            (Value::List(one), Value::List(two)) => {
+                one.len() == two.len() && one.iter().zip(two).all(|(a, b)| a.means_the_same_as(b))
+            }
+            (Value::Map(one), Value::Map(two)) => {
+                one.len() == two.len()
+                    && one.iter().zip(two).all(|((key_a, a), (key_b, b))| {
+                        key_a.means_the_same_as(key_b) && a.means_the_same_as(b)
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    pub fn children(&self) -> Vec<&Node> {
         match &self.value {
             Value::Text(_) => vec![],
             Value::List(items) => items.iter().collect(),
@@ -102,9 +140,15 @@ impl Node {
 /// The file's only document; none if the file is empty.
 pub fn parse(text: &str) -> Result<Option<Node>, YamlError> {
     let mut tree = TreeBuilder::default();
+    let positions = Positions::of(text);
     for event in Parser::new_from_str(text) {
         let (event, span) = event.map_err(scan_error)?;
-        tree.handle(event, span.start.line())?;
+        let place = Place {
+            line: span.start.line(),
+            range: positions.byte_range(&span),
+            opens_flow: positions.source(&span).trim_end().ends_with(['[', '{']),
+        };
+        tree.handle(event, place)?;
     }
     Ok(tree.root)
 }
@@ -114,6 +158,74 @@ fn scan_error(error: ScanError) -> YamlError {
         line: error.marker().line(),
         message: error.info().to_owned(),
     }
+}
+
+/// Turns the parser's positions, which count characters, into positions in the text.
+struct Positions<'a> {
+    text: &'a str,
+    /// Where each character starts, and where the text ends.
+    starts: Vec<usize>,
+}
+
+impl<'a> Positions<'a> {
+    fn of(text: &'a str) -> Self {
+        let starts = text.char_indices().map(|(start, _)| start);
+        Self {
+            text,
+            starts: starts.chain([text.len()]).collect(),
+        }
+    }
+
+    fn byte_range(&self, span: &Span) -> Range<usize> {
+        let start = self.byte(span.start.index());
+        // The parser counts spaces and comments behind quoted text and brackets as part of them.
+        let end = closing_character(&self.text[start..]).map(|end| start + end);
+        start..end.unwrap_or(start + self.source(span).trim_end().len())
+    }
+
+    fn source(&self, span: &Span) -> &'a str {
+        let range = self.byte(span.start.index())..self.byte(span.end.index());
+        self.text.get(range).unwrap_or_default()
+    }
+
+    fn byte(&self, character: usize) -> usize {
+        self.starts
+            .get(character)
+            .copied()
+            .unwrap_or(self.text.len())
+    }
+}
+
+/// The length of quoted text or of a closing bracket, if `text` starts with one.
+fn closing_character(text: &str) -> Option<usize> {
+    let quote = match text.chars().next()? {
+        ']' | '}' => return Some(1),
+        quote @ ('\'' | '"') => quote,
+        _ => return None,
+    };
+    let mut is_escaped = false;
+    let mut rest = text.char_indices().skip(1).peekable();
+    while let Some((index, c)) = rest.next() {
+        if is_escaped {
+            is_escaped = false;
+        } else if quote == '"' && c == '\\' {
+            is_escaped = true;
+        } else if c == quote {
+            // Two single quotes in a row stand for one.
+            let is_doubled = quote == '\'' && rest.next_if(|(_, next)| *next == quote).is_some();
+            if !is_doubled {
+                return Some(index + 1);
+            }
+        }
+    }
+    None
+}
+
+/// Where an event of the parser stands.
+struct Place {
+    line: usize,
+    range: Range<usize>,
+    opens_flow: bool,
 }
 
 /// A list or map whose end hasn't been read yet.
@@ -159,7 +271,8 @@ struct TreeBuilder {
 }
 
 impl TreeBuilder {
-    fn handle(&mut self, event: Event, line: usize) -> Result<(), YamlError> {
+    fn handle(&mut self, event: Event, place: Place) -> Result<(), YamlError> {
+        let line = place.line;
         match event {
             Event::DocumentStart(_) if self.has_document => Err(YamlError {
                 line,
@@ -169,21 +282,41 @@ impl TreeBuilder {
                 self.has_document = true;
                 Ok(())
             }
-            Event::Scalar(text, style, anchor, _) => {
+            Event::Scalar(text, style, anchor, tag) => {
                 let is_null =
                     style == ScalarStyle::Plain && matches!(&*text, "~" | "null" | "Null" | "NULL");
                 let text = if is_null { String::new() } else { text.into() };
                 let node = Node {
                     line,
                     value: Value::Text(text),
+                    source: Source {
+                        range: place.range,
+                        is_flow: false,
+                        is_marked: anchor != NO_ANCHOR || tag.is_some(),
+                    },
                 };
                 self.count(1, 1, line)?;
                 self.finish(node, anchor)
             }
-            Event::SequenceStart(anchor, _) => self.start(Value::List(vec![]), anchor, line),
-            Event::MappingStart(anchor, _) => self.start(Value::Map(vec![]), anchor, line),
+            Event::SequenceStart(anchor, tag) => {
+                self.start(Value::List(vec![]), anchor, tag.is_some(), place)
+            }
+            Event::MappingStart(anchor, tag) => {
+                self.start(Value::Map(vec![]), anchor, tag.is_some(), place)
+            }
             Event::SequenceEnd | Event::MappingEnd => {
-                let done = self.open.pop().expect("the parser balances its events");
+                let mut done = self.open.pop().expect("the parser balances its events");
+                done.node.source.range.end = if done.node.source.is_flow {
+                    place.range.end
+                } else {
+                    // The parser ends these where the next thing starts.
+                    let last = done
+                        .node
+                        .children()
+                        .last()
+                        .map(|last| last.source.range.end);
+                    last.unwrap_or(place.range.end)
+                };
                 self.finish(done.node, done.anchor)
             }
             Event::Alias(anchor) => {
@@ -192,7 +325,14 @@ impl TreeBuilder {
                     message: "an alias refers to itself".into(),
                 })?;
                 let (nodes, depth) = node.measure();
-                let node = node.clone();
+                let node = Node {
+                    source: Source {
+                        range: place.range,
+                        is_flow: false,
+                        is_marked: true,
+                    },
+                    ..node.clone()
+                };
                 self.count(nodes, depth, line)?;
                 self.add(node)
             }
@@ -200,10 +340,24 @@ impl TreeBuilder {
         }
     }
 
-    fn start(&mut self, value: Value, anchor: usize, line: usize) -> Result<(), YamlError> {
-        self.count(1, 1, line)?;
+    fn start(
+        &mut self,
+        value: Value,
+        anchor: usize,
+        has_tag: bool,
+        place: Place,
+    ) -> Result<(), YamlError> {
+        self.count(1, 1, place.line)?;
         self.open.push(Open {
-            node: Node { line, value },
+            node: Node {
+                line: place.line,
+                value,
+                source: Source {
+                    range: place.range,
+                    is_flow: place.opens_flow,
+                    is_marked: anchor != NO_ANCHOR || has_tag,
+                },
+            },
             anchor,
             key: None,
             known_keys: HashSet::new(),
@@ -223,7 +377,6 @@ impl TreeBuilder {
     }
 
     fn finish(&mut self, node: Node, anchor: usize) -> Result<(), YamlError> {
-        const NO_ANCHOR: usize = 0;
         if anchor != NO_ANCHOR {
             let (nodes, depth) = node.measure();
             self.count(nodes, depth, node.line)?;

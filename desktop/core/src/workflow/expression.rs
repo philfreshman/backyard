@@ -55,6 +55,15 @@ pub fn only_reference(expression: &str, context: &str) -> Option<Vec<String>> {
         .then(|| path_in(path, context))?
 }
 
+/// Whether the expression looks at every job in `needs` instead of naming one: `needs.*.result`,
+/// `toJSON(needs)` or `needs[matrix.job]`.
+pub fn uses_all_needs(expression: &str) -> bool {
+    with_dots_only(expression)
+        .split(|c| !is_path_character(c))
+        .map(str::to_ascii_lowercase)
+        .any(|path| path == "needs" || path.starts_with("needs.*"))
+}
+
 fn is_path_character(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '*')
 }
