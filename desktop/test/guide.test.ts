@@ -13,6 +13,7 @@ import type {
   Starter,
 } from "../src/api";
 import { type SetupGuideApi, SetupGuide } from "../src/guide";
+import { claudeApi } from "./support/claude";
 import { pullRequestApi } from "./support/pull-requests";
 
 const RUNNING_ENGINE: EngineStatus = {
@@ -55,6 +56,7 @@ const STARTER: Starter = {
 const NO_WORKFLOW: RepositoryCheck = { state: "not_set_up", workflows: [], starter: STARTER };
 const PROPOSAL: SetupAnswer = {
   version: "v1",
+  claudeCanTry: false,
   outcome: { proposal: { text: "new", rows: [], notes: [] } },
 };
 
@@ -101,6 +103,7 @@ class FakeShell {
 
   readonly api = {
     ...pullRequestApi(),
+    ...claudeApi(),
     engineStatus: vi.fn(async () => this.engine),
     setEngine: vi.fn(async () => this.engine),
     engineOptions: vi.fn(async () => this.options),

@@ -66,6 +66,8 @@ const PROBLEM_TEXTS: Record<ProblemCode, ProblemText> = {
   no_runs_on: (job) => `Job ${job} has no "runs-on", so GitHub refuses the whole file.`,
   unknown_need: (job, detail) =>
     `Job ${job} waits for "${detail}" in its "needs", but there is no such job, so GitHub refuses the whole file.`,
+  circular_needs: (job) =>
+    `Job ${job} waits for itself, directly or through the jobs in its "needs", so GitHub refuses the whole file.`,
   no_pick_job: () =>
     "There is no pick job that asks Backyard where to run, so everything in this file runs on GitHub.",
   no_id_token: (job) =>
