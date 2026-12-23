@@ -1,0 +1,29 @@
+# GitHub accepts YAML anchors, so the parts of a job can come from elsewhere in the file.
+name: Anchors
+
+on: [push]
+
+jobs:
+  pick:
+    runs-on: &github ubuntu-latest
+    permissions:
+      id-token: write
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        uses: philfreshman/backyard-ci@v1
+
+  test: &test
+    needs: pick
+    runs-on: ${{ needs.pick.outputs.runner }}
+    steps:
+      - run: make test
+
+  same-again: *test
+
+  publish:
+    needs: test
+    runs-on: *github
+    steps:
+      - run: make publish

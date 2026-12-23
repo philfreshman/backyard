@@ -3,5 +3,12 @@
   "printWidth": 100,
   "sortImports": { "newlinesBetween": false },
   "sortPackageJson": false,
-  "ignorePatterns": ["dist", "target", "src-tauri/gen", "**/*.toml", "**/Cargo.lock"]
+  "ignorePatterns": [
+    "dist",
+    "target",
+    "src-tauri/gen",
+    "core/tests/workflows",
+    "**/*.toml",
+    "**/Cargo.lock"
+  ]
 }
