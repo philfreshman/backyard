@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  PullRequestAccess,
   PullRequestAnswer,
   PullRequestRefusal,
   SetupAnswer,
@@ -150,6 +151,20 @@ describe("the button", () => {
     await click(OPEN);
 
     expect(api.openPullRequest).toHaveBeenCalledOnce();
+  });
+
+  it("opens nothing when other jobs are ticked while the keychain still asks", async () => {
+    signedIn();
+    await showChange();
+    let answer: (access: PullRequestAccess) => void = () => {};
+    api.pullRequestAccess.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+
+    await click(OPEN);
+    view.querySelector("input")?.click();
+    answer({ state: "signedIn", login: "octo" });
+    await flush();
+
+    expect(api.openPullRequest).not.toHaveBeenCalled();
   });
 
   it("tells who shows the view about the pull request", async () => {
