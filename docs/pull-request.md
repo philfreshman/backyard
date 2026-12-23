@@ -28,12 +28,17 @@ A new branch from the newest commit of the default branch, with one commit that 
 app reads the file at that commit first. If it isn't the file you saw the change for, nothing is
 opened, and the app shows the change for the new file.
 
-### Its own run counts as started by you
+### Its own run may come to your machine
 
-The app acts in your name, so GitHub names you as the author of the pull request and as the person who
-started its run. If the workflow runs for pull requests or for pushes to any branch, that run already
-uses the changed file. `pick` then finds that you started it, and the ticked jobs can run **on your
-machine** before you merge.
+The app acts in your name. GitHub
+[attributes](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-with-a-github-app-on-behalf-of-a-user)
+what an App does that way to the user, so the pull request is yours, and its run should count as
+started by you. This hasn't been tried on GitHub yet.
+
+If the workflow runs for pull requests or for pushes to any branch, that run already uses the changed
+file. [`pick`](pick.md) sends it to your machine only if the person who started it is the one who
+linked the repository to Backyard. So if you sign in here with that same account, the ticked jobs can
+run **on your machine** before you merge. With another account they run on GitHub.
 
 ## When it doesn't work
 
@@ -76,7 +81,7 @@ access to Contents, Workflows and Pull requests. There are three ways to get it:
 | Which repositories            | The ones you choose                                                          | The ones you choose, as far as you can write there yourself                                                       | All of yours                                                                                                     |
 | Workflow files                | With the Workflows permission                                                | With the Workflows permission                                                                                     | Only with the `workflow` scope, which `gh` [doesn't always ask for](https://cli.github.com/manual/gh_auth_login) |
 | Author                        | The App                                                                      | You                                                                                                               | You                                                                                                              |
-| The pull request's own run    | Started by the App, so it goes to GitHub                                     | Started by you, so it can come to your machine                                                                    | Started by you, so it can come to your machine                                                                   |
+| The pull request's own run    | Started by the App, so it goes to GitHub                                     | Should count as started by you, so it can come to your machine                                                    | Should count as started by you, so it can come to your machine                                                   |
 
 The app uses the second way, because Backyard's server gets no write access to anybody's code, and a
 leak stays with one person and the repositories they chose. The GitHub CLI would need no App at all,
@@ -99,8 +104,10 @@ never needs it.
 - An access token works for 8 hours. The app renews it when you open a pull request, at most 6 months
   after the last time. After that you sign in again.
 - **Sign out** forgets the tokens and asks GitHub to
-  [revoke them](https://docs.github.com/en/rest/credentials/revoke). GitHub may send you a mail about
-  that. If GitHub can't be reached, the app tells you to revoke the access there.
+  [revoke them](https://docs.github.com/en/rest/credentials/revoke). GitHub accepts the request without
+  saying whether it worked, and may send you a mail about it. If GitHub can't be reached, the app tells
+  you to revoke the access there.
+- If the keychain is locked or you don't allow the app to read it, the app says so and opens nothing.
 - Signing out doesn't uninstall the App from your repositories. That is a separate step on GitHub.
 - The app sends the tokens only to `github.com` and `api.github.com`, follows no redirects, and only
   changes a repository that is linked to this device.
