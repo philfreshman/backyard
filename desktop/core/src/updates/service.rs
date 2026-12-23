@@ -42,6 +42,8 @@ pub const QUIET_WITH_OLD_WORKER: Duration = Duration::from_secs(30 * 60);
 /// How often the worker is asked. Also renews the pause, which ends after five minutes.
 pub const ASK_INTERVAL: Duration = MINUTE;
 pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long an answer counts. Well below the five minutes after which new runs come again.
+const ANSWER_COUNTS_FOR: Duration = Duration::from_secs(2 * 60);
 /// How often to look at what doesn't announce its changes, such as the window.
 const LOOK_INTERVAL: Duration = MINUTE;
 
@@ -229,7 +231,7 @@ impl<U: Updater> Service<U> {
                 failed = !downloaded;
                 continue;
             }
-            match self.moment(&offer).await {
+            match self.moment(|service| service.may_go_on(&offer)).await {
                 Moment::Now => {
                     self.install(&offer).await;
                     failed = true;
@@ -270,8 +272,8 @@ impl<U: Updater> Service<U> {
         false
     }
 
-    /// Waits until a restart takes nothing away from anyone.
-    async fn moment(&mut self, offer: &Offer) -> Moment {
+    /// Waits until a restart takes nothing away from anyone, for as long as `may_go_on`.
+    async fn moment(&mut self, may_go_on: impl Fn(&Self) -> bool) -> Moment {
         self.wants_runs = false;
         let mut drain_from = Instant::now() + MAX_WAIT;
         loop {
@@ -280,7 +282,7 @@ impl<U: Updater> Service<U> {
                 drain_from = drain_from.min(now);
             }
             let draining = now >= drain_from;
-            if self.wants_runs || now >= drain_from + MAX_DRAIN || !self.may_go_on(offer) {
+            if self.wants_runs || now >= drain_from + MAX_DRAIN || !may_go_on(self) {
                 self.take_runs();
                 return Moment::Later;
             }
@@ -328,9 +330,12 @@ impl<U: Updater> Service<U> {
             Worker::Online { can_pause: false } => {
                 self.last_run_seen.elapsed() >= QUIET_WITH_OLD_WORKER
             }
-            Worker::Online { can_pause: true } => self
-                .answer()
-                .is_some_and(|answer| answer.paused && answer.open_runs == 0),
+            Worker::Online { can_pause: true } => self.asked.is_some_and(|question| {
+                question.at.elapsed() < ANSWER_COUNTS_FOR
+                    && question
+                        .answer
+                        .is_some_and(|answer| answer.paused && answer.open_runs == 0)
+            }),
         }
     }
 
@@ -408,13 +413,20 @@ impl<U: Updater> Service<U> {
             self.report(ProblemKind::Install, detail);
             return;
         }
-        while !self.is_idle_here() {
-            self.hold_back_runs(true);
-            self.news(Instant::now() + ANSWER_TIMEOUT).await;
-        }
+        self.moment_after_installing().await;
+        self.show(Phase::Installing);
         self.updater.restart();
         // Nothing more to do in this version.
         std::future::pending::<()>().await;
+    }
+
+    /// Installing can take longer than a pause lasts, for example while macOS asks for a password,
+    /// and the connection can come back meanwhile. So a run may have been approved since.
+    async fn moment_after_installing(&mut self) {
+        self.wants_install = true;
+        while let Moment::Later = self.moment(|_| true).await {
+            self.wants_install = false;
+        }
     }
 
     /// Waits for `work` while still taking in what happens meanwhile.
