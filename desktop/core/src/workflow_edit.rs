@@ -1,14 +1,13 @@
 //! Hands a changed workflow over to the user: into the clipboard, and on to GitHub's editor.
 //! GitHub's editor can't be filled in from outside for a file that exists, so the user pastes it.
 
+use crate::github_page::{page_url, parts};
 use crate::workflow::{propose_setup, Proposal, Refusal, WorkflowFile};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use url::Url;
 
-const GITHUB: &str = "https://github.com";
 const WORKFLOW_FOLDER: [&str; 2] = [".github", "workflows"];
 /// GitHub shows a file of the default branch under this name, but doesn't edit it there.
 const DEFAULT_BRANCH: &str = "HEAD";
@@ -70,25 +69,15 @@ impl GithubPage {
     pub fn of_workflow(repository: &str, branch: Option<&str>, file: &str) -> Self {
         let action = if branch.is_some() { "edit" } else { "blob" };
         let branch = branch.unwrap_or(DEFAULT_BRANCH);
-        let mut url = Url::parse(GITHUB).expect("a valid address");
-        url.path_segments_mut()
-            .expect("an address with a path")
-            .clear()
-            .extend(parts(repository))
-            .push(action)
-            // GitHub takes the slashes in a branch name as they are.
-            .extend(parts(branch))
-            .extend(WORKFLOW_FOLDER)
-            .push(file);
+        let path = std::iter::once(action)
+            .chain(parts(branch))
+            .chain(WORKFLOW_FOLDER)
+            .chain(std::iter::once(file));
         Self {
-            url: url.into(),
+            url: page_url(repository, path).into(),
             is_editor: action == "edit",
         }
     }
-}
-
-fn parts(name: &str) -> impl Iterator<Item = &str> {
-    name.split('/').filter(|part| !part.is_empty())
 }
 
 /// What to do when the user takes a proposal.

@@ -10,8 +10,11 @@ use backyard_core::connection::{
     WorkerEvent,
 };
 use backyard_core::device_key;
-use backyard_core::engine::{self, EngineChoice, EngineStatus, Platform};
+use backyard_core::engine::{self, EngineChoice, EngineKind, EngineStatus, Platform};
+use backyard_core::engine_start::{self, EngineOption};
 use backyard_core::executor::{self, DockerContainers, Engine};
+use backyard_core::github_page::RepositoryPage;
+use backyard_core::guide::{ChosenRepository, Guide, GuideSnapshot, GuideView};
 use backyard_core::images::{
     self, DockerImages, Ensured, ImageCache, Prefetcher, Pruned, PulledImagesFile,
 };
@@ -47,6 +50,7 @@ struct AppState {
     prefetcher: Prefetcher,
     /// The images the app pulled: the only ones it lists and prunes.
     pulled_images: Mutex<PulledImagesFile>,
+    guide: Guide,
     runner_versions: RunnerVersions,
     /// Which repositories' work folder volumes a running job uses.
     workspaces: WorkspaceLeases,
@@ -83,31 +87,120 @@ fn dashboard(state: State<'_, AppState>) -> Result<Dashboard, String> {
 /// Opens GitHub's install page; the deep link it ends with completes the link.
 #[tauri::command]
 fn start_link(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let url = state.linker.start(now_ms());
+    open_in_browser(&app, &state.linker.start(now_ms()))
+}
+
+#[tauri::command]
+async fn unlink(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    installation_id: u64,
+) -> Result<Vec<LinkedInstallation>, String> {
+    let links = state
+        .linker
+        .unlink(installation_id, now_ms())
+        .await
+        .map_err(|e| e.to_string())?;
+    announce_guide(&app);
+    Ok(links)
+}
+
+#[tauri::command]
+async fn refresh_links(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<LinkedInstallation>, String> {
+    let links = state
+        .linker
+        .refresh(now_ms())
+        .await
+        .map_err(|e| e.to_string())?;
+    announce_guide(&app);
+    Ok(links)
+}
+
+/// What the setup guide shows, apart from the engine and the workflow files.
+#[tauri::command]
+fn guide(state: State<'_, AppState>) -> Result<GuideSnapshot, String> {
+    guide_snapshot(&state)
+}
+
+/// Opens the guide, sets it aside for later, or closes it.
+#[tauri::command]
+fn show_guide(state: State<'_, AppState>, view: GuideView) -> Result<GuideSnapshot, String> {
+    state.guide.show(view).map_err(|e| e.to_string())?;
+    guide_snapshot(&state)
+}
+
+/// Chooses the repository whose first run the guide waits for.
+#[tauri::command]
+fn choose_guide_repository(
+    state: State<'_, AppState>,
+    repository: ChosenRepository,
+) -> Result<GuideSnapshot, String> {
+    state.guide.choose(repository).map_err(|e| e.to_string())?;
+    guide_snapshot(&state)
+}
+
+/// Downloads the default image unless it is there. The guide shows how far it is.
+#[tauri::command]
+async fn fetch_default_image(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let store = docker_images(&state).await?;
+    let ensured = state
+        .guide
+        .image
+        .fetch(&state.prefetcher, &store, &|| announce_guide(&app))
+        .await;
+    if ensured == Some(Ensured::Pulled) {
+        record_pulled_image(&app, images::DEFAULT_IMAGE)?;
+    }
+    Ok(())
+}
+
+/// The engines this machine can have, and which of them are installed.
+#[tauri::command]
+fn engine_options() -> Vec<EngineOption> {
+    engine_start::options(&Platform::current(), |path| Path::new(path).exists())
+}
+
+/// Starts an installed engine. Only ever called when the user asks for it.
+#[tauri::command]
+async fn start_engine(kind: EngineKind) -> Result<(), String> {
+    engine_start::start_command(&Platform::current(), kind, |path| Path::new(path).exists())
+        .ok_or_else(|| format!("{} can't be started from here", kind.label()))?
+        .run()
+        .await
+}
+
+#[tauri::command]
+fn open_install_page(app: AppHandle, kind: EngineKind) -> Result<(), String> {
+    open_in_browser(&app, engine_start::install_page(kind))
+}
+
+#[tauri::command]
+fn open_on_github(app: AppHandle, repository: String, page: RepositoryPage) -> Result<(), String> {
+    open_in_browser(&app, page.url(&repository).as_str())
+}
+
+fn open_in_browser(app: &AppHandle, url: &str) -> Result<(), String> {
     app.opener()
         .open_url(url, None::<&str>)
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-async fn unlink(
-    state: State<'_, AppState>,
-    installation_id: u64,
-) -> Result<Vec<LinkedInstallation>, String> {
-    state
-        .linker
-        .unlink(installation_id, now_ms())
-        .await
-        .map_err(|e| e.to_string())
+fn guide_snapshot(state: &AppState) -> Result<GuideSnapshot, String> {
+    let links = state.linker.links().map_err(|e| e.to_string())?;
+    Ok(state.guide.snapshot(&links))
 }
 
-#[tauri::command]
-async fn refresh_links(state: State<'_, AppState>) -> Result<Vec<LinkedInstallation>, String> {
-    state
-        .linker
-        .refresh(now_ms())
-        .await
-        .map_err(|e| e.to_string())
+/// Tells the window that something in the guide changed.
+fn announce_guide(app: &AppHandle) {
+    match guide_snapshot(&app.state::<AppState>()) {
+        Ok(snapshot) => {
+            let _ = app.emit("guide-changed", snapshot);
+        }
+        Err(error) => eprintln!("could not update the setup guide: {error}"),
+    }
 }
 
 /// Reads a repository's workflow files through the worker and says whether they can use Backyard.
@@ -157,11 +250,7 @@ async fn edit_workflow_on_github(
                 .write_text(text)
                 .map_err(|e| format!("the new file couldn't be copied: {e}"))
         },
-        |url| {
-            app.opener()
-                .open_url(url, None::<&str>)
-                .map_err(|e| e.to_string())
-        },
+        |url| open_in_browser(&app, url),
     )
 }
 
@@ -279,6 +368,8 @@ async fn engine_socket(state: &AppState) -> Result<String, String> {
 fn handle_worker_events(app: AppHandle, mut events: mpsc::UnboundedReceiver<WorkerEvent>) {
     tauri::async_runtime::spawn(async move {
         while let Some(event) = events.recv().await {
+            app.state::<AppState>().guide.on_event(&event);
+            announce_guide(&app);
             match event {
                 WorkerEvent::Prepare(approval) => {
                     let app = app.clone();
@@ -295,6 +386,7 @@ fn handle_worker_events(app: AppHandle, mut events: mpsc::UnboundedReceiver<Work
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move { run_job(&app, job).await });
                 }
+                // The guide has taken these in.
                 WorkerEvent::Ready { .. }
                 | WorkerEvent::RunRefused(_)
                 | WorkerEvent::JobStatus(_) => {}
@@ -320,15 +412,22 @@ async fn prepare_image(app: &AppHandle, approval: &RunApproval) -> Result<(), St
         .await
         .map_err(|e| e.to_string())?;
     if ensured == Some(Ensured::Pulled) {
-        state
-            .pulled_images
-            .lock()
-            .unwrap()
-            .record(&images::with_default_tag(&image))
-            .map_err(|e| e.to_string())?;
-        let _ = app.emit("images-changed", ());
+        record_pulled_image(app, &image)?;
     }
     Ok(())
+}
+
+/// Remembers that the app pulled this image, so that Settings lists it and may remove it.
+fn record_pulled_image(app: &AppHandle, image: &str) -> Result<(), String> {
+    let recorded = app
+        .state::<AppState>()
+        .pulled_images
+        .lock()
+        .unwrap()
+        .record(&images::with_default_tag(image))
+        .map_err(|e| e.to_string());
+    let _ = app.emit("images-changed", ());
+    recorded
 }
 
 /// Runs one job in its container and tells the worker how it ended.
@@ -362,15 +461,9 @@ async fn run_job(app: &AppHandle, job: JobAssignment) {
             .await;
             let _ = app.emit("caches-changed", ());
             if ensured == Some(Ensured::Pulled) {
-                let recorded = state
-                    .pulled_images
-                    .lock()
-                    .unwrap()
-                    .record(&images::with_default_tag(&image));
-                if let Err(error) = recorded {
+                if let Err(error) = record_pulled_image(app, &image) {
                     eprintln!("could not record the pulled image {image}: {error}");
                 }
-                let _ = app.emit("images-changed", ());
             }
             report
         }
@@ -383,6 +476,10 @@ async fn run_job(app: &AppHandle, job: JobAssignment) {
         "job {} of run {} ({}): {:?}, {}",
         job.job_id, job.run_id, job.repository, report.outcome, report.detail
     );
+    state
+        .guide
+        .job_ended(job.run_id, job.job_id, report.outcome, &report.detail);
+    announce_guide(app);
     let _ = state.to_worker.send(DeviceMessage::JobFinished {
         run_id: job.run_id,
         job_id: job.job_id,
@@ -426,6 +523,10 @@ fn main() {
             let links = LinksFile::new(data_dir.join("links.json"));
             let settings = SettingsFile::new(data_dir.join("settings.json"));
 
+            // Links that can't be read were there once, so this isn't someone new.
+            let has_links = links.load().map_or(true, |links| !links.is_empty());
+            let guide = Guide::load(data_dir.join("guide.json"), has_links);
+
             let worker = WorkerClient::new(worker_url);
             let connect_url = worker.connect_url(&key.device_id());
             let (status_tx, status) = watch::channel(ConnectionStatus::Offline);
@@ -439,6 +540,7 @@ fn main() {
                 settings: Mutex::new(settings),
                 prefetcher: Prefetcher::default(),
                 pulled_images: Mutex::new(PulledImagesFile::new(data_dir.join("images.json"))),
+                guide,
                 runner_versions: RunnerVersions::new(Url::parse(LATEST_RELEASE_URL)?),
                 workspaces: WorkspaceLeases::default(),
                 to_worker,
@@ -491,7 +593,15 @@ fn main() {
             image_cache,
             prune_images,
             cache_sizes,
-            clear_cache
+            clear_cache,
+            guide,
+            show_guide,
+            choose_guide_repository,
+            fetch_default_image,
+            engine_options,
+            start_engine,
+            open_install_page,
+            open_on_github
         ])
         .run(tauri::generate_context!())
         .expect("error while running backyard-ci");
@@ -520,6 +630,7 @@ fn complete_links(app: &AppHandle, urls: Vec<Url>) {
             match state.linker.complete(url.as_str(), now_ms()).await {
                 Ok(links) => {
                     state.connect_now.notify_one();
+                    announce_guide(&app);
                     let _ = app.emit("links-changed", links);
                 }
                 Err(error) => {
