@@ -10,6 +10,9 @@ Keychain, Windows Credential Manager, Secret Service on Linux) under the service
 `dev.backyard-ci.desktop`. The key never leaves the machine; the worker only sees the public key
 and the device ID derived from it (see [linking](linking.md)).
 
+It then opens the [setup guide](setup-guide.md), which leads to the first job on this machine. The
+sidebar opens it again any time.
+
 ## Linking a repository
 
 1. **Link repository** opens the App's GitHub install page with a fresh random `state`.
@@ -63,6 +66,9 @@ socket; **Custom socket** takes any path, e.g. a Podman machine socket elsewhere
 engine forwarded to a local socket. The choice is saved in `settings.json` in the app's data
 folder.
 
+Settings only chooses between engines. The [setup guide](setup-guide.md#container-engine) also helps to
+install one, or starts one that isn't running.
+
 The app speaks Docker API 1.41 (Docker 20.10), which all of these engines accept. An engine
 refuses clients that ask for a newer API than its own, so the newest version is not used.
 
@@ -78,6 +84,8 @@ Each job runs in a container image, chosen in this order:
 When `pick` approves a run the worker sends `prepare`, and the app pulls that image right away,
 so the job doesn't wait for it. An image already on disk is not pulled again, and the same image
 is never pulled twice at once. A reference without tag or digest means `:latest`.
+
+The [setup guide](setup-guide.md#the-default-image) downloads the third one before the first run.
 
 The engine is usually shared with the user's own work, so the app remembers the images it pulled
 (`images.json` in its data folder) and only ever lists and removes those. An image that was

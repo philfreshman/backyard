@@ -143,6 +143,7 @@ Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
 
 - The device's private key, in the OS keychain.
 - In the app's data folder: `links.json` (linked installations and their repositories),
-  `settings.json` (engine, default image per repository) and `images.json` (images the app pulled,
-  so it only ever prunes those).
+  `settings.json` (engine, default image per repository), `images.json` (images the app pulled,
+  so it only ever prunes those) and `guide.json` (the [setup guide](setup-guide.md)'s repository,
+  and whether a first job ran).
 - Images and volumes on your container engine, which Settings shows and clears.
