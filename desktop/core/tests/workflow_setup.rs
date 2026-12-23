@@ -323,6 +323,45 @@ fn refuses_a_file_it_cannot_change_by_its_rules() {
             "extra",
             PickCanBeSkipped,
         ),
+        // The answer would be empty whenever the step doesn't run or fails.
+        (
+            ready(
+                "- id: pick\n",
+                "- id: pick\n        if: github.actor == 'me'\n",
+            ),
+            "extra",
+            PickCanBeSkipped,
+        ),
+        (
+            ready(
+                "- id: pick\n",
+                "- id: pick\n        continue-on-error: true\n",
+            ),
+            "extra",
+            PickCanBeSkipped,
+        ),
+        (
+            ready("  pick:\n", "  pick:\n    continue-on-error: true\n"),
+            "extra",
+            PickCanBeSkipped,
+        ),
+        // Its output is something made of the answer, not the answer.
+        (
+            ready(
+                "${{ steps.pick.outputs.runner }}",
+                "${{ steps.pick.outputs.runner == 'ubuntu-latest' }}",
+            ),
+            "extra",
+            PickNeedsFix,
+        ),
+        (
+            ready(
+                "${{ steps.pick.outputs.runner }}",
+                "my-${{ steps.pick.outputs.runner }}",
+            ),
+            "extra",
+            PickNeedsFix,
+        ),
         (
             format!(
                 "{READY}{}",
