@@ -10,6 +10,7 @@ mod jobs;
 mod pick;
 mod repository;
 mod runs_on;
+mod setup;
 mod verdict;
 mod yaml;
 
@@ -20,6 +21,10 @@ pub use repository::{
     WorkflowFile,
 };
 use runs_on::Choice;
+pub use setup::{
+    compare_setup, propose_setup, setup_options, ForbiddenChange, JobChoice, JobOption, Line,
+    LineChange, Note, NoteCode, Proposal, Refusal, RefusalCode, Row, SetupOptions,
+};
 pub use verdict::{JobCheck, Placement, Problem, ProblemCode, SetupState, WorkflowCheck};
 use yaml::Node;
 
