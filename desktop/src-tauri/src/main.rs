@@ -205,7 +205,8 @@ fn set_repository_image(
 #[tauri::command]
 async fn image_cache(state: State<'_, AppState>) -> Result<ImageCache, String> {
     let pulled = load_pulled_images(&state)?;
-    docker_images(&state)?
+    docker_images(&state)
+        .await?
         .cache(&pulled)
         .await
         .map_err(|e| e.to_string())
@@ -215,7 +216,7 @@ async fn image_cache(state: State<'_, AppState>) -> Result<ImageCache, String> {
 #[tauri::command]
 async fn prune_images(state: State<'_, AppState>) -> Result<Pruned, String> {
     let pulled = load_pulled_images(&state)?;
-    let (pruned, forgotten) = images::prune(&docker_images(&state)?, &pulled).await;
+    let (pruned, forgotten) = images::prune(&docker_images(&state).await?, &pulled).await;
     state
         .pulled_images
         .lock()
@@ -228,7 +229,7 @@ async fn prune_images(state: State<'_, AppState>) -> Result<Pruned, String> {
 /// Disk use of the repositories' cache volumes.
 #[tauri::command]
 async fn cache_sizes(state: State<'_, AppState>) -> Result<CacheSizes, String> {
-    let socket = engine_socket(&state)?;
+    let socket = engine_socket(&state).await?;
     let caches = DockerCaches::new(engine::connect(&socket).map_err(|e| e.to_string())?);
     let caches = match engine::connect_newest(&socket).await {
         Ok(newest) => caches.with_sizes_from(newest),
@@ -241,7 +242,7 @@ async fn cache_sizes(state: State<'_, AppState>) -> Result<CacheSizes, String> {
 /// Removes a group's cache volumes, except those a running job uses.
 #[tauri::command]
 async fn clear_cache(state: State<'_, AppState>, group: CacheGroup) -> Result<Cleared, String> {
-    cache::clear(&DockerCaches::new(docker(&state)?), group)
+    cache::clear(&DockerCaches::new(docker(&state).await?), group)
         .await
         .map_err(|e| e.to_string())
 }
@@ -256,19 +257,21 @@ fn load_pulled_images(state: &AppState) -> Result<std::collections::BTreeSet<Str
 }
 
 /// The images of the engine chosen in Settings.
-fn docker_images(state: &AppState) -> Result<DockerImages, String> {
-    Ok(DockerImages::new(docker(state)?))
+async fn docker_images(state: &AppState) -> Result<DockerImages, String> {
+    Ok(DockerImages::new(docker(state).await?))
 }
 
 /// A client for the engine chosen in Settings.
-fn docker(state: &AppState) -> Result<bollard::Docker, String> {
-    engine::connect(&engine_socket(state)?).map_err(|e| e.to_string())
+async fn docker(state: &AppState) -> Result<bollard::Docker, String> {
+    engine::connect(&engine_socket(state).await?).map_err(|e| e.to_string())
 }
 
 /// The socket of the engine chosen in Settings.
-fn engine_socket(state: &AppState) -> Result<String, String> {
+async fn engine_socket(state: &AppState) -> Result<String, String> {
     let choice = load_settings(state)?.engine;
-    engine::resolve(&choice, &detect_engines()).map_err(|e| e.to_string())
+    engine::resolve_answering(&choice, &detect_engines())
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Acts on the worker's messages: pulls the image of each run `pick` approves, so the job can
@@ -310,7 +313,7 @@ async fn prepare_image(app: &AppHandle, approval: &RunApproval) -> Result<(), St
             .get(&approval.repository)
             .map(String::as_str),
     );
-    let store = docker_images(&state)?;
+    let store = docker_images(&state).await?;
     let ensured = state
         .prefetcher
         .prepare(&store, &image)
@@ -331,7 +334,7 @@ async fn prepare_image(app: &AppHandle, approval: &RunApproval) -> Result<(), St
 /// Runs one job in its container and tells the worker how it ended.
 async fn run_job(app: &AppHandle, job: JobAssignment) {
     let state = app.state::<AppState>();
-    let report = match (load_settings(&state), docker(&state)) {
+    let report = match (load_settings(&state), docker(&state).await) {
         (Ok(settings), Ok(docker)) => {
             let image = images::choose_image(
                 job.image.as_deref(),

@@ -160,7 +160,7 @@ pub fn detect(platform: &Platform, exists: impl Fn(&str) -> bool) -> Vec<Detecte
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "kebab-case")]
 pub enum EngineChoice {
-    /// The first engine found, in the platform's preference order.
+    /// The first engine that answers, in the platform's preference order.
     #[default]
     Auto,
     Engine {
@@ -201,6 +201,26 @@ pub fn resolve(choice: &EngineChoice, detected: &[DetectedEngine]) -> Result<Str
             Ok(path.to_string())
         }
     }
+}
+
+/// Like [`resolve`], but `Auto` skips engines that don't answer: a stopped engine can leave its
+/// socket behind, and would hide the one that runs.
+pub async fn resolve_answering(
+    choice: &EngineChoice,
+    detected: &[DetectedEngine],
+) -> Result<String, EngineError> {
+    let sockets: Vec<_> = detected
+        .iter()
+        .filter_map(|engine| engine.socket.as_ref())
+        .collect();
+    if *choice == EngineChoice::Auto && sockets.len() > 1 {
+        for socket in sockets {
+            if matches!(check_health(socket).await, EngineHealth::Healthy { .. }) {
+                return Ok(socket.clone());
+            }
+        }
+    }
+    resolve(choice, detected)
 }
 
 /// The result of asking the engine for its version.
@@ -262,7 +282,7 @@ pub struct EngineStatus {
 
 /// Resolves `choice` against the detected engines and checks the engine it points to.
 pub async fn status(choice: EngineChoice, engines: Vec<DetectedEngine>) -> EngineStatus {
-    let (socket, health) = match resolve(&choice, &engines) {
+    let (socket, health) = match resolve_answering(&choice, &engines).await {
         Ok(socket) => {
             let health = check_health(&socket).await;
             (Some(socket), health)
@@ -607,6 +627,54 @@ mod tests {
             assert_eq!(status.socket, Some(socket));
             assert!(
                 matches!(status.health, EngineHealth::Healthy { ref product, .. } if product == "Podman Engine")
+            );
+        }
+
+        fn detected(kind: EngineKind, socket: &str) -> DetectedEngine {
+            DetectedEngine {
+                kind,
+                label: kind.label(),
+                socket: Some(socket.to_string()),
+            }
+        }
+
+        #[tokio::test]
+        async fn auto_skips_an_engine_that_left_its_socket_behind() {
+            let dir = tempfile::tempdir().unwrap();
+            let stopped = path_text(&dir.path().join("orbstack.sock"));
+            let running = path_text(&dir.path().join("docker.sock"));
+            fake_engine(
+                Path::new(&running),
+                r#"{"Version":"27.3.1","ApiVersion":"1.47"}"#,
+            );
+            let engines = vec![
+                detected(EngineKind::OrbStack, &stopped),
+                detected(EngineKind::DockerDesktop, &running),
+            ];
+
+            assert_eq!(
+                resolve_answering(&EngineChoice::Auto, &engines).await,
+                Ok(running.clone())
+            );
+            let status = status(EngineChoice::Auto, engines.clone()).await;
+            assert_eq!(status.socket, Some(running));
+            // A choice the user made is never replaced.
+            let chosen = EngineChoice::Engine {
+                kind: EngineKind::OrbStack,
+            };
+            assert_eq!(resolve_answering(&chosen, &engines).await, Ok(stopped));
+        }
+
+        #[tokio::test]
+        async fn auto_names_the_first_engine_when_none_answers() {
+            let engines = vec![
+                detected(EngineKind::OrbStack, "/nowhere/orbstack.sock"),
+                detected(EngineKind::DockerDesktop, "/nowhere/docker.sock"),
+            ];
+
+            assert_eq!(
+                resolve_answering(&EngineChoice::Auto, &engines).await,
+                Ok("/nowhere/orbstack.sock".into())
             );
         }
 
