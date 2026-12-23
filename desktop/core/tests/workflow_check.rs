@@ -869,3 +869,23 @@ fn the_app_gets_the_result_with_stable_names() {
         })
     );
 }
+
+/// GitHub refuses the whole file.
+#[test]
+fn jobs_that_wait_for_each_other_need_a_fix() {
+    let circle = |needs: &str| {
+        let check = ready_but(
+            "jobs:\n",
+            &format!("jobs:\n  a:\n    needs: {needs}\n    runs-on: ubuntu-latest\n    steps: [{{ run: make }}]\n  b:\n    needs: a\n    runs-on: ubuntu-latest\n    steps: [{{ run: make }}]\n"),
+        );
+        problems(&check)
+            .iter()
+            .map(|(code, job)| (*code, job.unwrap().to_owned()))
+            .collect::<Vec<_>>()
+    };
+
+    let expected = [(ProblemCode::CircularNeeds, "a".to_owned())];
+    assert_eq!(circle("b"), expected);
+    assert_eq!(circle("[A]"), expected);
+    assert_eq!(circle("test"), []);
+}

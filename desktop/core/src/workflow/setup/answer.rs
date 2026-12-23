@@ -36,12 +36,11 @@ impl Answer {
         if is_called_by_others(workflow) {
             return Err(Refusal::of_file(RefusalCode::CalledByOthers));
         }
-        let namesake = |job: &&Job| job.id.eq_ignore_ascii_case(DEFAULT_PICK_ID);
-        if let Some(job) = jobs.iter().find(namesake) {
-            return Err(Refusal::of_job(RefusalCode::NameTaken, job));
-        }
+        let Some(id) = pick_job::free_id(jobs) else {
+            return Err(name_taken(jobs).expect("a job has the name"));
+        };
         Ok(Self {
-            job: DEFAULT_PICK_ID.to_owned(),
+            job: id.to_owned(),
             output: pick_job::RUNNER_OUTPUT.to_owned(),
             is_new: true,
         })
@@ -84,6 +83,13 @@ impl Answer {
                     .all(|(part, expected)| part.eq_ignore_ascii_case(expected))
         })
     }
+}
+
+/// Says which job has the name that the docs give Backyard's.
+pub fn name_taken(jobs: &[Job]) -> Option<Refusal> {
+    let namesake = |job: &&Job| job.id.eq_ignore_ascii_case(DEFAULT_PICK_ID);
+    let job = jobs.iter().find(namesake)?;
+    Some(Refusal::of_job(RefusalCode::NameTaken, job))
 }
 
 /// Whether the output is the runner's name and nothing else. The workflow check also accepts

@@ -7,8 +7,16 @@ use super::File;
 
 pub const RUNNER_OUTPUT: &str = "runner";
 /// The only comment in the job.
-pub const COMMENT: &str = "# lets the action prove which run is asking";
+const COMMENT: &str = "# lets the action prove which run is asking";
+/// Its name if the file has another job with the usual one.
+pub const OTHER_ID: &str = "pick-runner";
 const DEFAULT_INDENT: usize = 2;
+
+/// The name of an added job. None if both names are taken.
+pub fn free_id(jobs: &[Job]) -> Option<&'static str> {
+    let is_free = |id: &&str| !jobs.iter().any(|job| job.id.eq_ignore_ascii_case(id));
+    [DEFAULT_PICK_ID, OTHER_ID].into_iter().find(is_free)
+}
 
 /// How deep the file indents what is inside something else.
 struct Style {
@@ -68,10 +76,17 @@ fn lines(source: &str, jobs: &[Job]) -> Vec<String> {
     .collect()
 }
 
-/// Whether an added job is exactly the one written here, however it is laid out. Leaves out its
-/// comments, as a node doesn't know them.
-pub fn is_unchanged(body: &Node) -> bool {
-    if has_mark(body) {
+/// Whether an added job is exactly the one written here, word for word. Only its indentation and its
+/// name can differ. `text` is the job in the file, from the line below its name on.
+pub fn is_unchanged(body: &Node, text: &str) -> bool {
+    let words = |line: &str| line.trim().to_owned();
+    let is_text = |line: &String| !line.is_empty();
+    let own_words: Vec<String> = lines("", &[])
+        .iter()
+        .skip(1)
+        .map(|line| words(line))
+        .collect();
+    if has_mark(body) || !text.lines().map(words).filter(is_text).eq(own_words) {
         return false;
     }
     let own = format!("jobs:\n{}", lines("", &[]).join("\n"));

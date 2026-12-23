@@ -5,8 +5,10 @@
 
 mod blockers;
 mod docker;
+mod evaluate;
 mod expression;
 mod jobs;
+mod matrix;
 mod pick;
 mod repository;
 mod runs_on;
@@ -23,8 +25,9 @@ pub use repository::{
 };
 use runs_on::Choice;
 pub use setup::{
-    compare_setup, propose_setup, setup_options, ForbiddenChange, JobChoice, JobOption, Line,
-    LineChange, Note, NoteCode, Proposal, Refusal, RefusalCode, Row, SetupOptions,
+    claude_can_try, compare_setup, propose_setup, review_setup, setup_options, BrokenRule, Change,
+    ChangedFile, JobChoice, JobOption, LeftAlone, Line, LineChange, Note, NoteCode, Proposal,
+    Refusal, RefusalCode, Reviewed, Row, RuleCode, SetupOptions,
 };
 pub use starter::{suggest_starter, Language, ProjectFiles, Starter};
 pub use verdict::{JobCheck, Placement, Problem, ProblemCode, SetupState, WorkflowCheck};
@@ -134,6 +137,10 @@ fn problems(workflow: &Node, jobs: &[Job], picks: &Picks) -> Vec<Problem> {
     let without_runner = jobs.iter().filter(|job| !job.has_runner());
     problems.extend(without_runner.map(|job| job.problem(ProblemCode::NoRunsOn)));
     problems.extend(jobs.iter().flat_map(|job| unknown_needs(job, jobs)));
+    // One is enough: every job in the circle depends on itself.
+    let waits_for_itself = |job: &&Job| jobs::depends_on(jobs, job, job.id);
+    let circle = jobs.iter().find(waits_for_itself);
+    problems.extend(circle.map(|job| job.problem(ProblemCode::CircularNeeds)));
     problems
 }
 
