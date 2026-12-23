@@ -156,19 +156,25 @@ impl SignIn {
         let Some(pending) = self.slot.lock().unwrap().pending.clone() else {
             return Ok(SignInEnd::Cancelled);
         };
-        let answer = self.poll(&pending).await;
-        let is_current = self.close(pending.number);
-        let granted = match answer? {
-            Ok(granted) => granted,
-            Err(end) => return Ok(end),
+        let granted = match self.poll(&pending).await {
+            Ok(Ok(granted)) => granted,
+            Ok(Err(end)) => {
+                self.close(pending.number);
+                return Ok(end);
+            }
+            Err(error) => {
+                self.close(pending.number);
+                return Err(error);
+            }
         };
         let mut tokens = StoredTokens::new(granted, None, now_ms());
-        if !is_current {
+        tokens.login = self.login_of(&tokens.access).await;
+        let mut kept = self.kept.lock().await;
+        // Only now, so that signing out until the last moment wins over this sign-in.
+        if !self.close(pending.number) {
             self.revoke(&tokens).await;
             return Ok(SignInEnd::Cancelled);
         }
-        tokens.login = self.login_of(&tokens.access).await;
-        let mut kept = self.kept.lock().await;
         if let Err(error) = self.save(&tokens).await {
             // Nobody could sign out of these any more.
             self.revoke(&tokens).await;

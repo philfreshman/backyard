@@ -4,7 +4,10 @@ mod support;
 
 use backyard_core::pull_request::SignInEnd;
 use serde_json::json;
+use std::time::Duration;
 use support::{tokens, Github, MemoryStore, DEVICE_GRANT, HOUR, NOW, RENEWAL_GRANT};
+use wiremock::matchers::path;
+use wiremock::{Mock, ResponseTemplate};
 
 #[tokio::test]
 async fn signs_in_with_a_code_and_remembers_it_after_a_restart() {
@@ -99,6 +102,35 @@ async fn keeps_nothing_of_a_sign_in_that_was_cancelled() {
 
     assert_eq!(sign_in.finish(|| NOW).await.unwrap(), SignInEnd::Cancelled);
     assert_eq!(github.store.text(), "");
+}
+
+#[tokio::test]
+async fn keeps_nothing_when_the_user_leaves_just_after_github_handed_out_the_tokens() {
+    let github = Github::start().await;
+    github.hands_out_codes(900).await;
+    github.token_answers(DEVICE_GRANT, 1, tokens("first")).await;
+    github.takes_back_tokens().await;
+    let slow_user = ResponseTemplate::new(200)
+        .set_body_json(json!({ "login": "octo" }))
+        .set_delay(Duration::from_millis(500));
+    Mock::given(path("/user"))
+        .respond_with(slow_user)
+        .mount(&github.server)
+        .await;
+    let sign_in = github.sign_in();
+    sign_in.start().await.unwrap();
+
+    let leave = async {
+        while github.sent_to("/user").await.is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        sign_in.sign_out().await.unwrap();
+    };
+    let (end, ()) = tokio::join!(sign_in.finish(|| NOW), leave);
+
+    assert_eq!(end.unwrap(), SignInEnd::Cancelled);
+    assert_eq!(github.store.text(), "");
+    assert_eq!(github.sent_to("/credentials/revoke").await.len(), 1);
 }
 
 #[tokio::test]
