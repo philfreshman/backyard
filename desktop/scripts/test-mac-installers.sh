@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the Mac installers the way release.yml does, without signing them, and checks them.
+# Builds the Mac installers and updates the way release.yml does, without signing them, and checks
+# them.
 #   scripts/test-mac-installers.sh [arm64] [x86_64]   (both without an argument)
 # It runs on your own Mac and not in CI, because GitHub often has no Mac free for hours.
 set -euo pipefail
@@ -8,6 +9,8 @@ cd "$(dirname "$0")/.."
 
 # Stops Tauri from opening a Finder window to arrange the icons in the disk image.
 export CI=true
+
+readonly WITH_UPDATE='{"bundle":{"createUpdaterArtifacts":true}}'
 
 fail() {
   echo "$1" >&2
@@ -23,18 +26,19 @@ rust_target() {
 }
 
 test_installer() {
-  local processor=$1 target dmg_folder
+  local processor=$1 target bundles
   target=$(rust_target "$processor")
-  dmg_folder="target/$target/release/bundle/dmg"
+  bundles="target/$target/release/bundle"
 
   rustup target list --installed | grep -qx "$target" ||
     fail "Rust can't build for $processor yet. Run: rustup target add $target"
 
   # An installer left from an earlier version would be checked along with the new one.
-  rm -rf "$dmg_folder"
+  rm -rf "$bundles"
   pnpm tauri build --target "$target" --no-bundle
-  pnpm tauri bundle --target "$target" --bundles app,dmg --no-sign
-  scripts/check-mac-installer.sh "$dmg_folder"/*.dmg "$processor"
+  pnpm tauri bundle --target "$target" --bundles app,dmg --no-sign --config "$WITH_UPDATE"
+  scripts/check-mac-installer.sh "$bundles"/dmg/*.dmg "$processor"
+  scripts/check-mac-installer.sh "$bundles/macos/Backyard.app.tar.gz" "$processor"
 }
 
 [[ $(uname) == Darwin ]] || fail "Mac installers can only be built on a Mac."
