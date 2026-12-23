@@ -1,0 +1,21 @@
+name: CI
+
+on: [push, pull_request]
+
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # lets the action prove which run is asking
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        uses: philfreshman/backyard-ci@v1
+
+  test:
+    needs: pick
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: make test

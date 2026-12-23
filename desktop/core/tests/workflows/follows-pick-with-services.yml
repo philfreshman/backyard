@@ -1,0 +1,25 @@
+# The job goes where pick says, but its database can't start on the user's machine.
+name: Integration
+
+on: [push]
+
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        uses: philfreshman/backyard-ci@v1
+
+  integration:
+    needs: pick
+    runs-on: ${{ needs.pick.outputs.runner }}
+    services:
+      postgres:
+        image: postgres:18
+    steps:
+      - uses: actions/checkout@v7
+      - run: make integration
