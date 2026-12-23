@@ -61,7 +61,8 @@ Sockets it looks for, in this order:
 - **Docker Engine** (Linux): `/var/run/docker.sock`
 
 **Automatic** (the default) uses the first engine in that order that answers. A stopped engine can
-leave its socket behind, so a socket alone isn't enough. Picking an engine uses its
+leave its socket behind, so a socket alone isn't enough. The app looks again for each job, and a job
+stays on the engine it started on. Picking an engine uses its
 socket; **Custom socket** takes any path, e.g. a Podman machine socket elsewhere or a remote
 engine forwarded to a local socket. The choice is saved in `settings.json` in the app's data
 folder.
