@@ -7,6 +7,7 @@
     "build": "vite build",
     "build:app": "tauri build",
     "test": "vitest run && cargo test --workspace",
+    "test:mac-installers": "scripts/test-mac-installers.sh",
     "typecheck": "tsc -p . && tsc -p scripts",
     "lint": "oxlint --deny-warnings && oxfmt --check",
     "format": "oxlint --fix && oxfmt",
