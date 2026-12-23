@@ -35,6 +35,7 @@ backyard-ci checks who triggered a run, not who wrote the code.
 | `worker/`  | Webhook receiver, linking, `pick` endpoint, presence | Cloudflare Worker + Durable Object (Wrangler) |
 | `action/`  | Source of the [pick-runner action][action]           | TypeScript, bundled with esbuild              |
 | `desktop/` | Tray app and dashboard; `core/` holds GUI-free logic | Tauri 2 (Rust) + Vite web UI                  |
+| `website/` | The page that explains Backyard, with its downloads  | Static page, built with Vite                  |
 | `docs/`    | User and design docs                                 | Markdown                                      |
 | `e2e/`     | Sample repository for the end-to-end test            | GitHub Actions workflows                      |
 
@@ -55,6 +56,7 @@ pnpm test            # all packages, including `cargo test` for the desktop crat
 pnpm build:worker    # wrangler dry-run bundle into worker/dist
 pnpm build:action    # bundle into action/dist (committed, CI checks it is up to date)
 pnpm build:desktop   # tauri build
+pnpm build:website   # the page into website/dist
 
 pnpm test:mac-installers   # builds and checks both Mac installers; only on a Mac, not in CI
 ```

@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <!-- Nothing may come from another site: no tracking, fonts or scripts. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'"
+    >
+    <meta name="color-scheme" content="light dark">
+    <title>Backyard: your GitHub Actions jobs, on your own computer</title>
+    <meta
+      name="description"
+      content="Backyard is a desktop app for Mac, Windows and Linux. It runs the GitHub Actions jobs that you start on your own computer, and leaves the rest to GitHub."
+    >
+    <link rel="icon" type="image/svg+xml" href="./src/images/icon.svg">
+    <link rel="stylesheet" href="./src/style.css">
+    <script type="module" src="./src/main.ts"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to the content</a>
+    <header class="site">
+      <p class="brand">
+        <img src="./src/images/icon.svg" alt="" width="36" height="36">
+        Backyard
+      </p>
+      <nav aria-label="More about Backyard">
+        <ul>
+          <li>
+            <a href="https://github.com/philfreshman/backyard/blob/main/docs/getting-started.md"
+              >Getting started</a
+            >
+          </li>
+          <li>
+            <a href="https://github.com/philfreshman/backyard/blob/main/docs/security.md"
+              >Security</a
+            >
+          </li>
+          <li><a href="https://github.com/philfreshman/backyard">GitHub</a></li>
+        </ul>
+      </nav>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <section class="intro">
+        <h1>Your GitHub Actions jobs, on your own computer</h1>
+        <p class="lede">
+          Backyard is a small desktop app. When you push and your computer is online, the jobs you
+          chose run there, each in a container of its own. Otherwise they run on GitHub as usual.
+        </p>
+
+        <!-- after-release -->
+        <div class="fitting" data-fitting-download></div>
+        <p><a class="to-downloads" href="#download">See all downloads</a></p>
+        <template data-no-download-for="phone-or-tablet">
+          <p>
+            Backyard runs on a computer, not on a phone or tablet. Open this page on your Mac,
+            Windows or Linux computer to download it.
+          </p>
+        </template>
+        <template data-no-download-for="windows-on-arm">
+          <p>
+            There is no download for Windows on ARM. Windows 11 can run the one for Intel and AMD
+            processors, but nobody has tried it.
+          </p>
+        </template>
+        <template data-no-download-for="linux-on-arm">
+          <p>
+            There is no download for Linux on ARM. Backyard needs an Intel or AMD processor there.
+          </p>
+        </template>
+        <!-- /after-release -->
+
+        <!-- before-release -->
+        <div class="fitting">
+          <p>
+            <strong>The first version isn't out yet.</strong> To hear when it is, choose
+            <b>Watch › Custom › Releases</b> on GitHub.
+          </p>
+          <ul class="files">
+            <li><a href="https://github.com/philfreshman/backyard">Backyard on GitHub</a></li>
+          </ul>
+        </div>
+        <!-- /before-release -->
+      </section>
+
+      <figure>
+        <picture>
+          <source
+            media="(max-width: 40rem)"
+            srcset="./src/images/app-narrow.webp"
+            width="1480"
+            height="768"
+          >
+          <img
+            src="./src/images/app.webp"
+            width="1920"
+            height="1360"
+            alt="Backyard's dashboard. In one repository, the jobs lint and test run where Backyard says, and the job deploy always runs on GitHub."
+          >
+        </picture>
+        <figcaption>The dashboard, with made-up repositories.</figcaption>
+      </figure>
+
+      <section class="topic split" aria-labelledby="for-you">
+        <h2 id="for-you">Is it for you?</h2>
+        <p>
+          It is if your workflows run on Linux and your computer is on while you work. Jobs then use
+          your processor, and find the downloads of earlier jobs still there.
+        </p>
+        <p>
+          It isn't a shared machine for a team. Only runs that you start yourself come to your
+          computer.
+        </p>
+        <table>
+          <caption>
+            Where a run goes
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">When</th>
+              <th scope="col">It runs on</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>You started it, and your computer is online</td>
+              <td><span class="place here">Your computer</span></td>
+            </tr>
+            <tr>
+              <td>Your computer is offline</td>
+              <td><span class="place">GitHub</span></td>
+            </tr>
+            <tr>
+              <td>Someone else started it</td>
+              <td><span class="place">GitHub</span></td>
+            </tr>
+            <tr>
+              <td>It is a pull request from a fork</td>
+              <td><span class="place">GitHub</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="topic" aria-labelledby="how">
+        <h2 id="how">How it works</h2>
+        <ol class="steps">
+          <li>
+            <h3>GitHub starts the run</h3>
+            <p>
+              A short first job in your workflow asks Backyard where the others should run. The app
+              works out this change to your workflow file, and you commit it.
+            </p>
+          </li>
+          <li>
+            <h3>Backyard's server decides</h3>
+            <p>
+              It asks GitHub who started the run, and checks whether your computer is online. It
+              stores no code, logs or secrets.
+            </p>
+          </li>
+          <li>
+            <h3>Your computer does the work</h3>
+            <p>
+              The app runs each job in a new container and removes it afterwards. You see the log
+              and the result on GitHub, like before.
+            </p>
+          </li>
+        </ol>
+      </section>
+
+      <section class="topic split" aria-labelledby="need">
+        <h2 id="need">What you need</h2>
+        <ul>
+          <li>A Mac, or a Windows or Linux computer with an Intel or AMD processor.</li>
+          <li>
+            A container engine, the program that runs the containers: OrbStack, Docker Desktop,
+            Colima, Podman or Docker Engine. The app's setup guide helps you to get one.
+          </li>
+          <li>
+            A GitHub repository on which you may install the Backyard CI App, and a workflow in it.
+            The app suggests one if there is none.
+          </li>
+          <li>Space for the image that jobs run in, a download of about 590 MB.</li>
+        </ul>
+      </section>
+
+      <section class="topic split" aria-labelledby="limits">
+        <h2 id="limits">Before you decide</h2>
+        <dl>
+          <div>
+            <dt>Backyard checks who started a run, not who wrote the code</dt>
+            <dd>
+              A run that you start runs everything in that commit on your computer, also what others
+              wrote and the packages it installs. Use Backyard only for code that you would run
+              yourself anyway.
+            </dd>
+          </div>
+          <div>
+            <dt>A container isn't a separate computer</dt>
+            <dd>
+              Jobs get none of your folders and can't control the container engine. But they can use
+              your network, and on Linux with Docker Engine or Podman they share your system's
+              kernel.
+              <a href="https://github.com/philfreshman/backyard/blob/main/docs/security.md"
+                >What a job can reach</a
+              >
+            </dd>
+          </div>
+          <div>
+            <dt>Some jobs have to stay on GitHub</dt>
+            <dd>
+              Those that need macOS, Windows or an ARM processor, and those that use Docker,
+              <code>services:</code> or <code>container:</code>.
+            </dd>
+          </div>
+          <div>
+            <dt>On a Mac with Apple silicon, jobs run on its ARM processor</dt>
+            <dd>
+              GitHub's usual computers have an Intel or AMD processor. A job that needs a program
+              made only for those can fail on such a Mac.
+            </dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="topic" aria-labelledby="download">
+        <h2 id="download" tabindex="-1">Download</h2>
+        <!-- before-release -->
+        <p>The first version will be for these systems.</p>
+        <!-- /before-release -->
+
+        <div class="systems">
+          <section class="system split" data-system="mac" aria-labelledby="mac">
+            <h3 id="mac">Mac</h3>
+            <!-- after-release -->
+            <ul class="files" data-files>
+              <li>
+                <a
+                  href="https://github.com/philfreshman/backyard/releases/latest/download/Backyard-mac-apple-silicon.dmg"
+                  >Download for Apple silicon</a
+                >
+              </li>
+              <li>
+                <a
+                  href="https://github.com/philfreshman/backyard/releases/latest/download/Backyard-mac-intel.dmg"
+                  >Download for Intel Macs</a
+                >
+              </li>
+            </ul>
+            <p data-note>
+              Apple silicon is M1 or newer. Apple menu › <b>About This Mac</b> shows which one you
+              have.
+            </p>
+            <!-- /after-release -->
+            <!-- before-release -->
+            <p>Apple silicon (M1 or newer) and Intel.</p>
+            <!-- /before-release -->
+          </section>
+
+          <section class="system split" data-system="windows" aria-labelledby="windows">
+            <h3 id="windows">Windows</h3>
+            <!-- after-release -->
+            <ul class="files" data-files>
+              <li>
+                <a
+                  href="https://github.com/philfreshman/backyard/releases/latest/download/Backyard-windows-x64-setup.exe"
+                  >Download for Windows</a
+                >
+              </li>
+            </ul>
+            <p data-note>
+              Windows will show <b>Windows protected your PC</b>, because the installer isn't signed
+              yet.
+              <a
+                href="https://github.com/philfreshman/backyard/blob/main/docs/installing.md#check-a-download"
+                >Check the download</a
+              >
+              first, then choose <b>More info › Run anyway</b>.
+            </p>
+            <p>
+              If Smart App Control blocks it, Backyard can't be installed there for now. Don't turn
+              Smart App Control off for it.
+            </p>
+            <!-- /after-release -->
+            <p data-note>
+              Windows 11, or Windows 10 version 22H2, with an Intel or AMD processor (x64). There is
+              no download for ARM.
+            </p>
+          </section>
+
+          <section class="system split" data-system="linux" aria-labelledby="linux">
+            <h3 id="linux">Linux</h3>
+            <!-- after-release -->
+            <ul class="files" data-files>
+              <li>
+                <a
+                  href="https://github.com/philfreshman/backyard/releases/latest/download/Backyard-linux-x64.deb"
+                  >Download the .deb</a
+                >
+              </li>
+              <li>
+                <a
+                  href="https://github.com/philfreshman/backyard/releases/latest/download/Backyard-linux-x64.AppImage"
+                  >Download the AppImage</a
+                >
+              </li>
+            </ul>
+            <p data-note>
+              Both are for Intel and AMD processors (x86-64). The .deb is for Ubuntu 24.04, Debian
+              13 or newer. The AppImage also runs on Fedora 40 or newer.
+            </p>
+            <!-- /after-release -->
+            <!-- before-release -->
+            <p>
+              Ubuntu 24.04, Debian 13, Fedora 40 or newer, with an Intel or AMD processor (x86-64).
+            </p>
+            <!-- /before-release -->
+            <p>There is no download for ARM.</p>
+          </section>
+        </div>
+
+        <p>
+          <!-- after-release -->
+          <a href="https://github.com/philfreshman/backyard/releases/latest"
+            >The release on GitHub</a
+          >
+          lists all files with their checksums and what changed.
+          <!-- /after-release -->
+          <a href="https://github.com/philfreshman/backyard/blob/main/docs/installing.md"
+            >Installing the app</a
+          >
+          has the steps for each system.
+        </p>
+      </section>
+    </main>
+
+    <footer class="site">
+      <p>
+        This page sets no cookies and loads nothing from other sites. GitHub hosts it, and stores
+        visitors' IP addresses for security. Questions and problems:
+        <a href="https://github.com/philfreshman/backyard/issues">issues on GitHub</a>.
+      </p>
+    </footer>
+  </body>
+</html>
