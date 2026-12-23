@@ -13,6 +13,7 @@ pub mod links;
 pub mod messages;
 pub mod runner;
 pub mod runner_version;
+pub mod runs;
 pub mod settings;
 pub mod tray_icon;
 pub mod worker_client;
