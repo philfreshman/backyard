@@ -65,6 +65,8 @@ if [[ ${1:-} != --inside ]]; then
   app=$(realpath "$(command -v "$1")")
   HOME=$(mktemp -d)
   export HOME
+  # Every desktop has it. xdg-mime doesn't create it.
+  mkdir "$HOME/.config"
   unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME
   exec dbus-run-session -- xvfb-run --auto-servernum "$0" --inside "$app"
 fi
