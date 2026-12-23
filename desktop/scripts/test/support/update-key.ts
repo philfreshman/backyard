@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { onTestFinished } from "vitest";
@@ -35,6 +36,9 @@ export function createKey(): UpdateKey {
   };
 }
 
+// Not the command in node_modules/.bin: on Windows that is a script, which Node can't start itself.
+const TAURI = createRequire(import.meta.url).resolve("@tauri-apps/cli/tauri.js");
+
 function signer(...options: string[]): void {
-  execFileSync("node_modules/.bin/tauri", ["signer", ...options], { stdio: "pipe" });
+  execFileSync(process.execPath, [TAURI, "signer", ...options], { stdio: "pipe" });
 }
