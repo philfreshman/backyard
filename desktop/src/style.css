@@ -612,3 +612,238 @@ input[type="text"] {
     background: #1c1d20;
   }
 }
+
+.guide-steps,
+.guide-options,
+.guide-repositories {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.guide-steps,
+.guide-image,
+.guide-end {
+  max-width: 760px;
+}
+
+.guide-step,
+.guide-image,
+.guide-end {
+  box-sizing: border-box;
+  padding: 16px 20px;
+  border: 1px solid #2c2e33;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.guide-step[data-state="current"],
+.guide-end {
+  border-color: #45484f;
+  background: #1c1d20;
+}
+
+.guide-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.guide-head h2 {
+  flex: 1;
+  margin: 0;
+}
+
+.guide-step[data-state="waiting"] h2 {
+  color: #a6aab2;
+}
+
+.guide-mark {
+  flex: 0 0 26px;
+  height: 26px;
+  box-sizing: border-box;
+  border: 1px solid #45484f;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.guide-step[data-state="done"] .guide-mark {
+  border-color: #74c08a;
+  color: #8ccb9c;
+}
+
+.guide-state {
+  color: #a6aab2;
+  font-size: 13px;
+}
+
+.guide-step[data-state="done"] .guide-state {
+  color: #8ccb9c;
+}
+
+/* Below the title, not below the number. */
+.guide-step > .hint,
+.guide-body {
+  margin: 4px 0 0 38px;
+}
+
+.guide-step > .hint {
+  color: #a6aab2;
+}
+
+.guide-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+
+/* These set `display` or stand next to something that does; keep `hidden` working. */
+.guide-body[hidden],
+.guide-image[hidden],
+.guide-end[hidden],
+.card[hidden] {
+  display: none;
+}
+
+.guide-body > *,
+.guide-end > * {
+  max-width: 100%;
+}
+
+.guide-body p,
+.guide-image p,
+.guide-image h2,
+.guide-end p,
+.guide-end h2 {
+  margin: 0;
+}
+
+.guide-body > .guide-options,
+.guide-body > details {
+  align-self: stretch;
+}
+
+.guide-label {
+  font-weight: 600;
+}
+
+.guide-option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 14px;
+  border: 1px solid #2c2e33;
+  border-radius: 8px;
+}
+
+.guide-option button {
+  align-self: center;
+}
+
+.guide-option-text {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.guide-option .hint {
+  color: #a6aab2;
+  font-size: 13px;
+}
+
+.guide-body summary {
+  padding: 4px 0;
+  cursor: pointer;
+}
+
+.guide-hints {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  color: #a6aab2;
+}
+
+.guide-run {
+  font-size: 15px;
+}
+
+.guide-image,
+.guide-end {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.guide-image .hint {
+  color: #a6aab2;
+  font-size: 13px;
+}
+
+progress {
+  appearance: none;
+  box-sizing: border-box;
+  inline-size: 100%;
+  block-size: 8px;
+  border: 0 solid;
+  border-radius: 4px;
+  background: #2c2e33;
+  overflow: clip;
+}
+
+/* One rule per engine: a selector that an engine doesn't know makes it drop the whole rule. */
+progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+progress::-webkit-progress-value {
+  background: #74c08a;
+}
+
+progress::-moz-progress-bar {
+  background: #74c08a;
+}
+
+/* Without a value: something is going on, but nobody knows how far it is. */
+progress:indeterminate {
+  background-image: linear-gradient(#74c08a, #74c08a);
+  background-repeat: no-repeat;
+  background-size: 30% 100%;
+  animation: progress-slide 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes progress-slide {
+  to {
+    background-position-x: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  progress:indeterminate {
+    animation-duration: 6s;
+  }
+}
+
+@media (forced-colors: active) {
+  progress {
+    border: 1px solid;
+  }
+}
+
+@media (max-width: 800px) {
+  .guide-step > .hint,
+  .guide-body {
+    margin-left: 0;
+    margin-top: 12px;
+  }
+}
