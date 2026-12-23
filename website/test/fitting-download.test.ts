@@ -29,6 +29,13 @@ describe("offerFittingDownload", () => {
     expect(intro().textContent).toContain("Windows protected your PC");
   });
 
+  // Not every browser on Windows tells an ARM processor, so the text has to.
+  it.each(["windows", "linux"] as const)("says which processor the %s download needs", (system) => {
+    offerFittingDownload(page, system);
+
+    expect(intro().textContent).toMatch(/Intel (or|and) AMD processor/);
+  });
+
   it("offers Linux both files", () => {
     offerFittingDownload(page, "linux");
 
