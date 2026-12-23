@@ -416,6 +416,9 @@ fn asks_claude_only_where_an_answer_could_pass() {
     };
 
     assert!(can(&matrix("[ubuntu-latest, macos-latest]")));
+    assert!(can(&format!(
+        "    runs-on: >-\n      ubuntu-latest\n{steps}"
+    )));
     for (never, why) in [
         (
             format!("    runs-on: ubuntu-latest\n{steps}"),

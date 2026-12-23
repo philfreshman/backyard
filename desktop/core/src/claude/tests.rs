@@ -317,6 +317,32 @@ async fn stops_reading_endless_output() {
     );
 }
 
+/// Both sides would wait for each other if one of them had to finish first.
+#[tokio::test]
+async fn a_program_can_write_a_lot_before_it_reads_a_lot() {
+    let stand_in = StandIn::with_time(
+        "head -c 90000 /dev/zero | tr '\\0' x >&2\ncat > \"$folder/message\"\ncat \"$folder/answer\"\n",
+        Duration::from_secs(5),
+    );
+    std::fs::write(stand_in.folder.path().join("answer"), answer(AFTER)).unwrap();
+    let long = Request {
+        note: "x".into(),
+        file: format!("{BEFORE}{}", "# x\n".repeat(50_000)),
+        ..request()
+    };
+
+    let ended = stand_in.claude.begin().ask(&long).await;
+
+    assert_eq!(ended, Err(Failure::BrokeRules));
+    assert_eq!(stand_in.read("message").len(), {
+        let rule = BrokenRule {
+            line: Some(43),
+            ..BrokenRule::of_file(RuleCode::LineChanged)
+        };
+        long.message(Some(&rule)).len()
+    });
+}
+
 /// It ends without reading a message that is longer than a pipe holds.
 #[tokio::test]
 async fn a_program_that_does_not_read_can_still_say_why() {

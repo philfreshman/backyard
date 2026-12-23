@@ -175,7 +175,6 @@ export type Handover =
 export interface ClaudePreview {
   /** Stands for the file on GitHub that is sent. */
   version: string;
-  file: string;
   instructions: string;
   /** Includes the file and the ticked jobs. */
   message: string;
