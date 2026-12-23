@@ -24,6 +24,13 @@ const hasReadyWorkflow = (workflows: RepositoryCheck | null) =>
     ({ outcome }) => "checked" in outcome && outcome.checked.state === "ready",
   ) ?? false;
 
+/**
+ * A run that was meant for this machine has a pick job, even if it isn't on the default branch
+ * yet. One that was refused may be from someone else's branch: the user's own runs could still
+ * lack the job.
+ */
+const hasOwnRun = ({ run }: GuideSnapshot) => run !== null && run.state.name !== "refused";
+
 export function isStepDone(step: Step, facts: GuideFacts): boolean {
   const { guide, links, workflows } = facts;
   if (guide.firstJobRan) return true;
@@ -35,8 +42,7 @@ export function isStepDone(step: Step, facts: GuideFacts): boolean {
     case "repository":
       return guide.repository !== null && !facts.isChoosingRepository;
     case "workflow":
-      // A run that asked Backyard has a pick job, even if it isn't on the default branch yet.
-      return guide.run !== null || hasReadyWorkflow(workflows);
+      return hasOwnRun(guide) || hasReadyWorkflow(workflows);
     case "firstRun":
       return false;
   }
