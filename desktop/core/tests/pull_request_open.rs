@@ -125,6 +125,26 @@ async fn has_branch(github: &Github, times: u64, tree: &str, parent: &str) {
         .await;
 }
 
+/// The app's branch isn't there when it is first looked for.
+async fn no_branch_yet(github: &Github) {
+    Mock::given(method("GET"))
+        .and(path_regex(OWN_BRANCHES))
+        .respond_with(ResponseTemplate::new(404))
+        .up_to_n_times(1)
+        .mount(&github.server)
+        .await;
+}
+
+/// The branch that the app made is at the commit that it made.
+async fn new_branch_exists(github: &Github) {
+    let head = json!({ "object": { "sha": "new-commit" } });
+    Mock::given(method("GET"))
+        .and(path_regex(OWN_BRANCHES))
+        .respond_with(ResponseTemplate::new(200).set_body_json(head))
+        .mount(&github.server)
+        .await;
+}
+
 #[tokio::test]
 async fn opens_a_pull_request_with_exactly_the_change_that_was_shown() {
     let github = Github::start().await;
@@ -261,6 +281,8 @@ async fn removes_its_branch_when_the_pull_request_is_refused() {
     });
     github.now_answers("POST", PULLS, 422, error).await;
     repository_on(&github).await;
+    no_branch_yet(&github).await;
+    new_branch_exists(&github).await;
     Mock::given(method("DELETE"))
         .respond_with(ResponseTemplate::new(204))
         .mount(&github.server)
@@ -284,13 +306,8 @@ async fn names_the_branch_that_it_could_not_remove() {
     let github = Github::start().await;
     github.now_answers("POST", PULLS, 500, json!({})).await;
     repository_on(&github).await;
-    Mock::given(method("GET"))
-        .and(path_regex(OWN_BRANCHES))
-        .respond_with(ResponseTemplate::new(404))
-        .up_to_n_times(1)
-        .mount(&github.server)
-        .await;
-    has_branch(&github, 9, "new-tree", "head-commit").await;
+    no_branch_yet(&github).await;
+    new_branch_exists(&github).await;
     Mock::given(method("DELETE"))
         .respond_with(ResponseTemplate::new(500))
         .mount(&github.server)
@@ -299,6 +316,26 @@ async fn names_the_branch_that_it_could_not_remove() {
     let refusal = refusal(&github).await;
 
     assert_eq!(refusal.left_branch, Some(new_branch(&github).await));
+}
+
+#[tokio::test]
+async fn never_removes_a_branch_that_someone_else_made_at_the_same_moment() {
+    let github = Github::start().await;
+    github.now_answers("POST", REFS, 502, json!({})).await;
+    repository_on(&github).await;
+    no_branch_yet(&github).await;
+    has_branch(&github, 9, "new-tree", "head-commit").await;
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&github.server)
+        .await;
+
+    let refusal = refusal(&github).await;
+
+    assert_eq!(refusal.reason, RefusalReason::Failed);
+    assert_eq!(refusal.left_branch, None);
+    let changes = github.changes().await.join(" ");
+    assert!(!changes.contains("DELETE"), "{changes}");
 }
 
 #[tokio::test]

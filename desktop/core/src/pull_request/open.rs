@@ -129,13 +129,16 @@ async fn open_in(
         }
         Spot::LeftOver(name) => Branch {
             name,
-            is_new: false,
+            new_commit: None,
         },
         Spot::Free(name) => {
             let message = commit_message(choice);
             let commit = github.create_commit(&message, &tree.sha, &base.sha).await?;
             create_branch(github, &name, &commit).await?;
-            Branch { name, is_new: true }
+            Branch {
+                name,
+                new_commit: Some(commit.sha),
+            }
         }
     };
     let number = create_pull_request(github, repository, choice, &branch).await?;
@@ -156,8 +159,8 @@ async fn base_commit(github: &RepositoryApi<'_>, repository: &Repository) -> Api
 
 struct Branch {
     name: String,
-    /// Made just now, so the app may remove it.
-    is_new: bool,
+    /// The commit it was made with just now. None if it was there before, so that it stays.
+    new_commit: Option<String>,
 }
 
 /// Where the change can go.
@@ -235,7 +238,7 @@ async fn create_branch(
         // GitHub may have made it all the same.
         Err(ApiError::Unclear(detail)) => Err(PullRequestRefusal {
             detail: Some(detail),
-            left_branch: remove_branch(github, name).await,
+            left_branch: remove_branch(github, name, &commit.sha).await,
             ..refused(RefusalReason::Failed)
         }
         .into()),
@@ -260,9 +263,10 @@ async fn create_pull_request(
         Err(error) => error,
     };
     // Removing the branch would close a pull request of which only the answer got lost.
-    let left_branch = match github.open_pull_request(repository, &branch.name).await {
-        Ok(Some(PullRequest { number })) => return Ok(number),
-        Ok(None) if branch.is_new => remove_branch(github, &branch.name).await,
+    let found = github.open_pull_request(repository, &branch.name).await;
+    let left_branch = match (found, &branch.new_commit) {
+        (Ok(Some(PullRequest { number })), _) => return Ok(number),
+        (Ok(None), Some(commit)) => remove_branch(github, &branch.name, commit).await,
         _ => Some(branch.name.clone()),
     };
     let detail = match error {
@@ -279,15 +283,15 @@ async fn create_pull_request(
     .into())
 }
 
-/// Returns the branch's name if it may still be there.
-async fn remove_branch(github: &RepositoryApi<'_>, name: &str) -> Option<String> {
-    if github.delete_branch(name).await.is_ok() {
-        return None;
-    }
-    match github.branch(name).await {
-        Ok(None) => None,
-        _ => Some(name.into()),
-    }
+/// Removes the branch that the app made with `commit`, and returns its name if it may still be there.
+/// A branch at another commit is someone else's: they made it, or pushed to it, in the same moment.
+async fn remove_branch(github: &RepositoryApi<'_>, name: &str, commit: &str) -> Option<String> {
+    let is_gone = match github.branch(name).await {
+        Ok(Some(head)) if head == commit => github.delete_branch(name).await.is_ok(),
+        Ok(_) => true,
+        Err(_) => false,
+    };
+    (!is_gone).then(|| name.into())
 }
 
 /// Turns GitHub's error into something the user can act on.
