@@ -1,0 +1,48 @@
+name: Mac installer
+
+# Builds the installers the way release.yml does, without signing them, so a change that breaks
+# them shows up before a release. Its own workflow because Mac builds are slow and only these files
+# can break them. Don't make its jobs required checks: they don't run on every pull request.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "desktop/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "tsconfig.base.json"
+      - ".github/workflows/mac-installer.yml"
+      - ".github/workflows/release.yml"
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac-installer:
+    name: mac-installer (${{ matrix.processor }})
+    strategy:
+      matrix:
+        include:
+          - { processor: arm64, target: aarch64-apple-darwin }
+          - { processor: x86_64, target: x86_64-apple-darwin }
+    runs-on: macos-latest
+    defaults: { run: { working-directory: desktop } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: pnpm }
+      - run: rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: desktop, key: "${{ matrix.target }}" }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm tauri build --target ${{ matrix.target }} --no-bundle
+      - run: pnpm tauri bundle --target ${{ matrix.target }} --bundles app,dmg --no-sign
+      - run: scripts/check-mac-installer.sh target/${{ matrix.target }}/release/bundle/dmg/*.dmg ${{ matrix.processor }}
