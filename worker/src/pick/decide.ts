@@ -9,7 +9,9 @@ export type RefusalReason =
   | "actor_not_owner"
   | "triggering_actor_not_owner"
   | "fork_pull_request"
-  | "device_offline";
+  | "device_offline"
+  /** Found out when the run is approved, see `DeviceSession.approveRun`. */
+  | "device_paused";
 
 export type Decision =
   | { approved: true; runner: string }

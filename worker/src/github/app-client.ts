@@ -21,6 +21,7 @@ const ROOT_FOLDER = "";
 const RAW_CONTENT = "application/vnd.github.raw+json";
 /** GitHub's answer to a token request that names a repository the installation doesn't cover. */
 const NOT_COVERED = 422;
+const NOT_FOUND = 404;
 
 /** The fields of a workflow run `pick` decides on. */
 export interface WorkflowRun {
@@ -102,6 +103,24 @@ export class GitHubAppClient {
     repository: string,
     runId: number,
   ): Promise<{ installationId: number; run: WorkflowRun }> {
+    const { installationId, run } = await this.fetchRunPayload(repository, runId);
+    return { installationId, run: toWorkflowRun(run) };
+  }
+
+  /** Whether no job of the run is still to come: GitHub has finished it or no longer knows it. */
+  async isRunOver(repository: string, runId: number): Promise<boolean> {
+    try {
+      return (await this.fetchRunPayload(repository, runId)).run.status === "completed";
+    } catch (error) {
+      if (error instanceof GitHubApiError && error.status === NOT_FOUND) return true;
+      throw error;
+    }
+  }
+
+  private async fetchRunPayload(
+    repository: string,
+    runId: number,
+  ): Promise<{ installationId: number; run: RunPayload }> {
     assertRepository(repository);
     const { id: installationId } = await this.request<{ id: number }>(
       await this.appJwt(),
@@ -114,7 +133,7 @@ export class GitHubAppClient {
       "GET",
       `/repos/${repository}/actions/runs/${runId}`,
     );
-    return { installationId, run: toWorkflowRun(run) };
+    return { installationId, run };
   }
 
   /** Registers a just-in-time runner that only accepts jobs with `label`. */
@@ -339,6 +358,7 @@ function assertRepository(repository: string): void {
 interface RunPayload {
   id: number;
   event: string;
+  status: string;
   actor: { id: number };
   triggering_actor: { id: number; login: string };
   repository: { id: number };

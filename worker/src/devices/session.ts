@@ -1,5 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
+import { loadConfig } from "../config";
 import { randomToken } from "../encoding";
+import { GitHubAppClient } from "../github/app-client";
 import type { Env } from "../index";
 import { ActiveJobs, type TrackedJob } from "../jobs/active-jobs";
 import { verifyDeviceSignature } from "../links/device-key";
@@ -13,6 +15,8 @@ import {
   type JobMessage,
   type JobStatusMessage,
   OFFLINE_AFTER_MS,
+  PAUSE_LEASE_MS,
+  type PauseMessage,
   parseDeviceMessage,
   type RunApproval,
   type RunRefusal,
@@ -26,6 +30,13 @@ interface Connection {
   authenticated: boolean;
   /** Last time the device was heard from, or when it connected. */
   lastSeen: number;
+  /**
+   * The device takes no new runs until then, unless it renews the pause. Kept with the socket, so
+   * that a pause can't outlive the connection of an app that crashed or restarted.
+   */
+  pausedUntil?: number;
+  /** The `pause` that is being answered. `resume` and a newer `pause` replace it. */
+  pauseId?: number;
 }
 
 /**
@@ -82,6 +93,8 @@ export class DeviceSession extends DurableObject<Env> {
     socket.serializeAttachment({ ...connection, lastSeen: Date.now() });
     if (message.type === "ping") send(socket, { type: "pong" });
     if (message.type === "job_finished") await this.jobFinished(message);
+    if (message.type === "pause") await this.pause(socket, message);
+    if (message.type === "resume") setPause(socket, {});
   }
 
   /** Completes the closing handshake the device started. */
@@ -107,11 +120,16 @@ export class DeviceSession extends DurableObject<Env> {
     return this.onlineSocket() !== undefined;
   }
 
-  /** Records a run `pick` approved and tells the device to prepare it (pre-pull the image). */
-  async approveRun(approval: RunApproval): Promise<void> {
+  /**
+   * Records a run `pick` approved and tells the device to prepare it (pre-pull the image).
+   * Returns false if the device takes no new runs: then nothing is recorded.
+   */
+  async approveRun(approval: RunApproval): Promise<boolean> {
+    if (this.isPaused()) return false;
     await this.approvals.add(approval);
     this.sendToDevice({ type: "prepare", ...approval });
     await this.scheduleCheck();
+    return true;
   }
 
   /** Tells the device why a run went to GitHub. Nothing is stored: an offline device misses it. */
@@ -132,6 +150,7 @@ export class DeviceSession extends DurableObject<Env> {
   /** Remembers a job the device was given, so it can be re-run on GitHub if the device fails. */
   async trackJob(job: TrackedJob): Promise<void> {
     await this.jobs.track(job);
+    await this.approvals.reopen(job.runId);
     await this.scheduleCheck();
   }
 
@@ -146,6 +165,29 @@ export class DeviceSession extends DurableObject<Env> {
     await this.jobs.update(status);
     await this.scheduleCheck();
     return this.sendToDevice({ type: "job_status", ...status });
+  }
+
+  /** Stops new runs for the device, and tells it how many approved ones may still send jobs. */
+  private async pause(socket: WebSocket, { id, onlyIfIdle }: PauseMessage): Promise<void> {
+    setPause(socket, {
+      pauseId: id,
+      pausedUntil: onlyIfIdle ? undefined : Date.now() + PAUSE_LEASE_MS,
+    });
+    const app = new GitHubAppClient(loadConfig(this.env).github);
+    const openRuns = await this.approvals.countOpen((repository, runId) =>
+      app.isRunOver(repository, runId),
+    );
+    // Nothing may be awaited from here on: a run approved in between would be overlooked.
+    if (this.onlineSocket() !== socket || attachment(socket).pauseId !== id) return;
+    if (onlyIfIdle && openRuns === 0) {
+      setPause(socket, { pauseId: id, pausedUntil: Date.now() + PAUSE_LEASE_MS });
+    }
+    send(socket, { type: "pause_state", id, paused: this.isPaused(), openRuns });
+  }
+
+  private isPaused(): boolean {
+    const socket = this.onlineSocket();
+    return socket !== undefined && (attachment(socket).pausedUntil ?? 0) > Date.now();
   }
 
   /**
@@ -220,6 +262,11 @@ export class DeviceSession extends DurableObject<Env> {
 }
 
 const attachment = (socket: WebSocket) => socket.deserializeAttachment() as Connection;
+
+const setPause = (
+  socket: WebSocket,
+  { pauseId, pausedUntil }: Pick<Connection, "pauseId" | "pausedUntil">,
+) => socket.serializeAttachment({ ...attachment(socket), pauseId, pausedUntil });
 
 const deadline = ({ authenticated, lastSeen }: Connection) =>
   lastSeen + (authenticated ? OFFLINE_AFTER_MS : AUTH_TIMEOUT_MS);

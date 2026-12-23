@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks a Mac installer the way a user gets it: opens the disk image and looks at the app inside.
-#   scripts/check-mac-installer.sh <dmg> <arm64|x86_64> [--signed]
+# Does the same for an update, which is the app in an archive.
+#   scripts/check-mac-installer.sh <dmg|app.tar.gz> <arm64|x86_64> [--signed]
 # --signed also requires our Developer ID signature and Apple's approval. Tauri only warns when it
 # skips one of those, so a release has to check the result.
 set -euo pipefail
@@ -37,22 +38,33 @@ check_signature() {
   xcrun stapler validate "$path" || fail "$name does not carry Apple's approval (notarization)."
 }
 
+open_file() {
+  local file=$1
+  if [[ $file == *.tar.gz ]]; then
+    trap 'rm -rf "$OPENED"' EXIT
+    tar -xzf "$file" -C "$OPENED"
+  else
+    hdiutil attach -quiet -readonly -nobrowse -mountpoint "$OPENED" "$file"
+    trap 'hdiutil detach -quiet "$OPENED"' EXIT
+  fi
+}
+
 check_installer() {
-  local dmg=$1 processor=$2 mode=${3:-} app="$MOUNT_POINT/Backyard.app"
-  [[ -f $dmg ]] || fail "There is no installer at $dmg."
-  hdiutil attach -quiet -readonly -nobrowse -mountpoint "$MOUNT_POINT" "$dmg"
-  trap 'hdiutil detach -quiet "$MOUNT_POINT"' EXIT
+  local file=$1 processor=$2 mode=${3:-} app="$OPENED/Backyard.app"
+  [[ -f $file ]] || fail "There is no installer or update at $file."
+  open_file "$file"
 
   check_processor "$app" "$processor"
   check_link_scheme "$app"
   if [[ $mode == --signed ]]; then
-    check_signature "$dmg"
+    # The archive of an update has a signature of another kind (write-update-manifest.ts).
+    [[ $file == *.tar.gz ]] || check_signature "$file"
     check_signature "$app"
   fi
-  echo "$(basename "$dmg") is fine."
+  echo "$(basename "$file") is fine."
 }
 
-[[ $# -ge 2 ]] || fail "usage: check-mac-installer.sh <dmg> <arm64|x86_64> [--signed]"
-MOUNT_POINT=$(mktemp -d)
-readonly MOUNT_POINT
+[[ $# -ge 2 ]] || fail "usage: check-mac-installer.sh <dmg|app.tar.gz> <arm64|x86_64> [--signed]"
+OPENED=$(mktemp -d)
+readonly OPENED
 check_installer "$@"

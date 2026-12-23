@@ -17,6 +17,8 @@ const REFUSALS: Record<string, string> = {
   fork_pull_request:
     "It belongs to a pull request from a fork, and code from forks never runs here. Push to a branch of the repository itself.",
   device_offline: "This machine was offline at that moment. Start the workflow again.",
+  device_paused:
+    "This machine was getting ready to update Backyard and took no new runs. Start the workflow again once the update is installed.",
 };
 
 const START_LIMIT = "GitHub takes over if the job hasn't started within 10 minutes.";

@@ -22,6 +22,7 @@ const STRANGER = { id: 2002, login: "mallory" };
 interface FakeRun {
   id: number;
   event: string;
+  status: string;
   actor: { id: number; login: string };
   triggering_actor: { id: number; login: string };
   repository: { id: number };
@@ -40,6 +41,7 @@ class FakeGitHub {
     const run: FakeRun = {
       id,
       event: "push",
+      status: "in_progress",
       actor: OWNER,
       triggering_actor: OWNER,
       repository: { id: REPOSITORY_ID },
@@ -236,6 +238,29 @@ describe("end to end", () => {
     github.run(102);
 
     expect(await pick(102)).toEqual({ runner: "ubuntu-latest", reason: "device_offline" });
+  });
+
+  it("sends new runs to ubuntu-latest while the device waits for its runs to end", async () => {
+    const device = await linkedDevice();
+    const connection = await connectAuthenticated(device);
+    const approved = github.run(112);
+    await pick(112);
+    await connection.next();
+    github.run(113);
+
+    connection.send({ type: "pause", id: 1 });
+    expect(await connection.next()).toMatchObject({ paused: true, openRuns: 1 });
+    expect(await pick(113)).toEqual({ runner: "ubuntu-latest", reason: "device_paused" });
+    expect(await connection.next()).toMatchObject({ type: "run_refused", runId: 113 });
+
+    // The approved run still gets its machine.
+    await jobEvent("queued", { id: 1121, runId: 112, labels: ["backyard-112"] });
+    expect(await connection.next()).toMatchObject({ type: "job_status", jobId: 1121 });
+    expect(await connection.next()).toMatchObject({ type: "job", jobId: 1121 });
+
+    approved.status = "completed";
+    connection.send({ type: "pause", id: 2 });
+    expect(await connection.next()).toMatchObject({ openRuns: 0 });
   });
 
   it("sends runs to ubuntu-latest when someone else started or re-ran them", async () => {
