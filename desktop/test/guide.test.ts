@@ -254,6 +254,25 @@ describe("container engine", () => {
     expect(hasButton(/Start Colima/)).toBe(true);
   });
 
+  it("says why a slow start failed in the end", async () => {
+    shell.options = [{ kind: "colima", label: "Colima", setup: { name: "startable" } }];
+    let fail: (reason: string) => void = () => {};
+    shell.api.startEngine.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+    await open();
+    await click(/Start Colima/);
+    await seconds(60);
+
+    fail("the virtual machine is broken");
+    await settle();
+
+    expect(text()).toMatch(/Colima didn't start.*the virtual machine is broken/);
+  });
+
   it("shows the command for an engine the user has to start", async () => {
     shell.options = [
       { kind: "colima", label: "Colima", setup: { name: "inTerminal", command: "colima start" } },
@@ -596,6 +615,15 @@ describe("leaving and coming back", () => {
 
     expect(shell.api.showGuide).toHaveBeenCalledWith("setAside");
     expect(leave).toHaveBeenCalled();
+  });
+
+  it("says why it can't be set aside", async () => {
+    shell.api.showGuide.mockRejectedValueOnce("the disk is full");
+    await openLinked();
+
+    await click(/Finish later/);
+
+    expect(page.querySelector("[role=alert]")?.textContent).toMatch(/the disk is full/);
   });
 
   it("closes for good at the end", async () => {

@@ -3,6 +3,7 @@ import type {
   ConnectionStatus,
   DesktopApi,
   EngineApi,
+  EngineKind,
   EngineOption,
   EngineStatus,
   GuideApi,
@@ -93,7 +94,7 @@ export class SetupGuide {
   private readonly image = new ImageProgress();
   private readonly error = element("p", "error");
   private readonly announcer = element("p", "visually-hidden");
-  private readonly laterButton = actionButton("", () => void this.finishLater());
+  private readonly laterButton = actionButton("", () => this.run(this.finishLater()));
   private readonly end = element("section", "guide-end");
   private announced = "";
 
@@ -257,22 +258,22 @@ export class SetupGuide {
 
   private async startEngine({ kind, label }: EngineOption): Promise<void> {
     if (this.start?.kind === kind && this.start.error === null && !this.start.isSlow) return;
-    const start: EngineStart = { kind, label, error: null, isSlow: false };
-    this.start = start;
+    this.start = { kind, label, error: null, isSlow: false };
     this.draw();
-    setTimeout(() => this.replaceStart(start, { ...start, isSlow: true }), SLOW_START);
+    const slowTimer = setTimeout(() => this.updateStart(kind, { isSlow: true }), SLOW_START);
     try {
       await this.api.startEngine(kind);
       this.engineSearch.startOver();
     } catch (error) {
-      this.replaceStart(start, { ...start, error: String(error) });
+      clearTimeout(slowTimer);
+      this.updateStart(kind, { error: String(error) });
     }
   }
 
   /** Unless another start took its place, or the engine answered. */
-  private replaceStart(before: EngineStart, after: EngineStart): void {
-    if (this.start !== before) return;
-    this.start = after;
+  private updateStart(kind: EngineKind, news: Partial<EngineStart>): void {
+    if (this.start?.kind !== kind) return;
+    this.start = { ...this.start, ...news };
     this.draw();
   }
 
