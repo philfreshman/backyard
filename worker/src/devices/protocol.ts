@@ -1,8 +1,8 @@
 /**
  * WebSocket protocol between the worker and a device. All frames are JSON text.
  *
- *   worker → device: challenge, ready, pong, prepare, run_refused, job, job_status
- *   device → worker: auth (signed challenge), ping (heartbeat), job_finished
+ *   worker → device: challenge, ready, pong, prepare, run_refused, job, job_status, pause_state
+ *   device → worker: auth (signed challenge), ping (heartbeat), job_finished, pause, resume
  */
 
 /** How often the device sends `ping`. */
@@ -11,6 +11,12 @@ export const HEARTBEAT_INTERVAL_MS = 20_000;
 export const OFFLINE_AFTER_MS = 3 * HEARTBEAT_INTERVAL_MS;
 /** A socket must authenticate within this time. */
 export const AUTH_TIMEOUT_MS = 10_000;
+
+/**
+ * How long a pause lasts unless the device renews it. A device that forgets about its pause must
+ * not stay without jobs.
+ */
+export const PAUSE_LEASE_MS = 5 * 60_000;
 
 export const CloseCode = {
   Normal: 1000,
@@ -36,10 +42,22 @@ export interface JobFinishedMessage {
   detail?: string;
 }
 
+/**
+ * The device wants to take no new runs, because it is about to restart for an update. The answer
+ * is a `pause_state` with the same `id`.
+ */
+export interface PauseMessage {
+  id: number;
+  /** Pause only if no approved run is still open, and otherwise change nothing. */
+  onlyIfIdle: boolean;
+}
+
 export type DeviceMessage =
   | { type: "auth"; signature: string }
   | { type: "ping" }
-  | ({ type: "job_finished" } & JobFinishedMessage);
+  | ({ type: "job_finished" } & JobFinishedMessage)
+  | ({ type: "pause" } & PauseMessage)
+  | { type: "resume" };
 
 /** A job for the device to run, see #7 for when `jitConfig` is set. */
 export interface JobMessage {
@@ -80,11 +98,20 @@ export interface RunRefusal {
   reason: string;
 }
 
+/** The answer to a `pause`. */
+export interface PauseState {
+  id: number;
+  paused: boolean;
+  /** Approved runs that may still send jobs to the device. */
+  openRuns: number;
+}
+
 /**
- * What this worker can tell a device that older ones couldn't. `ready` names it, so that the app
- * can tell a worker with nothing to say from one that is too old to say it.
+ * What this worker can do that older ones couldn't. `ready` names it, so that the app can tell a
+ * worker with nothing to say from one that is too old to say it, and never sends a `pause` to a
+ * worker that would close the connection over it.
  */
-export const FEATURES = ["run_refused", "job_conclusion"] as const;
+export const FEATURES = ["run_refused", "job_conclusion", "pause"] as const;
 
 export type WorkerMessage =
   | { type: "challenge"; nonce: string }
@@ -93,7 +120,8 @@ export type WorkerMessage =
   | ({ type: "job" } & JobMessage)
   | ({ type: "job_status" } & JobStatusMessage)
   | ({ type: "prepare" } & RunApproval)
-  | ({ type: "run_refused" } & RunRefusal);
+  | ({ type: "run_refused" } & RunRefusal)
+  | ({ type: "pause_state" } & PauseState);
 
 /** What the device signs to answer a challenge. */
 export const connectMessage = (deviceId: string, nonce: string) =>
@@ -110,8 +138,14 @@ export function parseDeviceMessage(frame: string | ArrayBuffer): DeviceMessage |
   }
   if (typeof message !== "object" || message === null) return null;
 
-  const { type, signature, runId, jobId, outcome, detail } = message as Record<string, unknown>;
-  if (type === "ping") return { type };
+  const { type, signature, runId, jobId, outcome, detail, id, onlyIfIdle } = message as Record<
+    string,
+    unknown
+  >;
+  if (type === "ping" || type === "resume") return { type };
+  if (type === "pause" && isId(id) && isOptionalBoolean(onlyIfIdle)) {
+    return { type, id, onlyIfIdle: onlyIfIdle ?? false };
+  }
   if (type === "auth" && typeof signature === "string") return { type, signature };
   if (
     type === "job_finished" &&
@@ -134,3 +168,6 @@ export function parseDeviceMessage(frame: string | ArrayBuffer): DeviceMessage |
 
 const isId = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+const isOptionalBoolean = (value: unknown): value is boolean | undefined =>
+  value === undefined || typeof value === "boolean";

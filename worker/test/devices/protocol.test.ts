@@ -30,7 +30,23 @@ describe("parseDeviceMessage", () => {
     ).toEqual({ type: "job_finished", runId: 42, jobId: 9001, outcome: "failed" });
   });
 
+  it("parses a pause and its end", () => {
+    expect(parseDeviceMessage('{"type":"pause","id":3}')).toEqual({
+      type: "pause",
+      id: 3,
+      onlyIfIdle: false,
+    });
+    expect(parseDeviceMessage('{"type":"pause","id":3,"onlyIfIdle":true}')).toEqual({
+      type: "pause",
+      id: 3,
+      onlyIfIdle: true,
+    });
+    expect(parseDeviceMessage('{"type":"resume"}')).toEqual({ type: "resume" });
+  });
+
   it.each([
+    ["pause without an ID", '{"type":"pause"}'],
+    ["pause with a condition that isn't a boolean", '{"type":"pause","id":1,"onlyIfIdle":"no"}'],
     ["binary", new ArrayBuffer(2)],
     ["job_finished without jobId", '{"type":"job_finished","runId":42,"outcome":"failed"}'],
     [

@@ -15,7 +15,7 @@ const run = {
 function setup(overrides: Partial<PickDependencies> = {}) {
   const device = {
     isOnline: vi.fn(async () => true),
-    approveRun: vi.fn(async () => {}),
+    approveRun: vi.fn(async () => true),
     runRefused: vi.fn(async () => {}),
   };
   const deps: PickDependencies = {
@@ -93,6 +93,21 @@ describe("handlePick", () => {
       reason: "device_offline",
     });
     expect(device.approveRun).not.toHaveBeenCalled();
+  });
+
+  it("falls back while the device takes no new runs, and tells it", async () => {
+    const { deps, device } = setup();
+    device.approveRun.mockResolvedValue(false);
+
+    expect(await (await pick(deps)).json()).toEqual({
+      runner: "ubuntu-latest",
+      reason: "device_paused",
+    });
+    expect(device.runRefused).toHaveBeenCalledWith({
+      runId: 42,
+      repository: "octo/repo",
+      reason: "device_paused",
+    });
   });
 
   it("tells the linked device why its run goes to GitHub", async () => {
