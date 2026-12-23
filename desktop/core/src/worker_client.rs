@@ -2,12 +2,18 @@
 
 use crate::device_key::DeviceKey;
 use crate::messages;
+use crate::workflow::WorkflowFile;
 use serde::Deserialize;
 use serde_json::json;
+use std::time::Duration;
 use url::Url;
 
 /// The worker the published App and action use.
 pub const DEFAULT_WORKER_URL: &str = "https://backyard-ci.philipswiezak.workers.dev";
+
+/// The worker asks GitHub for up to 40 files; without a limit a lost answer would look like a
+/// check that never ends.
+const WORKFLOW_FILES_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, thiserror::Error)]
 pub enum WorkerError {
@@ -15,6 +21,8 @@ pub enum WorkerError {
     LinkExpired,
     #[error("the worker refused the request ({status}): {message}")]
     Refused { status: u16, message: String },
+    #[error("the Backyard worker is too old for this and has to be updated first")]
+    Outdated,
     #[error("could not reach the worker: {0}")]
     Unreachable(#[from] reqwest::Error),
 }
@@ -36,6 +44,19 @@ pub enum LinkState {
     /// The installation is gone (uninstalled or unlinked).
     NotLinked,
     /// Another device confirmed a newer link for it.
+    LinkedElsewhere,
+}
+
+/// What the worker says when asked for a repository's workflow files.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum WorkflowFiles {
+    Linked {
+        files: Vec<WorkflowFile>,
+    },
+    /// The App isn't installed on this repository (anymore).
+    NoAccess,
+    NotLinked,
     LinkedElsewhere,
 }
 
@@ -94,7 +115,8 @@ impl WorkerClient {
         installation_id: u64,
         now_ms: u64,
     ) -> Result<(), WorkerError> {
-        let body = signed(key, installation_id, now_ms, messages::unlink);
+        let message = messages::unlink(installation_id, now_ms);
+        let body = signed(key, installation_id, now_ms, &message);
         checked(self.post("links/unlink", body).await?).await?;
         Ok(())
     }
@@ -106,7 +128,8 @@ impl WorkerClient {
         installation_id: u64,
         now_ms: u64,
     ) -> Result<LinkState, WorkerError> {
-        let body = signed(key, installation_id, now_ms, messages::repositories);
+        let message = messages::repositories(installation_id, now_ms);
+        let body = signed(key, installation_id, now_ms, &message);
         let response = checked(self.post("links/repositories", body).await?).await?;
         // Only an explicit answer drops a link; any error status is reported as an error.
         #[derive(Deserialize)]
@@ -123,17 +146,39 @@ impl WorkerClient {
         })
     }
 
+    /// The files in `.github/workflows/` of one repository of the installation.
+    pub async fn workflow_files(
+        &self,
+        key: &DeviceKey,
+        installation_id: u64,
+        repository: &str,
+        now_ms: u64,
+    ) -> Result<WorkflowFiles, WorkerError> {
+        let message = messages::workflows(installation_id, repository, now_ms);
+        let mut body = signed(key, installation_id, now_ms, &message);
+        body["repository"] = repository.into();
+        let response = self
+            .request("links/workflows", body)
+            .timeout(WORKFLOW_FILES_TIMEOUT)
+            .send()
+            .await?;
+        // This route never answers 404 itself, so the worker doesn't have it yet.
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Err(WorkerError::Outdated);
+        }
+        Ok(checked(response).await?.json().await?)
+    }
+
     async fn post(
         &self,
         path: &str,
         body: serde_json::Value,
     ) -> Result<reqwest::Response, WorkerError> {
-        Ok(self
-            .http
-            .post(self.endpoint(path))
-            .json(&body)
-            .send()
-            .await?)
+        Ok(self.request(path, body).send().await?)
+    }
+
+    fn request(&self, path: &str, body: serde_json::Value) -> reqwest::RequestBuilder {
+        self.http.post(self.endpoint(path)).json(&body)
     }
 
     fn endpoint(&self, path: &str) -> Url {
@@ -149,13 +194,13 @@ fn signed(
     key: &DeviceKey,
     installation_id: u64,
     timestamp_ms: u64,
-    message: fn(u64, u64) -> String,
+    message: &str,
 ) -> serde_json::Value {
     json!({
         "installationId": installation_id,
         "publicKey": key.public_key_text(),
         "timestamp": timestamp_ms,
-        "signature": key.sign(&message(installation_id, timestamp_ms)),
+        "signature": key.sign(message),
     })
 }
 
@@ -172,6 +217,7 @@ async fn checked(response: reqwest::Response) -> Result<reqwest::Response, Worke
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workflow::{FileContent, SkipReason};
     use wiremock::matchers::{body_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -335,6 +381,61 @@ mod tests {
             client.link_state(&key(), 1, NOW).await,
             Err(WorkerError::Refused { status: 404, .. })
         ));
+    }
+
+    #[tokio::test]
+    async fn reads_the_workflow_files_of_a_repository() {
+        let (server, client) = worker().await;
+        let key = key();
+        Mock::given(method("POST"))
+            .and(path("/links/workflows"))
+            .and(body_json(json!({
+                "installationId": 555,
+                "repository": "octo/one",
+                "publicKey": key.public_key_text(),
+                "timestamp": NOW,
+                "signature": key.sign(&format!("backyard-ci:workflows:555:octo/one:{NOW}")),
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "state": "linked",
+                "files": [
+                    { "name": "ci.yml", "text": "on: push" },
+                    { "name": "huge.yml", "skipped": "too_large" },
+                ]
+            })))
+            .mount(&server)
+            .await;
+
+        let answer = client.workflow_files(&key, 555, "octo/one", NOW).await;
+
+        assert_eq!(
+            answer.unwrap(),
+            WorkflowFiles::Linked {
+                files: vec![
+                    WorkflowFile {
+                        name: "ci.yml".into(),
+                        content: FileContent::Text("on: push".into()),
+                    },
+                    WorkflowFile {
+                        name: "huge.yml".into(),
+                        content: FileContent::Skipped(SkipReason::TooLarge),
+                    },
+                ]
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn says_when_the_worker_is_too_old_to_read_workflows() {
+        let (server, client) = worker().await;
+        Mock::given(path("/links/workflows"))
+            .respond_with(ResponseTemplate::new(404).set_body_string("not found"))
+            .mount(&server)
+            .await;
+
+        let answer = client.workflow_files(&key(), 555, "octo/one", NOW).await;
+
+        assert!(matches!(answer, Err(WorkerError::Outdated)));
     }
 
     #[test]

@@ -1,9 +1,11 @@
+import { isRepositoryName } from "../github/app-client";
 import { InstallerNotVerifiedError } from "../github/oauth";
 import {
   confirmLink,
   type LinkDependencies,
   LinkError,
   listRepositories,
+  readWorkflows,
   type SignedInstallationRequest,
   startLink,
   unlink,
@@ -68,7 +70,7 @@ export function linkRoutes(deps: LinkDependencies) {
     /** The desktop app removes one of its links. */
     unlink: (request: Request) =>
       respond(async () => {
-        await unlink(await signedInstallationRequest(request), deps);
+        await unlink(signedInstallationRequest(await jsonBody(request)), deps);
         return new Response(null, { status: 204 });
       }),
 
@@ -76,14 +78,24 @@ export function linkRoutes(deps: LinkDependencies) {
     repositories: (request: Request) =>
       respond(async () => {
         return Response.json(
-          await listRepositories(await signedInstallationRequest(request), deps),
+          await listRepositories(signedInstallationRequest(await jsonBody(request)), deps),
+        );
+      }),
+
+    /** The desktop app checks whether a repository's workflows can use Backyard. */
+    workflows: (request: Request) =>
+      respond(async () => {
+        const body = await jsonBody(request);
+        const repository = requiredString(body.repository, "repository");
+        if (!isRepositoryName(repository)) throw new BadRequest("invalid repository");
+        return Response.json(
+          await readWorkflows(signedInstallationRequest(body), repository, deps),
         );
       }),
   };
 }
 
-async function signedInstallationRequest(request: Request): Promise<SignedInstallationRequest> {
-  const body = await jsonBody(request);
+function signedInstallationRequest(body: Record<string, unknown>): SignedInstallationRequest {
   const installationId = positiveInteger(body.installationId);
   const timestamp = positiveInteger(body.timestamp);
   if (installationId === undefined) throw new BadRequest("invalid installationId");

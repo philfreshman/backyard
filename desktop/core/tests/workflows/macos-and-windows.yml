@@ -1,0 +1,16 @@
+name: Desktop
+
+on: [push]
+
+jobs:
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - run: xcodebuild test
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: dotnet test

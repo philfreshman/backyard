@@ -63,6 +63,12 @@ jobs:
   set for the repository on the dashboard is used, or else
   `ghcr.io/catthehacker/ubuntu:act-24.04`. The image is pulled as soon as the run is approved.
 
+The dashboard shows next to each repository whether this worked: **Ready**, **Needs a fix** with
+the exact problem and its line, or **Not set up**. It reads the default branch, so merge the
+change first and then choose **Check again**. It also lists the jobs that can't run on your
+machine, such as jobs for macOS or jobs that use `services:`; give those a fixed `runs-on`.
+Details: [workflow check](workflow-check.md).
+
 The action's inputs and the reasons it falls back are in the
 [action's README](../action/README.md).
 

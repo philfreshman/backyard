@@ -16,8 +16,12 @@ Repository permissions only. No organization or account permissions.
 | -------------- | ------------ | --------------------------------------------------------------- |
 | Actions        | Read & write | Read workflow runs; cancel refused runs and re-run offline ones |
 | Administration | Read & write | Generate just-in-time (JIT) runner configs for approved runs    |
-| Contents       | Read         | Later: parse a job's `container:` and `services:`               |
+| Contents       | Read         | Read the files in `.github/workflows/` for the workflow check   |
 | Metadata       | Read         | Mandatory for every GitHub App                                  |
+
+The worker uses Contents only when the linked device asks for the
+[workflow check](workflow-check.md), with a token limited to that one repository. The files are
+passed on to the device and not stored ([security](security.md#which-files-backyard-reads)).
 
 Events: `workflow_job` only.
 

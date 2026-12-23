@@ -1,0 +1,7 @@
+# Valid YAML, but GitHub finds no jobs in it.
+name: CI
+
+on: [push]
+
+steps:
+  - run: make test

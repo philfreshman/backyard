@@ -1,0 +1,17 @@
+name: Container
+
+on: [push]
+
+jobs:
+  short:
+    runs-on: ubuntu-latest
+    container: node:22
+    steps:
+      - run: node --version
+
+  long:
+    runs-on: ubuntu-latest
+    container:
+      image: node:22
+    steps:
+      - run: node --version
