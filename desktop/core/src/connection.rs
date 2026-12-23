@@ -1,6 +1,7 @@
 //! The device's WebSocket to the worker (docs/device-connection.md): answer the challenge,
 //! send a heartbeat, and reconnect with backoff whenever the socket drops.
 
+use crate::activity::{Activity, InProgress, Work};
 use crate::device_key::DeviceKey;
 use crate::messages;
 use futures_util::{SinkExt, StreamExt};
@@ -10,6 +11,10 @@ use std::time::Duration;
 use tokio::sync::{mpsc, watch, Notify};
 use tokio_tungstenite::tungstenite::Message;
 use url::Url;
+
+/// What a worker names in `ready` if the device can ask it to send no new runs. An older worker
+/// closes the connection over a message it doesn't know.
+const PAUSE_FEATURE: &str = "pause";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -38,7 +43,7 @@ pub enum WorkerMessage {
         nonce: String,
     },
     Ready {
-        /// What the worker can tell that older ones couldn't; an older one names nothing.
+        /// What the worker can do that older ones couldn't; an older one names nothing.
         #[serde(default)]
         features: Vec<String>,
     },
@@ -47,6 +52,7 @@ pub enum WorkerMessage {
     RunRefused(RunRefusal),
     Job(JobAssignment),
     JobStatus(JobStatus),
+    PauseState(PauseState),
     #[serde(other)]
     Other,
 }
@@ -122,6 +128,22 @@ pub enum JobAction {
     Completed,
 }
 
+/// The answer to `DeviceMessage::Pause` with the same `id`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PauseState {
+    pub id: u64,
+    /// `pick` sends no new runs here.
+    pub paused: bool,
+    /// Runs approved for this device that may still send jobs.
+    pub open_runs: usize,
+}
+
+/// Whether a worker with these `features` can be asked to send no new runs.
+pub fn can_pause(features: &[String]) -> bool {
+    features.iter().any(|feature| feature == PAUSE_FEATURE)
+}
+
 /// What the app acts on or shows, passed on from the worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkerEvent {
@@ -133,6 +155,7 @@ pub enum WorkerEvent {
     RunRefused(RunRefusal),
     Job(JobAssignment),
     JobStatus(JobStatus),
+    PauseState(PauseState),
 }
 
 /// The event a worker frame stands for, if it is one.
@@ -143,6 +166,7 @@ fn event_of(message: WorkerMessage) -> Option<WorkerEvent> {
         WorkerMessage::RunRefused(refusal) => Some(WorkerEvent::RunRefused(refusal)),
         WorkerMessage::Job(job) => Some(WorkerEvent::Job(job)),
         WorkerMessage::JobStatus(status) => Some(WorkerEvent::JobStatus(status)),
+        WorkerMessage::PauseState(state) => Some(WorkerEvent::PauseState(state)),
         WorkerMessage::Challenge { .. } | WorkerMessage::Pong | WorkerMessage::Other => None,
     }
 }
@@ -162,6 +186,50 @@ pub enum DeviceMessage {
         #[serde(skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
     },
+    /// Asks for no new runs, for a while. `only_if_idle` changes nothing while a run is open.
+    #[serde(rename_all = "camelCase")]
+    Pause {
+        id: u64,
+        only_if_idle: bool,
+    },
+    Resume,
+}
+
+impl DeviceMessage {
+    fn needs_pause_feature(&self) -> bool {
+        matches!(self, Self::Pause { .. } | Self::Resume)
+    }
+}
+
+/// A message on its way to the worker.
+#[derive(Debug)]
+pub struct Outgoing {
+    message: DeviceMessage,
+    /// Ends once the message is sent.
+    _work: Option<InProgress>,
+}
+
+impl Outgoing {
+    /// A message that counts as unfinished work until it is sent.
+    pub fn report(message: DeviceMessage, activity: &Activity) -> Self {
+        Self {
+            message,
+            _work: Some(activity.begin(Work::Report)),
+        }
+    }
+
+    pub fn message(&self) -> &DeviceMessage {
+        &self.message
+    }
+}
+
+impl From<DeviceMessage> for Outgoing {
+    fn from(message: DeviceMessage) -> Self {
+        Self {
+            message,
+            _work: None,
+        }
+    }
 }
 
 /// How a job ended on this device. GitHub reports the job's own result; `NotStarted` tells the
@@ -219,7 +287,7 @@ pub async fn run(
     settings: ConnectionSettings,
     status: watch::Sender<ConnectionStatus>,
     events: mpsc::UnboundedSender<WorkerEvent>,
-    mut outgoing: mpsc::UnboundedReceiver<DeviceMessage>,
+    mut outgoing: mpsc::UnboundedReceiver<Outgoing>,
     retry_now: Arc<Notify>,
 ) {
     let mut retry = settings.first_retry;
@@ -245,11 +313,12 @@ async fn connect_once(
     settings: &ConnectionSettings,
     status: &watch::Sender<ConnectionStatus>,
     events: &mpsc::UnboundedSender<WorkerEvent>,
-    outgoing: &mut mpsc::UnboundedReceiver<DeviceMessage>,
+    outgoing: &mut mpsc::UnboundedReceiver<Outgoing>,
 ) -> Result<bool, tokio_tungstenite::tungstenite::Error> {
     let (socket, _) = tokio_tungstenite::connect_async(url.as_str()).await?;
     let (mut sink, mut stream) = socket.split();
     let mut online = false;
+    let mut may_pause = false;
     let mut heartbeat = tokio::time::interval(settings.ping_interval);
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -263,8 +332,9 @@ async fn connect_once(
                     _ => continue,
                 };
                 let Ok(message) = serde_json::from_str::<WorkerMessage>(&text) else { continue };
-                if matches!(message, WorkerMessage::Ready { .. }) && !online {
+                if let (WorkerMessage::Ready { features }, false) = (&message, online) {
                     online = true;
+                    may_pause = can_pause(features);
                     status.send_replace(ConnectionStatus::Online);
                     heartbeat.reset();
                 }
@@ -281,8 +351,10 @@ async fn connect_once(
             }
             // Reports wait while offline. One lost to a broken socket is covered by the worker's
             // start timeout.
-            Some(message) = outgoing.recv(), if online => {
-                sink.send(text_frame(&message)).await?;
+            Some(outgoing) = outgoing.recv(), if online => {
+                if may_pause || !outgoing.message.needs_pause_feature() {
+                    sink.send(text_frame(&outgoing.message)).await?;
+                }
             }
         }
     }
@@ -331,6 +403,14 @@ mod tests {
             WorkerMessage::Ready {
                 features: vec!["run_refused".into()]
             }
+        );
+        assert_eq!(
+            parse(r#"{"type":"pause_state","id":3,"paused":true,"openRuns":2}"#),
+            WorkerMessage::PauseState(PauseState {
+                id: 3,
+                paused: true,
+                open_runs: 2
+            })
         );
         assert_eq!(parse(r#"{"type":"pong"}"#), WorkerMessage::Pong);
         // A newer worker may add fields.
@@ -447,11 +527,18 @@ mod tests {
         }
     }
 
+    type WorkerSocket = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
+
     /// A fake worker: challenge, check the signature, ready, then hand back the socket.
-    async fn accept_device(
+    async fn accept_device(listener: &TcpListener, key: &DeviceKey) -> WorkerSocket {
+        accept_device_as(listener, key, r#"{"type":"ready"}"#).await
+    }
+
+    async fn accept_device_as(
         listener: &TcpListener,
         key: &DeviceKey,
-    ) -> tokio_tungstenite::WebSocketStream<tokio::net::TcpStream> {
+        ready: &str,
+    ) -> WorkerSocket {
         let (tcp, _) = listener.accept().await.unwrap();
         let mut socket = tokio_tungstenite::accept_async(tcp).await.unwrap();
         socket
@@ -478,11 +565,18 @@ mod tests {
                 &Signature::from_bytes(&signature),
             )
             .expect("valid connect signature");
+        socket.send(Message::text(ready)).await.unwrap();
         socket
-            .send(Message::text(r#"{"type":"ready"}"#))
-            .await
-            .unwrap();
-        socket
+    }
+
+    /// The next message of the device that isn't a heartbeat.
+    async fn next_message(socket: &mut WorkerSocket) -> String {
+        loop {
+            let frame = socket.next().await.unwrap().unwrap().into_text().unwrap();
+            if frame.as_str() != r#"{"type":"ping"}"# {
+                return frame.to_string();
+            }
+        }
     }
 
     async fn wait_for(status: &mut watch::Receiver<ConnectionStatus>, expected: ConnectionStatus) {
@@ -505,14 +599,7 @@ mod tests {
         let (events_tx, mut events) = mpsc::unbounded_channel();
         let (outgoing_tx, outgoing) = mpsc::unbounded_channel();
         // Queued while offline, sent once online.
-        outgoing_tx
-            .send(DeviceMessage::JobFinished {
-                run_id: 7,
-                job_id: 70,
-                outcome: JobOutcome::NotStarted,
-                detail: Some("pull failed".into()),
-            })
-            .unwrap();
+        outgoing_tx.send(finished(70).into()).unwrap();
         let client = tokio::spawn(run(
             url,
             key.clone(),
@@ -568,6 +655,136 @@ mod tests {
         wait_for(&mut status, ConnectionStatus::Online).await;
 
         client.abort();
+    }
+
+    fn finished(job_id: u64) -> DeviceMessage {
+        DeviceMessage::JobFinished {
+            run_id: 7,
+            job_id,
+            outcome: JobOutcome::NotStarted,
+            detail: Some("pull failed".into()),
+        }
+    }
+
+    /// A connection to a fake worker, with everything the tests look at.
+    struct Connected {
+        listener: TcpListener,
+        key: Arc<DeviceKey>,
+        outgoing: mpsc::UnboundedSender<Outgoing>,
+        events: mpsc::UnboundedReceiver<WorkerEvent>,
+        client: tokio::task::JoinHandle<()>,
+    }
+
+    async fn connecting() -> Connected {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("ws://{}/", listener.local_addr().unwrap())).unwrap();
+        let key = key();
+        let (status, _) = watch::channel(ConnectionStatus::Offline);
+        let (events_tx, events) = mpsc::unbounded_channel();
+        let (outgoing, outgoing_rx) = mpsc::unbounded_channel();
+        let client = tokio::spawn(run(
+            url,
+            key.clone(),
+            fast_settings(),
+            status,
+            events_tx,
+            outgoing_rx,
+            Arc::default(),
+        ));
+        Connected {
+            listener,
+            key,
+            outgoing,
+            events,
+            client,
+        }
+    }
+
+    #[tokio::test]
+    async fn asks_a_worker_that_can_to_pause() {
+        let mut device = connecting().await;
+        let ready = r#"{"type":"ready","features":["pause"]}"#;
+        let mut socket = accept_device_as(&device.listener, &device.key, ready).await;
+
+        let pause = |only_if_idle| DeviceMessage::Pause {
+            id: 1,
+            only_if_idle,
+        };
+        for message in [pause(true), pause(false), DeviceMessage::Resume] {
+            device.outgoing.send(message.into()).unwrap();
+        }
+
+        assert_eq!(
+            next_message(&mut socket).await,
+            r#"{"type":"pause","id":1,"onlyIfIdle":true}"#
+        );
+        assert_eq!(
+            next_message(&mut socket).await,
+            r#"{"type":"pause","id":1,"onlyIfIdle":false}"#
+        );
+        assert_eq!(next_message(&mut socket).await, r#"{"type":"resume"}"#);
+        socket
+            .send(Message::text(
+                r#"{"type":"pause_state","id":1,"paused":true,"openRuns":0}"#,
+            ))
+            .await
+            .unwrap();
+        assert!(matches!(
+            device.events.recv().await,
+            Some(WorkerEvent::Ready { .. })
+        ));
+        assert_eq!(
+            device.events.recv().await,
+            Some(WorkerEvent::PauseState(PauseState {
+                id: 1,
+                paused: true,
+                open_runs: 0
+            }))
+        );
+        device.client.abort();
+    }
+
+    #[tokio::test]
+    async fn never_asks_an_older_worker_to_pause() {
+        let device = connecting().await;
+        let mut socket = accept_device(&device.listener, &device.key).await;
+
+        // It would close the connection over a message it doesn't know.
+        let pause = DeviceMessage::Pause {
+            id: 1,
+            only_if_idle: false,
+        };
+        for message in [pause, DeviceMessage::Resume, finished(70)] {
+            device.outgoing.send(message.into()).unwrap();
+        }
+
+        assert!(next_message(&mut socket).await.contains("job_finished"));
+        device.client.abort();
+    }
+
+    #[tokio::test]
+    async fn a_report_counts_as_work_until_it_is_sent() {
+        let device = connecting().await;
+        let activity = Activity::default();
+        let mut running = activity.watch();
+
+        device
+            .outgoing
+            .send(Outgoing::report(finished(70), &activity))
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(running.borrow().reports, 1);
+
+        let mut socket = accept_device(&device.listener, &device.key).await;
+        assert!(next_message(&mut socket).await.contains("job_finished"));
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            running.wait_for(|running| running.is_idle()),
+        )
+        .await
+        .expect("the report counts as sent")
+        .unwrap();
+        device.client.abort();
     }
 
     #[tokio::test]

@@ -1,5 +1,6 @@
 //! GUI-free logic of the backyard-ci desktop app, testable without Tauri.
 
+pub mod activity;
 pub mod cache;
 pub mod connection;
 pub mod device_key;
@@ -21,6 +22,7 @@ pub mod runner_version;
 pub mod runs;
 pub mod settings;
 pub mod tray_icon;
+pub mod updates;
 pub mod worker_client;
 pub mod workflow;
 pub mod workflow_create;

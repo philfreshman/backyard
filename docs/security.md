@@ -148,6 +148,21 @@ uses a second GitHub App, so nobody else is asked for more access.
   with it write to every repository the App is installed on. Uninstall the App when you no longer use
   it.
 
+## Updates of the app
+
+The app [updates itself](updates.md), so whoever can sign an update can run code on your machine.
+
+- An update is installed only if it was signed with the project's update key. The app has the public half
+  built in. A break-in at Backyard's server or a changed file on GitHub isn't enough.
+- Someone who can change the files of a release, but doesn't have the update key, can't install their own
+  code or an older version. They can hide a new version, change the text about it, or offer another
+  newer version that the project really signed, such as one that was withdrawn.
+- The private half is a secret of the repository's `release` environment. Only runs for a version tag can
+  use it, so whoever can push such a tag can release an update.
+- On a Mac, the app inside is also signed with the project's Developer ID and checked by Apple.
+- If you want to decide about each version yourself, turn off **Settings › Updates › Install updates
+  automatically**.
+
 ## What the worker stores
 
 All state lives in Durable Objects of the worker.
@@ -160,6 +175,7 @@ All state lives in Durable Objects of the worker.
 | `DeviceSession` (per device) | Approved runs: run ID, repository, login of who triggered it, image                   | 24 hours (the image is used 10 min)  |
 |                              | Jobs handed to the device: installation ID, repository, run ID, job ID, start time    | Until the job finishes               |
 |                              | When the device went offline                                                          | Until it is back                     |
+|                              | That the device takes no new runs because it is about to update                       | 5 minutes, or until it disconnects   |
 | `RunRecovery` (per run)      | Installation ID, repository, run ID, whether to re-run, progress of cancel and re-run | 24 hours after it finished           |
 
 When a run of a linked repository goes to GitHub instead, the worker tells the linked device the run
@@ -180,7 +196,8 @@ Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
 - If you signed in to [open pull requests](pull-request.md): the tokens for that and your GitHub login,
   in the OS keychain too, until you sign out.
 - In the app's data folder: `links.json` (linked installations and their repositories),
-  `settings.json` (engine, default image per repository), `images.json` (images the app pulled
+  `settings.json` (engine, default image per repository, whether updates install by themselves),
+  `update.json` (the update that is being installed, or that failed), `images.json` (images the app pulled
   and on which engine, so it only ever prunes those) and `guide.json` (the [setup guide](setup-guide.md)'s repository,
   and whether a first job ran).
 - Images and volumes on your container engine, which Settings shows and clears.

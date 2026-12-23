@@ -480,8 +480,50 @@ input[type="text"] {
   gap: 12px;
 }
 
-[data-pull-requests] {
+[data-pull-requests],
+[data-updates],
+[data-update-banner] {
   font-size: 14px;
+  line-height: 1.5;
+}
+
+/* Not `display: none`: screen readers may not announce the first text in a region that was hidden. */
+[data-updates] [role="status"]:empty {
+  margin-top: -14px;
+  padding: 0;
+  border: none;
+}
+
+.update-automatic {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 10px;
+  align-items: center;
+}
+
+.update-automatic label {
+  cursor: pointer;
+}
+
+.update-automatic .hint {
+  grid-column: 2;
+}
+
+/* These set `display`; keep `hidden` working. */
+.update-automatic[hidden] {
+  display: none;
+}
+
+.update-notes h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+/* The notes are plain text: their line breaks are all the layout they have. */
+.update-notes-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: #a6aab2;
 }
 .pull-request {
   display: flex;

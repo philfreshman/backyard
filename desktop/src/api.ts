@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 export type ConnectionStatus = "online" | "offline";
 
@@ -434,12 +435,59 @@ export interface GuideApi {
   onWindowShown(listener: (isShown: boolean) => void): Promise<void>;
 }
 
+export type UpdatePhase =
+  /** `noKey`: built without the key that updates are checked with. */
+  | { state: "off"; reason: "noKey" | "notInstalled" }
+  | { state: "notChecked" }
+  | { state: "checking" }
+  | { state: "upToDate" }
+  /** Waits for the user. `place` says whether the app can be replaced where it is. */
+  | { state: "available"; place: "replaceable" | "needsPermission" | "readOnly" }
+  | { state: "downloading" }
+  /** Downloaded, and waits until nothing is running. New runs still come. */
+  | { state: "waiting"; oldWorker: boolean }
+  /** Takes no new runs. `openRuns` is null until the worker has said it. */
+  | { state: "finishing"; jobs: number; openRuns: number | null }
+  | { state: "installing" };
+
+export interface UpdateProblem {
+  kind: "check" | "download" | "refused" | "install" | "notStarted";
+  /** The error, or for `notStarted` the version. */
+  detail: string;
+}
+
+/** The state of desktop/core/src/updates. */
+export interface UpdateView {
+  currentVersion: string;
+  /** Whether updates install by themselves. */
+  automatic: boolean;
+  /** This is the first start of this version. */
+  updated: boolean;
+  phase: UpdatePhase;
+  /** `notes` is plain text from the release on GitHub. */
+  offer: { version: string; notes: string } | null;
+  problem: UpdateProblem | null;
+}
+
+/** Updates of the app itself. What a call changes comes through `onUpdate`. */
+export interface UpdateApi {
+  updateState(): Promise<UpdateView>;
+  onUpdate(listener: (view: UpdateView) => void): Promise<void>;
+  checkForUpdates(): Promise<void>;
+  /** Installs once the jobs of this machine are done, and takes no new runs until then. */
+  installUpdate(): Promise<void>;
+  /** Takes new runs again and leaves the update for later. */
+  keepTakingRuns(): Promise<void>;
+  setAutomaticUpdates(automatic: boolean): Promise<void>;
+  openReleasesPage(): Promise<void>;
+}
+
 async function on<T>(event: string, listener: (payload: T) => void): Promise<void> {
   await listen<T>(event, ({ payload }) => listener(payload));
 }
 
 /** The Tauri commands and events of src-tauri/src/main.rs. */
-export const tauriApi: DesktopApi & EngineApi & GuideApi = {
+export const tauriApi: DesktopApi & EngineApi & GuideApi & UpdateApi = {
   dashboard: () => invoke("dashboard"),
   startLink: () => invoke("start_link"),
   unlink: (installationId) => invoke("unlink", { installationId }),
@@ -479,5 +527,16 @@ export const tauriApi: DesktopApi & EngineApi & GuideApi = {
   startEngine: (kind) => invoke("start_engine", { kind }),
   openInstallPage: (kind) => invoke("open_install_page", { kind }),
   openOnGithub: (repository, page) => invoke("open_on_github", { repository, page }),
-  onWindowShown: (listener) => on("window-shown", listener),
+  onWindowShown: async (listener) => {
+    await on("window-shown", listener);
+    // After an update, the app may start without showing its window.
+    listener(await getCurrentWindow().isVisible());
+  },
+  updateState: () => invoke("update_state"),
+  onUpdate: (listener) => on("update-changed", listener),
+  checkForUpdates: () => invoke("check_for_updates"),
+  installUpdate: () => invoke("install_update"),
+  keepTakingRuns: () => invoke("keep_taking_runs"),
+  setAutomaticUpdates: (automatic) => invoke("set_automatic_updates", { automatic }),
+  openReleasesPage: () => invoke("open_releases_page"),
 };

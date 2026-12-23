@@ -144,6 +144,7 @@ impl Guide {
             WorkerEvent::RunRefused(refusal) => state.runs.refused(refusal),
             WorkerEvent::Job(job) => state.runs.job_arrived(job),
             WorkerEvent::JobStatus(status) => state.runs.job_status(status),
+            WorkerEvent::PauseState(_) => {}
         });
     }
 
