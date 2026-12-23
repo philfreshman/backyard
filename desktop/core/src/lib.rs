@@ -17,3 +17,4 @@ pub mod settings;
 pub mod tray_icon;
 pub mod worker_client;
 pub mod workflow;
+pub mod workflow_edit;

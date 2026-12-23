@@ -21,7 +21,7 @@ export async function mountDashboard(
     error.textContent = String(message);
     error.hidden = false;
   };
-  const workflows = new WorkflowChecks(api.checkWorkflows.bind(api));
+  const workflows = new WorkflowChecks(api);
   const drawLinks = (installations: LinkedInstallation[]) => {
     workflows.keepOnly(installations);
     links.replaceChildren(...linkList(installations, unlink, images, workflows));

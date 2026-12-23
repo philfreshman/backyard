@@ -1,0 +1,12 @@
+name: Wide indent
+on: push
+jobs:
+    test:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+            - run: make test
+    lint:
+        runs-on: ubuntu-latest
+        steps:
+            - run: make lint

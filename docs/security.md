@@ -105,7 +105,10 @@ The dashboard shows whether a repository's workflows can use your machine
   repository. The check happens before GitHub is asked.
 - The token the worker uses is limited to that repository and to reading contents.
 - The files only pass through: the worker neither stores nor logs them, and the app keeps only
-  the result of the check, in memory.
+  the result of the check, in memory. A change that you asked for stays in the window while it is
+  shown.
+- The app never writes to the repository. It copies a changed workflow to the clipboard when you
+  ask for it, and you commit it on GitHub yourself ([workflow setup](workflow-setup.md)).
 
 Like every request to the worker, the files are readable to the worker while it handles them, and
 so to whoever runs it. The App's Contents permission itself covers all files of the repositories

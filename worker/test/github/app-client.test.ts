@@ -347,7 +347,10 @@ describe("GitHubAppClient.readWorkflows", () => {
   function fakeRepository(entries: object[], overrides: Record<string, Response> = {}) {
     const github = fakeGitHub({
       "POST /app/installations/555/access_tokens": Response.json(
-        { token: "ghs_installation", repositories: [{ full_name: "octo/repo" }] },
+        {
+          token: "ghs_installation",
+          repositories: [{ full_name: "octo/repo", default_branch: "trunk" }],
+        },
         { status: 201 },
       ),
       [DIRECTORY]: Response.json(entries),
@@ -364,7 +367,22 @@ describe("GitHubAppClient.readWorkflows", () => {
     return { fetchFn, requests: github.requests };
   }
 
-  const read = (fetchFn: typeof fetch) => client(fetchFn).readWorkflows(555, "octo/repo");
+  const readFolder = (fetchFn: typeof fetch) => client(fetchFn).readWorkflows(555, "octo/repo");
+  const read = async (fetchFn: typeof fetch) => (await readFolder(fetchFn))?.files;
+
+  it("names the default branch the files are from", async () => {
+    const github = fakeRepository([entry("ci.yml")]);
+
+    expect(await readFolder(github.fetchFn)).toMatchObject({ defaultBranch: "trunk" });
+  });
+
+  it("keeps a byte order mark, so the app gets the file as it is", async () => {
+    const github = fakeRepository([entry("ci.yml")], {
+      "GET /repos/octo/repo/git/blobs/sha-ci.yml": new Response("\ufeffon: push"),
+    });
+
+    expect(await read(github.fetchFn)).toEqual([{ name: "ci.yml", text: "\ufeffon: push" }]);
+  });
 
   it("returns the text of every workflow file", async () => {
     const github = fakeRepository([entry("ci.yml"), entry("release.yaml")]);
@@ -453,8 +471,8 @@ describe("GitHubAppClient.readWorkflows", () => {
       [tokens]: Response.json({ token: "t", repositories: [{ full_name: "other/repo" }] }),
     });
 
-    expect(await read(refused.fetchFn)).toBeUndefined();
-    expect(await read(otherOwner.fetchFn)).toBeUndefined();
+    expect(await readFolder(refused.fetchFn)).toBeUndefined();
+    expect(await readFolder(otherOwner.fetchFn)).toBeUndefined();
     expect(otherOwner.requests).toHaveLength(1);
   });
 

@@ -69,9 +69,10 @@ unrelated error such as a worker that doesn't have this route yet.
 signed over `backyard-ci:workflows:<installationId>:<repository>:<timestamp>`. The answer is
 `200` with one of:
 
-- `{"state": "linked", "files": […]}` for the linked device: the `.yml` and `.yaml` files in
-  `.github/workflows/` of the default branch, each `{"name", "text"}`, or `{"name", "skipped"}`
-  with `too_large` or `too_many_files`. No workflow folder means no files.
+- `{"state": "linked", "defaultBranch": "main", "files": […]}` for the linked device: the `.yml`
+  and `.yaml` files in `.github/workflows/` of the default branch, each `{"name", "text"}`, or
+  `{"name", "skipped"}` with `too_large` or `too_many_files`. No workflow folder means no files.
+  `defaultBranch` is missing if GitHub doesn't name it, and with an older worker.
 - `{"state": "no_access"}`: the App isn't installed on this repository (anymore)
 - `{"state": "not_linked"}` and `{"state": "linked_elsewhere"}`, as above
 
