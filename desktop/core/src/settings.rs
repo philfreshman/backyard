@@ -7,12 +7,24 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub engine: EngineChoice,
     /// Default job image per linked repository (`owner/name` → image reference).
     pub repository_images: BTreeMap<String, String>,
+    /// Whether updates of the app install by themselves.
+    pub automatic_updates: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            engine: EngineChoice::default(),
+            repository_images: BTreeMap::new(),
+            automatic_updates: true,
+        }
+    }
 }
 
 impl Settings {
@@ -84,6 +96,7 @@ mod tests {
                 kind: EngineKind::OrbStack,
             },
             repository_images: BTreeMap::from([("octo/repo".into(), "node:22".into())]),
+            automatic_updates: false,
         };
 
         file.save(&settings).unwrap();
@@ -115,6 +128,26 @@ mod tests {
             Err(InvalidImage("node 22".into()))
         );
         assert!(settings.repository_images.is_empty());
+    }
+
+    #[test]
+    fn updates_install_by_themselves_unless_the_user_says_no() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = SettingsFile::new(dir.path().join("settings.json"));
+        assert!(file.load().unwrap().automatic_updates);
+
+        // Saved by a version that didn't know the setting.
+        std::fs::write(
+            dir.path().join("settings.json"),
+            r#"{"engine":{"mode":"auto"}}"#,
+        )
+        .unwrap();
+        let mut settings = file.load().unwrap();
+        assert!(settings.automatic_updates);
+
+        settings.automatic_updates = false;
+        file.save(&settings).unwrap();
+        assert!(!file.load().unwrap().automatic_updates);
     }
 
     #[test]
