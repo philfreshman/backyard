@@ -69,7 +69,7 @@ export class UpdateSettings {
     setText(this.problem, view.problem ? problemText(view.problem, view.automatic) : "");
     this.isAutomatic = view.automatic;
     this.automatic.checked = view.automatic;
-    this.automaticChoice.hidden = view.phase.state === "off";
+    this.automaticChoice.hidden = view.phase.state === "off" || view.byHand;
     this.showNotes(view.offer);
     const actions = updateActions(view);
     for (const [action, button] of Object.entries(this.buttons)) {

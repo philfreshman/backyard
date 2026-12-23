@@ -123,6 +123,7 @@ impl<U: Updater> Service<U> {
         let (view, view_receiver) = watch::channel(UpdateView {
             current_version: setup.current_version,
             automatic: setup.automatic,
+            by_hand: updater.place() == Place::ByHand,
             updated: setup.last.updated,
             phase: Phase::NotChecked,
             offer: None,
@@ -244,7 +245,7 @@ impl<U: Updater> Service<U> {
     /// Whether to work on `offer` now: because the user asked, or by itself.
     fn may_go_on(&self, offer: &Offer) -> bool {
         match self.updater.place() {
-            Place::ReadOnly => false,
+            Place::ReadOnly | Place::ByHand => false,
             Place::NeedsPermission => self.wants_install,
             Place::Replaceable => {
                 let failed_before = self.failed_version.as_ref() == Some(&offer.version);
@@ -393,7 +394,8 @@ impl<U: Updater> Service<U> {
         let _ = self.to_worker.send(message.into());
     }
 
-    /// Installs and restarts. Returns only if that fails.
+    /// Installs and restarts. Returns only if that fails. Nothing slow may come between the
+    /// `moment` before this and `install`, which ends the app on Windows.
     async fn install(&mut self, offer: &Offer) {
         self.show(Phase::Installing);
         let window_open = self.updater.window().open;

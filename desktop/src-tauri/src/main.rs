@@ -1,6 +1,8 @@
 // Hide the console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "linux")]
+mod browser;
 mod keychain;
 mod tray;
 mod updater;
@@ -210,6 +212,10 @@ fn open_on_github(app: AppHandle, repository: String, page: RepositoryPage) -> R
 }
 
 fn open_in_browser(app: &AppHandle, url: &str) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if browser::open_from_app_image(url) {
+        return Ok(());
+    }
     app.opener()
         .open_url(url, None::<&str>)
         .map_err(|e| e.to_string())
@@ -685,7 +691,7 @@ fn load_settings(state: &AppState) -> Result<Settings, String> {
 }
 
 fn detect_engines() -> Vec<engine::DetectedEngine> {
-    engine::detect(&Platform::current(), |socket| Path::new(socket).exists())
+    engine::detect(&Platform::current(), engine::socket_exists)
 }
 
 /// A value from the environment, for trying the app with another worker or App.
@@ -787,7 +793,7 @@ fn main() {
             }
 
             #[cfg(any(windows, target_os = "linux"))]
-            if let Err(error) = app.deep_link().register_all() {
+            if let Err(error) = register_links(handle) {
                 eprintln!("could not register the backyard-ci:// scheme: {error}");
             }
             let deep_links = handle.clone();
@@ -858,23 +864,38 @@ fn main() {
         .expect("error while running backyard-ci");
 }
 
+/// Makes the system open `backyard-ci://` links with this app.
+#[cfg(any(windows, target_os = "linux"))]
+fn register_links(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    app.deep_link().register_all()?;
+    #[cfg(target_os = "linux")]
+    if let Some(program) = std::env::current_exe()?.file_name() {
+        // Where the plugin has just written it.
+        let name = format!("{}-handler.desktop", program.to_string_lossy());
+        let file = app.path().data_dir()?.join("applications").join(name);
+        backyard_core::link_handler::remove_needless_quotes(&file)?;
+    }
+    Ok(())
+}
+
 /// Starts looking for updates, unless this app can't be updated.
 fn start_updates(
     app: &AppHandle,
     setup: updates::Setup,
 ) -> (Updates, Option<Arc<updater::PluginUpdater<Wry>>>) {
-    let off_reason = if !updater::has_public_key(app) {
-        Some(OffReason::NoKey)
-    } else if !updater::is_installed() {
-        Some(OffReason::NotInstalled)
+    let updatable = if updater::has_public_key(app) {
+        updater::Installed::find().ok_or(OffReason::NotInstalled)
     } else {
-        None
+        Err(OffReason::NoKey)
     };
-    if let Some(reason) = off_reason {
-        let updates = Updates::off(&setup.current_version, setup.automatic, reason);
-        return (updates, None);
-    }
-    let updater = Arc::new(updater::PluginUpdater::new(app.clone()));
+    let installed = match updatable {
+        Ok(installed) => installed,
+        Err(reason) => {
+            let updates = Updates::off(&setup.current_version, setup.automatic, reason);
+            return (updates, None);
+        }
+    };
+    let updater = Arc::new(updater::PluginUpdater::new(app.clone(), installed));
     let (updates, service) = updates::Service::new(updater.clone(), setup);
     tauri::async_runtime::spawn(service.run());
     (updates, Some(updater))

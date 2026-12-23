@@ -1,0 +1,162 @@
+name: Windows and Linux
+
+# Builds the installers for Windows and Linux like release.yml does, but signs and publishes
+# nothing, and tries them out. The Mac ones are built on a Mac of ours (docs/releasing-app.md).
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - desktop/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - .gitattributes
+      - .github/workflows/windows-linux.yml
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-tests:
+    runs-on: windows-latest
+    defaults: { run: { working-directory: desktop, shell: bash } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: pnpm }
+      - run: rustup component add clippy
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: desktop }
+      - run: pnpm install --frozen-lockfile
+      # The app doesn't compile without the built window.
+      - run: pnpm build
+      # Before the tests, as it also finds what only Windows compiles.
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      # The tests check changed workflows with it, and fail on CI if it is missing.
+      - name: Install actionlint
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          cygpath --windows "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - run: pnpm exec vitest run
+      - run: cargo test --workspace --no-fail-fast
+      - name: The Credential Manager keeps keys, and Docker's pipe is found
+        run: |
+          cargo test -p backyard-ci keychain -- --ignored
+          cargo test -p backyard-core --lib finds_a_real_docker -- --ignored
+
+  windows-installer:
+    runs-on: windows-latest
+    defaults: { run: { working-directory: desktop } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: pnpm }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: desktop }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm tauri build --bundles nsis
+      - name: The installer works
+        run: scripts/check-windows-installer.ps1 (Get-Item target/release/bundle/nsis/*-setup.exe).FullName
+
+  linux-installers:
+    # The oldest Ubuntu that GitHub keeps offering. An app built on a newer one doesn't start here.
+    runs-on: ubuntu-24.04
+    defaults: { run: { working-directory: desktop } }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: pnpm }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: desktop }
+      - run: pnpm install --frozen-lockfile
+      - run: scripts/fetch-appimage-tools.sh
+      - run: pnpm tauri build --bundles deb,appimage
+      - name: The installers are complete
+        run: |
+          mkdir "$RUNNER_TEMP/installers"
+          mv target/release/bundle/appimage/*.AppImage "$RUNNER_TEMP/installers/Backyard-linux-x64.AppImage"
+          mv target/release/bundle/deb/*.deb "$RUNNER_TEMP/installers/Backyard-linux-x64.deb"
+          for file in "$RUNNER_TEMP"/installers/*; do scripts/check-linux-installer.sh "$file"; done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-installers
+          path: ${{ runner.temp }}/installers
+          if-no-files-found: error
+          retention-days: 1
+
+  linux-start:
+    name: linux-start (${{ matrix.system }}, ${{ matrix.format }})
+    needs: linux-installers
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ["ubuntu:24.04", "ubuntu:26.04", "debian:13"]
+        format: [deb, AppImage]
+        include:
+          - { system: "fedora:latest", format: AppImage }
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ matrix.system }}
+      # Fedora's password store locks its memory, and doesn't start without this.
+      options: --cap-add=IPC_LOCK
+    env:
+      INSTALLER: Backyard-linux-x64.${{ matrix.format }}
+      # A container can't mount the file, so it unpacks itself.
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: linux-installers }
+      # What every Linux desktop has, and a container doesn't.
+      - name: Install a password store and a screen
+        run: |
+          if command -v dnf; then
+            dnf install -y dbus-daemon gnome-keyring libsecret xorg-x11-server-Xvfb xorg-x11-xauth \
+              xwininfo xdg-utils procps-ng mesa-libEGL mesa-libGL mesa-libgbm libglvnd-gles \
+              glib2 desktop-file-utils fontconfig dejavu-sans-fonts
+          else
+            apt-get update
+            apt-get install -y --no-install-recommends dbus gnome-keyring libsecret-tools xvfb xauth \
+              x11-utils xdg-utils libglib2.0-bin desktop-file-utils procps libegl1 libgl1 libgbm1 \
+              fontconfig fonts-dejavu-core
+          fi
+      - name: Install the app
+        if: matrix.format == 'deb'
+        run: apt-get install -y --no-install-recommends "./$INSTALLER"
+      - name: The app starts
+        run: |
+          if [ "${{ matrix.format }}" = deb ]; then app=backyard-ci; else app="./$INSTALLER"; chmod +x "$app"; fi
+          desktop/scripts/check-linux-start.sh "$app"
+
+  # The real way to start an AppImage, which needs a system that can mount it.
+  linux-mounted-app-image:
+    needs: linux-installers
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: linux-installers }
+      # GitHub's machine has no desktop either.
+      - name: Install a password store and a screen
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gnome-keyring libsecret-tools xvfb x11-utils \
+            xdg-utils libglib2.0-bin desktop-file-utils libegl1 libgl1 libgbm1
+      - name: The app starts
+        run: |
+          chmod +x Backyard-linux-x64.AppImage
+          desktop/scripts/check-linux-start.sh ./Backyard-linux-x64.AppImage

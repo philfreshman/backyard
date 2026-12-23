@@ -6,6 +6,8 @@ import { createKey, temporaryFolder, type UpdateKey } from "./support/update-key
 
 const APPLE_SILICON = "Backyard-mac-apple-silicon.app.tar.gz";
 const INTEL = "Backyard-mac-intel.app.tar.gz";
+const WINDOWS = "Backyard-windows-x64-setup.exe";
+const LINUX = "Backyard-linux-x64.AppImage";
 
 let folder: string;
 let key: UpdateKey;
@@ -13,7 +15,7 @@ let key: UpdateKey;
 beforeEach(() => {
   folder = temporaryFolder();
   key = createKey();
-  for (const name of [APPLE_SILICON, INTEL]) {
+  for (const name of [APPLE_SILICON, INTEL, WINDOWS, LINUX]) {
     writeFileSync(join(folder, name), `the app in ${name}`);
     key.sign(join(folder, name), "0.2.0");
   }
@@ -29,20 +31,21 @@ const build = () =>
     date: new Date("2026-12-23T12:00:00Z"),
   });
 
-it("tells each Mac where its update is, and how it was signed", () => {
+const entry = (name: string) => ({
+  url: `https://github.com/octo/app/releases/download/v0.2.0/${name}`,
+  signature: readFileSync(join(folder, `${name}.sig`), "utf8"),
+});
+
+it("tells each system where its update is, and how it was signed", () => {
   expect(build()).toEqual({
     version: "0.2.0",
     notes: "- Faster",
     pub_date: "2026-12-23T12:00:00.000Z",
     platforms: {
-      "darwin-aarch64": {
-        url: `https://github.com/octo/app/releases/download/v0.2.0/${APPLE_SILICON}`,
-        signature: readFileSync(join(folder, `${APPLE_SILICON}.sig`), "utf8"),
-      },
-      "darwin-x86_64": {
-        url: `https://github.com/octo/app/releases/download/v0.2.0/${INTEL}`,
-        signature: readFileSync(join(folder, `${INTEL}.sig`), "utf8"),
-      },
+      "darwin-aarch64": entry(APPLE_SILICON),
+      "darwin-x86_64": entry(INTEL),
+      "windows-x86_64": entry(WINDOWS),
+      "linux-x86_64": entry(LINUX),
     },
   });
 });

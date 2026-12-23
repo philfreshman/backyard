@@ -1,4 +1,4 @@
-import type { UpdatePhase, UpdateProblem, UpdateView } from "./api";
+import type { UpdatePhase, UpdatePlace, UpdateProblem, UpdateView } from "./api";
 
 export type UpdateAction = "install" | "retry" | "keepTakingRuns" | "notNow" | "check" | "download";
 
@@ -36,7 +36,7 @@ export function statusText(view: UpdateView): string {
   }
 }
 
-function placeText(place: "replaceable" | "needsPermission" | "readOnly"): string {
+function placeText(place: UpdatePlace): string {
   switch (place) {
     case "replaceable":
       return "";
@@ -44,6 +44,8 @@ function placeText(place: "replaceable" | "needsPermission" | "readOnly"): strin
       return " Your user account can't change the app where it is, so installing it asks for an administrator's password.";
     case "readOnly":
       return " The app can't be replaced where it runs now. Quit Backyard, move it to the Applications folder and open it there.";
+    case "byHand":
+      return " Backyard can't replace itself the way it is installed here. Download the new version and install it like the first time.";
   }
 }
 
@@ -81,7 +83,7 @@ export function updateActions(view: UpdateView): UpdateAction[] {
     case "upToDate":
       return ["check"];
     case "available": {
-      if (phase.place === "readOnly") return ["check", "download"];
+      if (phase.place === "readOnly" || phase.place === "byHand") return ["check", "download"];
       const isBroken = problem?.kind === "install" || problem?.kind === "notStarted";
       return [problem ? "retry" : "install", "check", ...(isBroken ? ["download" as const] : [])];
     }

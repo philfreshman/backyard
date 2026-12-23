@@ -1,11 +1,16 @@
 //! Connects the updates (`backyard_core::updates`) to Tauri's updater plugin, which finds,
 //! downloads, verifies and installs a new version.
 
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+mod installed;
 #[cfg(test)]
 mod tests;
 
+pub use installed::Installed;
+
 use backyard_core::updates::{is_update, DownloadError, Offer, Place, Updater, WindowUse};
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, Runtime};
@@ -23,18 +28,18 @@ struct Downloaded {
 
 pub struct PluginUpdater<R: Runtime> {
     app: AppHandle<R>,
-    /// The program that is running, and so the app to replace.
-    executable: PathBuf,
+    /// The running app, which an update replaces.
+    installed: Installed,
     found: Mutex<Option<Update>>,
     downloaded: Mutex<Option<Arc<Downloaded>>>,
     window_used: Mutex<Instant>,
 }
 
 impl<R: Runtime> PluginUpdater<R> {
-    pub fn new(app: AppHandle<R>) -> Self {
+    pub fn new(app: AppHandle<R>, installed: Installed) -> Self {
         Self {
             app,
-            executable: executable(),
+            installed,
             found: Mutex::default(),
             downloaded: Mutex::default(),
             window_used: Mutex::new(Instant::now()),
@@ -49,7 +54,7 @@ impl<R: Runtime> PluginUpdater<R> {
     async fn find(&self) -> Result<Option<Update>, Error> {
         self.app
             .updater_builder()
-            .executable_path(&self.executable)
+            .executable_path(self.installed.path())
             .version_comparator(|current, release| is_update(&current, &release.version))
             .configure_client(|client| {
                 client
@@ -85,15 +90,17 @@ impl<R: Runtime> Updater for PluginUpdater<R> {
     async fn install(&self) -> Result<(), String> {
         let downloaded = self.downloaded.lock().unwrap().clone();
         let downloaded = downloaded.ok_or("no update was downloaded")?;
+        let installed = self.installed.clone();
         // Unpacks the archive, and may wait for the user to type a password.
-        tauri::async_runtime::spawn_blocking(move || downloaded.update.install(&downloaded.package))
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
+        tauri::async_runtime::spawn_blocking(move || {
+            installed.replace(&downloaded.update, &downloaded.package)
+        })
+        .await
+        .map_err(|error| error.to_string())?
     }
 
     fn place(&self) -> Place {
-        place_of(&self.executable)
+        self.installed.place()
     }
 
     fn window(&self) -> WindowUse {
@@ -124,60 +131,6 @@ pub fn has_public_key<R: Runtime>(app: &AppHandle<R>) -> bool {
 
 fn is_public_key(key: &str) -> bool {
     !key.trim().is_empty()
-}
-
-/// Whether the running program belongs to an app that an update can replace. For now that is only
-/// the case on macOS. A program in a build folder must not be replaced.
-pub fn is_installed() -> bool {
-    cfg!(target_os = "macos") && is_app(&executable())
-}
-
-fn executable() -> PathBuf {
-    std::env::current_exe().unwrap_or_default()
-}
-
-fn is_app(executable: &Path) -> bool {
-    bundle_of(executable).is_some()
-}
-
-/// The `.app` folder that `executable` is in.
-fn bundle_of(executable: &Path) -> Option<&Path> {
-    executable
-        .ancestors()
-        .find(|folder| folder.extension().is_some_and(|end| end == "app"))
-}
-
-/// Whether the app can be replaced: the plugin puts the new one in its place, so both the app and
-/// the folder it is in must be writable.
-#[cfg(target_os = "macos")]
-fn place_of(executable: &Path) -> Place {
-    use rustix::fs::{access, statvfs, Access, StatVfsMountFlags};
-
-    /// macOS starts an app that was never moved out of the downloads from a hidden copy.
-    const HIDDEN_COPY: &str = "AppTranslocation";
-
-    let Some(app) = bundle_of(executable) else {
-        return Place::ReadOnly;
-    };
-    if app.components().any(|part| part.as_os_str() == HIDDEN_COPY) {
-        return Place::ReadOnly;
-    }
-    let is_read_only = |disk: rustix::fs::StatVfs| disk.f_flag.contains(StatVfsMountFlags::RDONLY);
-    if statvfs(app).is_ok_and(is_read_only) {
-        return Place::ReadOnly;
-    }
-    let folder = app.parent().unwrap_or(app);
-    let is_writable = |path: &Path| access(path, Access::WRITE_OK).is_ok();
-    if is_writable(app) && is_writable(folder) {
-        Place::Replaceable
-    } else {
-        Place::NeedsPermission
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn place_of(_executable: &Path) -> Place {
-    Place::Replaceable
 }
 
 fn offer_of(update: &Update) -> Offer {

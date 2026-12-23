@@ -36,6 +36,8 @@ pub enum Place {
     NeedsPermission,
     /// It runs from the disk image, or macOS runs it from a hidden copy.
     ReadOnly,
+    /// The user installs new versions, because the app can't do it reliably (docs/updates.md).
+    ByHand,
 }
 
 /// How the user is using the window.
@@ -59,7 +61,8 @@ pub trait Updater: Send + Sync + 'static {
     fn check(&self) -> impl Future<Output = Result<Option<Offer>, String>> + Send;
     /// Downloads the version that was found last, checks its signature and keeps it.
     fn download(&self) -> impl Future<Output = Result<(), DownloadError>> + Send;
-    /// Replaces the app with the download. The running app stays as it is until the restart.
+    /// Replaces the app with the download. The running app stays as it is until the restart. On
+    /// Windows this doesn't return: the installer ends the app and starts the new version.
     fn install(&self) -> impl Future<Output = Result<(), String>> + Send;
     fn place(&self) -> Place;
     fn window(&self) -> WindowUse;
@@ -73,6 +76,8 @@ pub struct UpdateView {
     pub current_version: String,
     /// Whether updates install by themselves.
     pub automatic: bool,
+    /// The app can't replace itself, so the user installs new versions.
+    pub by_hand: bool,
     /// The app was just updated to `current_version`.
     pub updated: bool,
     pub phase: Phase,
@@ -197,6 +202,7 @@ impl Updates {
         let view = UpdateView {
             current_version: current_version.to_string(),
             automatic,
+            by_hand: false,
             updated: false,
             phase: Phase::Off { reason },
             offer: None,
@@ -250,6 +256,7 @@ mod tests {
         UpdateView {
             current_version: "0.1.0".into(),
             automatic: true,
+            by_hand: false,
             updated: false,
             phase,
             offer: Some(Offer {

@@ -53,3 +53,33 @@ impl TokenStore for Keychain {
         }
     }
 }
+
+/// On a Mac this would ask the developer for their password.
+#[cfg(all(test, not(target_os = "macos")))]
+mod tests {
+    use super::*;
+
+    /// Not the app's own entry, which would unlink the computer it runs on.
+    const TEST_SERVICE: &str = "dev.backyard-ci.desktop-test";
+    /// About as long as the longest entry, the tokens for pull requests.
+    const LENGTH: usize = 600;
+
+    /// CI runs it on Windows. On Linux, check-linux-start.sh looks for the app's own key.
+    #[test]
+    #[ignore = "needs a password store"]
+    fn keeps_replaces_and_forgets_a_secret() {
+        let account = format!("test-{}", std::process::id());
+        let open = || Keychain(keyring::Entry::new(TEST_SERVICE, &account).unwrap());
+        let (first, second) = (vec![1; LENGTH], vec![2; LENGTH]);
+        assert_eq!(open().load().unwrap(), None);
+
+        open().save(&first).unwrap();
+        assert_eq!(open().load().unwrap(), Some(first));
+        open().save(&second).unwrap();
+        assert_eq!(open().load().unwrap(), Some(second));
+
+        open().delete().unwrap();
+        assert_eq!(open().load().unwrap(), None);
+        open().delete().unwrap();
+    }
+}

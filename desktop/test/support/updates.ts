@@ -4,6 +4,7 @@ import type { UpdateApi, UpdateView } from "../../src/api";
 export const upToDate: UpdateView = {
   currentVersion: "0.1.0",
   automatic: true,
+  byHand: false,
   updated: false,
   phase: { state: "upToDate" },
   offer: null,

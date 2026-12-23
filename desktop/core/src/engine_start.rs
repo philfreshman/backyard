@@ -232,6 +232,10 @@ impl StartCommand {
 
     fn command(&self) -> tokio::process::Command {
         let mut command = tokio::process::Command::new(&self.program);
+        #[cfg(target_os = "linux")]
+        if let Some(app_image) = crate::app_image::AppImage::running() {
+            app_image.restore_environment(command.as_std_mut());
+        }
         command
             .args(&self.args)
             .env("PATH", self.search_path())
@@ -269,6 +273,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn mac() -> Platform {
         platform(Os::MacOs, "/Users/me")
     }
@@ -312,6 +317,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn starts_mac_apps_by_opening_them() {
         let app = "/Applications/OrbStack.app";
@@ -332,6 +338,7 @@ mod tests {
         assert_eq!(command_for(&mac(), EngineKind::DockerDesktop, &[]), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn starts_colima_and_podman_only_once_they_are_set_up() {
         let colima = "/opt/homebrew/bin/colima";
@@ -424,6 +431,8 @@ mod tests {
         }
     }
 
+    // Unix only, like the others about Mac and Linux: Windows joins paths with a backslash.
+    #[cfg(unix)]
     #[test]
     fn serializes_for_the_guide() {
         let app = "/Applications/OrbStack.app";
