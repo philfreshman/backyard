@@ -55,9 +55,11 @@ class FakeApi extends FakePullRequests implements DesktopApi, EngineApi, GuideAp
   checkWorkflows = vi.fn(async (): Promise<RepositoryCheck> => ({
     state: "not_set_up",
     workflows: [],
+    starter: null,
   }));
   proposeWorkflow = vi.fn(async () => Promise.reject("not expected"));
   editWorkflowOnGithub = vi.fn(async () => Promise.reject("not expected"));
+  createWorkflowOnGithub = vi.fn(async () => Promise.reject("not expected"));
   startLink = vi.fn(async () => {});
   unlink = vi.fn(async (installationId: number) => {
     this.state.links = this.state.links.filter((l) => l.installationId !== installationId);

@@ -2,6 +2,8 @@
 //! for real ones.
 #![allow(dead_code)] // Each test file uses its own part.
 
+pub mod actionlint;
+
 use backyard_core::device_key::{KeyError, SecretStore};
 use backyard_core::pull_request::{Endpoints, PullRequests, SignIn, TokenStore};
 use serde_json::{json, Value};

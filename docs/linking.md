@@ -73,15 +73,20 @@ signed over `backyard-ci:workflows:<installationId>:<repository>:<timestamp>`. T
   and `.yaml` files in `.github/workflows/` of the default branch, each `{"name", "text"}`, or
   `{"name", "skipped"}` with `too_large` or `too_many_files`. No workflow folder means no files.
   `defaultBranch` is missing if GitHub doesn't name it, and with an older worker.
+  If there are no such files, the answer also has
+  `"project": {"files": ["package.json", "yarn.lock"], "packageJson": "…"}`: which of a fixed list of names
+  are in the main folder, and the text of `package.json` unless it is larger than 256 KiB. An older
+  worker leaves `project` out.
 - `{"state": "no_access"}`: the App isn't installed on this repository (anymore)
 - `{"state": "not_linked"}` and `{"state": "linked_elsewhere"}`, as above
 
 The worker reads the files with an installation token limited to this repository and
 `contents: read`. It passes them on without storing or logging them. It reads at most 40 files,
-256 KiB each and 2 MiB together. If GitHub fails, the answer is `502`.
+256 KiB each and 2 MiB together, or `package.json` if there are none. If GitHub fails, the answer is `502`.
 
 A worker that doesn't have this route yet answers `404`; the app then says that the worker has to
-be updated. What the app does with the files: [workflow check](workflow-check.md).
+be updated. What the app does with the files: [workflow check](workflow-check.md) and
+[starter workflow](starter-workflow.md).
 
 ## Devices
 

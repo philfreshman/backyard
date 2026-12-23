@@ -213,7 +213,27 @@ export interface RepositoryCheck {
   /** Null when a file that was skipped could change the answer. */
   state: SetupState | null;
   workflows: WorkflowFileCheck[];
+  /** A workflow to start with; null if the repository has one. */
+  starter: Starter | null;
 }
+
+export type Language = "node" | "python" | "ruby" | "go" | "rust";
+
+/** A workflow for a repository that has none. */
+export interface Starter {
+  /** Its name in `.github/workflows/`. */
+  file: string;
+  text: string;
+  /** The default branch; null if the worker doesn't name it. */
+  branch: string | null;
+  /** Null if the worker is too old to tell. */
+  languages: Language[] | null;
+  /** Where the user has to fill in how the tests run. */
+  withoutTests: Language[];
+}
+
+/** What the user finds on GitHub. Unless the whole file is filled in, it is in the clipboard. */
+export type Creation = "filled_in" | "name_filled_in" | "workflow_page";
 
 export interface DashboardState {
   status: ConnectionStatus;
@@ -388,6 +408,8 @@ export interface DesktopApi extends PullRequestApi {
   proposeWorkflow(choice: WorkflowChoice): Promise<SetupAnswer>;
   /** Copies the changed file and opens GitHub, if the file is still the `version` shown. */
   editWorkflowOnGithub(choice: WorkflowChoice, version: string): Promise<Handover>;
+  /** Opens GitHub's page for a new file with the suggested workflow. */
+  createWorkflowOnGithub(repository: string, starter: Starter): Promise<Creation>;
   /** Sets a repository's default image; `null` goes back to the default. */
   setRepositoryImage(repository: string, image: string | null): Promise<Record<string, string>>;
   onStatus(listener: (status: ConnectionStatus) => void): Promise<void>;
@@ -426,6 +448,8 @@ export const tauriApi: DesktopApi & EngineApi & GuideApi = {
     invoke("check_workflows", { installationId, repository }),
   proposeWorkflow: (choice) => invoke("propose_workflow", { choice }),
   editWorkflowOnGithub: (choice, version) => invoke("edit_workflow_on_github", { choice, version }),
+  createWorkflowOnGithub: (repository, starter) =>
+    invoke("create_workflow_on_github", { repository, starter }),
   pullRequestAccess: () => invoke("pull_request_access"),
   startPullRequestSignIn: () => invoke("start_pull_request_sign_in"),
   finishPullRequestSignIn: () => invoke("finish_pull_request_sign_in"),

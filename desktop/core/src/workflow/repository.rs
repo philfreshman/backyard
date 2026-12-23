@@ -2,6 +2,7 @@
 
 use super::check_workflow;
 use super::setup::{setup_options, SetupOptions};
+use super::starter::Starter;
 use super::verdict::{SetupState, WorkflowCheck};
 use serde::{Deserialize, Serialize};
 
@@ -49,6 +50,8 @@ pub struct RepositoryCheck {
     pub state: Option<SetupState>,
     /// Empty if the repository has no workflow at all.
     pub workflows: Vec<FileCheck>,
+    /// A workflow to start with. Only for a repository that has none.
+    pub starter: Option<Starter>,
 }
 
 pub fn check_repository(files: Vec<WorkflowFile>) -> RepositoryCheck {
@@ -72,6 +75,7 @@ pub fn check_repository(files: Vec<WorkflowFile>) -> RepositoryCheck {
     RepositoryCheck {
         state: overall_state(&workflows),
         workflows,
+        starter: None,
     }
 }
 
