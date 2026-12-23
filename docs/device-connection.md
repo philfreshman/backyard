@@ -21,8 +21,8 @@ All frames are JSON text.
 1. Worker → device: `{"type":"challenge","nonce":"…"}`
 2. Device → worker: `{"type":"auth","signature":"…"}`, the base64url Ed25519 signature over
    `backyard-ci:connect:<deviceId>:<nonce>` with the device key.
-3. Worker → device: `{"type":"ready","features":["run_refused","job_conclusion"]}`. From now on the
-   device is online. `features` names what this worker can tell that older ones couldn't. It is
+3. Worker → device: `{"type":"ready","features":["run_refused","job_conclusion","pause"]}`. From now
+   on the device is online. `features` names what this worker can do that older ones couldn't. It is
    missing with an older worker, and an older app ignores it.
 
 Anything other than a valid `auth` as the first message closes the socket with `4001`. A socket
@@ -38,8 +38,30 @@ After `ready`:
 | worker → device | `{"type":"prepare","runId","repository","image"?}` after `pick` approves a run                  |
 | worker → device | `{"type":"run_refused","runId","repository","reason"}` when `pick` sends a run to GitHub        |
 | worker → device | `{"type":"job_status","runId","jobId","repository","action","conclusion"?}` from webhooks       |
+| device → worker | `{"type":"pause","id","onlyIfIdle"?}` to take no new runs; answered with `pause_state`          |
+| worker → device | `{"type":"pause_state","id","paused","openRuns"}`                                               |
+| device → worker | `{"type":"resume"}` to take new runs again                                                      |
 
-A device ignores messages it doesn't know, so the worker can be newer than the app.
+A device ignores messages it doesn't know, so the worker can be newer than the app. The worker closes
+the connection over a message it doesn't know, so the app sends `pause` and `resume` only to a worker
+that names `pause` in `features`.
+
+## Pausing
+
+Before the app restarts for an [update](updates.md), it asks the worker to send it no new runs.
+While a device is paused, `pick` sends new runs to GitHub (`device_paused`). Jobs of runs that were
+approved before still arrive.
+
+- `pause` stops new runs at once. With `"onlyIfIdle":true` it does so only if no approved run is still
+  open, and otherwise changes nothing.
+- The answer names the `id` of the question, whether the device is paused now, and how many approved
+  runs are still open. A run is open until GitHub says that it is completed. The worker looks up at
+  most ten runs per question; the others, and those GitHub can't answer for, count as open.
+- `resume` or a newer `pause` replaces a `pause` that wasn't answered yet.
+
+A pause can't outlive its reason. It belongs to the connection, so it ends when the connection does:
+after a crash, a restart or a lost network the device takes runs again as soon as it is back. It also
+ends after 5 minutes unless the app renews it by sending `pause` again.
 
 ## Presence
 

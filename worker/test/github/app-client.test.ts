@@ -146,6 +146,29 @@ describe("GitHubAppClient.fetchRun", () => {
   });
 });
 
+describe("GitHubAppClient.isRunOver", () => {
+  const RUN = "GET /repos/octo/repo/actions/runs/42";
+  const isOver = (overrides: Record<string, Response>) =>
+    client(fakeGitHub(overrides).fetchFn).isRunOver("octo/repo", 42);
+
+  it.each([
+    ["completed", true],
+    ["in_progress", false],
+    ["queued", false],
+    ["waiting", false],
+  ])("tells whether a run that is %s can still get jobs", async (status, over) => {
+    expect(await isOver({ [RUN]: Response.json({ ...runPayload, status }) })).toBe(over);
+  });
+
+  it("takes a run that is gone as over", async () => {
+    expect(await isOver({ [RUN]: new Response("not found", { status: 404 }) })).toBe(true);
+  });
+
+  it("fails when GitHub can't answer", async () => {
+    await expect(isOver({ [RUN]: new Response("", { status: 503 }) })).rejects.toThrow(/503/);
+  });
+});
+
 describe("GitHubAppClient.createJitConfig", () => {
   const jitRequest = {
     installationId: 555,

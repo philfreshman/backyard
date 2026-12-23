@@ -251,7 +251,7 @@ describe("what the worker can tell", () => {
 
     expect(await connection.next()).toEqual({
       type: "ready",
-      features: ["run_refused", "job_conclusion"],
+      features: ["run_refused", "job_conclusion", "pause"],
     });
   });
 });

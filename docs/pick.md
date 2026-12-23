@@ -48,6 +48,7 @@ or
 | `triggering_actor_not_owner` | `triggering_actor.id` isn't the linked owner                             |
 | `fork_pull_request`          | A `pull_request`/`pull_request_target` run whose head repository differs |
 | `device_offline`             | The owner's device isn't connected                                       |
+| `device_paused`              | The device takes no new runs: it is about to [update](updates.md)        |
 
 Other fallbacks: `missing_token`, `invalid_token`, `invalid_request` and `error` (anything
 unexpected, such as GitHub being unreachable).

@@ -16,7 +16,8 @@ export interface PickDependencies {
   getLink: (installationId: number) => Promise<Link | undefined>;
   device: (deviceId: string) => {
     isOnline(): Promise<boolean>;
-    approveRun(approval: RunApproval): Promise<void>;
+    /** Returns false if the device takes no new runs. */
+    approveRun(approval: RunApproval): Promise<boolean>;
     runRefused(refusal: RunRefusal): Promise<void>;
   };
 }
@@ -57,21 +58,21 @@ async function pick(request: Request, deps: PickDependencies) {
     ownerId: link?.ownerId,
     deviceOnline: (await device?.isOnline()) ?? false,
   });
-  if (!decision.approved) {
-    const { runner, reason } = decision;
+  const refuse = async (reason: RefusalReason) => {
     if (device && belongsToDevice(reason)) {
       await tellDevice(device, { runId: run.id, repository: claims.repository, reason });
     }
-    return { runner, reason };
-  }
+    return { runner: FALLBACK_RUNNER, reason };
+  };
+  if (!decision.approved) return refuse(decision.reason);
 
-  await device?.approveRun({
+  const accepted = await device?.approveRun({
     runId: run.id,
     repository: claims.repository,
     triggeringActor: run.triggeringActor,
     ...(image ? { image } : {}),
   });
-  return { runner: decision.runner };
+  return accepted ? { runner: decision.runner } : refuse("device_paused");
 }
 
 /** A mismatched run may be from a repository that isn't the device's. */
