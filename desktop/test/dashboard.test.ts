@@ -7,6 +7,7 @@ import type {
   EngineApi,
   EngineStatus,
   LinkedInstallation,
+  RepositoryCheck,
 } from "../src/api";
 import { mountDashboard } from "../src/dashboard";
 
@@ -47,6 +48,10 @@ class FakeApi implements DesktopApi, EngineApi {
     this.state.repositoryImages = images;
     return images;
   });
+  checkWorkflows = vi.fn(async (): Promise<RepositoryCheck> => ({
+    state: "not_set_up",
+    workflows: [],
+  }));
   startLink = vi.fn(async () => {});
   unlink = vi.fn(async (installationId: number) => {
     this.state.links = this.state.links.filter((l) => l.installationId !== installationId);
@@ -116,6 +121,20 @@ describe("dashboard", () => {
     expect(repositoryNames()).toEqual(["octo/one", "octo/two"]);
     expect(root.querySelectorAll("[data-installation]")).toHaveLength(2);
     expect(text('[data-installation="9"]')).toMatch(/Installation 9/);
+  });
+
+  it("checks the workflows of each repository once", async () => {
+    api.state.links = [{ installationId: 5, repositories: ["octo/one", "octo/two"] }];
+
+    await mountDashboard(root, api);
+    await flush(); // the refreshed links draw the list a second time
+
+    expect(api.checkWorkflows.mock.calls).toEqual([
+      [5, "octo/one"],
+      [5, "octo/two"],
+    ]);
+    expect(root.querySelectorAll("[data-check-state]")).toHaveLength(2);
+    expect(text("[data-check-state]")).toBe("Not set up");
   });
 
   it("refreshes the links from the worker on start", async () => {

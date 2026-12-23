@@ -9,6 +9,75 @@ export interface LinkedInstallation {
   repositories: string[];
 }
 
+export type SetupState = "not_set_up" | "needs_fix" | "ready";
+
+/** The codes of desktop/core/src/workflow/verdict.rs. */
+export type ProblemCode =
+  | "invalid_yaml"
+  | "not_a_workflow"
+  | "no_runs_on"
+  | "no_pick_job"
+  | "no_id_token"
+  | "no_runner_output"
+  | "nobody_asks_pick"
+  | "no_needs_pick"
+  | "fixed_runs_on"
+  | "unknown_output"
+  | "extra_runner_labels"
+  | "cannot_run_here";
+
+export interface WorkflowProblem {
+  code: ProblemCode;
+  /** The job it is about; null if it is about the whole file. */
+  job: string | null;
+  line: number | null;
+  detail: string | null;
+}
+
+export type BlockerCode =
+  | "macos"
+  | "windows"
+  | "services"
+  | "container"
+  | "docker"
+  | "reusable_workflow"
+  | "special_runner"
+  | "unknown_runner";
+
+/** Why a job can't run on this machine. */
+export interface JobBlocker {
+  code: BlockerCode;
+  /** The label, action or command in the file that causes it. */
+  detail: string | null;
+}
+
+export interface JobCheck {
+  id: string;
+  placement: "pick" | "follows_pick" | "stays_on_github" | "cannot_run_here";
+  blockers: JobBlocker[];
+  /** Why some variants of its matrix can't run here, when others can. */
+  partialBlockers: JobBlocker[];
+}
+
+export interface WorkflowCheck {
+  state: SetupState;
+  problems: WorkflowProblem[];
+  jobs: JobCheck[];
+}
+
+export type SkipReason = "too_large" | "too_many_files";
+
+export interface WorkflowFileCheck {
+  name: string;
+  outcome: { checked: WorkflowCheck } | { skipped: SkipReason };
+}
+
+export interface RepositoryCheck {
+  /** Null when a file that was skipped could change the answer. */
+  state: SetupState | null;
+  workflows: WorkflowFileCheck[];
+}
+
 export interface DashboardState {
   status: ConnectionStatus;
   deviceId: string;
@@ -92,6 +161,8 @@ export interface DesktopApi {
   startLink(): Promise<void>;
   unlink(installationId: number): Promise<LinkedInstallation[]>;
   refreshLinks(): Promise<LinkedInstallation[]>;
+  /** Whether the workflows of a linked repository can use Backyard. */
+  checkWorkflows(installationId: number, repository: string): Promise<RepositoryCheck>;
   /** Sets a repository's default image; `null` goes back to the default. */
   setRepositoryImage(repository: string, image: string | null): Promise<Record<string, string>>;
   onStatus(listener: (status: ConnectionStatus) => void): Promise<void>;
@@ -109,6 +180,8 @@ export const tauriApi: DesktopApi & EngineApi = {
   startLink: () => invoke("start_link"),
   unlink: (installationId) => invoke("unlink", { installationId }),
   refreshLinks: () => invoke("refresh_links"),
+  checkWorkflows: (installationId, repository) =>
+    invoke("check_workflows", { installationId, repository }),
   engineStatus: () => invoke("engine_status"),
   setEngine: (choice) => invoke("set_engine", { choice }),
   imageCache: () => invoke("image_cache"),
