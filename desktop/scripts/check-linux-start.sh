@@ -2,7 +2,8 @@
 # Starts the app on a screen and with a password store that only exist for this check, and looks
 # whether it works as far as it can without GitHub and a server.
 #   scripts/check-linux-start.sh <AppImage | the installed command>
-# Needs: dbus-run-session, xvfb-run, gnome-keyring-daemon, secret-tool, xwininfo and xdg-mime.
+# Needs: dbus-run-session, xvfb-run, gnome-keyring-daemon, secret-tool, xwininfo, xdg-mime
+# and gio.
 set -euo pipefail
 
 readonly LINK_SCHEME="backyard-ci"
@@ -31,10 +32,11 @@ has_window() { xwininfo -root -tree 2>/dev/null | grep -q '"Backyard"'; }
 has_page() { pgrep -f WebKitWebProcess >/dev/null; }
 has_device_key() { secret-tool lookup service "$SERVICE" username device-key >/dev/null 2>&1; }
 
-# The browser ends linking with such a link.
+# The browser ends linking with such a link. Asks like GNOME and Firefox do: without a desktop it
+# knows, xdg-mime can't read the quotes that Tauri rightly puts around the program.
 opens_links() {
   local handler
-  handler=$(xdg-mime query default "x-scheme-handler/$LINK_SCHEME")
+  handler=$(gio mime "x-scheme-handler/$LINK_SCHEME" 2>/dev/null | sed -n '1s/.*: //p')
   [[ -n $handler ]] && grep -q "^Exec=.*$(basename "$APP")" "$HOME/.local/share/applications/$handler"
 }
 
