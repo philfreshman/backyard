@@ -40,13 +40,17 @@ jobs:
       fail-fast: false
       matrix:
         sample: ${{ fromJSON(needs.list.outputs.samples) }}
-        where: [on GitHub, in the job image]
-    runs-on: ubuntu-latest
+        where: [on GitHub, in the job image, in the job image on ARM]
+    runs-on: ${{ endsWith(matrix.where, 'on ARM') && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     # The default image for jobs on the user's machine has far fewer tools than GitHub's runners.
-    container: ${{ matrix.where == 'in the job image' && 'ghcr.io/catthehacker/ubuntu:act-24.04' || '' }}
+    container: ${{ startsWith(matrix.where, 'in the job image') && 'ghcr.io/catthehacker/ubuntu:act-24.04' || '' }}
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
+      - name: Remove the tools that GitHub's runner shares with the container
+        # The user's machine doesn't have them, so the actions have to download their own.
+        if: matrix.where != 'on GitHub'
+        run: rm -rf "${RUNNER_TOOL_CACHE:?}"/*
       - name: Make the sample the whole repository, and its steps an action
         env:
           SAMPLE: ${{ matrix.sample }}
