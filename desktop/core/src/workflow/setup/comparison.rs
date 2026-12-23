@@ -53,6 +53,9 @@ pub fn compare_setup(
     after: &str,
     jobs: &[String],
 ) -> Result<Vec<Row>, ForbiddenChange> {
+    if text::has_unseen_line_breaks(before) || text::has_unseen_line_breaks(after) {
+        return Err(ForbiddenChange);
+    }
     let old_tree = read(before).map_err(|_| ForbiddenChange)?;
     let new_tree = read(after).map_err(|_| ForbiddenChange)?;
     let old_jobs = Job::all_of(&old_tree);

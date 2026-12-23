@@ -130,7 +130,7 @@ impl<'a> File<'a> {
         if jobs_node.source.is_marked {
             return refuse(RefusalCode::SharedText);
         }
-        if jobs_node.source.is_flow || has_old_line_endings(text) {
+        if jobs_node.source.is_flow || text::has_unseen_line_breaks(text) {
             return refuse(RefusalCode::UnusualLayout);
         }
         let jobs = Job::all_of(tree);
@@ -210,9 +210,4 @@ impl<'a> File<'a> {
 
 fn is_listed(ids: &[String], job: &Job) -> bool {
     ids.iter().any(|id| id == job.id)
-}
-
-/// YAML also takes a carriage return alone for the end of a line. Editors and Git don't.
-fn has_old_line_endings(text: &str) -> bool {
-    text.replace("\r\n", "").contains('\r')
 }
