@@ -107,12 +107,35 @@ The dashboard shows whether a repository's workflows can use your machine
 - The files only pass through: the worker neither stores nor logs them, and the app keeps only
   the result of the check, in memory. A change that you asked for stays in the window while it is
   shown.
-- The app never writes to the repository. It copies a changed workflow to the clipboard when you
-  ask for it, and you commit it on GitHub yourself ([workflow setup](workflow-setup.md)).
+- Neither the worker nor the Backyard CI App can write to your files. The app copies a changed
+  workflow to the clipboard when you ask for it, and you commit it on GitHub yourself
+  ([workflow setup](workflow-setup.md)). The next section is the one exception.
 
 Like every request to the worker, the files are readable to the worker while it handles them, and
 so to whoever runs it. The App's Contents permission itself covers all files of the repositories
 it is installed on.
+
+## If the app opens pull requests for you
+
+This is optional and off until you sign in for it ([opening the pull request](pull-request.md)). It
+uses a second GitHub App, so nobody else is asked for more access.
+
+- The sign-in can **write to all files** of the repositories you chose for that App, including
+  workflows, as far as you can write there yourself. Choose only the ones you need it for.
+- It is only on your machine, in the OS keychain. The worker never gets it, and there is no private
+  key or client secret for that App, neither on the worker nor in the app. So a break-in at Backyard's
+  server gives no write access to anybody's code.
+- Whoever can read your keychain while you are signed in could use it: an access token works for 8
+  hours, and it can be renewed for up to 6 months at a time. **Settings › Pull requests › Sign out** makes both
+  useless.
+- A job can't reach it: jobs get no folder of your machine and no keychain.
+- A workflow can do whatever its file says, so whoever has this sign-in could also change what runs on
+  your machine. The checks above still apply to such a run.
+- GitHub counts the pull request's own run as started by you. So the jobs you ticked can run on your
+  machine before you merge the change.
+- Whoever controls the GitHub account that owns the App could create a private key for it later, and
+  with it write to every repository the App is installed on. Uninstall the App when you no longer use
+  it.
 
 ## What the worker stores
 
@@ -143,6 +166,8 @@ Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
 ## What the app stores on your machine
 
 - The device's private key, in the OS keychain.
+- If you signed in to [open pull requests](pull-request.md): the tokens for that and your GitHub login,
+  in the OS keychain too, until you sign out.
 - In the app's data folder: `links.json` (linked installations and their repositories),
   `settings.json` (engine, default image per repository), `images.json` (images the app pulled
   and on which engine, so it only ever prunes those) and `guide.json` (the [setup guide](setup-guide.md)'s repository,

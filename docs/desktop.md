@@ -7,7 +7,7 @@ worker. Closing the window keeps it running in the tray; **Quit** in the tray me
 
 The app creates the device's Ed25519 key and stores its secret in the OS keychain (macOS
 Keychain, Windows Credential Manager, Secret Service on Linux) under the service
-`dev.backyard-ci.desktop`. The key never leaves the machine; the worker only sees the public key
+`dev.backyard-ci.desktop`, entry `device-key`. The key never leaves the machine; the worker only sees the public key
 and the device ID derived from it (see [linking](linking.md)).
 
 It then opens the [setup guide](setup-guide.md), which leads to the first job on this machine. The
@@ -29,7 +29,9 @@ Links are cached in `links.json` in the app's data folder; the worker is the sou
 
 Next to each repository the dashboard shows whether its workflows can use this machine, with the
 exact problem if they can't ([workflow check](workflow-check.md)). It can also work out the change
-a workflow needs and copy the new file for GitHub's editor ([workflow setup](workflow-setup.md)).
+a workflow needs and copy the new file for GitHub's editor ([workflow setup](workflow-setup.md)), or [open the pull request](pull-request.md) if
+you signed in for that. The tokens for it are in the keychain entry `pull-request-tokens` of the same
+service.
 
 ## Online status
 
@@ -166,10 +168,12 @@ that reports them the way Docker Engine 29 does; others show "Size unknown".
 
 ## Development settings
 
-| Variable                 | Default                                         |
-| ------------------------ | ----------------------------------------------- |
-| `BACKYARD_CI_WORKER_URL` | `https://backyard-ci.philipswiezak.workers.dev` |
-| `BACKYARD_CI_APP_SLUG`   | `backyard-ci` (github.com/apps/<slug>)          |
+| Variable                             | Default                                                                                           |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `BACKYARD_CI_WORKER_URL`             | `https://backyard-ci.philipswiezak.workers.dev`                                                   |
+| `BACKYARD_CI_APP_SLUG`               | `backyard-ci` (github.com/apps/<slug>)                                                            |
+| `BACKYARD_CI_PULL_REQUEST_CLIENT_ID` | Empty, so the app offers no pull requests ([GitHub App](github-app.md#the-app-for-pull-requests)) |
+| `BACKYARD_CI_PULL_REQUEST_APP_SLUG`  | `backyard-ci-pull-requests`                                                                       |
 
 `pnpm --filter @backyard-ci/desktop tauri dev` runs the app against them. On Linux and Windows
 the `backyard-ci://` scheme is registered when the app starts; on macOS it is registered by the
