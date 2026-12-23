@@ -3,13 +3,5 @@
   "printWidth": 100,
   "tabWidth": 2,
   "useTabs": false,
-  "singleQuote": false,
-  "sortPackageJson": false,
-  "ignorePatterns": [
-    "**/dist/**",
-    "design/**",
-    "desktop/src-tauri/gen/**",
-    "**/*.toml",
-    "pnpm-lock.yaml"
-  ]
+  "singleQuote": false
 }
