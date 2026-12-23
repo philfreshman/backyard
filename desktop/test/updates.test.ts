@@ -82,6 +82,14 @@ describe("the update settings", () => {
     expect(buttons()).toEqual(["Check now", "Open downloads on GitHub"]);
   });
 
+  it("say how to install a new version by hand where the app can't do it", () => {
+    show({ phase: { state: "available", place: "byHand" }, offer });
+
+    expect(says()).toMatch(/can't replace itself/);
+    expect(says()).toMatch(/install it like the first time/);
+    expect(buttons()).toEqual(["Check now", "Open downloads on GitHub"]);
+  });
+
   it("say what a downloaded update waits for, and let the user hurry", () => {
     show({ phase: { state: "waiting", oldWorker: false }, offer });
 
