@@ -7,7 +7,7 @@ use crate::workflow_edit::WORKFLOW_FOLDER;
 use serde::Serialize;
 use url::Url;
 
-/// GitHub takes a bit more than 5000 characters, but Windows opens no address over 2083.
+/// GitHub took about 6000 characters when tried, but Windows opens no address over 2083.
 const MAX_ADDRESS_LENGTH: usize = 2000;
 
 /// What the user finds in the browser.
