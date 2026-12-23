@@ -7,7 +7,8 @@
   --text: light-dark(#17181b, #ecedef);
   --muted: light-dark(#545963, #a6aab2);
   --accent: light-dark(#0b6396, #6cc7ff);
-  --gap: clamp(1.25rem, 0.75rem + 2.5vw, 2.5rem);
+  /* The share of the width leaves room for words when the text is very large on a narrow screen. */
+  --gap: min(6vw, clamp(1.25rem, 0.75rem + 2.5vw, 2.5rem));
 
   font-family: Inter, system-ui, sans-serif;
   line-height: 1.55;
@@ -172,7 +173,7 @@ nav ul {
 .files a,
 .fitting:empty + p .to-downloads {
   display: inline-block;
-  padding: 0.75rem 1.25rem;
+  padding: 0.75rem min(4vw, 1.25rem);
   border: 1px solid var(--text);
   border-radius: 8px;
   background: var(--text);
@@ -217,6 +218,9 @@ table {
   inline-size: 100%;
   margin-block-start: 0.75rem;
   border-collapse: collapse;
+  /* Two columns of very large text don't fit a phone. Then at least split words where they may be. */
+  -webkit-hyphens: auto;
+  hyphens: auto;
 }
 
 caption {
@@ -227,7 +231,7 @@ caption {
 
 th,
 td {
-  padding: 0.75rem 1rem 0.75rem 0;
+  padding: 0.75rem min(3vw, 1rem) 0.75rem 0;
   border-block-end: 1px solid var(--line);
   text-align: start;
   vertical-align: baseline;
@@ -237,6 +241,11 @@ th {
   color: var(--muted);
   font-size: 0.9375rem;
   font-weight: 500;
+}
+
+/* Short enough to stay whole, so the other column gives way first. */
+.place {
+  overflow-wrap: normal;
 }
 
 /* The bar of the app's tray icon: filled is this computer, hollow is not. */
@@ -313,7 +322,7 @@ dd {
   display: grid;
   align-content: start;
   gap: 1rem;
-  padding: 1.5rem;
+  padding: 1.5rem min(5vw, 1.5rem);
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--surface);
