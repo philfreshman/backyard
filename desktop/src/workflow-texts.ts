@@ -60,6 +60,8 @@ const PROBLEM_TEXTS: Record<ProblemCode, ProblemText> = {
   invalid_yaml: (_job, detail) => `GitHub can't read this file, it isn't valid YAML: ${detail}`,
   not_a_workflow: (_job, detail) => `The file has no "${detail}", so GitHub can't run it.`,
   no_runs_on: (job) => `Job ${job} has no "runs-on", so GitHub refuses the whole file.`,
+  unknown_need: (job, detail) =>
+    `Job ${job} waits for "${detail}" in its "needs", but there is no such job, so GitHub refuses the whole file.`,
   no_pick_job: () =>
     "There is no pick job that asks Backyard where to run, so everything in this file runs on GitHub.",
   no_id_token: (job) =>
@@ -71,6 +73,8 @@ const PROBLEM_TEXTS: Record<ProblemCode, ProblemText> = {
     `Job ${job} uses the answer of the pick job without waiting for it. Add the pick job to its "needs".`,
   fixed_runs_on: (job) =>
     `Job ${job} has a fixed "runs-on", so it always runs on GitHub. Use the answer of the pick job instead.`,
+  missing_braces: (job) =>
+    `Job ${job} names the answer of the pick job without "\${{ }}" around it, so no runner ever fits.`,
   unknown_output: (job) =>
     `Job ${job} asks the pick job for an output that doesn't name the runner.`,
   extra_runner_labels: (job) =>

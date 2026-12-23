@@ -24,6 +24,8 @@ pub enum ProblemCode {
     NotAWorkflow,
     /// The job has neither `runs-on` nor `uses`, so GitHub refuses the whole file.
     NoRunsOn,
+    /// The job names a job in `needs` that isn't there (`detail`), so GitHub refuses the whole file.
+    UnknownNeed,
     /// No job runs Backyard's action.
     NoPickJob,
     /// The `pick` job lacks `id-token: write`, so it can't prove which run is asking.
@@ -36,6 +38,8 @@ pub enum ProblemCode {
     NoNeedsPick,
     /// The job could run on the user's machine, but its `runs-on` doesn't ask `pick`.
     FixedRunsOn,
+    /// The job names the answer of `pick` outside `${{ … }}`, so GitHub takes the text for a label.
+    MissingBraces,
     /// The job asks `pick` for an output that doesn't name the runner.
     UnknownOutput,
     /// The job asks for more than the answer of `pick`, so no runner ever fits.

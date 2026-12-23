@@ -1,6 +1,7 @@
 //! Why a job can't run on the user's machine.
 
 use super::docker;
+use super::jobs::Picks;
 use super::yaml::Node;
 use serde::Serialize;
 
@@ -41,7 +42,7 @@ impl Blocker {
 }
 
 /// What the job itself needs that isn't there, whatever its runner.
-pub fn job_blockers(job: &Node) -> Vec<Blocker> {
+pub fn job_blockers(job: &Node, picks: &Picks) -> Vec<Blocker> {
     let uses = |key: &str| job.get(key).is_some_and(|value| !value.is_empty());
     let mut blockers = vec![];
     if let Some(workflow) = job.get("uses").and_then(Node::text) {
@@ -55,7 +56,7 @@ pub fn job_blockers(job: &Node) -> Vec<Blocker> {
             blockers.push(Blocker { code, detail: None });
         }
     }
-    if let Some(cause) = docker::first_use(job) {
+    if let Some(cause) = docker::first_use(job, picks) {
         blockers.push(Blocker::new(BlockerCode::Docker, cause));
     }
     blockers
