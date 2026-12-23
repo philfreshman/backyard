@@ -11,6 +11,7 @@ import type {
   SetupAnswer,
 } from "../src/api";
 import { type SetupGuideApi, SetupGuide } from "../src/guide";
+import { pullRequestApi } from "./support/pull-requests";
 
 const RUNNING_ENGINE: EngineStatus = {
   choice: { mode: "auto" },
@@ -89,6 +90,7 @@ class FakeShell {
   }
 
   readonly api = {
+    ...pullRequestApi(),
     engineStatus: vi.fn(async () => this.engine),
     setEngine: vi.fn(async () => this.engine),
     engineOptions: vi.fn(async () => this.options),
@@ -550,6 +552,45 @@ describe("workflow", () => {
 
     expect(text()).toMatch(/by itself/);
     expect(text()).not.toMatch(/Check again/);
+  });
+
+  describe("with a pull request that Backyard opened", () => {
+    async function openPullRequest() {
+      shell.api.pullRequestAccess.mockResolvedValue({ state: "signedIn", login: "octo" });
+      await openLinked();
+      page.querySelector<HTMLInputElement>("input[type=checkbox]")?.click();
+      await click(/Show the change/);
+      await click(/Open the pull request for me/);
+    }
+
+    it("waits until it is merged, and then goes on", async () => {
+      await openPullRequest();
+
+      expect(step()).toBe("workflow");
+      expect(text()).toMatch(/Pull request #12 with the change waits for you to merge it/);
+      shell.check = workflows("ready");
+      await seconds(15);
+      expect(step()).toBe("firstRun");
+      expect(text()).not.toMatch(/waits for you to merge it/);
+    });
+
+    it("reminds of it when its own run was the first job here", async () => {
+      await openPullRequest();
+
+      await shell.runIs({ name: "running" }, true);
+      await shell.change({ firstJobRan: true });
+
+      expect(step()).toBeUndefined();
+      expect(text()).toMatch(/Pull request #12 with the change waits for you to merge it/);
+    });
+
+    it("forgets it with the repository", async () => {
+      await openPullRequest();
+
+      await shell.change({ repository: { installationId: 9, name: "acme/two" } });
+
+      expect(text()).not.toMatch(/#12/);
+    });
   });
 
   it("says something useful about a repository without a workflow", async () => {

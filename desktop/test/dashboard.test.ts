@@ -13,6 +13,7 @@ import type {
   RepositoryCheck,
 } from "../src/api";
 import { mountDashboard } from "../src/dashboard";
+import { FakePullRequests } from "./support/pull-requests";
 
 const engineStatus: EngineStatus = {
   choice: { mode: "auto" },
@@ -21,7 +22,7 @@ const engineStatus: EngineStatus = {
   health: { state: "healthy", product: "OrbStack", version: "27.3.1", apiVersion: "1.47" },
 };
 
-class FakeApi implements DesktopApi, EngineApi, GuideApi {
+class FakeApi extends FakePullRequests implements DesktopApi, EngineApi, GuideApi {
   engineStatus = vi.fn(async () => engineStatus);
   setEngine = vi.fn(async () => engineStatus);
   imageCache = vi.fn(async () => ({ images: [], totalSize: 0 }));

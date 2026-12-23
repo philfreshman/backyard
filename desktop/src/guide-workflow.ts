@@ -18,6 +18,7 @@ export interface WorkflowStepActions {
   createWorkflow(): void;
   /** The user took a changed file to GitHub, so a commit is likely to follow. */
   onHandedOver(): void;
+  onPullRequest(number: number): void;
 }
 
 const GOES_ON =
@@ -49,7 +50,11 @@ function checkResult(
 ): HTMLElement[] {
   if (check.workflows.length === 0) return noWorkflow(repository, actions);
   const owner = { installationId: repository.installationId, repository: repository.name };
-  const after = { nextStep: GOES_ON, onHandedOver: () => actions.onHandedOver() };
+  const after = {
+    nextStep: GOES_ON,
+    onHandedOver: () => actions.onHandedOver(),
+    onPullRequest: (number: number) => actions.onPullRequest(number),
+  };
   const files = check.workflows.map((file) => ({ file, view: setupView(file, owner, api, after) }));
   const first = files.find(({ file }) => hasAvailableJob(file));
   return [
