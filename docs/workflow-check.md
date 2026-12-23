@@ -84,6 +84,8 @@ their reason.
 
 - Only the default branch is checked. A run uses the workflow of its own commit.
 - An action or a script in the repository that uses Docker on its own isn't noticed.
+- On a Mac with Apple silicon, jobs run on its ARM processor, while `ubuntu-latest` has an Intel or AMD
+  one. A job that needs a program made only for those isn't noticed, and can fail on such a Mac.
 - The workflow behind a reusable workflow isn't read.
 - Entries under `exclude` in a matrix are ignored, so a variant that never runs still counts.
 - Only what matters for Backyard is checked. GitHub can refuse a file for other mistakes, such as a

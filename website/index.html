@@ -97,7 +97,7 @@
             src="./src/images/app.webp"
             width="1920"
             height="1360"
-            alt="Backyard's dashboard. The computer is online. In one repository, the jobs lint and test run where Backyard says, and the job deploy always runs on GitHub."
+            alt="Backyard's dashboard. In one repository, the jobs lint and test run where Backyard says, and the job deploy always runs on GitHub."
           >
         </picture>
         <figcaption>The dashboard, with made-up repositories.</figcaption>
@@ -202,7 +202,8 @@
             <dt>A container isn't a separate computer</dt>
             <dd>
               Jobs get none of your folders and can't control the container engine. But they can use
-              your network, and on Linux with Docker Engine they share your system's kernel.
+              your network, and on Linux with Docker Engine or Podman they share your system's
+              kernel.
               <a href="https://github.com/philfreshman/backyard/blob/main/docs/security.md"
                 >What a job can reach</a
               >
@@ -213,6 +214,13 @@
             <dd>
               Those that need macOS, Windows or an ARM processor, and those that use Docker,
               <code>services:</code> or <code>container:</code>.
+            </dd>
+          </div>
+          <div>
+            <dt>On a Mac with Apple silicon, jobs run on its ARM processor</dt>
+            <dd>
+              GitHub's usual computers have an Intel or AMD processor. A job that needs a program
+              made only for those can fail on such a Mac.
             </dd>
           </div>
         </dl>
@@ -331,7 +339,8 @@
 
     <footer class="site">
       <p>
-        This page sets no cookies and loads nothing from other sites. Questions and problems:
+        This page sets no cookies and loads nothing from other sites. GitHub hosts it, and stores
+        visitors' IP addresses for security. Questions and problems:
         <a href="https://github.com/philfreshman/backyard/issues">issues on GitHub</a>.
       </p>
     </footer>
