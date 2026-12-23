@@ -15,13 +15,13 @@ visitor's system. It is in [`website/`](../website). It isn't online yet: nothin
 | Phone or tablet           | That Backyard runs on a computer                                     |
 | Unknown, or no JavaScript | A button that leads to all downloads                                 |
 
-All downloads are further down for everybody. Firefox and Safari don't always tell an ARM processor, so
-the text next to the downloads names the right processors too.
+All downloads are further down for everybody. Not every browser tells an ARM processor, so the text next
+to the downloads names the right processors too.
 
 The page sets no cookies, and has no tracking and nothing from other sites. A content security policy in
-`index.html` makes the browser refuse such things if somebody adds them. GitHub, which would host the
-page, [stores the IP addresses of visitors](https://docs.github.com/en/pages/getting-started-with-github-pages/about-github-pages)
-for security.
+`index.html` makes the browser refuse to load or send anything to other sites if somebody adds that.
+GitHub, which hosts the page, [stores the IP addresses of visitors](https://docs.github.com/en/pages/getting-started-with-github-pages/about-github-pages)
+for security. The page says so at the bottom; change that sentence if you host it elsewhere.
 
 ## After the first release
 
@@ -32,9 +32,11 @@ out yet, and has no download links.
 Once the first normal release, such as `v0.1.0`, is on
 [GitHub Releases](https://github.com/philfreshman/backyard/releases):
 
-1. Set `FIRST_RELEASE_IS_OUT` to `true` in [`website/first-release.ts`](../website/first-release.ts) and
+1. Make sure that the worker was deployed from the current `main`. The page says that the app works out the
+   change to a workflow file and suggests a first one, and with an older worker the app can do less.
+2. Set `FIRST_RELEASE_IS_OUT` to `true` in [`website/first-release.ts`](../website/first-release.ts) and
    merge that to `main`.
-2. [Publish the page](#put-it-online) again. That stops if one of the download links doesn't work.
+3. [Publish the page](#put-it-online) again. That stops if one of the download links doesn't work.
 
 This is needed only once. The links have no version in them, so later releases need no change here.
 
@@ -70,7 +72,7 @@ push:
 ## For developers
 
 ```sh
-pnpm --filter @backyard-ci/website dev       # shows the page and follows your changes
+pnpm --filter @backyard-ci/website dev       # shows the page; reload it after a change
 pnpm build:website                           # writes website/dist
 pnpm --filter @backyard-ci/website preview   # shows what was built
 ```
