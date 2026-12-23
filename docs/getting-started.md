@@ -9,6 +9,10 @@ your machine.
 
 1. Install and start the [desktop app](desktop.md). It lives in the tray and needs a
    Docker-compatible engine (OrbStack, Docker Desktop, Colima, Podman or Docker Engine).
+   - **Mac:** download the `.dmg` from the
+     [latest release](https://github.com/philfreshman/backyard/releases/latest), open it and drag
+     Backyard to Applications. It runs on Apple silicon and Intel.
+   - **Linux, Windows, or no release there yet:** [build it from source](../README.md#development).
 2. On the dashboard, choose **Link repository**. GitHub opens the Backyard CI App's install
    page. Install it on the repositories that may run on this machine.
 3. GitHub sends you back to the app, which confirms the link. The repositories appear on the
