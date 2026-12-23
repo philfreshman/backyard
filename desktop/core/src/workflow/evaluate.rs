@@ -65,6 +65,11 @@ fn tokens(expression: &str) -> Result<Vec<Token>, Unsure> {
             rest = characters.as_str();
         } else if next.is_ascii_alphabetic() || next == '_' {
             let (path, after) = path(rest)?;
+            let is_name =
+                |part: &str| part.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+            if !path.split('.').all(is_name) {
+                return Err(Unsure);
+            }
             found.push(Token::Name(path));
             rest = after;
         } else {
@@ -121,6 +126,9 @@ fn path(text: &str) -> Result<(String, &str), Unsure> {
             .trim_start()
             .strip_prefix(']')
             .ok_or(Unsure)?;
+        if rest.starts_with(|c| is_part(c) && c != '.') {
+            return Err(Unsure);
+        }
     }
 }
 
@@ -209,13 +217,36 @@ impl<T: Iterator<Item = Token>> Reader<'_, T> {
     }
 }
 
-/// Whether GitHub could take the text for something else, such as a number.
-fn is_ambiguous(text: &str) -> bool {
-    text.parse::<f64>().is_ok()
+/// Whether GitHub could take a text from the file for something else, such as a number.
+pub fn is_ambiguous(text: &str) -> bool {
+    number(text).is_some()
         || text.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-' | '+'))
         || ["true", "false"]
             .iter()
             .any(|word| text.eq_ignore_ascii_case(word))
+}
+
+/// The number that GitHub makes of a text to compare it with one. An empty text is 0.
+pub fn number(text: &str) -> Option<f64> {
+    let text = text.trim().to_ascii_lowercase();
+    let with_base = |digits, base| u32::from_str_radix(digits, base).ok().map(f64::from);
+    if text.is_empty() {
+        Some(0.0)
+    } else if let Some(digits) = text.strip_prefix("0x") {
+        with_base(digits, 16)
+    } else if let Some(digits) = text.strip_prefix("0o") {
+        with_base(digits, 8)
+    } else {
+        text.parse().ok()
+    }
+}
+
+/// GitHub doesn't tell upper and lower case apart.
+fn is_same_text(one: &str, two: &str) -> Result<bool, Unsure> {
+    if one != two && !(one.is_ascii() && two.is_ascii()) {
+        return Err(Unsure);
+    }
+    Ok(one.eq_ignore_ascii_case(two))
 }
 
 impl Value {
@@ -223,27 +254,29 @@ impl Value {
         match self {
             Self::Truth(truth) => Ok(*truth),
             Self::Text(text) => Ok(!text.is_empty()),
+            // Not true either way: an empty text, or no value at all.
+            Self::FromFile(text) if text.is_empty() => Ok(false),
             Self::FromFile(text) if is_ambiguous(text) => Err(Unsure),
-            Self::FromFile(text) => Ok(!text.is_empty()),
+            Self::FromFile(_) => Ok(true),
             Self::Labels(_) | Self::Answer => Ok(true),
         }
     }
 
-    /// GitHub doesn't tell upper and lower case apart.
     fn equals(&self, other: &Self) -> Result<bool, Unsure> {
-        let number = |text: &str| text.parse::<f64>().ok();
         match (self, other) {
             (Self::Truth(one), Self::Truth(two)) => Ok(one == two),
-            (Self::Text(one), Self::Text(two)) => Ok(one.eq_ignore_ascii_case(two)),
+            (Self::Text(one), Self::Text(two)) => is_same_text(one, two),
             (Self::FromFile(file), Self::Text(text)) | (Self::Text(text), Self::FromFile(file)) => {
-                let is_same = file.eq_ignore_ascii_case(text);
+                let is_same = is_same_text(file, text)?;
                 if !is_ambiguous(file) {
                     return Ok(is_same);
                 }
                 match (number(file), number(text)) {
                     (Some(_), Some(_)) if is_same => Ok(true),
                     (Some(one), Some(two)) if one != two => Ok(false),
-                    (Some(_), None) if !text.is_empty() => Ok(false),
+                    (Some(_), None) if text.starts_with(|c: char| c.is_ascii_alphabetic()) => {
+                        Ok(false)
+                    }
                     _ => Err(Unsure),
                 }
             }
@@ -253,8 +286,12 @@ impl Value {
 
     fn text(self) -> Result<String, Unsure> {
         match self {
-            Self::Text(text) => Ok(text.to_ascii_lowercase()),
-            Self::FromFile(text) if !is_ambiguous(&text) => Ok(text.to_ascii_lowercase()),
+            Self::Text(text) if text.is_ascii() => Ok(text.to_ascii_lowercase()),
+            Self::FromFile(text)
+                if text.is_ascii() && (text.is_empty() || !is_ambiguous(&text)) =>
+            {
+                Ok(text.to_ascii_lowercase())
+            }
             _ => Err(Unsure),
         }
     }

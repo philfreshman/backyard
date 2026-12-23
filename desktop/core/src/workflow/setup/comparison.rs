@@ -12,7 +12,8 @@ use serde::Serialize;
 use std::ops::RangeInclusive;
 
 /// The parts of a ticked job that may change.
-const CHANGEABLE_KEYS: [&str; 2] = ["needs", "runs-on"];
+const CHANGEABLE_KEYS: [&str; 2] = [NEEDS, "runs-on"];
+const NEEDS: &str = "needs";
 /// Keeps comparing long lists fast. Real ones are far shorter.
 const MAX_COMPARED_LINES: usize = 500;
 
@@ -96,7 +97,7 @@ fn added_job<'a, 'b>(
         [] => Ok(None),
         [job] if Picks::of(old).is_empty() => {
             let has_name = pick_job::free_id(old) == Some(job.id);
-            if !has_name || !pick_job::is_unchanged(job.body, text_below(text, job)) {
+            if !has_name || !pick_job::is_unchanged(job, text_of(text, job)) {
                 refuse(RuleCode::PickJobChanged)
             } else if new.first().is_none_or(|first| first.id != job.id) {
                 refuse(RuleCode::PickNotFirst)
@@ -108,12 +109,10 @@ fn added_job<'a, 'b>(
     }
 }
 
-/// The job without its name. Something behind the name counts too, such as a comment.
-fn text_below<'a>(text: &'a str, job: &Job) -> &'a str {
-    let name = &text[job.start..];
-    let start = job.start + name.find(':').map_or(name.len(), |colon| colon + 1);
-    let end = text::line_end(text, job.body.source.range.end);
-    text.get(start..end).unwrap_or_default()
+/// The lines of the job, from its name on.
+fn text_of<'a>(text: &'a str, job: &Job) -> &'a str {
+    let start = text::line_start(text, job.start);
+    &text[start..text::line_end(text, job.body.source.range.end)]
 }
 
 fn means_the_same_outside_jobs(old: &Node, new: &Node) -> Result<(), BrokenRule> {
@@ -157,15 +156,17 @@ fn same_entries(
         })
 }
 
-/// Compares a ticked job without the parts that [`ticked_job`] judges.
+/// Compares a ticked job without the parts that [`ticked_job`] judges. Only `needs` can be new.
 fn job_means_the_same(old: &Node, new: &Node) -> bool {
-    let fixed = |job: &Node| -> Vec<(Node, Node)> {
-        let is_fixed = |key: &Node| !CHANGEABLE_KEYS.iter().any(|name| key.text() == Some(name));
-        let entries = job.entries().iter();
-        entries.filter(|(key, _)| is_fixed(key)).cloned().collect()
-    };
-    same_entries(&fixed(old), &fixed(new), |_, old, new| {
-        old.means_the_same_as(new)
+    let waits = old.get(NEEDS).is_some();
+    let kept: Vec<(Node, Node)> = new
+        .entries()
+        .iter()
+        .filter(|(key, _)| waits || key.text() != Some(NEEDS))
+        .cloned()
+        .collect();
+    same_entries(old.entries(), &kept, |key, old, new| {
+        CHANGEABLE_KEYS.contains(&key) || old.means_the_same_as(new)
     })
 }
 
@@ -175,13 +176,13 @@ struct Side<'a> {
     lines: Vec<&'a str>,
     /// Whether each line may differ.
     is_free: Vec<bool>,
-    /// The comments in those lines. They must stay.
-    comments: Vec<&'a str>,
+    /// The comments in those lines, with the job and the key they belong to. They must stay.
+    comments: Vec<(&'a str, &'static str, &'a str)>,
 }
 
 impl<'a> Side<'a> {
     /// Refuses a ticked job that shares text or lines with other parts of the file.
-    fn new(text: &'a str, jobs: &[Job], ticked: &[String]) -> Result<Self, BrokenRule> {
+    fn new(text: &'a str, jobs: &[Job<'a>], ticked: &[String]) -> Result<Self, BrokenRule> {
         let lines: Vec<&str> = text.split_inclusive('\n').collect();
         let mut side = Self {
             is_free: vec![false; lines.len()],
@@ -193,14 +194,19 @@ impl<'a> Side<'a> {
             if job.body.source.is_marked || job.body.source.is_flow {
                 return shared();
             }
-            for (key, value) in CHANGEABLE_KEYS.iter().filter_map(|key| job.body.entry(key)) {
+            for name in CHANGEABLE_KEYS {
+                let Some((key, value)) = job.body.entry(name) else {
+                    continue;
+                };
                 let start = key.source.range.start;
                 if value.source.is_marked || !text::starts_its_line(text, start) {
                     return shared();
                 }
                 let end = text::line_end(text, value.source.range.end.max(key.source.range.end));
                 side.free(lines_of(text, start, end));
-                side.comments.extend(comments(text, start, end, value));
+                let comments = comments(text, start, end, value).into_iter();
+                side.comments
+                    .extend(comments.map(|comment| (job.id, name, comment)));
             }
         }
         Ok(side)
@@ -263,7 +269,7 @@ fn comments<'a>(text: &'a str, start: usize, end: usize, node: &Node) -> Vec<&'a
     let mut position = start;
     while let Some(offset) = text[position..end].find('#') {
         let hash = position + offset;
-        if let Some(value) = value_around(node, hash) {
+        if let Some(value) = value_around(text, node, hash) {
             position = value;
             continue;
         }
@@ -277,15 +283,19 @@ fn comments<'a>(text: &'a str, start: usize, end: usize, node: &Node) -> Vec<&'a
 }
 
 /// Where the single value that contains `position` ends.
-fn value_around(node: &Node, position: usize) -> Option<usize> {
+fn value_around(text: &str, node: &Node, position: usize) -> Option<usize> {
     match &node.value {
         yaml::Value::Text(_) => {
-            let range = &node.source.range;
+            let mut range = node.source.range.clone();
+            // A text over several lines starts below its sign, which can have a comment behind it.
+            if text[range.start..].starts_with(['|', '>']) {
+                range.start = text::line_end(text, range.start);
+            }
             range.contains(&position).then_some(range.end)
         }
         _ => {
             let mut children = node.children().into_iter();
-            children.find_map(|child| value_around(child, position))
+            children.find_map(|child| value_around(text, child, position))
         }
     }
 }

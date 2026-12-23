@@ -875,3 +875,21 @@ fn changed_samples_pass_actionlint() {
     let broken = read("no-needs-pick.yml");
     assert_ne!(actionlint(&broken).as_deref(), Some(""));
 }
+
+/// Where the job runs doesn't depend on its matrix, so nobody has to know that.
+#[test]
+fn a_matrix_that_is_only_known_later_does_not_matter_for_a_fixed_runner() {
+    for matrix in [
+        "${{ fromJSON(needs.a.outputs.matrix) }}",
+        "{ v: \"${{ fromJSON('[1, 2]') }}\" }",
+        "{ v: [1], include: \"${{ fromJSON(vars.MORE) }}\" }",
+    ] {
+        let before = with_job(&format!(
+            "    needs: a\n    strategy:\n      matrix: {matrix}\n    runs-on: ubuntu-latest\n    steps: [{{ run: make }}]\n"
+        ));
+        let changed = propose(&before, &["test"]).expect(matrix);
+        assert!(changed
+            .text
+            .contains("    runs-on: ${{ needs.pick.outputs.runner }}\n"));
+    }
+}

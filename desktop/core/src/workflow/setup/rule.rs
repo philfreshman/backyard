@@ -48,7 +48,7 @@ pub enum RuleCode {
     LooksAtAllNeeds,
     /// The answer says about a job that it changed or stayed, and that isn't so.
     WrongReport,
-    /// The answer doesn't say why a chosen job stayed as it was.
+    /// The answer doesn't say why a job changed, or why a chosen one stayed as it was.
     MissingReason,
 }
 
@@ -114,7 +114,7 @@ impl BrokenRule {
             RuleCode::RunsAfterFailures => format!("Because of its `if`, {job} can run although a job before it failed. Without an answer it would have no runner, so it must stay as it was."),
             RuleCode::LooksAtAllNeeds => format!("An expression in {job} looks at all jobs in `needs`, and Backyard's job became one of them. The job must stay as it was."),
             RuleCode::WrongReport => format!("What the answer says about {job} is not what happened in the file."),
-            RuleCode::MissingReason => format!("The answer does not say in `unchanged` why {job} stayed as it was."),
+            RuleCode::MissingReason => format!("The answer gives no reason for {job}. Every job in `changes`, and every chosen job that stays, needs one."),
         }
     }
 }

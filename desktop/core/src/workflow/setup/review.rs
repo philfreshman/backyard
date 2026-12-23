@@ -170,15 +170,22 @@ impl Report<'_> {
         let exists = |id: &str| self.jobs.iter().any(|job| job.id == id);
         let untold = self.changed.iter().map(|job| job.id);
         let mut untold = untold.filter(|id| !changes.iter().any(|change| change.job == *id));
-        let changes = changes.iter().map(|change| change.job.as_str());
+        let told = changes.iter().map(|change| change.job.as_str());
         let unchanged = unchanged.iter().map(|job| job.job.as_str());
-        let wrong = changes
+        let wrong = told
             .filter(|id| !is_changed(id))
             .chain(unchanged.filter(|id| is_changed(id) || !exists(id)))
             .next()
             .or_else(|| untold.next());
-        match wrong {
-            Some(id) => Err(BrokenRule::of_job(RuleCode::WrongReport, id)),
+        if let Some(id) = wrong {
+            return Err(BrokenRule::of_job(RuleCode::WrongReport, id));
+        }
+        let is_empty = |text: &str| plain_sentence(text).is_empty();
+        let unexplained = changes
+            .iter()
+            .find(|change| is_empty(&change.what) || is_empty(&change.why));
+        match unexplained {
+            Some(change) => Err(BrokenRule::of_job(RuleCode::MissingReason, &change.job)),
             None => Ok(()),
         }
     }

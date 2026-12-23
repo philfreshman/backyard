@@ -1,6 +1,6 @@
 //! Backyard's `pick` job: which job it is, and whether it can answer.
 
-use super::expression::{expressions, references};
+use super::expression::{expressions, only_reference, references, whole_expression};
 use super::yaml::Node;
 
 /// The published action. GitHub doesn't tell upper and lower case apart in it.
@@ -40,6 +40,17 @@ pub fn runner_outputs(job: &Node) -> Vec<&str> {
         .filter(|(_, value)| hands_on_runner(value.text().unwrap_or_default(), step_id))
         .filter_map(|(name, _)| name.text())
         .collect()
+}
+
+/// Those of [`runner_outputs`] that are the runner's name and nothing else. Only GitHub can tell what
+/// something made of it results in.
+pub fn plain_runner_outputs(job: &Node) -> Vec<&str> {
+    let value = |output: &str| job.get("outputs")?.get(output)?.text();
+    let is_plain = |output: &&str| {
+        let expression = value(output).and_then(whole_expression);
+        expression.is_some_and(|expression| only_reference(expression, "steps").is_some())
+    };
+    runner_outputs(job).into_iter().filter(is_plain).collect()
 }
 
 fn hands_on_runner(value: &str, step_id: &str) -> bool {

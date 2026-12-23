@@ -484,3 +484,235 @@ fn a_broken_rule_repeats_no_text_from_the_file() {
         assert!(!rule(orders).explain().contains(orders));
     }
 }
+
+const PICK_JOB: &str = "  pick:\n    runs-on: ubuntu-latest\n    permissions:\n      id-token: write # lets the action prove which run is asking\n    outputs:\n      runner: ${{ steps.pick.outputs.runner }}\n    steps:\n      - id: pick\n        uses: philfreshman/backyard-ci@v1\n\n";
+
+/// Whether the job `test` may change from one body to the other, next to an added `pick` job.
+fn test_may_become(before: &str, after: &str) -> Result<(), RuleCode> {
+    let file = |pick: &str, body: &str| {
+        format!("on: push\njobs:\n{pick}  test:\n{body}    steps: [{{ run: make }}]\n")
+    };
+    let answer = answer(&file(PICK_JOB, after), &["pick", "test"]);
+    let reviewed = review(&file("", before), &["test"], answer);
+    reviewed.map(|_| ()).map_err(|rule| rule.code)
+}
+
+/// The same for a new `runs-on` of a job with this matrix.
+fn runner_may_become(matrix: &str, before: &str, after: &str) -> Result<(), RuleCode> {
+    let matrix = format!("    strategy: {{ matrix: {matrix} }}\n");
+    test_may_become(
+        &format!("{matrix}    runs-on: {before}\n"),
+        &format!("{matrix}    needs: pick\n    runs-on: {after}\n"),
+    )
+}
+
+/// Each of these would send a job for macOS to the user's machine, or break the file, because GitHub
+/// reads it in another way than it looks.
+#[test]
+fn a_new_runner_is_refused_where_github_could_read_it_differently() {
+    const OS: &str = "${{ matrix.os }}";
+    const TWO: &str = "{ os: [ubuntu-20.04, macos-13] }";
+    let chosen = |by: &str| {
+        format!("${{{{ ({by} || matrix.os == 'ubuntu-20.04') && needs.pick.outputs.runner || matrix.os }}}}")
+    };
+    for (matrix, before, after) in [
+        // A missing value is 0 for GitHub when it is compared with a text for a number.
+        (TWO, OS, chosen("matrix.none == '0'").as_str()),
+        ("{ os: [ubuntu-20.04, macos-13], v: [~] }", OS, &chosen("matrix.v == '0'")),
+        // Spaces around a number don't matter, and it can be written in base 16.
+        ("{ os: [ubuntu-20.04, macos-13], v: [4], x: [' 4 '] }", OS, &chosen("matrix.v == ' 4 '")),
+        ("{ os: [ubuntu-20.04, macos-13], v: [4], x: ['0x4'] }", OS, &chosen("matrix.v == '0x4'")),
+        // Upper and lower case are the same outside of English too.
+        ("{ os: [ubuntu-20.04, macos-13], v: [é], x: [É] }", OS, &chosen("matrix.v == 'É'")),
+        ("{ os: [ubuntu-20.04, macos-13], v: [é], x: [É] }", OS, &chosen("contains(matrix.v, 'É')")),
+        // No expressions that GitHub can read.
+        (TWO, OS, "${{ matrix['os']none == '' && matrix.os == 'ubuntu-20.04' && needs.pick.outputs.runner || matrix.os }}"),
+        (TWO, OS, "${{ matrix..none == '' && matrix.os == 'ubuntu-20.04' && needs.pick.outputs.runner || matrix.os }}"),
+        (TWO, OS, "${{ matrix.os.0 == '' && matrix.os == 'ubuntu-20.04' && needs.pick.outputs.runner || matrix.os }}"),
+        // The entry isn't about the variant with the number 22, so that one stays on macOS.
+        (
+            "{ v: [22], include: [{ v: '22', os: ubuntu-latest }] }",
+            "${{ matrix.os || 'macos-latest' }}",
+            "${{ needs.pick.outputs.runner }}",
+        ),
+        // It is the same number.
+        (
+            "{ v: [22.1], os: [ubuntu-latest], exclude: [{ v: 22.10 }], include: [{ os: macos-latest, v: 3 }] }",
+            OS,
+            "${{ matrix.os == 'ubuntu-latest' && needs.pick.outputs.runner || matrix.os }}",
+        ),
+        // The last entry counts.
+        (
+            "{ v: [1], include: [{ OS: ubuntu-latest }, { os: macos-latest }] }",
+            OS,
+            "${{ needs.pick.outputs.runner }}",
+        ),
+        // A list of labels can't stand in another list, and spaces are part of a label.
+        (
+            "{ os: [ubuntu-latest, [self-hosted, big]], v: [1] }",
+            OS,
+            "[\"${{ matrix.os == 'ubuntu-latest' && needs.pick.outputs.runner || matrix.os }}\"]",
+        ),
+        ("{ os: [ubuntu-latest] }", OS, "' ${{ needs.pick.outputs.runner }}'"),
+    ] {
+        assert_eq!(
+            runner_may_become(matrix, before, after),
+            Err(RuleCode::RunnerChanged),
+            "{matrix}: {after}"
+        );
+    }
+}
+
+/// The user would commit a change that does nothing.
+#[test]
+fn a_runner_that_never_becomes_the_answer_is_no_move() {
+    let never = "${{ matrix.os == 'ubuntu' && needs.pick.outputs.runner || matrix.os }}";
+    assert_eq!(
+        runner_may_become(
+            "{ os: [ubuntu-latest, macos-latest] }",
+            "${{ matrix.os }}",
+            never
+        ),
+        Err(RuleCode::RunnerChanged)
+    );
+}
+
+#[test]
+fn a_job_waits_for_the_added_one_once_and_by_its_name() {
+    for needs in ["[pick, pick]", "PICK", "[pick, Pick]"] {
+        assert_eq!(
+            test_may_become(
+                "    runs-on: ubuntu-latest\n",
+                &format!("    needs: {needs}\n    runs-on: ${{{{ needs.pick.outputs.runner }}}}\n"),
+            ),
+            Err(RuleCode::NeedsChanged),
+            "{needs}"
+        );
+    }
+}
+
+#[test]
+fn a_job_does_not_wait_twice_for_a_pick_job_that_was_there() {
+    let file = |body: &str| {
+        format!("on: push\njobs:\n{PICK_JOB}  test:\n{body}    steps: [{{ run: make }}]\n")
+    };
+    let before = file("    needs: pick\n    runs-on: ubuntu-latest\n");
+    let after = file("    needs: [pick, pick]\n    runs-on: ${{ needs.pick.outputs.runner }}\n");
+    let refused = review(&before, &["test"], answer(&after, &["test"])).unwrap_err();
+    assert_eq!(refused.code, RuleCode::NeedsChanged);
+}
+
+/// `pick` can have more outputs than the one that names the runner.
+#[test]
+fn only_an_output_that_is_the_runner_counts_as_the_answer() {
+    let pick = PICK_JOB.replace(
+        "    steps:\n",
+        "      is-here: ${{ steps.pick.outputs.runner != 'ubuntu-latest' }}\n    steps:\n",
+    );
+    let file = |body: &str| {
+        format!("on: push\njobs:\n{pick}  test:\n{body}    steps: [{{ run: make }}]\n")
+    };
+    let before = file("    runs-on: ubuntu-latest\n");
+    let becomes = |output: &str| {
+        let after = file(&format!(
+            "    needs: pick\n    runs-on: ${{{{ needs.pick.outputs.{output} }}}}\n"
+        ));
+        review(&before, &["test"], answer(&after, &["test"])).map_err(|rule| rule.code)
+    };
+    assert!(becomes("runner").is_ok());
+    assert_eq!(becomes("is-here").unwrap_err(), RuleCode::RunnerChanged);
+}
+
+#[test]
+fn comments_stay_where_they_were() {
+    // In the first line of a text over several lines.
+    assert_eq!(
+        test_may_become(
+            "    runs-on: >- # fast\n      ubuntu-latest\n",
+            "    needs: pick\n    runs-on: ${{ needs.pick.outputs.runner }}\n",
+        ),
+        Err(RuleCode::CommentsChanged)
+    );
+    // From one key to the other.
+    assert_eq!(
+        test_may_become(
+            "    needs: [] # quick\n    runs-on: ubuntu-latest\n",
+            "    needs: [pick]\n    runs-on: ${{ needs.pick.outputs.runner }} # quick\n",
+        ),
+        Err(RuleCode::CommentsChanged)
+    );
+    // From one job to the other.
+    let file = |one: &str, two: &str| {
+        let job =
+            |id: &str, runs_on: &str| format!("  {id}:\n{runs_on}\n    steps: [{{ run: make }}]\n");
+        format!("on: push\njobs:\n{}{}", job("a", one), job("b", two))
+    };
+    let asks = "    needs: pick\n    runs-on: ${{ needs.pick.outputs.runner }}";
+    let before = file(
+        "    runs-on: ubuntu-latest # quick",
+        "    runs-on: ubuntu-latest",
+    );
+    let after = file(asks, &format!("{asks} # quick"));
+    let after = after.replace("jobs:\n", &format!("jobs:\n{PICK_JOB}"));
+    let refused = review(&before, &["a", "b"], answer(&after, &["pick", "a", "b"])).unwrap_err();
+    assert_eq!(refused.code, RuleCode::CommentsChanged);
+}
+
+/// A comment above `runs-on` would then stand above something else.
+#[test]
+fn the_parts_of_a_job_keep_their_order() {
+    assert_eq!(
+        test_may_become(
+            "    # The big ones are slower.\n    runs-on: ubuntu-latest\n    env: { A: b }\n",
+            "    # The big ones are slower.\n    env: { A: b }\n    needs: pick\n    runs-on: ${{ needs.pick.outputs.runner }}\n",
+        ),
+        Err(RuleCode::TooMuchChanged)
+    );
+}
+
+#[test]
+fn the_name_of_the_added_job_is_written_as_in_the_docs() {
+    let after = proposal("several-systems.yml");
+    for name in ["'pick':", "\"pick\":", "&a pick:", "!!str pick:", "pick :"] {
+        let named = after.replacen("  pick:\n", &format!("  {name}\n"), 1);
+        assert_eq!(broken(&named), RuleCode::PickJobChanged, "{name}");
+    }
+    let hidden = after.replacen("which run is asking", "which run is asking\u{3000}", 1);
+    assert_eq!(broken(&hidden), RuleCode::PickJobChanged);
+}
+
+#[test]
+fn every_change_needs_a_reason() {
+    let after = proposal("several-systems.yml");
+    let mut answer = answer(&after, &["pick", "test"]);
+    answer.changes[1].why = " \u{200b}".into();
+    let refused = review(&workflow("several-systems.yml"), &["test"], answer).unwrap_err();
+    assert_eq!(refused.code, RuleCode::MissingReason);
+    assert_eq!(refused.job.as_deref(), Some("test"));
+}
+
+/// Claude is offered for these, so an answer must be able to pass.
+#[test]
+fn runners_that_the_fixed_rules_cannot_read_can_move() {
+    let several = "    strategy: { matrix: { os: [ubuntu, macos, windows] } }\n";
+    let some = "    strategy: { matrix: { include: [{ v: 1 }, { v: 2, os: macos-latest }] } }\n";
+    for (before, after) in [
+        (
+            format!("{several}    runs-on: ${{{{ matrix.os }}}}-latest\n"),
+            format!("{several}    needs: pick\n    runs-on: ${{{{ matrix.os == 'ubuntu' && needs.pick.outputs.runner || matrix.os == 'macos' && 'macos-latest' || 'windows-latest' }}}}\n"),
+        ),
+        (
+            format!("{some}    runs-on: ${{{{ matrix.os || 'ubuntu-latest' }}}}\n"),
+            format!("{some}    needs: pick\n    runs-on: ${{{{ matrix.os || needs.pick.outputs.runner }}}}\n"),
+        ),
+        // Half of the change is there already.
+        (
+            format!("{some}    needs: pick\n    runs-on: ${{{{ matrix.os || 'ubuntu-latest' }}}}\n"),
+            format!("{some}    needs: pick\n    runs-on: ${{{{ matrix.os || needs.pick.outputs.runner }}}}\n"),
+        ),
+    ] {
+        let file = format!("on: push\njobs:\n  test:\n{before}    steps: [{{ run: make }}]\n");
+        assert!(claude_can_try(&file, &["test".into()]), "{before}");
+        assert_eq!(test_may_become(&before, &after), Ok(()), "{after}");
+    }
+}
