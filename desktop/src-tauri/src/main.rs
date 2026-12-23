@@ -793,7 +793,7 @@ fn main() {
             }
 
             #[cfg(any(windows, target_os = "linux"))]
-            if let Err(error) = app.deep_link().register_all() {
+            if let Err(error) = register_links(handle) {
                 eprintln!("could not register the backyard-ci:// scheme: {error}");
             }
             let deep_links = handle.clone();
@@ -862,6 +862,20 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running backyard-ci");
+}
+
+/// Makes the system open `backyard-ci://` links with this app.
+#[cfg(any(windows, target_os = "linux"))]
+fn register_links(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    app.deep_link().register_all()?;
+    #[cfg(target_os = "linux")]
+    if let Some(program) = std::env::current_exe()?.file_name() {
+        // Where the plugin has just written it.
+        let name = format!("{}-handler.desktop", program.to_string_lossy());
+        let file = app.path().data_dir()?.join("applications").join(name);
+        backyard_core::link_handler::remove_needless_quotes(&file)?;
+    }
+    Ok(())
 }
 
 /// Starts looking for updates, unless this app can't be updated.

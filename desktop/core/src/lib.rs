@@ -15,6 +15,7 @@ pub mod image_download;
 pub mod images;
 pub mod install;
 pub mod json_file;
+pub mod link_handler;
 pub mod linking;
 pub mod links;
 pub mod messages;
