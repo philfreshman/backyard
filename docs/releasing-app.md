@@ -41,6 +41,9 @@ git push --delete origin v0.1.0
 git tag -d v0.1.0
 ```
 
+From then on, a run that built the old commit refuses to publish, even when it is still busy or you
+re-run it.
+
 Before a release, [`mac-installer.yml`](../.github/workflows/mac-installer.yml) builds both
 installers without signing them, on every change to the app. Both workflows run
 `desktop/scripts/check-mac-installer.sh`, which opens the installer and checks that the app is for
@@ -53,6 +56,9 @@ The secrets belong in the repository's `release` environment, not in the reposit
 Only runs for a tag that starts with `v` can use that environment, so a pull request never sees
 them.
 
+You need a paid membership of the [Apple Developer Program](https://developer.apple.com/programs/).
+Run the `gh` commands below in a checkout of this repository, signed in with `gh auth login`.
+
 | Secret                       | What it is                                                   |
 | ---------------------------- | ------------------------------------------------------------ |
 | `APPLE_CERTIFICATE`          | The Developer ID certificate with its private key, as base64 |
@@ -64,13 +70,15 @@ them.
 ### The certificate
 
 It proves the app comes from you. Only the account holder of the Apple Developer account can create
-it.
+it. If Keychain Access › **My Certificates** already shows a **Developer ID Application**
+certificate that is still valid, for example from another app, use that one and start at step 4.
 
 1. In **Keychain Access**, choose **Certificate Assistant › Request a Certificate From a Certificate
    Authority**, enter your email address, choose **Saved to disk** and save the file.
 2. In [Certificates, IDs & Profiles](https://developer.apple.com/account/resources/certificates/list),
    add a certificate of the type **Developer ID Application** and upload that file. Other types,
-   such as Apple Development, don't work for downloads.
+   such as Apple Development, don't work for downloads. If Apple asks for an intermediary, choose
+   **G2 Sub-CA**: the previous one expires on February 1, 2027.
 3. Download the certificate and open it, so it lands in your login keychain.
 4. In Keychain Access › **My Certificates**, right-click **Developer ID Application: …**, choose
    **Export**, save it as `certificate.p12` and choose a password. Export only this one
@@ -87,8 +95,10 @@ it.
 The workflow uses it to send the app to Apple's check.
 
 1. In App Store Connect, open
-   [Users and Access › Integrations](https://appstoreconnect.apple.com/access/integrations/api) and
-   add a **team key** with the **Developer** role. An individual key doesn't work here.
+   [Users and Access › Integrations](https://appstoreconnect.apple.com/access/integrations/api). The
+   first time, the account holder has to choose **Request Access** there and wait for Apple to
+   approve it. Then add a **team key** with the **Developer** role. An individual key doesn't work
+   here.
 2. Copy the **Issuer ID** above the list and the **Key ID** of the new key.
 3. Download the key (`AuthKey_….p8`). Apple offers the download only once.
 4. Add the three secrets. The first two commands ask for the value:
