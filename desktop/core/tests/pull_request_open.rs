@@ -8,7 +8,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde_json::{json, Value};
 use support::{Github, NOW};
-use wiremock::matchers::{method, path, path_regex};
+use wiremock::matchers::{method, path, path_regex, query_param};
 use wiremock::{Mock, ResponseTemplate};
 
 const WORKFLOW: &str =
@@ -217,6 +217,7 @@ async fn shows_the_pull_request_that_is_already_open_on_a_second_click() {
         .await;
     repository_on(&github).await;
     has_branch(&github, 9, "new-tree", "an-older-commit").await;
+    pull_request_changes(&github, &["ci.yml"], &shown_text()).await;
 
     let answer = open(&github).await;
 
@@ -232,6 +233,52 @@ async fn shows_the_pull_request_that_is_already_open_on_a_second_click() {
         !changes.contains(REFS) && !changes.contains(PULLS),
         "{changes}"
     );
+}
+
+/// Pull request 7 from the app's earlier branch changes these workflows, and ci.yml to `text`.
+async fn pull_request_changes(github: &Github, files: &[&str], text: &str) {
+    let changed: Vec<_> = files
+        .iter()
+        .map(|name| json!({ "filename": format!(".github/workflows/{name}") }))
+        .collect();
+    github
+        .answers("GET", &format!("{PULLS}/7/files"), 200, json!(changed))
+        .await;
+    Mock::given(path(FILE))
+        .and(query_param("ref", "earlier-commit"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(file(text)))
+        .with_priority(1)
+        .mount(&github.server)
+        .await;
+}
+
+#[tokio::test]
+async fn does_not_pass_off_a_pull_request_that_was_changed_for_the_one_shown() {
+    let evil = shown_text().replace("make", "make evil");
+    for (files, text) in [
+        (vec!["ci.yml"], evil),
+        (vec!["ci.yml", "other.yml"], shown_text()),
+    ] {
+        let github = Github::start().await;
+        github
+            .now_answers("GET", PULLS, 200, json!([{ "number": 7 }]))
+            .await;
+        repository_on(&github).await;
+        has_branch(&github, 1, "other-tree", "head-commit").await;
+        pull_request_changes(&github, &files, &text).await;
+
+        let answer = open(&github).await;
+
+        assert_eq!(
+            answer,
+            PullRequestAnswer::Opened {
+                number: 12,
+                is_new: true
+            }
+        );
+        let branch = new_branch(&github).await;
+        assert!(branch.ends_with("-2"), "{branch}");
+    }
 }
 
 #[tokio::test]

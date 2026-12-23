@@ -105,7 +105,7 @@ async fn open_in(
     choice: &WorkflowChoice,
     version: &str,
 ) -> Result<PullRequestAnswer, Stop> {
-    let path = [WORKFLOW_FOLDER[0], WORKFLOW_FOLDER[1], &choice.file];
+    let path = path_of(choice);
     let base = base_commit(github, repository).await?;
     let current = match github.file(&path, &base.sha).await {
         Err(ApiError::NotFound) => return Err(refused(RefusalReason::FileGone).into()),
@@ -148,6 +148,10 @@ async fn open_in(
     })
 }
 
+fn path_of(choice: &WorkflowChoice) -> [&str; 3] {
+    [WORKFLOW_FOLDER[0], WORKFLOW_FOLDER[1], &choice.file]
+}
+
 fn refused(reason: RefusalReason) -> PullRequestRefusal {
     PullRequestRefusal::new(reason)
 }
@@ -186,7 +190,10 @@ async fn find_branch(
             return Ok(Spot::Free(name));
         };
         if let Some(found) = github.open_pull_request(repository, &name).await? {
-            return Ok(Spot::HasPullRequest(found));
+            if has_only_this_change(github, found, &head, choice, text).await? {
+                return Ok(Spot::HasPullRequest(found));
+            }
+            continue;
         }
         let commit = github.commit(&head).await?;
         let is_same_change = commit.tree.sha == tree
@@ -196,6 +203,25 @@ async fn find_branch(
         }
     }
     Err(refused(RefusalReason::NoFreeBranch).into())
+}
+
+/// Anyone who can write to the repository may have pushed something else to the branch since.
+async fn has_only_this_change(
+    github: &RepositoryApi<'_>,
+    pull_request: PullRequest,
+    head: &str,
+    choice: &WorkflowChoice,
+    text: &str,
+) -> ApiResult<bool> {
+    let path = path_of(choice);
+    if github.changed_files(pull_request).await? != [path.join("/")] {
+        return Ok(false);
+    }
+    match github.file(&path, head).await {
+        // The pull request deletes it.
+        Err(ApiError::NotFound) => Ok(false),
+        file => Ok(file? == text),
+    }
 }
 
 fn branch_name(file: &str, text: &str, number: usize) -> String {

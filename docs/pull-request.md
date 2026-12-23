@@ -46,6 +46,7 @@ run **on your machine** before you merge. With another account they run on GitHu
 | --------------------------------------------------------- | ---------------------------------------------------------------- |
 | The file changed on GitHub since you saw the change       | Opens nothing and shows the change for the new file              |
 | You click again, or the pull request is open already      | Shows that pull request                                          |
+| That pull request has something else in it by now         | Leaves it alone and opens a new one                              |
 | A branch from an earlier try has exactly this change      | Uses it                                                          |
 | A branch with that name has something else                | Leaves it alone and takes the next name, up to five              |
 | The App isn't installed, or an owner hasn't approved it   | Says so and opens the page where you choose repositories         |
