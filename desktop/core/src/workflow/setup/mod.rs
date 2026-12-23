@@ -17,6 +17,7 @@ mod rule;
 mod text;
 mod ticked_job;
 
+use super::blockers::job_blockers;
 use super::jobs::{Job, Picks};
 use super::verdict::{JobCheck, Placement, ProblemCode, SetupState, WorkflowCheck};
 use super::yaml::Node;
@@ -260,7 +261,8 @@ impl<'a> File<'a> {
             let job = problem.job.as_deref().unwrap_or_default();
             match problem.code {
                 ProblemCode::NoPickJob | ProblemCode::NobodyAsksPick => false,
-                ProblemCode::UnknownNeed | ProblemCode::CircularNeeds => true,
+                ProblemCode::UnknownNeed => problem.detail.as_ref() != Some(&self.answer.job),
+                ProblemCode::CircularNeeds => true,
                 _ if ticked.iter().any(|id| id == job) => false,
                 // Nobody expects it of the others once one job asks.
                 ProblemCode::FixedRunsOn => !nobody_asks || waits_for_pick(job),
@@ -282,8 +284,11 @@ impl<'a> File<'a> {
     }
 
     fn can_run_here(&self, job: &Job) -> bool {
+        let picks = Picks::of(&self.jobs);
         self.check_of(job)
             .is_some_and(|check| check.blockers.is_empty())
+            // The check doesn't work out every expression.
+            || job_blockers(job.body, &picks).is_empty() && moves::can_move(job, &picks)
     }
 
     /// Whether the job already goes where `pick` says, with nothing left to fix.

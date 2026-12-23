@@ -170,6 +170,7 @@ pub struct Picks<'a> {
 struct Pick<'a> {
     id: &'a str,
     runner_outputs: Vec<&'a str>,
+    plain_outputs: Vec<&'a str>,
 }
 
 impl<'a> Picks<'a> {
@@ -180,6 +181,7 @@ impl<'a> Picks<'a> {
             .map(|job| Pick {
                 id: job.id,
                 runner_outputs: pick::runner_outputs(job.body),
+                plain_outputs: pick::plain_runner_outputs(job.body),
             })
             .collect();
         Self { picks }
@@ -187,6 +189,10 @@ impl<'a> Picks<'a> {
 
     pub fn is_empty(&self) -> bool {
         self.picks.is_empty()
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = &'a str> + '_ {
+        self.picks.iter().map(|pick| pick.id)
     }
 
     pub fn contains(&self, id: &str) -> bool {
@@ -232,7 +238,7 @@ impl<'a> Picks<'a> {
     pub fn answer_at(&self, path: &str) -> bool {
         let [(id, output)] = job_outputs(path).try_into().unwrap_or_default();
         let names_runner = |pick: &Pick| {
-            let mut names = pick.runner_outputs.iter();
+            let mut names = pick.plain_outputs.iter();
             names.any(|name| name.eq_ignore_ascii_case(&output))
         };
         self.find(&id).is_some_and(names_runner)

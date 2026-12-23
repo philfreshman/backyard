@@ -1,5 +1,6 @@
 //! The jobs that a matrix stands for, as GitHub works them out.
 
+use super::evaluate::{is_ambiguous, number};
 use super::expression::expressions;
 use super::yaml::{Node, Value};
 
@@ -21,7 +22,8 @@ impl<'a> Variant<'a> {
     }
 
     fn set(&mut self, key: &'a str, value: &'a Node) {
-        self.values.retain(|(name, _)| *name != key);
+        self.values
+            .retain(|(name, _)| !name.eq_ignore_ascii_case(key));
         self.values.push((key, value));
     }
 
@@ -31,10 +33,36 @@ impl<'a> Variant<'a> {
         variant
     }
 
-    fn has(&self, key: &str, value: &Node) -> bool {
-        self.get(key)
-            .is_some_and(|own| own.means_the_same_as(value))
+    /// Whether it has all of these values. None if GitHub could see that differently.
+    fn has<'b>(&self, values: impl Iterator<Item = &'b (&'b str, &'b Node)>) -> Option<bool> {
+        let mut has_all = Some(true);
+        for (key, value) in values {
+            match self.get(key).and_then(|own| is_same(own, value)) {
+                Some(true) => {}
+                Some(false) => return Some(false),
+                None => has_all = None,
+            }
+        }
+        has_all
     }
+}
+
+/// For GitHub the number 22 isn't the text `'22'`, but it is the number 22.0.
+fn is_same(one: &Node, two: &Node) -> Option<bool> {
+    let (one_text, two_text) = match (&one.value, &two.value) {
+        (Value::Text(one), Value::Text(two)) => (one, two),
+        (Value::Text(_), _) | (_, Value::Text(_)) => return Some(false),
+        _ => return None,
+    };
+    if one_text == two_text {
+        let is_same_kind = one.source.is_quoted == two.source.is_quoted || !is_ambiguous(one_text);
+        return is_same_kind.then_some(true);
+    }
+    let numbers = number(one_text).zip(number(two_text));
+    let could_be_same = one_text.eq_ignore_ascii_case(two_text)
+        || !(one_text.is_ascii() && two_text.is_ascii())
+        || numbers.is_some_and(|(one, two)| one == two);
+    (!could_be_same).then_some(false)
 }
 
 /// Every variant of a job; a single one without values if it has no matrix. None if the file doesn't
@@ -75,7 +103,13 @@ pub fn variants(job: &Node) -> Option<Vec<Variant<'_>>> {
     if let Some(excluded) = matrix.get("exclude") {
         for entry in list(excluded)? {
             let values = pairs(entry)?;
-            variants.retain(|variant| !values.iter().all(|(key, value)| variant.has(key, value)));
+            let mut kept = vec![];
+            for variant in variants {
+                if !variant.has(values.iter())? {
+                    kept.push(variant);
+                }
+            }
+            variants = kept;
         }
     }
     if let Some(included) = matrix.get("include") {
@@ -97,8 +131,7 @@ fn include<'a>(
         let is_axis = |key: &str| axes.iter().any(|(axis, _)| axis.eq_ignore_ascii_case(key));
         let mut is_added = false;
         for variant in &mut variants[..from_axes] {
-            let mut own = values.iter().filter(|(key, _)| is_axis(key));
-            if own.all(|(key, value)| variant.has(key, value)) {
+            if variant.has(values.iter().filter(|(key, _)| is_axis(key)))? {
                 values
                     .iter()
                     .for_each(|(key, value)| variant.set(key, value));

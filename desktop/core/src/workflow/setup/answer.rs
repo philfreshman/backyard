@@ -47,8 +47,7 @@ impl Answer {
     }
 
     fn of_existing_job(job: &Job, check: &WorkflowCheck) -> Result<Self, Refusal> {
-        let mut outputs = pick::runner_outputs(job.body).into_iter();
-        let output = outputs.find(|output| is_plain_answer(job, output));
+        let output = pick::plain_runner_outputs(job.body).into_iter().next();
         let problems = problems_of(check, job.id);
         let Some(output) = output.filter(|_| problems.is_empty()) else {
             let refusal = Refusal::of_job(RefusalCode::PickNeedsFix, job);
@@ -90,16 +89,6 @@ pub fn name_taken(jobs: &[Job]) -> Option<Refusal> {
     let namesake = |job: &&Job| job.id.eq_ignore_ascii_case(DEFAULT_PICK_ID);
     let job = jobs.iter().find(namesake)?;
     Some(Refusal::of_job(RefusalCode::NameTaken, job))
-}
-
-/// Whether the output is the runner's name and nothing else. The workflow check also accepts
-/// something made of it, as only GitHub can tell what that results in.
-fn is_plain_answer(pick: &Job, output: &str) -> bool {
-    let value = pick.body.get("outputs").and_then(|all| all.get(output));
-    value
-        .and_then(Node::text)
-        .and_then(whole_expression)
-        .is_some_and(|expression| only_reference(expression, "steps").is_some())
 }
 
 /// Whether jobs that wait for `pick` may be skipped with it, or go on although it has no answer.
