@@ -13,7 +13,7 @@ use backyard_core::device_key;
 use backyard_core::engine::{self, EngineChoice, EngineId, EngineKind, EngineStatus, Platform};
 use backyard_core::engine_start::{self, EngineOption};
 use backyard_core::executor::{self, DockerContainers, Engine};
-use backyard_core::github_page::RepositoryPage;
+use backyard_core::github_page::{AccessPage, RepositoryPage};
 use backyard_core::guide::{ChosenRepository, Guide, GuideSnapshot, GuideView};
 use backyard_core::images::{
     self, DockerImages, Ensured, ImageCache, Prefetcher, Pruned, PulledImagesFile,
@@ -21,6 +21,9 @@ use backyard_core::images::{
 use backyard_core::install::InstallFlow;
 use backyard_core::linking::Linker;
 use backyard_core::links::{LinkedInstallation, LinksFile};
+use backyard_core::pull_request::{
+    Endpoints, PullRequestAccess, PullRequestAnswer, PullRequests, SignInEnd,
+};
 use backyard_core::runner_version::{RunnerVersions, LATEST_RELEASE_URL};
 use backyard_core::settings::{Settings, SettingsFile};
 use backyard_core::worker_client::{WorkerClient, DEFAULT_WORKER_URL};
@@ -42,8 +45,16 @@ use url::Url;
 /// Backyard CI: the plain name Backyard is reserved for the `backyard` account.
 const DEFAULT_APP_SLUG: &str = "backyard-ci";
 
+/// The client ID of the second GitHub App, which opens pull requests. It is no secret. Empty until
+/// that App is registered (docs/github-app.md); until then the window doesn't offer pull requests.
+const PULL_REQUEST_CLIENT_ID: &str = "";
+/// The URL name of that App.
+const PULL_REQUEST_APP_SLUG: &str = "backyard-ci-pull-requests";
+
 struct AppState {
     linker: Linker,
+    pull_requests: PullRequests,
+    pull_request_app_slug: String,
     device_id: String,
     status: watch::Receiver<ConnectionStatus>,
     settings: Mutex<SettingsFile>,
@@ -253,6 +264,80 @@ async fn edit_workflow_on_github(
         },
         |url| open_in_browser(&app, url),
     )
+}
+
+/// Whether the app can open pull requests, and as whom.
+#[tauri::command]
+async fn pull_request_access(state: State<'_, AppState>) -> Result<PullRequestAccess, String> {
+    Ok(state.pull_requests.access().await)
+}
+
+/// Returns the code that the user types on GitHub. The tokens that follow never reach the window.
+#[tauri::command]
+async fn start_pull_request_sign_in(state: State<'_, AppState>) -> Result<String, String> {
+    let sign_in = state.pull_requests.sign_in().map_err(|e| e.to_string())?;
+    sign_in.start().await.map_err(|e| e.to_string())
+}
+
+/// Ends when the user has typed the code on GitHub, or gave up.
+#[tauri::command]
+async fn finish_pull_request_sign_in(state: State<'_, AppState>) -> Result<SignInEnd, String> {
+    let sign_in = state.pull_requests.sign_in().map_err(|e| e.to_string())?;
+    sign_in.finish(now_ms).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cancel_pull_request_sign_in(state: State<'_, AppState>) {
+    if let Ok(sign_in) = state.pull_requests.sign_in() {
+        sign_in.cancel();
+    }
+}
+
+/// Copies the code of the sign-in and opens the page where GitHub asks for it.
+#[tauri::command]
+fn enter_code_on_github(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    code: String,
+) -> Result<(), String> {
+    // The window shows the code as well, so the user can type it if this fails.
+    let _ = app.clipboard().write_text(code);
+    let page = AccessPage::EnterCode.url(&state.pull_request_app_slug);
+    open_in_browser(&app, page.as_str())
+}
+
+#[tauri::command]
+fn open_access_page(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    page: AccessPage,
+) -> Result<(), String> {
+    open_in_browser(&app, page.url(&state.pull_request_app_slug).as_str())
+}
+
+/// Opens a pull request with the change the user saw for `version`.
+#[tauri::command]
+async fn open_pull_request(
+    state: State<'_, AppState>,
+    choice: WorkflowChoice,
+    version: String,
+) -> Result<PullRequestAnswer, String> {
+    state
+        .linker
+        .require_linked(&choice)
+        .map_err(|e| e.to_string())?;
+    state
+        .pull_requests
+        .open(&choice, &version, now_ms())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Forgets the tokens. Returns whether GitHub revoked them too.
+#[tauri::command]
+async fn sign_out_of_pull_requests(state: State<'_, AppState>) -> Result<bool, String> {
+    let sign_in = state.pull_requests.sign_in().map_err(|e| e.to_string())?;
+    sign_in.sign_out().await.map_err(|e| e.to_string())
 }
 
 /// The engines found on this machine, the chosen one, and whether it answers.
@@ -514,6 +599,11 @@ fn detect_engines() -> Vec<engine::DetectedEngine> {
     engine::detect(&Platform::current(), |socket| Path::new(socket).exists())
 }
 
+/// A value from the environment, for trying the app with another worker or App.
+fn setting(name: &str, default: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| default.into())
+}
+
 fn main() {
     tauri::Builder::default()
         // First, so a deep link opened while the app runs reaches the running instance.
@@ -525,13 +615,16 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let handle = app.handle();
-            let key = Arc::new(device_key::load_or_create(&keychain::Keychain::open()?)?);
-            let worker_url = Url::parse(
-                &std::env::var("BACKYARD_CI_WORKER_URL")
-                    .unwrap_or_else(|_| DEFAULT_WORKER_URL.into()),
-            )?;
-            let app_slug =
-                std::env::var("BACKYARD_CI_APP_SLUG").unwrap_or_else(|_| DEFAULT_APP_SLUG.into());
+            let key = Arc::new(device_key::load_or_create(
+                &keychain::Keychain::device_key()?,
+            )?);
+            let worker_url = Url::parse(&setting("BACKYARD_CI_WORKER_URL", DEFAULT_WORKER_URL))?;
+            let app_slug = setting("BACKYARD_CI_APP_SLUG", DEFAULT_APP_SLUG);
+            let pull_requests = PullRequests::new(
+                &setting("BACKYARD_CI_PULL_REQUEST_CLIENT_ID", PULL_REQUEST_CLIENT_ID),
+                Endpoints::default(),
+                Arc::new(keychain::Keychain::pull_request_tokens()?),
+            );
             let data_dir = app.path().app_data_dir()?;
             let links = LinksFile::new(data_dir.join("links.json"));
             let settings = SettingsFile::new(data_dir.join("settings.json"));
@@ -548,6 +641,11 @@ fn main() {
             let connect_now = Arc::new(Notify::new());
             app.manage(AppState {
                 linker: Linker::new(key.clone(), worker, InstallFlow::new(app_slug), links),
+                pull_requests,
+                pull_request_app_slug: setting(
+                    "BACKYARD_CI_PULL_REQUEST_APP_SLUG",
+                    PULL_REQUEST_APP_SLUG,
+                ),
                 device_id: key.device_id(),
                 status: status.clone(),
                 settings: Mutex::new(settings),
@@ -601,6 +699,14 @@ fn main() {
             check_workflows,
             propose_workflow,
             edit_workflow_on_github,
+            pull_request_access,
+            start_pull_request_sign_in,
+            finish_pull_request_sign_in,
+            cancel_pull_request_sign_in,
+            enter_code_on_github,
+            open_access_page,
+            open_pull_request,
+            sign_out_of_pull_requests,
             engine_status,
             set_engine,
             set_repository_image,
