@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { JobCheck, RepositoryCheck, WorkflowCheck, WorkflowProblem } from "../src/api";
 import { WorkflowChecks } from "../src/workflows";
 
+type Check = ConstructorParameters<typeof WorkflowChecks>[0]["checkWorkflows"];
+
 const problem = (overrides: Partial<WorkflowProblem>): WorkflowProblem => ({
   code: "no_pick_job",
   job: null,
@@ -21,14 +23,24 @@ const job = (id: string, overrides: Partial<JobCheck> = {}): JobCheck => ({
 
 const oneFile = (check: Partial<WorkflowCheck>, name = "ci.yml"): RepositoryCheck => {
   const checked: WorkflowCheck = { state: "ready", problems: [], jobs: [], ...check };
-  return { state: checked.state, workflows: [{ name, outcome: { checked } }] };
+  return { state: checked.state, workflows: [{ name, outcome: { checked }, setup: null }] };
+};
+
+/** The checks of an app that can check, but isn't asked for a proposal. */
+const checksWith = (checkWorkflows: Check) => {
+  const unexpected = async () => Promise.reject("not expected");
+  return new WorkflowChecks({
+    checkWorkflows,
+    proposeWorkflow: unexpected,
+    editWorkflowOnGithub: unexpected,
+  });
 };
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** The panel of one repository after its check came back with `result`. */
 async function panelFor(result: RepositoryCheck): Promise<HTMLElement> {
-  const panel = new WorkflowChecks(async () => result).panel(5, "octo/one");
+  const panel = checksWith(async () => result).panel(5, "octo/one");
   await flush();
   return panel;
 }
@@ -129,10 +141,21 @@ describe("workflow panel", () => {
     expect(text(panel, "[data-problem]")).toMatch(/"integration".*container/);
   });
 
+  it("offers to change a file whose jobs can run here", async () => {
+    const result = oneFile({ state: "not_set_up" });
+    const setup = { refusal: null, jobs: [{ id: "test", choice: "available" as const }] };
+    const panel = await panelFor({
+      ...result,
+      workflows: result.workflows.map((file) => ({ ...file, setup })),
+    });
+
+    expect(panel.querySelector<HTMLInputElement>("details input")?.value).toBe("test");
+  });
+
   it("says which files were not checked", async () => {
     const panel = await panelFor({
       state: null,
-      workflows: [{ name: "huge.yml", outcome: { skipped: "too_large" } }],
+      workflows: [{ name: "huge.yml", outcome: { skipped: "too_large" }, setup: null }],
     });
 
     expect(text(panel, "[data-check-state]")).toBe("Not checked");
@@ -162,7 +185,7 @@ describe("checking", () => {
     const check = vi
       .fn(async () => oneFile({}))
       .mockRejectedValueOnce("the Backyard worker is too old");
-    const panel = new WorkflowChecks(check).panel(5, "octo/one");
+    const panel = checksWith(check).panel(5, "octo/one");
     await flush();
     expect(text(panel, "[data-check-state]")).toBe("Not checked");
     expect(text(panel, "[data-check-summary]")).toContain("the Backyard worker is too old");
@@ -182,7 +205,7 @@ describe("checking", () => {
 
   it("ignores the button while a check runs", async () => {
     const check = vi.fn(() => new Promise<RepositoryCheck>(() => {}));
-    const panel = new WorkflowChecks(check).panel(5, "octo/one");
+    const panel = checksWith(check).panel(5, "octo/one");
     expect(text(panel, "[data-check-state]")).toBe("Checking");
 
     againButton(panel)?.click();
@@ -192,7 +215,7 @@ describe("checking", () => {
 
   it("keeps the result when the list is drawn again", async () => {
     const check = vi.fn(async () => oneFile({}));
-    const checks = new WorkflowChecks(check);
+    const checks = checksWith(check);
     const first = checks.panel(5, "octo/one");
     await flush();
 
@@ -202,7 +225,7 @@ describe("checking", () => {
 
   it("checks a repository anew after it was unlinked", async () => {
     const check = vi.fn(async () => oneFile({}));
-    const checks = new WorkflowChecks(check);
+    const checks = checksWith(check);
     checks.panel(5, "octo/one");
     await flush();
 
@@ -218,7 +241,7 @@ describe("checking", () => {
     const check = vi.fn(
       () => new Promise<RepositoryCheck>((resolve) => finish.push(() => resolve(oneFile({})))),
     );
-    const checks = new WorkflowChecks(check);
+    const checks = checksWith(check);
     for (let i = 0; i < 5; i++) checks.panel(5, `octo/${i}`);
     expect(check).toHaveBeenCalledTimes(3);
 
@@ -234,7 +257,7 @@ describe("checking", () => {
       (_installationId: number, _repository: string) =>
         new Promise<RepositoryCheck>((resolve) => finish.push(() => resolve(oneFile({})))),
     );
-    const checks = new WorkflowChecks(check);
+    const checks = checksWith(check);
     for (const name of ["a", "b", "c", "gone", "kept"]) checks.panel(5, `octo/${name}`);
 
     checks.keepOnly([{ installationId: 5, repositories: ["octo/kept"] }]);
@@ -247,7 +270,7 @@ describe("checking", () => {
 
   it("checks 25 repositories on its own and the others on request", async () => {
     const check = vi.fn(async () => oneFile({}));
-    const checks = new WorkflowChecks(check);
+    const checks = checksWith(check);
     const panels = Array.from({ length: 26 }, (_, i) => checks.panel(5, `octo/${i}`));
     await flush();
     expect(check).toHaveBeenCalledTimes(25);

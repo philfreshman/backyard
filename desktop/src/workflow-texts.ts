@@ -3,7 +3,10 @@ import type {
   JobBlocker,
   JobCheck,
   ProblemCode,
+  Refusal,
+  RefusalCode,
   RepositoryCheck,
+  SetupNote,
   SetupState,
   SkipReason,
   WorkflowProblem,
@@ -25,7 +28,8 @@ export const SKIP_TEXTS: Record<SkipReason, string> = {
   too_many_files: "Not checked, because the repository has too many workflow files.",
 };
 
-const count = (amount: number, noun: string) => `${amount} ${noun}${amount === 1 ? "" : "s"}`;
+export const count = (amount: number, noun: string) =>
+  `${amount} ${noun}${amount === 1 ? "" : "s"}`;
 
 /** One sentence on all workflows of a repository. */
 export function summaryText({ state, workflows }: RepositoryCheck): string {
@@ -48,7 +52,7 @@ export function summaryText({ state, workflows }: RepositoryCheck): string {
       return `${count(problems.length, "problem")} in ${where}.`;
     }
     case "not_set_up":
-      return "No workflow has a pick job, so everything runs on GitHub.";
+      return "No workflow has a pick job, so everything runs on GitHub. Open a file to change that.";
     case null:
       return "Some workflow files could not be checked.";
   }
@@ -119,3 +123,46 @@ export function jobText({ placement, blockers, partialBlockers }: JobCheck): str
   if (partialBlockers.length === 0) return text;
   return `${text}; some variants can't run here: ${reasonsText(partialBlockers)}`;
 }
+
+const REFUSAL_TEXTS: Record<RefusalCode, string> = {
+  not_a_workflow: "GitHub can't run this file. Fix that first.",
+  unusual_layout: "It is written in a way that Backyard can't change line by line.",
+  unreadable_characters: "It has characters that aren't UTF-8, and a copy would lose them.",
+  shared_text: "It shares text with another part of the file through a YAML anchor.",
+  called_by_others:
+    'Other workflows can call this file, and each of them would have to allow "id-token: write".',
+  name_taken: 'There is already a job called "pick" that doesn\'t ask Backyard.',
+  pick_needs_fix: "The pick job has a problem. Fix that first.",
+  several_picks: "There is more than one pick job.",
+  pick_can_be_skipped:
+    "The pick job waits for other jobs or can be skipped, and the ticked jobs would be skipped with it.",
+  nothing_ticked: "Tick at least one job.",
+  unknown_job: "This job is no longer in the file. Check the repository again.",
+  cannot_run_here: "It can't run on this machine.",
+  computed_runner:
+    'Its "runs-on" is an expression, which needs a bigger change than Backyard can make for you.',
+  runs_after_failures:
+    'Its "if" lets it run after another job failed. If the pick job failed, GitHub would have no runner for it.',
+  looks_at_all_needs:
+    "It looks at the results of all jobs it waits for, and the pick job would become one of them.",
+  nothing_to_change: "The ticked jobs already run where the pick job says.",
+  still_has_problems: "The file would still have problems after the change. Fix these first:",
+  changes_too_much: "The change would touch more than it should, so Backyard doesn't show it.",
+};
+
+/** Why the app proposes no change. `jobs` say what keeps a job from running here. */
+export function refusalText({ code, job }: Refusal, jobs: JobCheck[]): string {
+  const blockers = jobs.find(({ id }) => id === job)?.blockers ?? [];
+  return code === "cannot_run_here" && blockers.length > 0
+    ? `It can't run here: ${reasonsText(blockers)}.`
+    : REFUSAL_TEXTS[code];
+}
+
+const NOTE_TEXTS: Record<SetupNote["code"], (job: string, detail: string) => string> = {
+  loses_version: (job, detail) =>
+    `Job ${job} now asks for ${detail}. With the change it gets ubuntu-latest on GitHub, and your image on this machine.`,
+  misses_pick: (job, detail) =>
+    `Job ${job} collects the results of other jobs. If the pick job fails, job "${detail}" is skipped, and ${job} may not notice. Add the pick job to its "needs" to be sure.`,
+};
+
+export const noteText = ({ code, job, detail }: SetupNote) => NOTE_TEXTS[code](`"${job}"`, detail);

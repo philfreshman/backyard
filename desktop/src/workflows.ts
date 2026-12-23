@@ -1,4 +1,5 @@
 import type {
+  DesktopApi,
   JobCheck,
   LinkedInstallation,
   RepositoryCheck,
@@ -7,6 +8,7 @@ import type {
   WorkflowProblem,
 } from "./api";
 import { element } from "./dom";
+import { type SetupApi, setupView } from "./workflow-setup";
 import {
   jobText,
   NOT_CHECKED,
@@ -20,7 +22,7 @@ import {
 const MAX_CHECKS_AT_ONCE = 3;
 const MAX_AUTOMATIC_CHECKS = 25;
 
-type Check = (installationId: number, repository: string) => Promise<RepositoryCheck>;
+type WorkflowApi = SetupApi & Pick<DesktopApi, "checkWorkflows">;
 
 /** Checks the workflows of linked repositories and keeps one panel with the result for each. */
 export class WorkflowChecks {
@@ -29,7 +31,7 @@ export class WorkflowChecks {
   private running = 0;
   private automaticChecks = 0;
 
-  constructor(private readonly check: Check) {}
+  constructor(private readonly api: WorkflowApi) {}
 
   /** The panel of a repository. The same one each time, so drawing the list again checks nothing. */
   panel(installationId: number, repository: string): HTMLElement {
@@ -60,13 +62,16 @@ export class WorkflowChecks {
     repository: string,
     isLinked: () => boolean,
   ): void {
-    const view = new PanelView(panel, repository, () => start());
+    const owner = { installationId, repository };
+    const details = (file: WorkflowFileCheck) =>
+      fileDetails(file, setupView(file, owner, this.api));
+    const view = new PanelView(panel, repository, details, () => start());
     const start = () => {
       view.showChecking();
       this.enqueue(async () => {
         // It may have been unlinked while it waited for its turn.
         if (!isLinked()) return;
-        await this.check(installationId, repository).then(
+        await this.api.checkWorkflows(installationId, repository).then(
           (result) => view.showResult(result),
           (error: unknown) => view.showFailure(error),
         );
@@ -107,6 +112,7 @@ class PanelView {
   constructor(
     private readonly panel: HTMLElement,
     private readonly repository: string,
+    private readonly details: (file: WorkflowFileCheck) => HTMLElement,
     onCheck: () => void,
   ) {
     this.state.dataset.checkState = "";
@@ -135,7 +141,7 @@ class PanelView {
   showResult(result: RepositoryCheck): void {
     this.setChecking(false);
     this.show(stateLabel(result.state), summaryText(result), result.state);
-    this.files.replaceChildren(...result.workflows.map(fileDetails));
+    this.files.replaceChildren(...result.workflows.map(this.details));
   }
 
   showFailure(error: unknown): void {
@@ -164,7 +170,7 @@ class PanelView {
   }
 }
 
-function fileDetails({ name, outcome }: WorkflowFileCheck): HTMLElement {
+function fileDetails({ name, outcome }: WorkflowFileCheck, setup: HTMLElement | null): HTMLElement {
   const details = element("details", "check-file");
   const state = "checked" in outcome ? outcome.checked.state : null;
   const label = element("span", "check-state", stateLabel(state));
@@ -180,6 +186,7 @@ function fileDetails({ name, outcome }: WorkflowFileCheck): HTMLElement {
   details.open = state === "needs_fix";
   if (problems.length > 0) details.append(problemList(problems, jobs));
   if (jobs.length > 0) details.append(jobList(jobs));
+  if (setup) details.append(setup);
   return details;
 }
 
