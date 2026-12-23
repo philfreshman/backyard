@@ -78,7 +78,10 @@ class FakeApi implements DesktopApi, EngineApi, GuideApi {
     return this.guideState;
   });
   chooseGuideRepository = vi.fn(async () => this.guideState);
-  async onGuide() {}
+  guideListener?: (guide: GuideSnapshot) => void;
+  async onGuide(listener: (guide: GuideSnapshot) => void) {
+    this.guideListener = listener;
+  }
   async onWindowShown() {}
   fetchDefaultImage = vi.fn(async () => {});
   engineOptions = vi.fn(async () => []);
@@ -290,6 +293,16 @@ describe("dashboard", () => {
       await flush();
       expect(api.showGuide).toHaveBeenLastCalledWith("open");
       expect(shownPages()).toEqual(["guide"]);
+    });
+
+    it("doesn't ask to continue once the first job ran", async () => {
+      api.guideState.view = "setAside";
+      await mountDashboard(root, api);
+      expect(banner()?.hidden).toBe(false);
+
+      api.guideListener?.({ ...api.guideState, revision: 2, firstJobRan: true });
+
+      expect(banner()?.hidden).toBe(true);
     });
 
     it("can be dismissed for good", async () => {
