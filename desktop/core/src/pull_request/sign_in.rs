@@ -21,6 +21,8 @@ const SLOW_DOWN: Duration = Duration::from_secs(5);
 /// None of these may name a token: they end up in the window.
 #[derive(Debug, thiserror::Error)]
 pub enum SignInError {
+    #[error("this version of Backyard can't open pull requests")]
+    NoApp,
     #[error("GitHub could not be reached: {0}")]
     Unreachable(#[from] reqwest::Error),
     #[error("GitHub answered with status {0}")]
