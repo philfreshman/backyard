@@ -13,7 +13,7 @@ const RELEASED_FILES = [
   ...new Set(
     readFile("../../../.github/workflows/release.yml").match(/(?<=\bfiles\/)Backyard-[\w.-]+/g),
   ),
-].filter((file) => !file.endsWith(".tar.gz"));
+];
 
 describe("the page after the first release", () => {
   it("links every installer of a release, and nothing else, without any script", () => {
