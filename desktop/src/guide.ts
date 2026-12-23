@@ -408,7 +408,7 @@ export class SetupGuide {
     const isOpen = step === current || (step === "firstRun" && isDone);
     return {
       state: isDone ? "done" : step === current ? "current" : "waiting",
-      summary: isDone ? this.summaryOf(step) : "",
+      summary: isDone ? this.summaryOf(step) : isOpen ? this.hintOf(step) : "",
       body: isOpen ? this.bodyOf(step) : null,
     };
   }
@@ -420,6 +420,11 @@ export class SetupGuide {
     }
     if (step === "repository" && guide.repository) return guide.repository.name;
     return "";
+  }
+
+  /** A refused run doesn't finish the workflow step, but the user may be waiting for it. */
+  private hintOf(step: Step): string {
+    return step === "workflow" && this.guide.run ? runText(this.runState) : "";
   }
 
   private get runState(): RunStepState {
@@ -520,7 +525,7 @@ const isSameRepository = (one: ChosenRepository | null, two: ChosenRepository | 
 
 interface StepLook {
   state: "done" | "current" | "waiting";
-  /** What was found, for a step that is done. */
+  /** What was found, for a step that is done, or what the user should know about the open one. */
   summary: string;
   body: StepBody | null;
 }

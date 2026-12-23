@@ -527,6 +527,18 @@ describe("workflow", () => {
     expect(box()?.checked).toBe(true);
   });
 
+  it("says why a run went to GitHub while the file isn't set up, and keeps the ticks", async () => {
+    await openLinked();
+    const box = () => page.querySelector<HTMLInputElement>("input[value=test]");
+    if (box()) (box() as HTMLInputElement).checked = true;
+
+    await shell.runIs({ name: "refused", reason: "fork_pull_request" });
+
+    expect(step()).toBe("workflow");
+    expect(text()).toMatch(/fork/);
+    expect(box()?.checked).toBe(true);
+  });
+
   it("says that it goes on by itself after the commit", async () => {
     await openLinked();
     const box = page.querySelector<HTMLInputElement>("input[value=test]");
