@@ -67,6 +67,16 @@ async function approve(session: Session, connection: Connection, runId: number) 
 }
 
 describe("pausing", () => {
+  it("ends with its connection, even while a replaced one is still closing", async () => {
+    const { device, connection, session } = await onlineDevice();
+    connection.send({ type: "pause", id: 1, onlyIfIdle: false });
+    await connection.next();
+
+    const fresh = await connectAuthenticated(device);
+
+    await approve(session, fresh, 42);
+  });
+
   it("stops new runs, and says that none is left", async () => {
     const { connection, session } = await onlineDevice();
 
