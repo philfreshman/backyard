@@ -86,6 +86,11 @@ impl Run {
         matches!(self.state(), RunState::Preparing | RunState::Running)
     }
 
+    /// Whether nothing more has to be followed: it ended, or it is GitHub's now.
+    fn is_over(&self) -> bool {
+        !self.is_under_way() && self.state() != RunState::Approved
+    }
+
     fn state(&self) -> RunState {
         if let Some(detail) = self.not_started() {
             return RunState::HandedBack {
@@ -265,10 +270,17 @@ impl RunTracker {
     fn start_over(&mut self, run_id: u64, repository: &str) -> &mut Run {
         self.runs.retain(|run| run.run_id != run_id);
         if self.runs.len() == MAX_RUNS {
-            self.runs.pop_front();
+            self.forget_one();
         }
         self.runs.push_back(Run::new(run_id, repository));
         self.runs.back_mut().expect("a run was just added")
+    }
+
+    /// The oldest run that is over makes room. Other people's runs can come in any number, and
+    /// mustn't push out one whose job is still to come or runs here.
+    fn forget_one(&mut self) {
+        let oldest_over = self.runs.iter().position(Run::is_over);
+        self.runs.remove(oldest_over.unwrap_or(0));
     }
 
     fn find(&mut self, run_id: u64) -> Option<&mut Run> {
@@ -528,9 +540,9 @@ mod tests {
     #[test]
     fn forgets_the_oldest_runs() {
         let mut tracker = RunTracker::default();
-        tracker.approved(&RunApproval {
+        tracker.refused(&RunRefusal {
             repository: "octo/old".into(),
-            ..approval(1)
+            ..refusal(1, "actor_not_owner")
         });
         for run in 2..=(MAX_RUNS as u64 + 1) {
             tracker.refused(&refusal(run, "actor_not_owner"));
@@ -538,6 +550,36 @@ mod tests {
 
         assert_eq!(tracker.latest("octo/old"), None);
         assert!(tracker.latest(REPOSITORY).is_some());
+    }
+
+    #[test]
+    fn keeps_a_run_that_is_not_over_while_others_go_to_github() {
+        // In a busy repository, other people's runs ask all the time.
+        let mut tracker = RunTracker::default();
+        tracker.approved(&approval(1));
+        tracker.approved(&approval(2));
+        tracker.job_arrived(&assignment(2, 20));
+        for run in 3..=(2 * MAX_RUNS as u64) {
+            tracker.refused(&refusal(run, "actor_not_owner"));
+        }
+
+        tracker.job_arrived(&assignment(1, 10));
+        tracker.job_status(&status(1, 10, JobAction::InProgress, None));
+        tracker.job_ended(2, 20, JobOutcome::Succeeded, "runner exited with 0");
+
+        assert!(tracker.any_ran_here());
+        assert_eq!(state(&tracker), finished(None));
+    }
+
+    #[test]
+    fn forgets_even_unfinished_runs_when_there_are_too_many() {
+        let mut tracker = RunTracker::default();
+        for run in 1..=(MAX_RUNS as u64 + 1) {
+            tracker.approved(&approval(run));
+        }
+
+        assert_eq!(tracker.runs.len(), MAX_RUNS);
+        assert!(tracker.find(1).is_none());
     }
 
     #[test]
