@@ -2,6 +2,7 @@ import type { DesktopApi, EngineApi, LinkedInstallation } from "./api";
 import { element, required } from "./dom";
 import { mountEngineSettings } from "./settings";
 import { statusLabel } from "./status";
+import { WorkflowChecks } from "./workflows";
 
 /** Renders the app (dashboard and settings) into `root` and keeps it up to date. */
 export async function mountDashboard(
@@ -20,9 +21,14 @@ export async function mountDashboard(
     error.textContent = String(message);
     error.hidden = false;
   };
+  const workflows = new WorkflowChecks(api.checkWorkflows.bind(api));
+  const drawLinks = (installations: LinkedInstallation[]) => {
+    workflows.keepOnly(installations);
+    links.replaceChildren(...linkList(installations, unlink, images, workflows));
+  };
   const showLinks = (installations: LinkedInstallation[]) => {
     error.hidden = true;
-    links.replaceChildren(...linkList(installations, unlink, images));
+    drawLinks(installations);
   };
   const unlink = (installationId: number) => {
     api.unlink(installationId).then(showLinks, showError);
@@ -51,7 +57,7 @@ export async function mountDashboard(
   };
 
   showStatus(initial.status);
-  links.replaceChildren(...linkList(initial.links, unlink, images));
+  drawLinks(initial.links);
   required(root, "[data-link-repository]").addEventListener("click", () => {
     api.startLink().catch(showError);
   });
@@ -143,7 +149,11 @@ function suggestions(images: string[]): HTMLDataListElement {
   return list;
 }
 
-function repositoryRow(repository: string, images: ImageControls): HTMLElement {
+function repositoryRow(
+  repository: string,
+  images: ImageControls,
+  workflowPanel: HTMLElement,
+): HTMLElement {
   const name = element("span", "repository-name", repository);
   name.dataset.repository = "";
 
@@ -167,7 +177,7 @@ function repositoryRow(repository: string, images: ImageControls): HTMLElement {
   });
 
   const row = element("li", "repository");
-  row.append(name, form);
+  row.append(name, form, workflowPanel);
   return row;
 }
 
@@ -175,6 +185,7 @@ function linkList(
   installations: LinkedInstallation[],
   unlink: (installationId: number) => void,
   images: ImageControls,
+  workflows: WorkflowChecks,
 ): HTMLElement[] {
   if (installations.length === 0) {
     const empty = element(
@@ -191,7 +202,8 @@ function linkList(
 
     const repositories = element("ul", "repositories");
     for (const name of installation.repositories) {
-      repositories.append(repositoryRow(name, images));
+      const panel = workflows.panel(installation.installationId, name);
+      repositories.append(repositoryRow(name, images, panel));
     }
     if (installation.repositories.length === 0) {
       repositories.append(element("li", "hint", "Repositories not loaded yet"));
