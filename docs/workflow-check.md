@@ -1,0 +1,96 @@
+# Workflow check
+
+The dashboard shows for every linked repository whether its workflows can use this machine. The
+check only reads. It never changes a file.
+
+## What it says
+
+| State           | Meaning                                                                                                        |
+| --------------- | -------------------------------------------------------------------------------------------------------------- |
+| **Not set up**  | No workflow has a `pick` job, so everything runs on GitHub. A repository without any workflow is told apart.   |
+| **Needs a fix** | A workflow is meant to use Backyard but something in it keeps that from working, or GitHub can't run the file. |
+| **Ready**       | At least one workflow sends jobs where its `pick` job says, and no workflow has a problem.                     |
+| **Not checked** | The files could not be read, or a file that was left out could change the answer.                              |
+
+Ready says nothing about whether the machine is online or who started a run. The worker decides
+that for every run ([pick](pick.md)).
+
+### Jobs that stay on GitHub
+
+A workflow is Ready even if some of its jobs always run on GitHub. A release job on macOS or a
+deployment that shouldn't touch your machine is a choice, not a mistake. So once at least one job
+follows `pick`:
+
+- a job with a fixed `runs-on` that doesn't name `pick` in `needs` is fine and listed as
+  "always runs on GitHub";
+- a job that names `pick` in `needs` but has a fixed `ubuntu-…` in `runs-on` is a problem: it
+  waits for the answer and then ignores it. The exception is a job whose `if` uses `always()`,
+  `cancelled()` or `failure()`, which only collects the results of the others.
+
+If there is a `pick` job and no job follows it, every job that could run on your machine is a
+problem.
+
+The same goes for whole files: in a Ready repository, a workflow without a `pick` job is listed
+as Not set up and doesn't change the state of the repository.
+
+## Problems
+
+| Code                  | Problem                                                                                  |
+| --------------------- | ---------------------------------------------------------------------------------------- |
+| `invalid_yaml`        | The file isn't valid YAML                                                                |
+| `not_a_workflow`      | `on` or `jobs` is missing                                                                |
+| `no_runs_on`          | A job has neither `runs-on` nor `uses`                                                   |
+| `no_pick_job`         | No job runs `philfreshman/backyard-ci`                                                   |
+| `no_id_token`         | The `pick` job lacks `id-token: write`, on the job or on the workflow                    |
+| `no_runner_output`    | The `pick` job doesn't pass on the `runner` output of its step                           |
+| `nobody_asks_pick`    | There is a `pick` job, but no job that uses its answer or could use it                   |
+| `no_needs_pick`       | A job uses the answer of `pick` but doesn't name it in `needs`                           |
+| `fixed_runs_on`       | A job could run on your machine but has a fixed `runs-on`                                |
+| `unknown_output`      | A job asks `pick` for an output that doesn't name the runner                             |
+| `extra_runner_labels` | A job asks for more labels than the answer of `pick`, so no runner ever fits             |
+| `cannot_run_here`     | A job goes where `pick` says, but can't run on your machine for one of the reasons below |
+
+A job counts as the `pick` job because of the action it runs, not because of its name. A job
+called `pick` that does something else is an ordinary job.
+
+## Jobs that can't run here
+
+| Code                | Reason                                                                                                                       |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `macos`, `windows`  | The job needs macOS or Windows. Jobs here run in a Linux container.                                                          |
+| `services`          | It uses `services:`, which needs a Docker socket. Jobs here get none ([security](security.md)).                              |
+| `container`         | It uses `container:`, for the same reason                                                                                    |
+| `docker`            | It runs Docker: a `docker/…` or `docker://` action, or a `docker` or `podman` command                                        |
+| `reusable_workflow` | It calls another workflow, whose jobs choose their own runner                                                                |
+| `special_runner`    | It needs an ARM, larger, self-hosted or grouped runner, or any label but `ubuntu-latest` and versions such as `ubuntu-24.04` |
+| `unknown_runner`    | Its `runs-on` is an expression the check can't work out                                                                      |
+
+With a matrix, a job can run here if at least one variant can. The other variants are listed with
+their reason.
+
+## What it can't see
+
+- Only the default branch is checked. A run uses the workflow of its own commit.
+- An action or a script in the repository that uses Docker on its own isn't noticed.
+- The workflow behind a reusable workflow isn't read.
+
+## How the files get to the app
+
+The app asks the worker ([route](linking.md#reading-a-repositorys-workflows)), which reads
+`.github/workflows/` with a token that can only read that repository's contents, and passes the
+files on without storing them. The app checks them in memory and keeps only the result, until it
+is closed.
+
+The app checks the first 25 repositories when it starts. **Check again** repeats the check, for
+example after you changed a workflow.
+
+## For developers
+
+The check is the pure function `check_workflow` in
+[`desktop/core/src/workflow`](../desktop/core/src/workflow): text in, state, problems and jobs
+with the codes above out. `check_repository` sums up all files of a repository. Everything that
+judges a workflow should use them, so that there is one set of rules. The sentences for the codes
+are in `desktop/src/workflow-texts.ts`.
+
+[`desktop/core/tests/workflows`](../desktop/core/tests/workflows) has a sample workflow for each
+kind of problem.

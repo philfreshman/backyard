@@ -10,6 +10,7 @@ overview.
 - [Device connection](device-connection.md): WebSocket handshake, heartbeat, presence and job messages
 - [pick endpoint](pick.md): how a run is assigned to your device or `ubuntu-latest`
 - [Runners](runners.md): how a just-in-time runner is created for an approved job, and how runs are cancelled or re-run when it can't be
+- [Workflow check](workflow-check.md): how the app tells whether a repository's workflows can use your machine
 - [Desktop app](desktop.md): device key, linking from the dashboard, online status, tray, engine, images, jobs and caches
 - [Releasing the action](releasing-action.md): how `action/` gets to the `backyard-ci` repository and the Marketplace
 - [Releasing the app](releasing-app.md): how a version tag becomes a signed Mac download, and the signing secrets it needs
