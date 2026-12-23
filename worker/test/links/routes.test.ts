@@ -28,7 +28,9 @@ beforeEach(() => {
     },
     listRepositories: async () => ["octo/one"],
     readWorkflows: async (_installationId, repository) =>
-      repository === "octo/one" ? [{ name: "ci.yml", text: "on: push" }] : undefined,
+      repository === "octo/one"
+        ? { defaultBranch: "trunk", files: [{ name: "ci.yml", text: "on: push" }] }
+        : undefined,
     now: () => NOW,
   };
   routes = linkRoutes(deps);
@@ -239,6 +241,7 @@ describe("POST /links/workflows", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       state: "linked",
+      defaultBranch: "trunk",
       files: [{ name: "ci.yml", text: "on: push" }],
     });
   });

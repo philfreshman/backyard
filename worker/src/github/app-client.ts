@@ -4,7 +4,7 @@ import {
   type DirectoryEntry,
   planReads,
   WORKFLOW_FOLDER,
-  type WorkflowFile,
+  type WorkflowFolder,
 } from "./workflow-files";
 
 const API_URL = "https://api.github.com";
@@ -78,7 +78,7 @@ type Permissions = Record<string, "read" | "write">;
 interface InstallationToken {
   token: string;
   /** The repositories the token is limited to. */
-  repositories?: { full_name: string }[];
+  repositories?: { full_name: string; default_branch?: string }[];
 }
 
 type Fetch = typeof fetch;
@@ -187,24 +187,29 @@ export class GitHubAppClient {
   async readWorkflows(
     installationId: number,
     repository: string,
-  ): Promise<WorkflowFile[] | undefined> {
+  ): Promise<WorkflowFolder | undefined> {
     assertRepository(repository);
-    const token = await this.contentsToken(installationId, repository);
-    if (token === undefined) return undefined;
-    return Promise.all(
+    const access = await this.contentsAccess(installationId, repository);
+    if (access === undefined) return undefined;
+    const { token, defaultBranch } = access;
+    const files = await Promise.all(
       planReads(await this.listWorkflowFolder(token, repository)).map(async (file) =>
         "skipped" in file
           ? file
           : { name: file.name, text: await this.readBlob(token, repository, file.sha) },
       ),
     );
+    return { defaultBranch, files };
   }
 
-  /** A token that can only read this repository's files; none if the installation lacks it. */
-  private async contentsToken(
+  /**
+   * A token that can only read this repository's files, and the repository's default branch, which
+   * GitHub names along with it. Nothing if the installation lacks the repository.
+   */
+  private async contentsAccess(
     installationId: number,
     repository: string,
-  ): Promise<string | undefined> {
+  ): Promise<{ token: string; defaultBranch?: string } | undefined> {
     try {
       const { token, repositories } = await this.createInstallationToken(
         installationId,
@@ -213,7 +218,8 @@ export class GitHubAppClient {
       );
       // GitHub was only given the name, which another owner's repository can have too.
       const isOther = repositories?.some(({ full_name }) => !isSameName(full_name, repository));
-      return isOther ? undefined : token;
+      if (isOther) return undefined;
+      return { token, defaultBranch: repositories?.[0]?.default_branch };
     } catch (error) {
       if (error instanceof GitHubApiError && error.status === NOT_COVERED) return undefined;
       throw error;
@@ -234,7 +240,8 @@ export class GitHubAppClient {
     const path = `/repos/${repository}/git/blobs/${sha}`;
     const response = await this.send(token, "GET", path, { accept: RAW_CONTENT });
     if (!response.ok) throw new GitHubApiError("GET", path, response.status);
-    return response.text();
+    // `text()` would drop a byte order mark, and the app offers a changed copy of this file.
+    return new TextDecoder("utf-8", { ignoreBOM: true }).decode(await response.arrayBuffer());
   }
 
   private runnerAdminToken(installationId: number, repository: string): Promise<string> {
