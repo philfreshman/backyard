@@ -4,7 +4,8 @@
 use crate::device_key::DeviceKey;
 use crate::install::{DeepLinkError, InstallFlow};
 use crate::links::{LinkedInstallation, LinksError, LinksFile};
-use crate::worker_client::{LinkState, WorkerClient, WorkerError};
+use crate::worker_client::{LinkState, WorkerClient, WorkerError, WorkflowFiles};
+use crate::workflow::{check_repository, RepositoryCheck};
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, thiserror::Error)]
@@ -15,6 +16,12 @@ pub enum LinkingError {
     Worker(#[from] WorkerError),
     #[error(transparent)]
     Links(#[from] LinksError),
+    #[error("the Backyard CI App has no access to this repository")]
+    NoAccess,
+    #[error("this repository is no longer linked to this device")]
+    NotLinked,
+    #[error("this repository is linked to another device")]
+    LinkedElsewhere,
 }
 
 pub struct Linker {
@@ -109,11 +116,31 @@ impl Linker {
         }
         Ok(file.load()?)
     }
+
+    /// Whether the repository's workflows can use Backyard. Their text isn't kept.
+    pub async fn check_workflows(
+        &self,
+        installation_id: u64,
+        repository: &str,
+        now_ms: u64,
+    ) -> Result<RepositoryCheck, LinkingError> {
+        match self
+            .worker
+            .workflow_files(&self.key, installation_id, repository, now_ms)
+            .await?
+        {
+            WorkflowFiles::Linked { files } => Ok(check_repository(files)),
+            WorkflowFiles::NoAccess => Err(LinkingError::NoAccess),
+            WorkflowFiles::NotLinked => Err(LinkingError::NotLinked),
+            WorkflowFiles::LinkedElsewhere => Err(LinkingError::LinkedElsewhere),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workflow::SetupState;
     use serde_json::json;
     use url::Url;
     use wiremock::matchers::{body_partial_json, path};
@@ -335,5 +362,46 @@ mod tests {
 
         assert!(f.linker.refresh(NOW).await.is_err());
         assert_eq!(f.linker.links().unwrap(), vec![link(1, &["octo/a"])]);
+    }
+
+    fn workflow_files(answer: serde_json::Value) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(answer)
+    }
+
+    #[tokio::test]
+    async fn checks_the_workflows_of_a_repository() {
+        let f = fixture().await;
+        let answer = workflow_files(json!({
+            "state": "linked",
+            "files": [{ "name": "ci.yml", "text": "on: push\njobs: { test: { runs-on: ubuntu-latest } }" }]
+        }));
+        reply(&f.server, "/links/workflows", 555, answer).await;
+
+        let check = f
+            .linker
+            .check_workflows(555, "octo/one", NOW)
+            .await
+            .unwrap();
+
+        assert_eq!(check.state, Some(SetupState::NotSetUp));
+        assert_eq!(check.workflows[0].name, "ci.yml");
+    }
+
+    #[tokio::test]
+    async fn says_why_workflows_cannot_be_read() {
+        for (state, expected) in [
+            ("no_access", "has no access"),
+            ("not_linked", "no longer linked"),
+            ("linked_elsewhere", "another device"),
+        ] {
+            let f = fixture().await;
+            let answer = workflow_files(json!({ "state": state }));
+            reply(&f.server, "/links/workflows", 555, answer).await;
+
+            let error = f.linker.check_workflows(555, "octo/one", NOW).await;
+
+            let message = error.unwrap_err().to_string();
+            assert!(message.contains(expected), "{message}");
+        }
     }
 }
