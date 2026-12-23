@@ -143,6 +143,7 @@ async function open() {
     status: shell.status,
     onLeave: leave,
     onLinks: tellLinks,
+    onProgress: () => {},
   });
   await guide.listen();
   guide.setShown(true);

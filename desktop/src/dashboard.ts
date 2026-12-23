@@ -7,7 +7,7 @@ import type {
   LinkedInstallation,
 } from "./api";
 import { element, required } from "./dom";
-import { SetupGuide } from "./guide";
+import { type GuideStart, SetupGuide } from "./guide";
 import { mountEngineSettings } from "./settings";
 import { statusLabel } from "./status";
 import { WorkflowChecks } from "./workflows";
@@ -94,6 +94,7 @@ export async function mountDashboard(
     createGuide(root, api, guideSnapshot, initial, {
       onLeave: () => navigation.openWithFocus("dashboard"),
       onLinks: (installations) => drawLinks(installations),
+      onProgress: () => drawBanner(root, guide),
     });
 
   showStatus(initial.status);
@@ -212,7 +213,7 @@ function createGuide(
   api: DesktopApi & EngineApi & GuideApi,
   guide: GuideSnapshot,
   { links, status }: DashboardState,
-  listeners: { onLeave(): void; onLinks(links: LinkedInstallation[]): void },
+  listeners: Pick<GuideStart, "onLeave" | "onLinks" | "onProgress">,
 ): SetupGuide {
   const page = required(root, '[data-page="guide"]');
   return new SetupGuide(page, api, { guide, links, status, ...listeners });
@@ -220,7 +221,7 @@ function createGuide(
 
 /** Offers to go on with a guide that was set aside. */
 function drawBanner(root: HTMLElement, guide: SetupGuide | null): void {
-  required(root, "[data-guide-banner]").hidden = guide?.view !== "setAside";
+  required(root, "[data-guide-banner]").hidden = !guide?.isUnfinished;
 }
 
 /** Loads the settings (and checks the engine) when they are first opened. */

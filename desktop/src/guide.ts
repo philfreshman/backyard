@@ -57,6 +57,8 @@ export interface GuideStart {
   onLeave(): void;
   /** The guide learned of repositories that the dashboard should show too. */
   onLinks(links: LinkedInstallation[]): void;
+  /** `isUnfinished` may have changed. */
+  onProgress(): void;
 }
 
 /** What a step shows. It is only built again when `key` changes, so that ticks and focus stay. */
@@ -127,6 +129,11 @@ export class SetupGuide {
     return this.guide.view;
   }
 
+  /** The user set the guide aside, and there is still something to do. */
+  get isUnfinished(): boolean {
+    return this.view === "setAside" && !this.guide.firstJobRan;
+  }
+
   /** Goes on with a guide that was set aside, so that it also opens after a restart. */
   async resume(): Promise<void> {
     if (this.view === "setAside") this.take(await this.api.showGuide("open"));
@@ -182,6 +189,7 @@ export class SetupGuide {
       this.engineWatch.startOver();
     }
     this.draw();
+    this.startState.onProgress();
   }
 
   private forgetWorkflows(): void {
