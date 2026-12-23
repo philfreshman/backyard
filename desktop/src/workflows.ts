@@ -36,8 +36,9 @@ export class WorkflowChecks {
     const key = panelKey(installationId, repository);
     const known = this.panels.get(key);
     if (known) return known;
-    const panel = this.createPanel(installationId, repository);
+    const panel = element("div", "workflow-check");
     this.panels.set(key, panel);
+    this.fillPanel(panel, installationId, repository, () => this.panels.get(key) === panel);
     return panel;
   }
 
@@ -53,23 +54,28 @@ export class WorkflowChecks {
     }
   }
 
-  private createPanel(installationId: number, repository: string): HTMLElement {
-    const panel = element("div", "workflow-check");
+  private fillPanel(
+    panel: HTMLElement,
+    installationId: number,
+    repository: string,
+    isLinked: () => boolean,
+  ): void {
     const view = new PanelView(panel, repository, () => start());
     const start = () => {
       view.showChecking();
-      this.enqueue(() =>
-        this.check(installationId, repository).then(
+      this.enqueue(async () => {
+        // It may have been unlinked while it waited for its turn.
+        if (!isLinked()) return;
+        await this.check(installationId, repository).then(
           (result) => view.showResult(result),
           (error: unknown) => view.showFailure(error),
-        ),
-      );
+        );
+      });
     };
     if (this.automaticChecks < MAX_AUTOMATIC_CHECKS) {
       this.automaticChecks += 1;
       start();
     }
-    return panel;
   }
 
   private enqueue(run: () => Promise<void>): void {

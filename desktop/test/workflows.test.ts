@@ -228,6 +228,23 @@ describe("checking", () => {
     expect(check).toHaveBeenCalledTimes(4);
   });
 
+  it("doesn't check a repository that was unlinked while it waited", async () => {
+    const finish: (() => void)[] = [];
+    const check = vi.fn(
+      (_installationId: number, _repository: string) =>
+        new Promise<RepositoryCheck>((resolve) => finish.push(() => resolve(oneFile({})))),
+    );
+    const checks = new WorkflowChecks(check);
+    for (const name of ["a", "b", "c", "gone", "kept"]) checks.panel(5, `octo/${name}`);
+
+    checks.keepOnly([{ installationId: 5, repositories: ["octo/kept"] }]);
+    finish[0]?.();
+    await flush();
+
+    const checked = check.mock.calls.map(([, repository]) => repository);
+    expect(checked).toEqual(["octo/a", "octo/b", "octo/c", "octo/kept"]);
+  });
+
   it("checks 25 repositories on its own and the others on request", async () => {
     const check = vi.fn(async () => oneFile({}));
     const checks = new WorkflowChecks(check);
