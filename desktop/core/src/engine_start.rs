@@ -9,7 +9,7 @@ use std::process::Stdio;
 
 /// Folders command line tools are installed in on macOS and Linux. An app started from the
 /// desktop doesn't get the user's PATH.
-const TOOL_FOLDERS: [&str; 5] = [
+pub(crate) const TOOL_FOLDERS: [&str; 5] = [
     "/opt/homebrew/bin",
     "/usr/local/bin",
     "/opt/podman/bin",
@@ -26,7 +26,7 @@ const PODMAN_EXE: &str = r"C:\Program Files\RedHat\Podman\podman.exe";
 
 /// Keeps a console window from popping up for command line tools.
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// The virtual machine kinds Podman keeps its default machine under.
 const PODMAN_MACHINE_KINDS: [&str; 5] = ["applehv", "libkrun", "qemu", "wsl", "hyperv"];
@@ -238,27 +238,27 @@ impl StartCommand {
         }
         command
             .args(&self.args)
-            .env("PATH", self.search_path())
+            .env("PATH", search_path(&self.program))
             .stdin(Stdio::null())
             .stdout(Stdio::null());
         #[cfg(windows)]
         command.creation_flags(CREATE_NO_WINDOW);
         command
     }
+}
 
-    /// The app's PATH plus the program's own folder and, on macOS and Linux, the usual ones:
-    /// colima needs limactl from next to it, and `docker` from wherever that is.
-    fn search_path(&self) -> std::ffi::OsString {
-        let current = std::env::var_os("PATH").unwrap_or_default();
-        let folder = self.program.parent().map(Path::to_path_buf);
-        let usual: &[&str] = if cfg!(unix) { &TOOL_FOLDERS } else { &[] };
-        let folders = folder
-            .into_iter()
-            .filter(|folder| !folder.as_os_str().is_empty())
-            .chain(std::env::split_paths(&current))
-            .chain(usual.iter().map(PathBuf::from));
-        std::env::join_paths(folders).unwrap_or(current)
-    }
+/// The app's PATH plus the program's own folder and, on macOS and Linux, the usual ones: colima
+/// needs limactl from next to it, and `docker` from wherever that is.
+pub(crate) fn search_path(program: &Path) -> std::ffi::OsString {
+    let current = std::env::var_os("PATH").unwrap_or_default();
+    let folder = program.parent().map(Path::to_path_buf);
+    let usual: &[&str] = if cfg!(unix) { &TOOL_FOLDERS } else { &[] };
+    let folders = folder
+        .into_iter()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .chain(std::env::split_paths(&current))
+        .chain(usual.iter().map(PathBuf::from));
+    std::env::join_paths(folders).unwrap_or(current)
 }
 
 #[cfg(test)]

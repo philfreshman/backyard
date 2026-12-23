@@ -32,7 +32,7 @@ pub enum RuleCode {
     /// The job could end up on a runner that is neither the one from before nor the answer of
     /// `pick`, or it isn't clear on which.
     RunnerChanged,
-    /// A comment is new, gone or different.
+    /// A comment between the lines that may change is new, gone or different.
     CommentsChanged,
     /// The job shares text with another part of the file, or isn't written line by line.
     SharedText,
@@ -106,9 +106,9 @@ impl BrokenRule {
             RuleCode::TooMuchChanged => format!("Something other than `needs` and `runs-on` changed in {job}."),
             RuleCode::NeedsChanged => format!("The list `needs` of {job} may only get Backyard's job as its last entry. All others must stay, in the same order."),
             RuleCode::RunnerChanged => format!("With the new `runs-on`, {job} could run somewhere else than before and than Backyard's job says. Variants that do not run on `ubuntu-latest` or `ubuntu-<version>` must stay where they are. Use only `==`, `!=`, `&&`, `||`, `!`, `contains`, `startsWith` and `endsWith`."),
-            RuleCode::CommentsChanged => "A comment was changed, added or removed.".into(),
+            RuleCode::CommentsChanged => "A comment in or next to `needs` or `runs-on` was changed, added or removed.".into(),
             RuleCode::SharedText => format!("The changed lines of {job} are shared with another part of the file or do not stand on their own."),
-            RuleCode::LineChanged => format!("Line {line} of the new file is not as it was, or a line is missing or new there. Blank lines and spaces count too."),
+            RuleCode::LineChanged => format!("Line {line} of the new file is not as it was, or a line is missing or new there. Comments, blank lines and spaces count too."),
             RuleCode::StillHasProblems => "The new file still has a problem that keeps it from working.".into(),
             RuleCode::NotMoved => format!("Something changed in {job}, but it does not wait for Backyard's job and run where it says."),
             RuleCode::RunsAfterFailures => format!("Because of its `if`, {job} can run although a job before it failed. Without an answer it would have no runner, so it must stay as it was."),

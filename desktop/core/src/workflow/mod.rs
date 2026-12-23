@@ -25,9 +25,9 @@ pub use repository::{
 };
 use runs_on::Choice;
 pub use setup::{
-    claude_can_try, compare_setup, propose_setup, review_setup, setup_options, BrokenRule, Change,
-    ChangedFile, JobChoice, JobOption, LeftAlone, Line, LineChange, Note, NoteCode, Proposal,
-    Refusal, RefusalCode, Reviewed, Row, RuleCode, SetupOptions,
+    claude_can_try, compare_setup, plain_sentence, propose_setup, review_setup, setup_options,
+    BrokenRule, Change, ChangedFile, JobChoice, JobOption, LeftAlone, Line, LineChange, Note,
+    NoteCode, Proposal, Refusal, RefusalCode, Reviewed, Row, RuleCode, SetupOptions,
 };
 pub use starter::{suggest_starter, Language, ProjectFiles, Starter};
 pub use verdict::{JobCheck, Placement, Problem, ProblemCode, SetupState, WorkflowCheck};

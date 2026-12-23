@@ -113,9 +113,9 @@ fn says_which_rule_an_answer_breaks() {
         // Nothing asks `pick`.
         (asks, "${{ matrix.os }}", RuleCode::NotMoved),
         // Comments, also in the added job.
-        (" # both must stay green", "", RuleCode::CommentsChanged),
-        ("# both must", "# Both must", RuleCode::CommentsChanged),
-        ("name: Tests\n", "name: Tests # new\n", RuleCode::CommentsChanged),
+        (" # both must stay green", "", RuleCode::LineChanged),
+        ("# both must", "# Both must", RuleCode::LineChanged),
+        ("name: Tests\n", "name: Tests # new\n", RuleCode::LineChanged),
         (" # lets the action prove which run is asking", "", RuleCode::PickJobChanged),
         ("backyard-ci@v1", "backyard-ci@main", RuleCode::PickJobChanged),
         ("id-token: write", "contents: write", RuleCode::PickJobChanged),

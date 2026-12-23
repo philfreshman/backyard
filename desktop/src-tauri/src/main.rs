@@ -9,6 +9,7 @@ mod updater;
 
 use backyard_core::activity::{Activity, InProgress, Work};
 use backyard_core::cache::{self, CacheGroup, CacheSizes, Cleared, DockerCaches, WorkspaceLeases};
+use backyard_core::claude::{AcceptedProposals, AskOutcome, Claude, PreviewOutcome};
 use backyard_core::connection::{
     self, ConnectionSettings, ConnectionStatus, DeviceMessage, JobAssignment, Outgoing,
     RunApproval, WorkerEvent,
@@ -40,7 +41,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent, Wry};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent, Wry};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
@@ -64,6 +65,8 @@ struct AppState {
     linker: Linker,
     pull_requests: PullRequests,
     pull_request_app_slug: String,
+    claude: Claude,
+    accepted_proposals: AcceptedProposals,
     device_id: String,
     status: watch::Receiver<ConnectionStatus>,
     settings: Mutex<SettingsFile>,
@@ -275,6 +278,60 @@ async fn edit_workflow_on_github(
     let edit = state
         .linker
         .prepare_edit(&choice, &version, now_ms())
+        .await
+        .map_err(|e| e.to_string())?;
+    edit.hand_over(
+        |text| copy_file(&app, text),
+        |url| open_in_browser(&app, url),
+    )
+}
+
+/// What Claude would get to read, for the user to look at first.
+#[tauri::command]
+async fn preview_for_claude(
+    state: State<'_, AppState>,
+    choice: WorkflowChoice,
+) -> Result<PreviewOutcome, String> {
+    state
+        .linker
+        .preview_for_claude(&state.claude, &choice, now_ms())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Asks the user's Claude Code. `version` is the one of the file the user saw in the preview.
+#[tauri::command]
+async fn ask_claude(
+    state: State<'_, AppState>,
+    choice: WorkflowChoice,
+    version: String,
+    note: String,
+) -> Result<AskOutcome, String> {
+    let _work = state.activity.begin(Work::Request);
+    let (claude, accepted) = (&state.claude, &state.accepted_proposals);
+    state
+        .linker
+        .ask_claude(claude, accepted, &choice, &version, &note, now_ms())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cancel_claude(state: State<'_, AppState>) {
+    state.claude.cancel();
+}
+
+/// Like `edit_workflow_on_github`, for the proposal of Claude's with this `id`.
+#[tauri::command]
+async fn edit_claude_proposal_on_github(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    choice: WorkflowChoice,
+    id: String,
+) -> Result<Handover, String> {
+    let edit = state
+        .linker
+        .prepare_claude_edit(&state.accepted_proposals, &choice, &id, now_ms())
         .await
         .map_err(|e| e.to_string())?;
     edit.hand_over(
@@ -760,6 +817,8 @@ fn main() {
                     "BACKYARD_CI_PULL_REQUEST_APP_SLUG",
                     PULL_REQUEST_APP_SLUG,
                 ),
+                claude: Claude::default(),
+                accepted_proposals: AcceptedProposals::default(),
                 device_id: key.device_id(),
                 status: status.clone(),
                 settings: Mutex::new(settings),
@@ -829,6 +888,10 @@ fn main() {
             check_workflows,
             propose_workflow,
             edit_workflow_on_github,
+            preview_for_claude,
+            ask_claude,
+            cancel_claude,
+            edit_claude_proposal_on_github,
             create_workflow_on_github,
             pull_request_access,
             start_pull_request_sign_in,
@@ -860,8 +923,16 @@ fn main() {
             set_automatic_updates,
             open_releases_page
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running backyard-ci");
+        .build(tauri::generate_context!())
+        .expect("error while running backyard-ci")
+        .run(|app, event| {
+            // Quitting ends the app without cleaning up, and Claude Code would go on by itself.
+            if let RunEvent::Exit = event {
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.claude.cancel();
+                }
+            }
+        });
 }
 
 /// Makes the system open `backyard-ci://` links with this app.
