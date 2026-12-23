@@ -16,6 +16,7 @@ overview.
 - [Starter workflow](starter-workflow.md): the workflow that the app suggests for a repository without one
 - [Opening the pull request](pull-request.md): how the app can open the pull request for you, which access that takes, and why it is a second GitHub App
 - [Desktop app](desktop.md): device key, linking from the dashboard, online status, tray, engine, images, jobs and caches
+- [Updates](updates.md): how the app updates itself, when it does, and how it checks an update
 - [Releasing the action](releasing-action.md): how `action/` gets to the `backyard-ci` repository and the Marketplace
-- [Releasing the app](releasing-app.md): how a version tag becomes a signed Mac download, and the signing secrets it needs
+- [Releasing the app](releasing-app.md): how a version tag becomes a signed Mac download, and the signing secrets and the update key it needs
 - [End-to-end test](e2e.md): the automated worker test and the manual checklist with the sample repository

@@ -1,7 +1,8 @@
 # Desktop app
 
 The desktop app (`desktop/`) links repositories to this machine and keeps it online for the
-worker. Closing the window keeps it running in the tray; **Quit** in the tray menu stops it.
+worker. Closing the window keeps it running in the tray; **Quit** in the tray menu stops it. It
+[updates itself](updates.md) when no job is running.
 
 ## First start
 
