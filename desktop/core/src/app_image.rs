@@ -7,7 +7,14 @@ use std::process::Command;
 
 /// What an AppImage sets for itself besides folders. The theme is one that the app comes with, not
 /// the user's.
-const OWN_VARIABLES: [&str; 5] = ["APPDIR", "APPIMAGE", "ARGV0", "OWD", "GTK_THEME"];
+const OWN_VARIABLES: [&str; 6] = [
+    "APPDIR",
+    "APPIMAGE",
+    "ARGV0",
+    "OWD",
+    "GTK_THEME",
+    "PYTHONDONTWRITEBYTECODE",
+];
 
 /// The AppImage this program was started from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,9 +205,13 @@ mod tests {
                 ("APPDIR", APP_DIR),
                 ("APPIMAGE", "/home/me/Backyard.AppImage"),
                 ("GTK_THEME", "Adwaita:light"),
+                ("PYTHONDONTWRITEBYTECODE", "1"),
+                ("DOCKER_HOST", "unix:///run/user/1000/docker.sock"),
+                ("HTTPS_PROXY", "http://proxy:3128"),
+                ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus"),
             ]),
-            [("APPDIR", None), ("APPIMAGE", None), ("GTK_THEME", None)]
-                .map(|(name, value): (&str, Option<String>)| (name.to_string(), value))
+            ["APPDIR", "APPIMAGE", "GTK_THEME", "PYTHONDONTWRITEBYTECODE"]
+                .map(|name| (name.to_string(), None))
         );
     }
 }
