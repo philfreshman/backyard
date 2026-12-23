@@ -4,6 +4,7 @@
 //! The engine is usually shared with the user's own work, so the app only lists and prunes the
 //! images it pulled itself ([`PulledImagesFile`]); everything else on the engine is left alone.
 
+use crate::image_download::{Layers, OnProgress, PullProgress};
 use crate::json_file::{self, JsonFileError};
 use bollard::query_parameters::{CreateImageOptions, ListImagesOptions, RemoveImageOptions};
 use bollard::Docker;
@@ -56,6 +57,12 @@ pub fn with_default_tag(reference: &str) -> String {
 #[error("{0}")]
 pub struct ImageError(String);
 
+impl ImageError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
 impl From<bollard::errors::Error> for ImageError {
     fn from(error: bollard::errors::Error) -> Self {
         Self(error.to_string())
@@ -65,7 +72,11 @@ impl From<bollard::errors::Error> for ImageError {
 /// The engine operations image handling needs.
 pub trait ImageStore: Send + Sync {
     fn exists(&self, reference: &str) -> impl Future<Output = Result<bool, ImageError>> + Send;
-    fn pull(&self, reference: &str) -> impl Future<Output = Result<(), ImageError>> + Send;
+    fn pull(
+        &self,
+        reference: &str,
+        on_progress: &OnProgress<'_>,
+    ) -> impl Future<Output = Result<(), ImageError>> + Send;
     /// Removes the image unless a container (running or stopped) uses it.
     fn remove(&self, reference: &str) -> impl Future<Output = Result<Removal, ImageError>> + Send;
 }
@@ -89,12 +100,17 @@ pub enum Ensured {
 }
 
 /// Makes sure the image is on disk, pulling it only if it isn't.
-pub async fn ensure(store: &impl ImageStore, reference: &str) -> Result<Ensured, ImageError> {
+pub async fn ensure(
+    store: &impl ImageStore,
+    reference: &str,
+    on_progress: &OnProgress<'_>,
+) -> Result<Ensured, ImageError> {
     let reference = with_default_tag(reference);
     if store.exists(&reference).await? {
         return Ok(Ensured::Cached);
     }
-    store.pull(&reference).await?;
+    on_progress(PullProgress::START);
+    store.pull(&reference, on_progress).await?;
     Ok(Ensured::Pulled)
 }
 
@@ -110,12 +126,13 @@ impl Prefetcher {
         &self,
         store: &impl ImageStore,
         reference: &str,
+        on_progress: &OnProgress<'_>,
     ) -> Result<Option<Ensured>, ImageError> {
         let key = with_default_tag(reference);
         if !self.pulling.lock().unwrap().insert(key.clone()) {
             return Ok(None);
         }
-        let result = ensure(store, &key).await;
+        let result = ensure(store, &key, on_progress).await;
         self.pulling.lock().unwrap().remove(&key);
         result.map(Some)
     }
@@ -294,14 +311,15 @@ impl ImageStore for DockerImages {
         }
     }
 
-    async fn pull(&self, reference: &str) -> Result<(), ImageError> {
+    async fn pull(&self, reference: &str, on_progress: &OnProgress<'_>) -> Result<(), ImageError> {
         let options = CreateImageOptions {
             from_image: Some(reference.to_string()),
             ..Default::default()
         };
-        let mut progress = self.docker.create_image(Some(options), None, None);
-        while let Some(update) = progress.next().await {
-            update?;
+        let mut lines = self.docker.create_image(Some(options), None, None);
+        let mut layers = Layers::default();
+        while let Some(line) = lines.next().await {
+            on_progress(layers.update(&line?));
         }
         Ok(())
     }
@@ -410,7 +428,7 @@ mod tests {
             Ok(self.cached.lock().unwrap().contains(reference))
         }
 
-        async fn pull(&self, reference: &str) -> Result<(), ImageError> {
+        async fn pull(&self, reference: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {
             self.pulls.fetch_add(1, Ordering::SeqCst);
             if let Some(gate) = &self.pull_gate {
                 gate.notified().await;
@@ -506,8 +524,14 @@ mod tests {
     async fn pulls_once_and_then_uses_the_cache() {
         let store = FakeStore::default();
 
-        assert_eq!(ensure(&store, "node:22").await.unwrap(), Ensured::Pulled);
-        assert_eq!(ensure(&store, "node:22").await.unwrap(), Ensured::Cached);
+        assert_eq!(
+            ensure(&store, "node:22", &|_| {}).await.unwrap(),
+            Ensured::Pulled
+        );
+        assert_eq!(
+            ensure(&store, "node:22", &|_| {}).await.unwrap(),
+            Ensured::Cached
+        );
         assert_eq!(store.pulls.load(Ordering::SeqCst), 1);
     }
 
@@ -516,14 +540,17 @@ mod tests {
         let store = FakeStore::default();
         store.cached.lock().unwrap().insert("node:latest".into());
 
-        assert_eq!(ensure(&store, "node").await.unwrap(), Ensured::Cached);
+        assert_eq!(
+            ensure(&store, "node", &|_| {}).await.unwrap(),
+            Ensured::Cached
+        );
     }
 
     #[tokio::test]
     async fn reports_a_failed_pull() {
         let store = FakeStore::default();
 
-        assert!(ensure(&store, "missing:1").await.is_err());
+        assert!(ensure(&store, "missing:1", &|_| {}).await.is_err());
     }
 
     #[tokio::test]
@@ -536,18 +563,32 @@ mod tests {
         let prefetcher = Arc::new(Prefetcher::default());
         let first = tokio::spawn({
             let (prefetcher, store) = (prefetcher.clone(), store.clone());
-            async move { prefetcher.prepare(&*store, "node:22").await.unwrap() }
+            async move {
+                prefetcher
+                    .prepare(&*store, "node:22", &|_| {})
+                    .await
+                    .unwrap()
+            }
         });
         while store.pulls.load(Ordering::SeqCst) == 0 {
             tokio::task::yield_now().await;
         }
 
-        assert_eq!(prefetcher.prepare(&*store, "node:22").await.unwrap(), None);
+        assert_eq!(
+            prefetcher
+                .prepare(&*store, "node:22", &|_| {})
+                .await
+                .unwrap(),
+            None
+        );
 
         gate.notify_one();
         assert_eq!(first.await.unwrap(), Some(Ensured::Pulled));
         assert_eq!(
-            prefetcher.prepare(&*store, "node:22").await.unwrap(),
+            prefetcher
+                .prepare(&*store, "node:22", &|_| {})
+                .await
+                .unwrap(),
             Some(Ensured::Cached)
         );
         assert_eq!(store.pulls.load(Ordering::SeqCst), 1);
@@ -572,6 +613,63 @@ mod tests {
         assert_eq!(cache.images[0].tags, vec!["big:1".to_string()]);
     }
 
+    /// An engine on a unix socket that answers one request with these lines of JSON.
+    #[cfg(unix)]
+    async fn pull_from_fake_engine(lines: &[&str]) -> (Result<(), ImageError>, Vec<PullProgress>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("docker.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let body = lines.join("\r\n") + "\r\n";
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = stream.read(&mut [0u8; 4096]).await;
+            let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close";
+            let _ = stream
+                .write_all(format!("{head}\r\n\r\n{body}").as_bytes())
+                .await;
+        });
+        let images = DockerImages::new(crate::engine::connect(socket.to_str().unwrap()).unwrap());
+        let seen = Mutex::new(vec![]);
+        let result = images
+            .pull("node:22", &|progress| seen.lock().unwrap().push(progress))
+            .await;
+        (result, seen.into_inner().unwrap())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reads_the_progress_of_a_pull_from_the_engine() {
+        let (result, seen) = pull_from_fake_engine(&[
+            r#"{"status":"Pulling from library/node","id":"22"}"#,
+            r#"{"status":"Pulling fs layer","progressDetail":{},"id":"a1"}"#,
+            r#"{"status":"Downloading","progressDetail":{"current":5,"total":10},"progress":"[=>  ]","id":"a1"}"#,
+            r#"{"status":"Pull complete","progressDetail":{},"id":"a1"}"#,
+            r#"{"status":"Status: Downloaded newer image for node:22"}"#,
+        ])
+        .await;
+
+        assert!(result.is_ok(), "{result:?}");
+        assert!(seen.contains(&PullProgress::Downloading {
+            received: 5,
+            total: 10,
+            all_layers: true
+        }));
+        assert_eq!(seen.last(), Some(&PullProgress::Unpacking));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reports_an_error_the_engine_sends_during_a_pull() {
+        let (result, _) = pull_from_fake_engine(&[
+            r#"{"status":"Pulling fs layer","progressDetail":{},"id":"a1"}"#,
+            r#"{"errorDetail":{"message":"no space left on device"},"error":"no space left on device"}"#,
+        ])
+        .await;
+
+        assert!(result.unwrap_err().to_string().contains("no space left"));
+    }
+
     /// Needs a running engine that can reach Docker Hub:
     /// `BACKYARD_CI_ENGINE_SOCKET=/var/run/docker.sock cargo test -- --ignored real_engine_images`
     #[tokio::test]
@@ -580,8 +678,8 @@ mod tests {
         let socket = std::env::var("BACKYARD_CI_ENGINE_SOCKET").unwrap();
         let images = DockerImages::new(crate::engine::connect(&socket).unwrap());
 
-        let first = ensure(&images, "busybox:1.36").await.unwrap();
-        let second = ensure(&images, "busybox:1.36").await.unwrap();
+        let first = ensure(&images, "busybox:1.36", &|_| {}).await.unwrap();
+        let second = ensure(&images, "busybox:1.36", &|_| {}).await.unwrap();
         let cache = images.cache(&references(&["busybox:1.36"])).await.unwrap();
 
         println!("first: {first:?}, second: {second:?}, cache: {cache:?}");

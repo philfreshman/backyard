@@ -316,7 +316,7 @@ async fn prepare_image(app: &AppHandle, approval: &RunApproval) -> Result<(), St
     let store = docker_images(&state).await?;
     let ensured = state
         .prefetcher
-        .prepare(&store, &image)
+        .prepare(&store, &image, &|_| {})
         .await
         .map_err(|e| e.to_string())?;
     if ensured == Some(Ensured::Pulled) {

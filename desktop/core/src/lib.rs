@@ -6,6 +6,7 @@ pub mod device_key;
 pub mod engine;
 pub mod engine_start;
 pub mod executor;
+pub mod image_download;
 pub mod images;
 pub mod install;
 pub mod json_file;
