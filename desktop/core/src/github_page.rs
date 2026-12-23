@@ -21,6 +21,9 @@ pub enum RepositoryPage {
     },
     /// GitHub's own starter workflows.
     NewWorkflow,
+    PullRequest {
+        number: u64,
+    },
 }
 
 impl RepositoryPage {
@@ -31,6 +34,32 @@ impl RepositoryPage {
                 page_url(repository, ["actions", "runs", run_id.to_string().as_str()])
             }
             Self::NewWorkflow => page_url(repository, ["actions", "new"]),
+            Self::PullRequest { number } => {
+                page_url(repository, ["pull", number.to_string().as_str()])
+            }
+        }
+    }
+}
+
+/// A page about the access of the App for pull requests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AccessPage {
+    /// Where the user types the code of a sign-in.
+    EnterCode,
+    /// Installs the App, or adds a repository to it.
+    ChooseRepositories,
+    /// Where the user takes the access away again.
+    ManageAccess,
+}
+
+impl AccessPage {
+    /// `app` is the App's URL name (github.com/apps/<app>).
+    pub fn url(self, app: &str) -> Url {
+        match self {
+            Self::EnterCode => page_url("login", ["device"]),
+            Self::ChooseRepositories => page_url("apps", [app, "installations", "new"]),
+            Self::ManageAccess => page_url("settings", ["apps", "authorizations"]),
         }
     }
 }
@@ -70,6 +99,28 @@ mod tests {
         assert_eq!(
             url(RepositoryPage::NewWorkflow),
             "https://github.com/octo/one/actions/new"
+        );
+        assert_eq!(
+            url(RepositoryPage::PullRequest { number: 7 }),
+            "https://github.com/octo/one/pull/7"
+        );
+    }
+
+    #[test]
+    fn opens_the_pages_about_access() {
+        let url = |page: AccessPage| page.url("some-app").to_string();
+
+        assert_eq!(
+            url(AccessPage::EnterCode),
+            "https://github.com/login/device"
+        );
+        assert_eq!(
+            url(AccessPage::ChooseRepositories),
+            "https://github.com/apps/some-app/installations/new"
+        );
+        assert_eq!(
+            url(AccessPage::ManageAccess),
+            "https://github.com/settings/apps/authorizations"
         );
     }
 

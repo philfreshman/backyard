@@ -1,8 +1,9 @@
 # Workflow setup
 
 The app can work out the change that lets jobs of a workflow run on your machine. You tick the
-jobs, look at the file before and after, and paste the new file into GitHub's editor yourself. The
-app never changes anything on GitHub, and needs no new permission for this.
+jobs, look at the file before and after, and paste the new file into GitHub's editor yourself. That
+needs no new permission. If you want, the app can [open the pull request](pull-request.md) for you
+instead, which does need one.
 
 ## How it goes
 
@@ -12,7 +13,8 @@ app never changes anything on GitHub, and needs no new permission for this.
    below the other in a narrow window. Long stretches without a change are left out.
 3. **Copy the new file and open GitHub** copies the whole new file and opens the file in GitHub's
    editor, on the default branch. Select everything there, paste, look at the change under
-   **Preview**, and commit it.
+   **Preview**, and commit it. Once Backyard has an App for it, **Open the pull request for me** does
+   this step for you ([opening the pull request](pull-request.md)).
 4. Once the change is on the default branch, choose **Check again**. In the
    [setup guide](setup-guide.md) you don't need to: it notices the change by itself.
 

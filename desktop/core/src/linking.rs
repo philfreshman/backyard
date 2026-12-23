@@ -167,6 +167,16 @@ impl Linker {
         })
     }
 
+    /// Refuses a repository that isn't linked to this device. Whatever writes to GitHub asks this
+    /// first, as the window names the repository.
+    pub fn require_linked(&self, choice: &WorkflowChoice) -> Result<(), LinkingError> {
+        let is_linked = self.links()?.iter().any(|link| {
+            link.installation_id == choice.installation_id
+                && link.repositories.contains(&choice.repository)
+        });
+        is_linked.then_some(()).ok_or(LinkingError::NotLinked)
+    }
+
     /// The text of the chosen file, and the branch it is from.
     async fn workflow_text(
         &self,
@@ -502,6 +512,24 @@ mod tests {
             repository: "octo/one".into(),
             file: "ci.yml".into(),
             jobs: jobs.iter().map(|job| job.to_string()).collect(),
+        }
+    }
+
+    #[tokio::test]
+    async fn only_lets_linked_repositories_be_changed() {
+        let f = fixture().await;
+        let file = LinksFile::new(f._dir.path().join("links.json"));
+        file.upsert(link(555, &["octo/one"])).unwrap();
+        let other = |installation_id, repository: &str| WorkflowChoice {
+            installation_id,
+            repository: repository.into(),
+            ..ticked(&["test"])
+        };
+
+        assert!(f.linker.require_linked(&other(555, "octo/one")).is_ok());
+        for choice in [other(555, "octo/two"), other(556, "octo/one")] {
+            let refused = f.linker.require_linked(&choice);
+            assert!(matches!(refused, Err(LinkingError::NotLinked)));
         }
     }
 

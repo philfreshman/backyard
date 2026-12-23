@@ -74,6 +74,55 @@ the installer's numeric GitHub user ID, which becomes the owner of the linked re
 [`loadConfig`](../worker/src/config.ts) validates these secrets and fails with the names (never
 the values) of any that are missing. The GitHub routes use it from #3 and #4 on.
 
+## The App for pull requests
+
+Opening pull requests ([how and why](pull-request.md)) takes a second App, so that the first one never
+has to ask for write access. **It isn't registered yet.** Until it is, the app doesn't offer the
+feature.
+
+To register it, go to **Settings → Developer settings → GitHub Apps → New GitHub App**:
+
+| Setting                                                | Value                                                                         |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| GitHub App name                                        | `Backyard CI Pull Requests`                                                   |
+| Description                                            | Opens the pull request with a changed workflow file, when you ask Backyard to |
+| Homepage URL                                           | `https://github.com/philfreshman/backyard`                                    |
+| Callback URL                                           | Empty                                                                         |
+| Expire user authorization tokens                       | On. New Apps no longer have this choice from 5 January 2027: it is always on  |
+| Request user authorization (OAuth) during installation | Off                                                                           |
+| Enable Device Flow                                     | **On**. The sign-in doesn't work without it                                   |
+| Setup URL                                              | Empty                                                                         |
+| Webhook › Active                                       | Off                                                                           |
+| Where can this App be installed?                       | Any account                                                                   |
+
+| Repository permission | Access       | Why                                                         |
+| --------------------- | ------------ | ----------------------------------------------------------- |
+| Contents              | Read & write | Read the file, make the commit and the branch               |
+| Pull requests         | Read & write | Open the pull request, and find one that is open already    |
+| Workflows             | Read & write | GitHub asks for it to change a file in `.github/workflows/` |
+| Metadata              | Read         | Mandatory for every GitHub App                              |
+
+No organization or account permissions, and no events. An organization's settings can stop
+repository admins from installing an App with these permissions; an owner then has to approve it.
+
+Then:
+
+1. **Don't create a client secret or a private key.** The app needs neither. Without a private key
+   nobody can act as the App itself, only as a user who signed in. GitHub may insist on a private key
+   before the App can be installed; its documentation doesn't say. If it does, generate one and delete
+   the downloaded `.pem` right away. GitHub keeps only the public half, so nobody can use the key then.
+2. Copy the **Client ID** from the App's page (not the App ID). It is no secret. Put it into
+   `PULL_REQUEST_CLIENT_ID` in [`desktop/src-tauri/src/main.rs`](../desktop/src-tauri/src/main.rs).
+3. Look at the App's public link, `github.com/apps/<slug>`. If the slug isn't
+   `backyard-ci-pull-requests`, change `PULL_REQUEST_APP_SLUG` next to it.
+4. To try it before you change the code, start the app with the client ID in the environment:
+
+   ```sh
+   BACKYARD_CI_PULL_REQUEST_CLIENT_ID=<client-id> pnpm --filter @backyard-ci/desktop tauri dev
+   ```
+
+To switch the feature off again, make the client ID empty and release the app.
+
 ## GitHub App logo
 
 [`github-app-logo.svg`](../desktop/src-tauri/icons/github-app-logo.svg) is the source of the

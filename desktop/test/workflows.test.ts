@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { JobCheck, RepositoryCheck, WorkflowCheck, WorkflowProblem } from "../src/api";
 import { WorkflowChecks } from "../src/workflows";
+import { pullRequestApi } from "./support/pull-requests";
 
 type Check = ConstructorParameters<typeof WorkflowChecks>[0]["checkWorkflows"];
 
@@ -30,6 +31,8 @@ const oneFile = (check: Partial<WorkflowCheck>, name = "ci.yml"): RepositoryChec
 const checksWith = (checkWorkflows: Check) => {
   const unexpected = async () => Promise.reject("not expected");
   return new WorkflowChecks({
+    ...pullRequestApi(),
+    openOnGithub: unexpected,
     checkWorkflows,
     proposeWorkflow: unexpected,
     editWorkflowOnGithub: unexpected,
