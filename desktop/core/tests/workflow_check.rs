@@ -603,6 +603,38 @@ fn a_key_that_appears_twice_is_invalid() {
 }
 
 #[test]
+fn a_file_that_github_reads_differently_is_invalid() {
+    let ready = read("ready.yml");
+    for (file, line) in [
+        // GitHub compares keys without upper and lower case.
+        (
+            format!("{ready}  TEST:\n    runs-on: ubuntu-latest\n"),
+            Some(22),
+        ),
+        // It accepts a single document.
+        (format!("{ready}---\nname: More\n"), Some(22)),
+        (format!("{ready}...\n]]]\n"), Some(23)),
+        // It knows anchors, but no merge keys.
+        (
+            ready
+                .replace("  pick:\n", "  pick: &pick\n")
+                .replace("  test:\n", "  test:\n    <<: *pick\n"),
+            Some(17),
+        ),
+        (format!("{ready}  [a, b]: c\n"), Some(22)),
+    ] {
+        let check = check_workflow(&file);
+
+        assert_eq!(
+            problems(&check),
+            vec![(ProblemCode::InvalidYaml, None)],
+            "{file}"
+        );
+        assert_eq!(check.problems[0].line, line, "{file}");
+    }
+}
+
+#[test]
 fn reads_files_with_windows_line_ends_and_a_byte_order_mark() {
     let windows = format!("\u{feff}{}", read("ready.yml").replace('\n', "\r\n"));
 
