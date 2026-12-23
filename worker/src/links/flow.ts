@@ -1,5 +1,5 @@
 import { decodeBase64Url, randomToken } from "../encoding";
-import type { WorkflowFile } from "../github/workflow-files";
+import type { WorkflowFolder } from "../github/workflow-files";
 import { deviceIdFor, verifyDeviceSignature } from "./device-key";
 import type { Link, LinkStore } from "./store";
 
@@ -26,7 +26,7 @@ export interface LinkDependencies {
   readWorkflows: (
     installationId: number,
     repository: string,
-  ) => Promise<WorkflowFile[] | undefined>;
+  ) => Promise<WorkflowFolder | undefined>;
   now: () => number;
 }
 
@@ -118,7 +118,7 @@ export async function listRepositories(
 }
 
 export type WorkflowFiles =
-  | { state: "linked"; files: WorkflowFile[] }
+  | ({ state: "linked" } & WorkflowFolder)
   /** The App may not read this repository (anymore). */
   | { state: "no_access" }
   | { state: "not_linked" }
@@ -136,11 +136,11 @@ export async function readWorkflows(
   const link = await store.getLink(request.installationId);
   if (!link) return { state: "not_linked" };
   if (link.deviceId !== deviceId) return { state: "linked_elsewhere" };
-  const files = await readWorkflows(request.installationId, repository).catch((error: unknown) => {
+  const folder = await readWorkflows(request.installationId, repository).catch((error: unknown) => {
     console.error("reading workflow files failed", error);
     throw new LinkError(502, "GitHub didn't hand out the workflow files, please try again later");
   });
-  return files ? { state: "linked", files } : { state: "no_access" };
+  return folder ? { state: "linked", ...folder } : { state: "no_access" };
 }
 
 /** Checks a fresh signed request and returns the ID of the device that signed it. */
