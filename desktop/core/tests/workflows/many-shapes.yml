@@ -1,0 +1,63 @@
+# Jobs that wait for others in every way, with a job at the end that collects the results.
+name: Many shapes
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  NOTE: "jobs: # not a comment"
+
+jobs:
+
+  # Finds out what changed.
+  changes:
+    runs-on: "ubuntu-latest"   # tiny
+    outputs:
+      app: ${{ steps.filter.outputs.app }}
+    steps:
+    - id: filter
+      run: echo "app=true" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build
+    needs: 'changes'
+    if: needs.changes.outputs.app == 'true'
+    # Any Linux will do.
+    runs-on: [ubuntu-latest]
+    steps:
+    - uses: actions/checkout@v7
+    - run: |
+        # jobs:
+        make build
+
+  test:
+    needs: [ changes, build ]   # in this order
+    strategy:
+      matrix:
+        node: [20, 22]
+    runs-on:
+    - ubuntu-22.04
+    steps:
+    - uses: actions/checkout@v7
+    - run: make test NODE=${{ matrix.node }}
+
+  report:
+    needs:
+    - build   # for its log
+    # and the results
+    - test
+    runs-on: ubuntu-latest
+    steps:
+    - run: make report
+
+  all-green:
+    if: ${{ always() }}
+    needs: [build, test, report]
+    runs-on: ubuntu-latest
+    steps:
+    - run: test "${{ contains(needs.*.result, 'failure') }}" = false

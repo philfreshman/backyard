@@ -22,12 +22,14 @@ use backyard_core::runner_version::{RunnerVersions, LATEST_RELEASE_URL};
 use backyard_core::settings::{Settings, SettingsFile};
 use backyard_core::worker_client::{WorkerClient, DEFAULT_WORKER_URL};
 use backyard_core::workflow::RepositoryCheck;
+use backyard_core::workflow_edit::{Handover, SetupAnswer, WorkflowChoice};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::{mpsc, watch};
@@ -118,6 +120,47 @@ async fn check_workflows(
         .check_workflows(installation_id, &repository, now_ms())
         .await
         .map_err(|e| e.to_string())
+}
+
+/// The change that lets the ticked jobs of a workflow run here, or why there is none.
+#[tauri::command]
+async fn propose_workflow(
+    state: State<'_, AppState>,
+    choice: WorkflowChoice,
+) -> Result<SetupAnswer, String> {
+    state
+        .linker
+        .propose_workflow(&choice, now_ms())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Copies the changed workflow and opens the file on GitHub, where the user pastes it. `version`
+/// is the one of the proposal the user saw.
+#[tauri::command]
+async fn edit_workflow_on_github(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    choice: WorkflowChoice,
+    version: String,
+) -> Result<Handover, String> {
+    let edit = state
+        .linker
+        .prepare_edit(&choice, &version, now_ms())
+        .await
+        .map_err(|e| e.to_string())?;
+    edit.hand_over(
+        |text| {
+            app.clipboard()
+                .write_text(text)
+                .map_err(|e| format!("the new file couldn't be copied: {e}"))
+        },
+        |url| {
+            app.opener()
+                .open_url(url, None::<&str>)
+                .map_err(|e| e.to_string())
+        },
+    )
 }
 
 /// The engines found on this machine, the chosen one, and whether it answers.
@@ -361,6 +404,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let handle = app.handle();
             let key = Arc::new(device_key::load_or_create(&keychain::Keychain::open()?)?);
@@ -428,6 +472,8 @@ fn main() {
             unlink,
             refresh_links,
             check_workflows,
+            propose_workflow,
+            edit_workflow_on_github,
             engine_status,
             set_engine,
             set_repository_image,

@@ -52,6 +52,9 @@ pub enum LinkState {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum WorkflowFiles {
     Linked {
+        /// Missing with a worker that doesn't name it yet.
+        #[serde(rename = "defaultBranch")]
+        default_branch: Option<String>,
         files: Vec<WorkflowFile>,
     },
     /// The App isn't installed on this repository (anymore).
@@ -398,6 +401,7 @@ mod tests {
             })))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "state": "linked",
+                "defaultBranch": "trunk",
                 "files": [
                     { "name": "ci.yml", "text": "on: push" },
                     { "name": "huge.yml", "skipped": "too_large" },
@@ -411,6 +415,7 @@ mod tests {
         assert_eq!(
             answer.unwrap(),
             WorkflowFiles::Linked {
+                default_branch: Some("trunk".into()),
                 files: vec![
                     WorkflowFile {
                         name: "ci.yml".into(),

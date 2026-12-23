@@ -11,6 +11,13 @@ export type SkipReason = "too_large" | "too_many_files";
 /** A workflow file as the desktop app gets it: its text, or why that was left out. */
 export type WorkflowFile = { name: string; text: string } | { name: string; skipped: SkipReason };
 
+/** What the app gets to know about a repository's workflows. */
+export interface WorkflowFolder {
+  /** The branch the files are from, if GitHub names it. */
+  defaultBranch?: string;
+  files: WorkflowFile[];
+}
+
 /** An entry of GitHub's directory listing. */
 export interface DirectoryEntry {
   type: string;

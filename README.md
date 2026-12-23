@@ -59,4 +59,7 @@ pnpm build:desktop   # tauri build
 pnpm test:mac-installers   # builds and checks both Mac installers; only on a Mac, not in CI
 ```
 
+The desktop tests also check changed workflows with [actionlint](https://github.com/rhysd/actionlint)
+if it is installed. CI always does.
+
 Rust code is checked with `cargo fmt` and `cargo clippy` from `desktop/`.

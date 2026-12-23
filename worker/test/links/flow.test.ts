@@ -30,7 +30,7 @@ beforeEach(() => {
     },
     listRepositories: async (installationId) =>
       installationId === 555 ? ["octo/one", "octo/two"] : [],
-    readWorkflows: async () => [],
+    readWorkflows: async () => ({ files: [] }),
     now: () => clock,
   };
 });
