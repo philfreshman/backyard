@@ -2,14 +2,19 @@
 //!
 //! Text only, because a workflow's meaning must not depend on YAML's types: older YAML rules
 //! read the key `on` as `true`, and a version such as `22.10` would become `22.1`.
+//!
+//! Refuses what GitHub refuses, even if it is valid YAML: a file that GitHub doesn't run must
+//! never look fine.
 
 use saphyr_parser::{Event, Parser, ScalarStyle, ScanError};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Deeper than any workflow GitHub accepts; keeps hostile files from exhausting the stack.
 const MAX_DEPTH: usize = 100;
 /// Counts aliases at their full size, so a few lines can't expand to gigabytes.
 const MAX_NODES: usize = 100_000;
+/// Copies the keys of another map in some YAML tools. GitHub takes it for an unknown key.
+const MERGE_KEY: &str = "<<";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
@@ -94,14 +99,11 @@ impl Node {
     }
 }
 
-/// The file's first document; none if the file is empty.
+/// The file's only document; none if the file is empty.
 pub fn parse(text: &str) -> Result<Option<Node>, YamlError> {
     let mut tree = TreeBuilder::default();
     for event in Parser::new_from_str(text) {
         let (event, span) = event.map_err(scan_error)?;
-        if matches!(event, Event::DocumentEnd) {
-            break;
-        }
         tree.handle(event, span.start.line())?;
     }
     Ok(tree.root)
@@ -120,6 +122,31 @@ struct Open {
     anchor: usize,
     /// A map's key that is waiting for its value.
     key: Option<Node>,
+    /// The keys of a map so far, in lower case.
+    known_keys: HashSet<String>,
+}
+
+impl Open {
+    /// Takes a map's next key, if GitHub accepts it there.
+    fn set_key(&mut self, key: Node) -> Result<(), YamlError> {
+        let refuse = |message: String| {
+            Err(YamlError {
+                line: key.line,
+                message,
+            })
+        };
+        let Value::Text(name) = &key.value else {
+            return refuse("a key must be a single value".into());
+        };
+        if name == MERGE_KEY {
+            return refuse(format!("GitHub doesn't support \"{MERGE_KEY}\""));
+        }
+        if !self.known_keys.insert(name.to_ascii_lowercase()) {
+            return refuse(format!("\"{name}\" appears twice"));
+        }
+        self.key = Some(key);
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -127,12 +154,21 @@ struct TreeBuilder {
     open: Vec<Open>,
     anchors: HashMap<usize, Node>,
     nodes: usize,
+    has_document: bool,
     root: Option<Node>,
 }
 
 impl TreeBuilder {
     fn handle(&mut self, event: Event, line: usize) -> Result<(), YamlError> {
         match event {
+            Event::DocumentStart(_) if self.has_document => Err(YamlError {
+                line,
+                message: "a second document starts here".into(),
+            }),
+            Event::DocumentStart(_) => {
+                self.has_document = true;
+                Ok(())
+            }
             Event::Scalar(text, style, anchor, _) => {
                 let is_null =
                     style == ScalarStyle::Plain && matches!(&*text, "~" | "null" | "Null" | "NULL");
@@ -170,6 +206,7 @@ impl TreeBuilder {
             node: Node { line, value },
             anchor,
             key: None,
+            known_keys: HashSet::new(),
         });
         Ok(())
     }
@@ -201,21 +238,11 @@ impl TreeBuilder {
             self.root = Some(node);
             return Ok(());
         };
-        match &mut parent.node.value {
-            Value::List(items) => items.push(node),
-            Value::Map(entries) => match parent.key.take() {
-                Some(key) => entries.push((key, node)),
-                None => {
-                    if entries.iter().any(|(key, _)| key.value == node.value) {
-                        return Err(YamlError {
-                            line: node.line,
-                            message: format!("\"{}\" appears twice", node.text().unwrap_or("")),
-                        });
-                    }
-                    parent.key = Some(node);
-                }
-            },
-            Value::Text(_) => unreachable!("only lists and maps are opened"),
+        match (&mut parent.node.value, parent.key.take()) {
+            (Value::List(items), _) => items.push(node),
+            (Value::Map(entries), Some(key)) => entries.push((key, node)),
+            (Value::Map(_), None) => return parent.set_key(node),
+            (Value::Text(_), _) => unreachable!("only lists and maps are opened"),
         }
         Ok(())
     }
