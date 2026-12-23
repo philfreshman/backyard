@@ -3,10 +3,10 @@
 //! Knows nothing about how the change was made, so it can judge one from anywhere. It says nothing
 //! about whether the new file works: that is what `check_workflow` is for.
 
-use super::super::jobs::{Job, DEFAULT_PICK_ID};
+use super::super::jobs::{Job, Picks, DEFAULT_PICK_ID};
 use super::super::read;
 use super::super::yaml::{self, Node};
-use super::{pick_job, text};
+use super::{pick_job, text, ticked_job};
 use serde::Serialize;
 use std::ops::RangeInclusive;
 
@@ -46,8 +46,9 @@ pub struct Row {
 pub struct ForbiddenChange;
 
 /// Both files side by side, if `after` only adds Backyard's `pick` job and changes `needs` and
-/// `runs-on` of the ticked `jobs`. Those may only get `pick` as another job to wait for, and any
-/// runner. Everything else must be the same to the letter, comments and order included.
+/// `runs-on` of the ticked `jobs`. Those may only get a `pick` job as another job to wait for, and
+/// run where it says or where they could run before. Everything else must be the same to the letter,
+/// comments and order included.
 pub fn compare_setup(
     before: &str,
     after: &str,
@@ -60,9 +61,11 @@ pub fn compare_setup(
     let new_tree = read(after).map_err(|_| ForbiddenChange)?;
     let old_jobs = Job::all_of(&old_tree);
     let new_jobs = Job::all_of(&new_tree);
-    let added = added_job(&old_jobs, &new_jobs)?;
+    let added = added_job(after, &old_jobs, &new_jobs)?;
 
-    if !means_the_same_elsewhere(&old_tree, &new_tree, jobs) {
+    if !means_the_same_elsewhere(&old_tree, &new_tree, jobs)
+        || !ticked_jobs_may_change(&old_jobs, &new_jobs, jobs)
+    {
         return Err(ForbiddenChange);
     }
     let old = Side::new(before, &old_jobs, jobs).ok_or(ForbiddenChange)?;
@@ -79,6 +82,7 @@ pub fn compare_setup(
 /// The job that is only in the new file. It must be the one Backyard adds, and there can't be
 /// another one yet.
 fn added_job<'a, 'b>(
+    text: &str,
     old: &[Job],
     new: &'b [Job<'a>],
 ) -> Result<Option<&'b Job<'a>>, ForbiddenChange> {
@@ -86,9 +90,29 @@ fn added_job<'a, 'b>(
     let added: Vec<&Job> = new.iter().filter(is_new).collect();
     match added.as_slice() {
         [] => Ok(None),
-        [job] if job.id == DEFAULT_PICK_ID && pick_job::is_unchanged(job.body) => Ok(Some(job)),
+        [job]
+            if job.id == DEFAULT_PICK_ID
+                && pick_job::is_unchanged(job.body)
+                && comments_in(text, job) == [pick_job::COMMENT] =>
+        {
+            Ok(Some(job))
+        }
         _ => Err(ForbiddenChange),
     }
+}
+
+fn comments_in<'a>(text: &'a str, job: &Job) -> Vec<&'a str> {
+    let end = text::line_end(text, job.body.source.range.end);
+    comments(text, job.start, end, job.body)
+}
+
+fn ticked_jobs_may_change(old: &[Job], new: &[Job], ticked: &[String]) -> bool {
+    let picks = Picks::of(new);
+    let is_ticked = |job: &&Job| super::is_listed(ticked, job);
+    old.iter().filter(is_ticked).all(|old| {
+        let same_job = new.iter().find(|new| new.id == old.id);
+        same_job.is_some_and(|new| ticked_job::may_become(old, new, &picks))
+    })
 }
 
 /// Compares what both files mean, without the parts that may change.
@@ -126,28 +150,16 @@ fn same_entries(
         })
 }
 
+/// Compares a ticked job without the parts that [`ticked_job`] judges.
 fn job_means_the_same(old: &Node, new: &Node) -> bool {
     let fixed = |job: &Node| -> Vec<(Node, Node)> {
         let is_fixed = |key: &Node| !CHANGEABLE_KEYS.iter().any(|name| key.text() == Some(name));
         let entries = job.entries().iter();
         entries.filter(|(key, _)| is_fixed(key)).cloned().collect()
     };
-    let needs = |job: &Node| -> Vec<String> {
-        let needs = job.get("needs").map(Node::items).unwrap_or_default();
-        needs
-            .iter()
-            .filter_map(Node::text)
-            .map(str::to_owned)
-            .collect()
-    };
-    let (old_needs, new_needs) = (needs(old), needs(new));
-    let only_adds_a_job = new_needs
-        .strip_prefix(old_needs.as_slice())
-        .is_some_and(|added| added.len() <= 1);
-    only_adds_a_job
-        && same_entries(&fixed(old), &fixed(new), |_, old, new| {
-            old.means_the_same_as(new)
-        })
+    same_entries(&fixed(old), &fixed(new), |_, old, new| {
+        old.means_the_same_as(new)
+    })
 }
 
 /// One of the two files, with the lines that may differ from the other one.

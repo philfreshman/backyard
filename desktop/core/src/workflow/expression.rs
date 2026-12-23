@@ -55,6 +55,26 @@ pub fn only_reference(expression: &str, context: &str) -> Option<Vec<String>> {
         .then(|| path_in(path, context))?
 }
 
+/// Everything the expression names: functions, words such as `true`, and paths such as `matrix.os`.
+pub fn names(expression: &str) -> Vec<String> {
+    with_dots_only(expression)
+        .split(|c| !is_path_character(c))
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The quoted texts in the expression, without those that are part of a path, as in `a['b']`.
+pub fn quoted_texts(expression: &str) -> Vec<&str> {
+    let parts: Vec<&str> = expression.split('\'').collect();
+    // Every second part is inside quotes.
+    let pairs = parts.chunks(2);
+    pairs
+        .filter(|pair| !pair[0].trim_end().ends_with('['))
+        .filter_map(|pair| pair.get(1).copied())
+        .collect()
+}
+
 /// Whether the expression looks at every job in `needs` instead of naming one: `needs.*.result`,
 /// `toJSON(needs)` or `needs[matrix.job]`.
 pub fn uses_all_needs(expression: &str) -> bool {
