@@ -12,4 +12,5 @@ overview.
 - [Runners](runners.md): how a just-in-time runner is created for an approved job, and how runs are cancelled or re-run when it can't be
 - [Desktop app](desktop.md): device key, linking from the dashboard, online status, tray, engine, images, jobs and caches
 - [Releasing the action](releasing-action.md): how `action/` gets to the `backyard-ci` repository and the Marketplace
+- [Releasing the app](releasing-app.md): how a version tag becomes a signed Mac download, and the signing secrets it needs
 - [End-to-end test](e2e.md): the automated worker test and the manual checklist with the sample repository
