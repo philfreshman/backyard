@@ -35,6 +35,8 @@ jobs:
     name: mac (${{ matrix.processor }})
     needs: check
     strategy:
+      # Macs are scarce and Apple's check is slow: when one build fails, keep the other's result.
+      fail-fast: false
       matrix:
         include:
           - {
