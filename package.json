@@ -12,8 +12,8 @@
     "build:desktop": "pnpm --filter @backyard-ci/desktop build:app",
     "test": "pnpm -r run test",
     "typecheck": "pnpm -r run typecheck",
-    "lint": "biome check .",
-    "format": "biome check --write ."
+    "lint": "biome check . && pnpm --filter @backyard-ci/desktop lint",
+    "format": "biome check --write . && pnpm --filter @backyard-ci/desktop format"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
