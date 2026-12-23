@@ -7,11 +7,18 @@ your machine.
 
 ## 1. Install the desktop app and link a repository
 
-1. Install and start the [desktop app](desktop.md). It lives in the tray and needs a
-   Docker-compatible engine (OrbStack, Docker Desktop, Colima, Podman or Docker Engine).
-2. On the dashboard, choose **Link repository**. GitHub opens the Backyard CI App's install
+1. Download Backyard for your Mac, open the file and drag Backyard to Applications:
+   - [Apple silicon](https://github.com/philfreshman/backyard/releases/latest/download/Backyard-mac-apple-silicon.dmg)
+     (M1 or newer)
+   - [Intel](https://github.com/philfreshman/backyard/releases/latest/download/Backyard-mac-intel.dmg)
+
+   Apple menu › **About This Mac** shows which one you have. For Windows and Linux there is no
+   download yet; [build the app from source](../README.md#development) instead.
+2. Start the [desktop app](desktop.md). It lives in the tray and needs a Docker-compatible engine
+   (OrbStack, Docker Desktop, Colima, Podman or Docker Engine).
+3. On the dashboard, choose **Link repository**. GitHub opens the Backyard CI App's install
    page. Install it on the repositories that may run on this machine.
-3. GitHub sends you back to the app, which confirms the link. The repositories appear on the
+4. GitHub sends you back to the app, which confirms the link. The repositories appear on the
    dashboard. Details: [linking](linking.md).
 
 Only the person who installed the App counts as the **owner** of those repositories for
