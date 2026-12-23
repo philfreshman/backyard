@@ -8,20 +8,27 @@
 mod answer;
 mod comparison;
 mod job;
+mod moves;
 mod notes;
 mod pick_job;
 mod refusal;
+mod review;
+mod rule;
 mod text;
 mod ticked_job;
 
-use super::jobs::Job;
-use super::verdict::{JobCheck, Placement, SetupState, WorkflowCheck};
+use super::blockers::job_blockers;
+use super::jobs::{Job, Picks};
+use super::verdict::{JobCheck, Placement, ProblemCode, SetupState, WorkflowCheck};
 use super::yaml::Node;
 use super::{check_workflow, read};
-use answer::{problems_of, Answer};
-pub use comparison::{compare_setup, ForbiddenChange, Line, LineChange, Row};
+use answer::{name_taken, problems_of, Answer};
+pub use comparison::{compare_setup, Line, LineChange, Row};
+use notes::Moved;
 pub use notes::{Note, NoteCode};
 pub use refusal::{Refusal, RefusalCode};
+pub use review::{plain_sentence, review_setup, Change, ChangedFile, LeftAlone, Reviewed};
+pub use rule::{BrokenRule, RuleCode};
 use serde::Serialize;
 use text::Edit;
 
@@ -40,6 +47,8 @@ pub struct Proposal {
 #[serde(rename_all = "snake_case")]
 pub enum JobChoice {
     Available,
+    /// The fixed rules can't change it, for this reason. Claude might.
+    NeedsClaude(Refusal),
     /// Goes where `pick` says already.
     AlreadySetUp,
     Refused(Refusal),
@@ -96,6 +105,8 @@ pub fn propose_setup(text: &str, jobs: &[String]) -> Result<Proposal, Refusal> {
     let changed = text::apply(text, file.edits(jobs)?);
     let rows = compare_setup(text, &changed, jobs)
         .map_err(|_| Refusal::of_file(RefusalCode::ChangesTooMuch))?;
+    let new_tree = read_file(&changed)?;
+    let notes = notes_on(&file, &Job::all_of(&new_tree), jobs);
     let check = check_workflow(&changed);
     let follows_pick = |id: &String| {
         let mut checks = check.jobs.iter();
@@ -107,8 +118,48 @@ pub fn propose_setup(text: &str, jobs: &[String]) -> Result<Proposal, Refusal> {
     Ok(Proposal {
         text: changed,
         rows,
-        notes: notes::notes(&file, jobs),
+        notes,
     })
+}
+
+/// What the change of the ticked jobs means.
+fn notes_on(file: &File, new_jobs: &[Job], ticked: &[String]) -> Vec<Note> {
+    let picks = Picks::of(new_jobs);
+    let ticked = file.jobs.iter().filter(|job| is_listed(ticked, job));
+    let moved: Vec<Moved> = ticked
+        .filter_map(|job| {
+            let new = new_jobs.iter().find(|new| new.id == job.id)?;
+            let is_changed = !job.body.means_the_same_as(new.body);
+            is_changed.then(|| Moved {
+                job,
+                labels: moves::moved_labels(job, new, &picks).unwrap_or_default(),
+            })
+        })
+        .collect();
+    notes::notes(&file.jobs, &moved, &file.answer.job)
+}
+
+/// Whether Claude might find a change for the ticked jobs that the fixed rules don't. False
+/// wherever [`review_setup`] would refuse any answer.
+pub fn claude_can_try(text: &str, ticked: &[String]) -> bool {
+    let Ok(tree) = read_file(text) else {
+        return false;
+    };
+    let Ok(file) = File::new(text, &tree) else {
+        return false;
+    };
+    let options = file.options();
+    let choices: Option<Vec<&JobChoice>> = ticked
+        .iter()
+        .map(|id| {
+            let option = options.iter().find(|option| option.id == *id)?;
+            Some(&option.choice)
+        })
+        .collect();
+    let is_fixable = |choice: &&JobChoice| !matches!(choice, JobChoice::Refused(_));
+    let needs_claude = |choice: &&JobChoice| matches!(choice, JobChoice::NeedsClaude(_));
+    choices.is_some_and(|all| all.iter().all(is_fixable) && all.iter().any(needs_claude))
+        && !file.has_lasting_problems(ticked)
 }
 
 /// A workflow whose jobs can be changed.
@@ -165,6 +216,9 @@ impl<'a> File<'a> {
         if edits.is_empty() {
             return Err(Refusal::of_file(RefusalCode::NothingToChange));
         }
+        if let Some(refusal) = self.name_taken() {
+            return Err(refusal);
+        }
         if self.answer.is_new {
             edits.push(pick_job::insert(self));
         }
@@ -177,12 +231,44 @@ impl<'a> File<'a> {
             id: job.id.to_owned(),
             choice: match job::edits(self, job) {
                 Ok(edits) if edits.is_empty() => JobChoice::AlreadySetUp,
-                Ok(_) => JobChoice::Available,
+                Ok(_) => match self.name_taken() {
+                    None => JobChoice::Available,
+                    Some(refusal) => JobChoice::NeedsClaude(refusal),
+                },
+                Err(refusal) if job::claude_can_try(self, job) => JobChoice::NeedsClaude(refusal),
                 Err(refusal) => JobChoice::Refused(refusal),
             },
         };
         let jobs = self.jobs.iter().filter(|job| !is_pick(job));
         jobs.map(option).collect()
+    }
+
+    /// Why the usual `pick` job doesn't fit in, if another one with a different name would.
+    fn name_taken(&self) -> Option<Refusal> {
+        let is_other = self.answer.is_new && self.answer.job == pick_job::OTHER_ID;
+        is_other.then(|| name_taken(&self.jobs)).flatten()
+    }
+
+    /// Whether the file has a problem that stays when the ticked jobs go where `pick` says.
+    fn has_lasting_problems(&self, ticked: &[String]) -> bool {
+        let follows = |check: &JobCheck| check.placement == Placement::FollowsPick;
+        let nobody_asks = !self.check.jobs.iter().any(follows);
+        let waits_for_pick = |id: &str| {
+            let mut jobs = self.jobs.iter();
+            jobs.any(|job| job.id == id && job.waits_for(&self.answer.job))
+        };
+        self.check.problems.iter().any(|problem| {
+            let job = problem.job.as_deref().unwrap_or_default();
+            match problem.code {
+                ProblemCode::NoPickJob | ProblemCode::NobodyAsksPick => false,
+                ProblemCode::UnknownNeed => problem.detail.as_ref() != Some(&self.answer.job),
+                ProblemCode::CircularNeeds => true,
+                _ if ticked.iter().any(|id| id == job) => false,
+                // Nobody expects it of the others once one job asks.
+                ProblemCode::FixedRunsOn => !nobody_asks || waits_for_pick(job),
+                _ => true,
+            }
+        })
     }
 
     fn has_job(&self, id: &str) -> bool {
@@ -198,8 +284,11 @@ impl<'a> File<'a> {
     }
 
     fn can_run_here(&self, job: &Job) -> bool {
+        let picks = Picks::of(&self.jobs);
         self.check_of(job)
             .is_some_and(|check| check.blockers.is_empty())
+            // The check doesn't work out every expression.
+            || job_blockers(job.body, &picks).is_empty() && moves::can_move(job, &picks)
     }
 
     /// Whether the job already goes where `pick` says, with nothing left to fix.

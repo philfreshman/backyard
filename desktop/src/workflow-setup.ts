@@ -1,4 +1,5 @@
 import type {
+  ClaudeApi,
   DesktopApi,
   Handover,
   JobCheck,
@@ -10,13 +11,15 @@ import type {
   WorkflowFileCheck,
 } from "./api";
 import { beforeAfterView } from "./before-after";
+import { type ClaudeHost, ClaudePanel } from "./claude-panel";
 import { element } from "./dom";
 import { type PullRequestHost, PullRequestPanel, type PullRequestPanelApi } from "./pull-request";
 import { OUTDATED as NOT_OPENED } from "./pull-request-texts";
 import { count, noteText, problemText, refusalText } from "./workflow-texts";
 
 export type SetupApi = Pick<DesktopApi, "proposeWorkflow" | "editWorkflowOnGithub"> &
-  PullRequestPanelApi;
+  PullRequestPanelApi &
+  ClaudeApi;
 
 /** Where a workflow file is. */
 export interface FileOwner {
@@ -68,15 +71,14 @@ function jobBox(id: string, choice: JobChoice, checks: JobCheck[]): HTMLElement 
   const box = element("input", "");
   box.type = "checkbox";
   box.value = id;
-  box.disabled = choice !== "available";
+  box.disabled = !canBeTicked(choice);
   box.checked = choice === "already_set_up";
   const label = element("label", "");
   label.append(box, element("code", "", id));
   const row = element("div", "setup-job");
   row.append(label);
   if (choice !== "available") {
-    const text = choice === "already_set_up" ? ALREADY_SET_UP : refusalText(choice.refused, checks);
-    const reason = element("span", "setup-reason", text);
+    const reason = element("span", "setup-reason", reasonText(choice, checks));
     lastId += 1;
     reason.id = `setup-reason-${lastId}`;
     box.setAttribute("aria-describedby", reason.id);
@@ -85,12 +87,23 @@ function jobBox(id: string, choice: JobChoice, checks: JobCheck[]): HTMLElement 
   return row;
 }
 
+/** Whether there may be a change that lets the job run here. */
+export const canBeTicked = (choice: JobChoice) =>
+  choice === "available" || (choice !== "already_set_up" && "needs_claude" in choice);
+
+function reasonText(choice: Exclude<JobChoice, "available">, checks: JobCheck[]): string {
+  if (choice === "already_set_up") return ALREADY_SET_UP;
+  if ("refused" in choice) return refusalText(choice.refused, checks);
+  return `${refusalText(choice.needs_claude, checks)} You can ask Claude.`;
+}
+
 class SetupForm {
   readonly form = element("form", "setup");
   private readonly status = element("p", "setup-status");
   private readonly result = element("div", "setup-result");
   private readonly proposeButton = element("button", "secondary", "Show the change");
   private pullRequest: PullRequestPanel | null = null;
+  private claude: ClaudePanel | null = null;
   /** Counts the choices, so that an answer to an earlier one can be told apart. */
   private choiceNumber = 0;
   /** The choice that a request is running for. */
@@ -134,9 +147,15 @@ class SetupForm {
   private forgetProposal(): void {
     this.choiceNumber += 1;
     this.status.textContent = "";
+    this.closePanels();
+    this.result.replaceChildren();
+  }
+
+  private closePanels(): void {
     this.pullRequest?.close();
     this.pullRequest = null;
-    this.result.replaceChildren();
+    this.claude?.close();
+    this.claude = null;
   }
 
   private async propose(): Promise<void> {
@@ -158,11 +177,11 @@ class SetupForm {
     });
   }
 
-  private async handOver(choice: WorkflowChoice, version: string): Promise<void> {
+  private async handOver(choice: WorkflowChoice, request: () => Promise<Handover>): Promise<void> {
     this.pullRequest?.close();
     await this.ask("Checking the file on GitHub…", async (isCurrent) => {
       try {
-        const handover = await this.api.editWorkflowOnGithub(choice, version);
+        const handover = await request();
         if ("outdated" in handover) {
           if (isCurrent()) this.show(handover.outdated, choice, OUTDATED);
         } else {
@@ -198,21 +217,25 @@ class SetupForm {
   }
 
   private showOutcome(
-    { version, outcome }: SetupAnswer,
+    { version, outcome, claudeCanTry }: SetupAnswer,
     choice: WorkflowChoice,
     before: string,
   ): void {
+    this.closePanels();
     if ("refused" in outcome) {
       this.status.textContent = before + this.refusalOf(outcome.refused);
-      this.result.replaceChildren(...this.problemsOf(outcome.refused));
+      if (claudeCanTry) this.claude = new ClaudePanel(choice, this.api, this.claudeHost(choice));
+      const panel = this.claude ? [this.claude.node] : [];
+      this.result.replaceChildren(...this.problemsOf(outcome.refused), ...panel);
       return;
     }
     const { proposal } = outcome;
     this.status.textContent = before + summaryOf(proposal);
     const button = element("button", "primary", "Copy the new file and open GitHub");
     button.type = "button";
-    button.addEventListener("click", () => void this.handOver(choice, version));
-    this.pullRequest?.close();
+    button.addEventListener("click", () => {
+      void this.handOver(choice, () => this.api.editWorkflowOnGithub(choice, version));
+    });
     const host = this.pullRequestHost(choice);
     this.pullRequest = new PullRequestPanel(choice, version, this.api, host);
     this.result.replaceChildren(
@@ -233,6 +256,17 @@ class SetupForm {
       showOutdated: (answer) => this.show(answer, choice, NOT_OPENED),
       nextStep: this.after.nextStep,
       onPullRequest: (number) => this.after.onPullRequest?.(number),
+    };
+  }
+
+  private claudeHost(choice: WorkflowChoice): ClaudeHost {
+    return {
+      say: (text) => {
+        this.status.textContent = text;
+      },
+      ask: (waiting, request) => this.ask(waiting, request),
+      handOver: (request) => void this.handOver(choice, request),
+      showOutdated: (answer, before) => this.show(answer, choice, before),
     };
   }
 

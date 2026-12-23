@@ -34,6 +34,8 @@ pub struct Source {
     pub range: Range<usize>,
     /// Written with brackets or braces.
     pub is_flow: bool,
+    /// A single value that is a text for sure. Without quotes, `22` is a number and `true` isn't a text.
+    pub is_quoted: bool,
     /// Has an anchor or a tag, or is an alias. Other parts of the file can then depend on this
     /// text, and the nodes inside an alias stand where its anchor is.
     pub is_marked: bool,
@@ -292,6 +294,7 @@ impl TreeBuilder {
                     source: Source {
                         range: place.range,
                         is_flow: false,
+                        is_quoted: style != ScalarStyle::Plain,
                         is_marked: anchor != NO_ANCHOR || tag.is_some(),
                     },
                 };
@@ -329,6 +332,7 @@ impl TreeBuilder {
                     source: Source {
                         range: place.range,
                         is_flow: false,
+                        is_quoted: node.source.is_quoted,
                         is_marked: true,
                     },
                     ..node.clone()
@@ -355,6 +359,7 @@ impl TreeBuilder {
                 source: Source {
                     range: place.range,
                     is_flow: place.opens_flow,
+                    is_quoted: false,
                     is_marked: anchor != NO_ANCHOR || has_tag,
                 },
             },

@@ -1,0 +1,24 @@
+# The last job reports one result for all others, and runs whatever happened to them.
+name: Checks
+
+on: [pull_request]
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        include:
+          - system: ubuntu-24.04
+          - system: windows-latest
+    runs-on: ${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: make test
+
+  all-green:
+    if: always()
+    needs: [test]
+    runs-on: ubuntu-latest
+    steps:
+      - if: contains(needs.*.result, 'failure')
+        run: exit 1

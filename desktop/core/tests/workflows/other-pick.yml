@@ -1,0 +1,21 @@
+# A job with the name `pick` that has nothing to do with Backyard.
+name: Release notes
+
+on: [push]
+
+jobs:
+  # Chooses what is tested.
+  pick:
+    runs-on: ubuntu-latest
+    outputs:
+      parts: ${{ steps.parts.outputs.parts }}
+    steps:
+      - id: parts
+        run: echo "parts=all" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: pick
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: make test PARTS=${{ needs.pick.outputs.parts }}

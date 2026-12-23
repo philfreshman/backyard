@@ -12,7 +12,12 @@ is done by [`release.yml`](../.github/workflows/release.yml).
 2. On a Mac, run `pnpm test:mac-installers` on that commit. CI doesn't build the Mac app, so this is
    what shows that both installers still build. CI does build the ones for Windows and Linux: the
    **Windows and Linux** run of that commit must be green.
-3. Tag the merged commit with the same version and push the tag:
+3. Before the first release in which the app can [ask Claude](claude-proposals.md): ask Anthropic whether an
+   app may start the user's own Claude Code in the background.
+   [Its rules](https://code.claude.com/docs/en/legal-and-compliance) allow running the unmodified program
+   with the user's own login, but don't mention this case. Then try one real proposal with a Claude
+   plan, as no test does that.
+4. Tag the merged commit with the same version and push the tag:
 
    ```sh
    git switch main && git pull
@@ -20,9 +25,9 @@ is done by [`release.yml`](../.github/workflows/release.yml).
    git push origin v0.1.0
    ```
 
-4. Watch the **Release** run in the Actions tab. Most of the time goes into the builds and into
+5. Watch the **Release** run in the Actions tab. Most of the time goes into the builds and into
    waiting for Apple. The first check of a new app can take Apple much longer than later ones.
-5. After the first normal release only: [switch the website to its downloads](website.md#after-the-first-release).
+6. After the first normal release only: [switch the website to its downloads](website.md#after-the-first-release).
 
 To try a release first, use a version like `0.1.0-beta.1` (tag `v0.1.0-beta.1`). It is published
 as a pre-release, so the download links in [getting started](getting-started.md) don't change and

@@ -1,7 +1,8 @@
 //! The changes in a single job.
 
-use super::super::jobs::Job;
+use super::super::jobs::{Job, Picks};
 use super::super::yaml::{Node, Value};
+use super::moves::can_move;
 use super::text::{self, Edit};
 use super::{File, Refusal, RefusalCode};
 use std::ops::Range;
@@ -30,8 +31,26 @@ pub fn edits(file: &File, job: &Job) -> Result<Vec<Edit>, Refusal> {
     Ok(needs.into_iter().chain(runs_on).collect())
 }
 
+/// Whether somebody who reads the file could still make the change that `edits` refuses. Only where
+/// `compare_setup` could accept one.
+pub fn claude_can_try(file: &File, job: &Job) -> bool {
+    layout_obstacle(file, job).is_none()
+        && condition_obstacle(file, job).is_none()
+        && can_move(job, &Picks::of(&file.jobs))
+}
+
 /// Why the fixed rules don't fit this job.
 fn obstacle(file: &File, job: &Job) -> Option<RefusalCode> {
+    let runs_on = job.body.get("runs-on");
+    let asks_already = runs_on.is_some_and(|runs_on| file.answer.is_asked_by(runs_on));
+    let needs_expression = job.has_computed_runner() && !asks_already;
+    layout_obstacle(file, job)
+        .or(needs_expression.then_some(RefusalCode::ComputedRunner))
+        .or_else(|| condition_obstacle(file, job))
+}
+
+/// What it runs, and how it is written.
+fn layout_obstacle(file: &File, job: &Job) -> Option<RefusalCode> {
     let changed: Vec<(&Node, &Node)> = ["needs", "runs-on"]
         .iter()
         .filter_map(|key| job.body.entry(key))
@@ -44,9 +63,6 @@ fn obstacle(file: &File, job: &Job) -> Option<RefusalCode> {
         && changed
             .iter()
             .all(|(key, _)| text::starts_its_line(file.text, key.source.range.start));
-    let runs_on = job.body.get("runs-on");
-    let asks_already = runs_on.is_some_and(|runs_on| file.answer.is_asked_by(runs_on));
-    let waits_anew = !job.waits_for(&file.answer.job);
 
     if !file.can_run_here(job) {
         Some(RefusalCode::CannotRunHere)
@@ -54,9 +70,15 @@ fn obstacle(file: &File, job: &Job) -> Option<RefusalCode> {
         Some(RefusalCode::SharedText)
     } else if !has_own_lines {
         Some(RefusalCode::UnusualLayout)
-    } else if job.has_computed_runner() && !asks_already {
-        Some(RefusalCode::ComputedRunner)
-    } else if job.may_run_without_success() {
+    } else {
+        None
+    }
+}
+
+/// Whether it could run without an answer, or means something else once it waits for `pick`.
+pub fn condition_obstacle(file: &File, job: &Job) -> Option<RefusalCode> {
+    let waits_anew = !job.waits_for(&file.answer.job);
+    if job.may_run_without_success() {
         Some(RefusalCode::RunsAfterFailures)
     } else if waits_anew && job.looks_at_all_needs() {
         Some(RefusalCode::LooksAtAllNeeds)

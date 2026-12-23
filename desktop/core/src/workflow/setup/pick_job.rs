@@ -7,8 +7,16 @@ use super::File;
 
 pub const RUNNER_OUTPUT: &str = "runner";
 /// The only comment in the job.
-pub const COMMENT: &str = "# lets the action prove which run is asking";
+const COMMENT: &str = "# lets the action prove which run is asking";
+/// Its name if the file has another job with the usual one.
+pub const OTHER_ID: &str = "pick-runner";
 const DEFAULT_INDENT: usize = 2;
+
+/// The name of an added job. None if both names are taken.
+pub fn free_id(jobs: &[Job]) -> Option<&'static str> {
+    let is_free = |id: &&str| !jobs.iter().any(|job| job.id.eq_ignore_ascii_case(id));
+    [DEFAULT_PICK_ID, OTHER_ID].into_iter().find(is_free)
+}
 
 /// How deep the file indents what is inside something else.
 struct Style {
@@ -68,22 +76,26 @@ fn lines(source: &str, jobs: &[Job]) -> Vec<String> {
     .collect()
 }
 
-/// Whether an added job is exactly the one written here, however it is laid out. Leaves out its
-/// comments, as a node doesn't know them.
-pub fn is_unchanged(body: &Node) -> bool {
-    if has_mark(body) {
+/// Whether an added job is exactly the one written here, word for word. Only its indentation and its
+/// name can differ. `text` is the job in the file, from its name on.
+pub fn is_unchanged(job: &Job, text: &str) -> bool {
+    let words = |line: &str| line.trim_matches(' ').to_owned();
+    let own_lines = lines("", &[]);
+    let own_words = own_lines.iter().skip(1).map(|line| words(line));
+    let own_words = std::iter::once(format!("{}:", job.id)).chain(own_words);
+    if !text
+        .lines()
+        .map(words)
+        .filter(|line| !line.is_empty())
+        .eq(own_words)
+    {
         return false;
     }
-    let own = format!("jobs:\n{}", lines("", &[]).join("\n"));
-    let own = yaml::parse(&own).ok().flatten();
+    let own = yaml::parse(&format!("jobs:\n{}", own_lines.join("\n")));
+    let own = own.ok().flatten();
     own.as_ref()
         .and_then(|own| own.get("jobs")?.get(DEFAULT_PICK_ID))
-        .is_some_and(|own| own.means_the_same_as(body))
-}
-
-/// Whether an anchor, an alias or a tag is anywhere in it.
-fn has_mark(node: &Node) -> bool {
-    node.source.is_marked || node.children().into_iter().any(has_mark)
+        .is_some_and(|own| own.means_the_same_as(job.body))
 }
 
 /// Puts Backyard's job in front of the others. Directly below `jobs:`, so that a comment above the

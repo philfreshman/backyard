@@ -1,6 +1,7 @@
 //! The dashboard's linking actions: start an installation, complete it from the deep link,
 //! unlink, and refresh which repositories each link covers.
 
+use crate::claude::{self, Accepted, AcceptedProposals, AskOutcome, Claude, PreviewOutcome};
 use crate::device_key::DeviceKey;
 use crate::install::{DeepLinkError, InstallFlow};
 use crate::links::{LinkedInstallation, LinksError, LinksFile};
@@ -9,7 +10,7 @@ use crate::workflow::{
     check_repository, suggest_starter, FileContent, RepositoryCheck, WorkflowFile,
 };
 use crate::workflow_edit::{
-    GithubPage, PreparedEdit, SetupAnswer, SetupOutcome, WorkflowChoice, WorkflowFolder,
+    version_of, GithubPage, PreparedEdit, SetupAnswer, SetupOutcome, WorkflowChoice, WorkflowFolder,
 };
 use std::sync::{Arc, Mutex};
 
@@ -174,6 +175,57 @@ impl Linker {
                 page: GithubPage::of_workflow(&choice.repository, branch.as_deref(), &choice.file),
             },
             _ => PreparedEdit::Outdated(answer),
+        })
+    }
+
+    /// What Claude would get to read about the ticked jobs. Starts nothing.
+    pub async fn preview_for_claude(
+        &self,
+        claude: &Claude,
+        choice: &WorkflowChoice,
+        now_ms: u64,
+    ) -> Result<PreviewOutcome, LinkingError> {
+        let (text, _) = self.workflow_text(choice, now_ms).await?;
+        Ok(claude::preview(claude, choice, &text))
+    }
+
+    /// Asks Claude for a change of the ticked jobs, if the file is still the `version` that the
+    /// user saw.
+    pub async fn ask_claude(
+        &self,
+        claude: &Claude,
+        accepted: &AcceptedProposals,
+        choice: &WorkflowChoice,
+        version: &str,
+        note: &str,
+        now_ms: u64,
+    ) -> Result<AskOutcome, LinkingError> {
+        // Before the file is read, so that the user can cancel that too.
+        let question = claude.begin();
+        let (text, _) = self.workflow_text(choice, now_ms).await?;
+        Ok(claude::ask(&question, accepted, choice, &text, version, note).await)
+    }
+
+    /// Like [`Self::prepare_edit`], for a proposal of Claude's that passed the rules.
+    pub async fn prepare_claude_edit(
+        &self,
+        accepted: &AcceptedProposals,
+        choice: &WorkflowChoice,
+        id: &str,
+        now_ms: u64,
+    ) -> Result<PreparedEdit, LinkingError> {
+        let (text, branch) = self.workflow_text(choice, now_ms).await?;
+        let is_current = |accepted: &Accepted| {
+            accepted.version == version_of(&text)
+                && accepted.repository == choice.repository
+                && accepted.file == choice.file
+        };
+        Ok(match accepted.get(id).filter(is_current) {
+            Some(accepted) => PreparedEdit::Ready {
+                text: accepted.text,
+                page: GithubPage::of_workflow(&choice.repository, branch.as_deref(), &choice.file),
+            },
+            None => PreparedEdit::Outdated(SetupAnswer::of(&text, &choice.jobs)),
         })
     }
 
@@ -654,5 +706,139 @@ mod tests {
 
             assert!(error.to_string().contains(expected), "{error}");
         }
+    }
+
+    #[cfg(unix)]
+    const FOR_CLAUDE: &str = include_str!("../tests/workflows/several-systems.yml");
+    #[cfg(unix)]
+    const FROM_CLAUDE: &str = include_str!("../tests/proposals/several-systems.yml");
+
+    /// A stand-in for Claude Code that proposes `FROM_CLAUDE` and counts its starts.
+    #[cfg(unix)]
+    struct StandIn {
+        folder: tempfile::TempDir,
+        claude: Claude,
+        accepted: AcceptedProposals,
+    }
+
+    #[cfg(unix)]
+    impl StandIn {
+        fn new() -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            let folder = tempfile::tempdir().unwrap();
+            let change = |job: &str| json!({ "job": job, "what": "a", "why": "b" });
+            let answer = json!({
+                "is_error": false,
+                "structured_output": {
+                    "file": FROM_CLAUDE,
+                    "changes": [change("pick"), change("test")],
+                    "unchanged": [],
+                    "unsure": [],
+                },
+            });
+            let path = |name: &str| folder.path().join(name);
+            std::fs::write(path("answer"), answer.to_string()).unwrap();
+            let script = format!(
+                "#!/bin/sh\ncat >> '{0}/message'\ncat '{0}/answer'\n",
+                folder.path().display()
+            );
+            std::fs::write(path("claude"), script).unwrap();
+            let executable = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(path("claude"), executable).unwrap();
+            Self {
+                claude: Claude::at(path("claude")),
+                accepted: AcceptedProposals::default(),
+                folder,
+            }
+        }
+
+        fn received(&self) -> String {
+            std::fs::read_to_string(self.folder.path().join("message")).unwrap_or_default()
+        }
+
+        async fn ask(&self, linker: &Linker, version: &str) -> AskOutcome {
+            let choice = ticked(&["test"]);
+            linker
+                .ask_claude(&self.claude, &self.accepted, &choice, version, "", NOW)
+                .await
+                .unwrap()
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shows_what_claude_would_get_before_anything_is_sent() {
+        let f = fixture().await;
+        has_workflow(&f.server, FOR_CLAUDE).await;
+        let stand_in = StandIn::new();
+        let choice = ticked(&["test"]);
+
+        let refused = f.linker.propose_workflow(&choice, NOW).await.unwrap();
+        assert!(refused.claude_can_try);
+        let shown = f.linker.preview_for_claude(&stand_in.claude, &choice, NOW);
+        let Ok(PreviewOutcome::Preview(shown)) = shown.await else {
+            panic!("no preview");
+        };
+
+        assert_eq!(shown.version, refused.version);
+        assert!(shown.is_installed);
+        assert_eq!(stand_in.received(), "");
+        stand_in.ask(&f.linker, &shown.version).await;
+        assert_eq!(stand_in.received(), shown.message);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn sends_nothing_when_the_file_changed_after_the_preview() {
+        let f = fixture().await;
+        has_workflow(&f.server, FOR_CLAUDE).await;
+        let stand_in = StandIn::new();
+
+        let outcome = stand_in.ask(&f.linker, "another version").await;
+
+        assert!(matches!(outcome, AskOutcome::Outdated(_)), "{outcome:?}");
+        // The fixed rules can do this one by now.
+        has_workflow(&f.server, WORKFLOW).await;
+        let outcome = stand_in.ask(&f.linker, &version_of(WORKFLOW)).await;
+        assert!(matches!(outcome, AskOutcome::Outdated(_)), "{outcome:?}");
+        assert_eq!(stand_in.received(), "");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn hands_out_claudes_file_only_while_the_old_one_is_unchanged() {
+        let f = fixture().await;
+        has_workflow(&f.server, FOR_CLAUDE).await;
+        let stand_in = StandIn::new();
+        let choice = ticked(&["test"]);
+        let outcome = stand_in.ask(&f.linker, &version_of(FOR_CLAUDE)).await;
+        let AskOutcome::Proposed(proposed) = outcome else {
+            panic!("{outcome:?}");
+        };
+        let id = proposed.id.unwrap();
+        let edit = |choice: WorkflowChoice, id: String| {
+            let (linker, accepted) = (&f.linker, &stand_in.accepted);
+            async move {
+                linker
+                    .prepare_claude_edit(accepted, &choice, &id, NOW)
+                    .await
+            }
+        };
+
+        let ready = edit(choice.clone(), id.clone()).await.unwrap();
+        let PreparedEdit::Ready { text, page } = ready else {
+            panic!("{ready:?}");
+        };
+        assert_eq!(text, FROM_CLAUDE);
+        assert!(page.is_editor);
+
+        let is_outdated = |edit| matches!(edit, Ok(PreparedEdit::Outdated(_)));
+        assert!(is_outdated(edit(choice.clone(), "unknown".into()).await));
+        has_workflow(
+            &f.server,
+            &FOR_CLAUDE.replace("npm test", "npm test -- --all"),
+        )
+        .await;
+        assert!(is_outdated(edit(choice, id).await));
     }
 }
