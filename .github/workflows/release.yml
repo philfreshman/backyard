@@ -1,0 +1,113 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    # Holds the signing secrets and only lets version tags use them.
+    environment: release
+    permissions:
+      contents: write
+    env:
+      # One app that runs on both Apple silicon and Intel Macs.
+      TARGET: universal-apple-darwin
+      BUNDLE_DIR: desktop/target/universal-apple-darwin/release/bundle
+    steps:
+      # Pinned to commits, because these run in the job that can read the signing secrets.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      # No dependency cache: a release is built from a clean download.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with: { node-version: 22, package-manager-cache: false }
+
+      - name: Check that the tag matches the app version
+        run: |
+          version="v$(jq -r .version desktop/src-tauri/tauri.conf.json)"
+          if [ "$GITHUB_REF_NAME" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the app version $version"
+            exit 1
+          fi
+
+      # Fails here with the secret's name, not much later inside the signing tools.
+      - name: Check that the signing secrets are set
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          missing=0
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_KEY_P8 APPLE_API_KEY APPLE_API_ISSUER; do
+            if [ -z "${!name}" ]; then
+              echo "::error::The secret $name is not set in the release environment"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: pnpm install --frozen-lockfile
+
+      # Compiled before the signing step, so the build scripts of dependencies don't get the secrets.
+      - name: Build the app
+        working-directory: desktop
+        run: pnpm tauri build --target "$TARGET" --no-bundle
+
+      - name: Write the notarization key
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          umask 077
+          printf '%s\n' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/notary.p8"
+
+      - name: Sign, notarize and package the app
+        working-directory: desktop
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_PATH: ${{ runner.temp }}/notary.p8
+          # Makes Tauri stop if the certificate is of another kind, which macOS would block.
+          APPLE_SIGNING_IDENTITY: Developer ID Application
+        run: pnpm tauri bundle --target "$TARGET" --bundles app,dmg
+
+      # Tauri notarizes the app but not the installer around it.
+      - name: Notarize the installer
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          dmg=$(echo "$BUNDLE_DIR"/dmg/*.dmg)
+          xcrun notarytool submit "$dmg" --wait \
+            --key "$RUNNER_TEMP/notary.p8" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER"
+          xcrun stapler staple "$dmg"
+
+      - name: Check that macOS accepts both
+        run: |
+          app=$(echo "$BUNDLE_DIR"/macos/*.app)
+          dmg=$(echo "$BUNDLE_DIR"/dmg/*.dmg)
+          # The stapled ticket lets a Mac see the notarization without asking Apple.
+          xcrun stapler validate "$app"
+          xcrun stapler validate "$dmg"
+          spctl -a -vv -t exec "$app"
+          spctl -a -vv -t open --context context:primary-signature "$dmg"
+
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$BUNDLE_DIR"/dmg/*.dmg \
+            --draft --verify-tag --generate-notes --title "Backyard $GITHUB_REF_NAME"
+
+      - name: Delete the notarization key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/notary.p8"
