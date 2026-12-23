@@ -217,6 +217,10 @@ impl Outgoing {
             _work: Some(activity.begin(Work::Report)),
         }
     }
+
+    pub fn message(&self) -> &DeviceMessage {
+        &self.message
+    }
 }
 
 impl From<DeviceMessage> for Outgoing {
