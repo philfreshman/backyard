@@ -12,6 +12,8 @@ have Apple silicon or Intel.
 
 You need Windows 11, or Windows 10 version 22H2, on an Intel or AMD processor (x64). The installer
 needs no administrator. It puts the app into your own user account, in `%LOCALAPPDATA%\Backyard`.
+Docker Desktop can need a newer Windows 11 than the app does; its
+[own page](https://docs.docker.com/desktop/setup/install/windows-install/) says which.
 
 The app shows its window with Microsoft's WebView2. Windows 11 and an up-to-date Windows 10 have it.
 If it is missing, the installer downloads it from Microsoft.
@@ -40,8 +42,9 @@ You need an Intel or AMD processor (x86-64) and one of these, or something newer
 | .deb     | Ubuntu 24.04, Debian 13                                    |
 | AppImage | Ubuntu 24.04, Debian 13, Fedora 40, and others of that age |
 
-The app needs glibc 2.39, the system's basic library. `ldd --version` shows yours. On Ubuntu 22.04 and
-Debian 12 the app doesn't start. There is no download for ARM.
+We build and test for glibc 2.39, the system's basic library. `ldd --version` shows yours. On Ubuntu
+22.04 and Debian 12 the AppImage doesn't start. The .deb did when we tried it, but we don't test it there
+and a later version may stop working. There is no download for ARM.
 
 **The .deb** opens links from the browser right after installing:
 
@@ -67,7 +70,8 @@ Some things are different from one Linux desktop to another:
 - **The tray icon.** GNOME shows tray icons only with an extension; Ubuntu comes with it. Without
   one, start Backyard again to get the window back: the running app comes to the front.
 - **Links from the browser.** Linking a repository ends with a link that opens the app. With only a window
-  manager and no desktop such as GNOME or KDE, Chrome may not find the app; use Firefox there.
+  manager and no desktop such as GNOME or KDE, that can fail for an AppImage whose name or folder has a
+  space or a special character. Rename or move it, and start it once from there.
 
 ## Check a download
 
@@ -99,6 +103,10 @@ that, which the Mac download has.
 | Mac, Windows installer, AppImage                        | The app [installs them itself](updates.md)                |
 | .deb                                                    | The app tells you; download and install the new .deb      |
 | Any of them, in a folder that your account can't change | Mac: asks for an administrator. Others: the app tells you |
+
+**Before you install a version by hand, wait until no job is running.** Backyard has to end for it, and a
+running job ends with it. The installer for Windows only asks whether it may close Backyard, not whether
+a job is running. Updates that the app installs itself wait for jobs.
 
 ## Uninstall
 
