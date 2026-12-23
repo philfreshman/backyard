@@ -20,4 +20,5 @@ overview.
 - [Releasing the action](releasing-action.md): how `action/` gets to the `backyard-ci` repository and the Marketplace
 - [Installing the app](installing.md): the systems it runs on, the warning from Windows, and how to check a download
 - [Releasing the app](releasing-app.md): how a version tag becomes the downloads for Mac, Windows and Linux, and the signing secrets and the update key it needs
+- [Website](website.md): the page with the download, how to put it online, and what to change after the first release
 - [End-to-end test](e2e.md): the automated worker test and the manual checklist with the sample repository

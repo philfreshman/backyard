@@ -10,6 +10,7 @@
     "build:worker": "pnpm --filter @backyard-ci/worker build",
     "build:action": "pnpm --filter @backyard-ci/pick-runner build",
     "build:desktop": "pnpm --filter @backyard-ci/desktop build:app",
+    "build:website": "pnpm --filter @backyard-ci/website build",
     "test": "pnpm -r run test",
     "test:mac-installers": "pnpm --filter @backyard-ci/desktop test:mac-installers",
     "typecheck": "pnpm -r run typecheck",

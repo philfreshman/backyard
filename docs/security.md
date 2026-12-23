@@ -57,7 +57,7 @@ trigger a run that contains it, for example when you:
 
 Only opt in repositories whose code you would also run with `make test` on your laptop. The
 container limits what a job can reach (next section), but it is a container, not a VM: on Linux
-with Docker Engine it shares your machine's kernel. Docker Desktop, OrbStack, Colima and Podman
+with Docker Engine or Podman it shares your machine's kernel. Docker Desktop, OrbStack, Colima and Podman
 on macOS and Windows run containers inside a Linux VM.
 
 ## What a job can reach on your machine
