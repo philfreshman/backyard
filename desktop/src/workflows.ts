@@ -170,7 +170,11 @@ class PanelView {
   }
 }
 
-function fileDetails({ name, outcome }: WorkflowFileCheck, setup: HTMLElement | null): HTMLElement {
+/** What was found in one workflow file, with `setup` below it. */
+export function fileDetails(
+  { name, outcome }: WorkflowFileCheck,
+  setup: HTMLElement | null,
+): HTMLElement {
   const details = element("details", "check-file");
   const state = "checked" in outcome ? outcome.checked.state : null;
   const label = element("span", "check-state", stateLabel(state));

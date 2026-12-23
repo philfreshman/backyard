@@ -23,13 +23,25 @@ export interface FileOwner {
 
 const ALREADY_SET_UP = "already runs where the pick job says";
 const PASTE_STEPS =
-  "Select everything in the editor, paste, look at the change under Preview, and commit it. Once it is on the default branch, choose Check again.";
+  "Select everything in the editor, paste, look at the change under Preview, and commit it.";
+
+/** What follows after the user took the new file to GitHub. */
+export interface AfterHandover {
+  /** What to do once the change is committed. */
+  nextStep: string;
+  onHandedOver?: () => void;
+}
+
+const CHECK_AGAIN: AfterHandover = {
+  nextStep: "Once it is on the default branch, choose Check again.",
+};
 
 /** Lets the user tick jobs and take over the changed file. Null if there is nothing to offer. */
 export function setupView(
   { name, outcome, setup }: WorkflowFileCheck,
   owner: FileOwner,
   api: SetupApi,
+  after = CHECK_AGAIN,
 ): HTMLElement | null {
   if (!setup || !("checked" in outcome)) return null;
   const checks = outcome.checked.jobs;
@@ -41,7 +53,7 @@ export function setupView(
   }
   if (setup.jobs.every(({ choice }) => choice === "already_set_up")) return null;
   const boxes = setup.jobs.map(({ id, choice }) => jobBox(id, choice, checks));
-  return new SetupForm(boxes, checks, { ...owner, file: name }, api).form;
+  return new SetupForm(boxes, checks, { ...owner, file: name }, api, after).form;
 }
 
 let lastId = 0;
@@ -83,6 +95,7 @@ class SetupForm {
     private readonly checks: JobCheck[],
     private readonly file: Omit<WorkflowChoice, "jobs">,
     private readonly api: SetupApi,
+    private readonly after: AfterHandover,
   ) {
     const fieldset = element("fieldset", "setup-jobs");
     fieldset.append(element("legend", "", "Jobs to run on this machine"), ...boxes);
@@ -144,7 +157,10 @@ class SetupForm {
         if ("outdated" in handover) {
           if (isCurrent()) this.show(handover.outdated, choice, OUTDATED);
         } else {
-          this.status.textContent = isCurrent() ? handoverText(handover) : EARLIER_COPY;
+          this.status.textContent = isCurrent()
+            ? `${handoverText(handover)} ${this.after.nextStep}`
+            : EARLIER_COPY;
+          this.after.onHandedOver?.();
         }
       } catch (error) {
         if (isCurrent()) this.status.textContent = `GitHub was not opened: ${String(error)}`;
