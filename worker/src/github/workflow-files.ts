@@ -1,3 +1,5 @@
+import type { ProjectFiles } from "./project-files";
+
 export const WORKFLOW_FOLDER = ".github/workflows";
 
 // The limits keep one request within what a worker may use: 50 requests to GitHub on Cloudflare's
@@ -16,6 +18,8 @@ export interface WorkflowFolder {
   /** The branch the files are from, if GitHub names it. */
   defaultBranch?: string;
   files: WorkflowFile[];
+  /** Only for a repository without workflows. */
+  project?: ProjectFiles;
 }
 
 /** An entry of GitHub's directory listing. */

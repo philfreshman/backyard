@@ -335,6 +335,7 @@ describe("GitHubAppClient.listRepositories", () => {
 
 describe("GitHubAppClient.readWorkflows", () => {
   const DIRECTORY = "GET /repos/octo/repo/contents/.github/workflows";
+  const ROOT = "GET /repos/octo/repo/contents/";
   const entry = (name: string, overrides: object = {}) => ({
     type: "file",
     name,
@@ -354,6 +355,7 @@ describe("GitHubAppClient.readWorkflows", () => {
         { status: 201 },
       ),
       [DIRECTORY]: Response.json(entries),
+      [ROOT]: Response.json([]),
       ...overrides,
     });
     const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -391,6 +393,65 @@ describe("GitHubAppClient.readWorkflows", () => {
       { name: "ci.yml", text: "text of sha-ci.yml" },
       { name: "release.yaml", text: "text of sha-release.yaml" },
     ]);
+  });
+
+  describe("in a repository without workflows", () => {
+    const project = async (root: object[], overrides: Record<string, Response> = {}) => {
+      const github = fakeRepository([], { [ROOT]: Response.json(root), ...overrides });
+      return { project: (await readFolder(github.fetchFn))?.project, requests: github.requests };
+    };
+
+    it("names only the files that say something about the language", async () => {
+      const { project: found, requests } = await project([
+        entry("Cargo.toml"),
+        entry("customers.csv"),
+        entry("go.mod", { type: "dir" }),
+        entry(".env"),
+      ]);
+
+      expect(found).toEqual({ files: ["Cargo.toml"] });
+      expect(requests).toHaveLength(3); // the token and the two folders, but no file
+    });
+
+    it("reads package.json, and no other file", async () => {
+      const { project: found, requests } = await project([
+        entry("package.json"),
+        entry("pnpm-lock.yaml"),
+      ]);
+
+      expect(found).toEqual({
+        files: ["package.json", "pnpm-lock.yaml"],
+        packageJson: "text of sha-package.json",
+      });
+      expect(requests).toHaveLength(4);
+    });
+
+    it("doesn't read a very large package.json", async () => {
+      const { project: found } = await project([entry("package.json", { size: 256 * 1024 + 1 })]);
+
+      expect(found).toEqual({ files: ["package.json"] });
+    });
+
+    it("finds nothing in an empty repository", async () => {
+      const { project: found } = await project([], {
+        [ROOT]: new Response("This repository is empty.", { status: 404 }),
+      });
+
+      expect(found).toEqual({ files: [] });
+    });
+
+    it("fails when GitHub refuses the listing", async () => {
+      const refused = project([], { [ROOT]: new Response("no", { status: 503 }) });
+
+      await expect(refused).rejects.toMatchObject({ status: 503 });
+    });
+  });
+
+  it("doesn't look at the root folder of a repository that has a workflow", async () => {
+    const github = fakeRepository([entry("huge.yml", { size: 256 * 1024 + 1 })]);
+
+    expect(await readFolder(github.fetchFn)).not.toHaveProperty("project");
+    expect(github.requests).toHaveLength(2);
   });
 
   it("uses a token that can only read the contents of this repository", async () => {
