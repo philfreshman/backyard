@@ -36,6 +36,10 @@ update right away, but installs it only when a restart takes nothing away from a
 Asking the worker also stops new runs, in the same step ([pausing](device-connection.md#pausing)). So
 no run can slip in between the answer and the restart. If a run is still open, nothing is stopped.
 
+Installing can take a while, for example when macOS asks for a password. So before the restart, the app
+checks again that nothing is unfinished and no job is on its way. If a run came in meanwhile, the app
+stops new ones and finishes that one first. The dashboard says so.
+
 ### If there is never a break
 
 After **four hours** without such a moment, the app stops taking new runs. They go to GitHub, and the

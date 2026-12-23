@@ -645,6 +645,71 @@ async fn restarts_only_after_work_that_began_during_the_installation() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn finishes_a_run_that_was_approved_during_the_installation() {
+    let app = start(Given::default());
+    app.connect();
+    // Longer than a pause lasts, for example while macOS asks for a password.
+    *app.updater.install_time.lock().unwrap() = 10 * MINUTE;
+    app.find_update().await;
+    app.worker.lock().unwrap().paused = false;
+    app.open_runs(1);
+
+    pass(20 * MINUTE).await;
+    assert_eq!(app.updater.count("install"), 1);
+    assert!(!app.restarted(), "a job of the run may still come");
+    assert!(app.paused());
+    assert_eq!(
+        app.view().phase,
+        Phase::Finishing {
+            jobs: 0,
+            open_runs: Some(1)
+        }
+    );
+
+    app.open_runs(0);
+    soon().await;
+    assert!(app.restarted());
+    assert_eq!(app.updater.count("install"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn asks_the_worker_if_it_comes_back_during_the_installation() {
+    let app = start(Given::default());
+    *app.updater.install_time.lock().unwrap() = 5 * MINUTE;
+    pass(HANDED_OVER_AFTER + 2 * MINUTE).await;
+    assert_eq!(app.updater.count("install"), 1);
+
+    app.connect();
+    app.open_runs(1);
+    pass(10 * MINUTE).await;
+    assert!(!app.restarted());
+
+    app.open_runs(0);
+    soon().await;
+    assert!(app.restarted());
+}
+
+#[tokio::test(start_paused = true)]
+async fn takes_runs_again_if_the_user_wants_so_after_the_installation() {
+    let app = start(Given::default());
+    app.connect();
+    *app.updater.install_time.lock().unwrap() = MINUTE;
+    app.find_update().await;
+    let job = app.activity.begin(Work::Job);
+    pass(2 * MINUTE).await;
+    assert!(app.paused());
+
+    app.updates.request(Request::KeepTakingRuns);
+    soon().await;
+    assert!(!app.paused());
+
+    drop(job);
+    soon().await;
+    assert!(app.restarted());
+    assert_eq!(app.updater.count("install"), 1, "it is already in place");
+}
+
+#[tokio::test(start_paused = true)]
 async fn takes_back_a_pause_that_was_still_on_its_way_when_the_connection_broke() {
     let app = start(Given::default());
     app.connect();
