@@ -299,6 +299,47 @@ describe("handing the file over", () => {
     expect(edit).toHaveBeenLastCalledWith(expect.anything(), "v2");
   });
 
+  it.each([
+    ["the button for the new change", { outdated: proposal("v2") }, COPY],
+    [
+      "the button for another try",
+      { outdated: { version: "v2", outcome: { refused: refusal({ code: "unknown_job" }) } } },
+      PROPOSE,
+    ],
+  ])("puts the keyboard focus on %s when the old one is gone", async (_case, handover, label) => {
+    edit.mockResolvedValueOnce(handover);
+    const view = await showProposal();
+    button(view, COPY)?.focus();
+
+    await click(view, COPY);
+
+    expect(document.activeElement).toBe(button(view, label));
+  });
+
+  it("leaves the keyboard focus alone when it is somewhere else", async () => {
+    edit.mockResolvedValueOnce({ outdated: proposal("v2") });
+    const view = await showProposal();
+    box(view, "test").focus();
+
+    await click(view, COPY);
+
+    expect(document.activeElement).toBe(box(view, "test"));
+  });
+
+  it("says that the copy is for the earlier ticks when others were ticked meanwhile", async () => {
+    let finish: (handover: Handover) => void = () => {};
+    edit.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const view = await showProposal();
+    await click(view, COPY);
+
+    box(view, "test").click();
+    finish({ opened: { isEditor: true } });
+    await flush();
+
+    expect(status(view)).toMatch(/jobs you ticked before.*clipboard/);
+    expect(status(view)).not.toMatch(/Select everything/);
+  });
+
   it("copies once at a time", async () => {
     edit.mockReturnValue(new Promise(() => {}));
     const view = await showProposal();

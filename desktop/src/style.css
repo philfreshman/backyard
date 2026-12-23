@@ -427,9 +427,14 @@ input[type="text"] {
   color: #a6aab2;
 }
 
-.setup-status:empty,
 .setup-result:empty {
   display: none;
+}
+
+/* Not `display: none`: screen readers may not announce the first text in a region that was hidden.
+   Takes back the gap instead. */
+.setup-status:empty {
+  margin-top: -12px;
 }
 
 .setup-jobs {

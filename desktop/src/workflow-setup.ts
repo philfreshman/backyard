@@ -72,6 +72,7 @@ class SetupForm {
   readonly form = element("form", "setup");
   private readonly status = element("p", "setup-status");
   private readonly result = element("div", "setup-result");
+  private readonly proposeButton = element("button", "secondary", "Show the change");
   /** Counts the choices, so that an answer to an earlier one can be told apart. */
   private choiceNumber = 0;
   /** The choice that a request is running for. */
@@ -89,9 +90,8 @@ class SetupForm {
     this.status.setAttribute("role", "status");
     this.form.append(fieldset);
     if (this.jobBoxes().some((box) => !box.disabled)) {
-      const button = element("button", "secondary", "Show the change");
-      button.setAttribute("aria-label", `Show the change: ${file.file}`);
-      this.form.append(button);
+      this.proposeButton.setAttribute("aria-label", `Show the change: ${file.file}`);
+      this.form.append(this.proposeButton);
     }
     this.form.append(this.status, this.result);
     this.form.addEventListener("submit", (event) => {
@@ -144,10 +144,10 @@ class SetupForm {
         if ("outdated" in handover) {
           if (isCurrent()) this.show(handover.outdated, choice, OUTDATED);
         } else {
-          this.status.textContent = handoverText(handover);
+          this.status.textContent = isCurrent() ? handoverText(handover) : EARLIER_COPY;
         }
       } catch (error) {
-        this.status.textContent = `GitHub was not opened: ${String(error)}`;
+        if (isCurrent()) this.status.textContent = `GitHub was not opened: ${String(error)}`;
       }
     });
   }
@@ -165,7 +165,18 @@ class SetupForm {
     if (this.busyWith === asked) this.busyWith = null;
   }
 
-  private show({ version, outcome }: SetupAnswer, choice: WorkflowChoice, before = ""): void {
+  private show(answer: SetupAnswer, choice: WorkflowChoice, before = ""): void {
+    const hadFocus = this.result.contains(document.activeElement);
+    this.showOutcome(answer, choice, before);
+    // The button that had the focus is gone, and the keyboard would start at the top again.
+    if (hadFocus) (this.result.querySelector("button") ?? this.proposeButton).focus();
+  }
+
+  private showOutcome(
+    { version, outcome }: SetupAnswer,
+    choice: WorkflowChoice,
+    before: string,
+  ): void {
     if ("refused" in outcome) {
       this.status.textContent = before + this.refusalOf(outcome.refused);
       this.result.replaceChildren(...this.problemsOf(outcome.refused));
@@ -197,6 +208,9 @@ class SetupForm {
   }
 }
 
+/** The clipboard no longer fits what the window shows, so this doesn't tell the user to paste it. */
+const EARLIER_COPY =
+  "The file for the jobs you ticked before is in your clipboard. To use your new choice, show the change and copy it again.";
 const OUTDATED =
   "The file changed on GitHub since you saw the change. Nothing was copied. This is the change for the file as it is now. ";
 
