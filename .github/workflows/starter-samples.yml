@@ -1,0 +1,62 @@
+name: Starter samples
+
+# Runs the steps of every workflow that the app suggests on a small project of that language. Not
+# the workflows themselves: their pick job would ask the real Backyard.
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - desktop/core/tests/starters/**
+      - .github/workflows/starter-samples.yml
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: starter-samples-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SAMPLES: desktop/core/tests/starters
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs:
+      samples: ${{ steps.list.outputs.samples }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: list
+        working-directory: ${{ env.SAMPLES }}
+        run: echo "samples=$(jq -nc '$ARGS.positional | map(rtrimstr("/"))' --args -- */)" >> "$GITHUB_OUTPUT"
+
+  sample:
+    needs: list
+    name: ${{ matrix.sample }} (${{ matrix.where }})
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: ${{ fromJSON(needs.list.outputs.samples) }}
+        where: [on GitHub, in the job image]
+    runs-on: ubuntu-latest
+    # The default image for jobs on the user's machine has far fewer tools than GitHub's runners.
+    container: ${{ matrix.where == 'in the job image' && 'ghcr.io/catthehacker/ubuntu:act-24.04' || '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Make the sample the whole repository, and its steps an action
+        env:
+          SAMPLE: ${{ matrix.sample }}
+          TO_ACTION: >-
+            {"name": "steps", "description": "steps", "runs": {"using": "composite", "steps":
+            (.jobs.test.steps[1:] | map(with(select(has("run")); .shell = "bash")))}}
+        run: |
+          mv "$SAMPLES/$SAMPLE" "$RUNNER_TEMP/sample"
+          find . -mindepth 1 -delete
+          cp -r "$RUNNER_TEMP/sample/." .
+          mkdir .steps
+          yq "$TO_ACTION" .github/workflows/ci.yml | tee .steps/action.yml
+      - uses: ./.steps
