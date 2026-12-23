@@ -1,7 +1,7 @@
 # Releasing the app
 
-Pushing a version tag such as `v0.1.0` builds the Mac app for Apple silicon and Intel, signs it,
-and publishes both installers on
+Pushing a version tag such as `v0.1.0` builds the app for Mac (Apple silicon and Intel), Windows and
+Linux, signs the Mac app, and publishes all installers on
 [GitHub Releases](https://github.com/philfreshman/backyard/releases). Installed apps then
 [update themselves](updates.md), once [updates are turned on](#turn-on-automatic-updates-once). The work
 is done by [`release.yml`](../.github/workflows/release.yml).
@@ -10,7 +10,8 @@ is done by [`release.yml`](../.github/workflows/release.yml).
 
 1. Set the new version in `desktop/src-tauri/tauri.conf.json` and merge that to `main`.
 2. On a Mac, run `pnpm test:mac-installers` on that commit. CI doesn't build the Mac app, so this is
-   what shows that both installers still build.
+   what shows that both installers still build. CI does build the ones for Windows and Linux: the
+   **Windows and Linux** run of that commit must be green.
 3. Tag the merged commit with the same version and push the tag:
 
    ```sh
@@ -28,14 +29,20 @@ installed apps don't get it.
 
 ## What the workflow does
 
-| Job       | What it does                                                                           |
-| --------- | -------------------------------------------------------------------------------------- |
-| `check`   | Refuses a tag that isn't the app's version, and stops when a secret is missing         |
-| `mac`     | Per processor: builds, signs, has Apple check the app and the installer, and checks it |
-| `publish` | Checks the updates, then publishes the release, only after every `mac` job succeeded   |
+| Job            | What it does                                                                           |
+| -------------- | -------------------------------------------------------------------------------------- |
+| `check`        | Refuses a tag that isn't the app's version, and stops when a secret is missing         |
+| `mac`          | Per processor: builds, signs, has Apple check the app and the installer, and checks it |
+| `windows`      | Builds the installer, then installs, starts, updates and removes the app with it       |
+| `linux`        | Builds the AppImage and the .deb, and checks them                                      |
+| `sign-updates` | Signs the Windows installer and the AppImage with the update key                       |
+| `publish`      | Checks the updates, then publishes the release, only after every other job succeeded   |
+
+The names of the files have no version in them, so the links in
+[getting started](getting-started.md) always lead to the newest release.
 
 Once updates are turned on, each `mac` job also packs the app as an update (`….app.tar.gz`) and signs it
-with the update key. `publish` then checks each update the way an installed app does: it must be signed
+with the update key. On Windows and Linux the download itself is the update. `publish` then checks each update the way an installed app does: it must be signed
 with the key whose public half is in the app, for exactly this version. If one isn't, nothing is
 published. Otherwise it writes `latest.json`, the file in which installed apps find the release, with
 GitHub's list of what changed. Before updates are turned on, all of this is left out.
@@ -59,7 +66,15 @@ them. It isn't part of CI, because GitHub often has no Mac free. Run it before a
 change to the app's Rust code, the Tauri settings or `release.yml`. If Rust can't build for one of the
 processors yet, it tells you what to run. The files stay in `desktop/target`; nothing is installed.
 
-Both that command and the release workflow run `desktop/scripts/check-mac-installer.sh`, which opens
+For Windows and Linux, [`windows-linux.yml`](../.github/workflows/windows-linux.yml) does that on every
+pull request that changes the app. It runs the tests on Windows, builds all installers, installs the
+Windows one, and starts the Linux ones on several systems. It is skipped when the app didn't change, so
+don't make its jobs required checks: a pull request without them would wait forever.
+
+The AppImage is packed with programs that `desktop/scripts/fetch-appimage-tools.sh` downloads and
+compares with known checksums. It says what to do after an update of Tauri.
+
+Both `pnpm test:mac-installers` and the release workflow run `desktop/scripts/check-mac-installer.sh`, which opens
 the installer or the update and checks that the app is for the right processor and opens
 `backyard-ci://` links. For a release it also requires the signature and Apple's approval (called
 notarization), because Tauri only prints a warning when it skips them.
@@ -133,6 +148,27 @@ which secrets are set, but never their values.
 The certificate is valid for a limited time. When it expires, installed apps keep working, but a
 new release needs a new certificate.
 
+## Sign the Windows app (not done yet)
+
+Without a certificate, Windows [warns about the installer](installing.md#the-warning-from-windows), and
+Smart App Control blocks it. The ways to change that, as of December 2026:
+
+| Way                                                                                 | Cost                  | What to know                                                                                                                                                                        |
+| ----------------------------------------------------------------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Stay unsigned                                                                       | Nothing               | The warning comes back with every version                                                                                                                                           |
+| [SignPath Foundation](https://signpath.org/terms)                                   | Nothing               | For open source with an approved licence. Each release is approved by hand, the project needs a page about its signing, and Windows shows "SignPath Foundation" as the publisher    |
+| [Certum Open Source Code Signing](https://shop.certum.eu)                           | From €69 for the card | For single developers too. Windows shows "Open Source Developer" and the name. The key is on a card; for GitHub's machines you need their cloud version, whose price we didn't find |
+| [Azure Artifact Signing](https://learn.microsoft.com/en-us/azure/artifact-signing/) | From $9.99 a month    | Works well from GitHub Actions. Single developers only in the US and Canada; organisations also in the EU, the UK and some other countries                                          |
+| Microsoft Store                                                                     | Not looked into       | No warnings, but the app would need another package and Microsoft's review                                                                                                          |
+
+A certificate doesn't end the warning at once. Windows then shows the publisher's name, and stops warning
+[after enough people have installed the app](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation).
+That also holds for the expensive "EV" certificates now.
+
+We suggest SignPath Foundation if its name as the publisher is fine, and staying unsigned until then. The
+signing belongs in the `windows` job of `release.yml`, where a comment marks the place: before the check,
+and before `sign-updates`, because a file that changes after that is refused by installed apps.
+
 ## Turn on automatic updates (once)
 
 Updates have a key pair of their own, apart from Apple's certificate. The private key signs each update.
@@ -198,3 +234,28 @@ Use a Mac, or a new macOS virtual machine, that never had Backyard:
       shows only the question whether to open an app downloaded from the internet.
 - [ ] Link a repository. GitHub's page leads back to the app, and the repository appears on the
       dashboard.
+
+## Check a release on Windows and Linux
+
+CI installs and starts the app on both, but has no person, no GitHub account and no Docker with Linux
+containers on Windows. Use a computer or a virtual machine that never had Backyard: once Windows 11, once
+Ubuntu with the .deb, and once any Linux with the AppImage.
+
+- [ ] Download the installer with a browser and install it as [described](installing.md). On Windows, the
+      warning looks like the description, and **Run anyway** works.
+- [ ] The app starts and shows the setup guide. The tray icon is there, its menu opens, and closing the
+      window keeps the app running.
+- [ ] Link a repository. GitHub's page leads back to the app, and the repository appears on the dashboard.
+- [ ] Quit the app and start it again. It is **Online** and still linked, so it found its device key.
+- [ ] With Docker Desktop (Windows) or Docker Engine (Linux) running, Settings › Container engine says
+      **Connected**. The setup guide can start an engine that is stopped.
+- [ ] Trigger a run. Its job runs on this machine and ends as it should.
+- [ ] Turn the network off for a minute. The app comes back **Online** by itself.
+
+After the second release with [updates turned on](#turn-on-automatic-updates-once):
+
+- [ ] Windows and AppImage: start a job of a few minutes, then choose **Update now**. The job ends as usual,
+      and only then the app restarts as the new version. It is **Online** and still linked. Windows shows no
+      warning during this.
+- [ ] .deb: Settings › Updates names the new version and leads to the download, and offers no automatic
+      updates.
