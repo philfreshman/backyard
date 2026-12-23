@@ -16,6 +16,7 @@ const REFUSALS: Record<string, string> = {
     "Someone else, or an app, started it again. Only runs that you start come here. Start the workflow yourself.",
   fork_pull_request:
     "It belongs to a pull request from a fork, and code from forks never runs here. Push to a branch of the repository itself.",
+  device_offline: "This machine was offline at that moment. Start the workflow again.",
 };
 
 const START_LIMIT = "GitHub takes over if the job hasn't started within 10 minutes.";
@@ -55,6 +56,9 @@ export function runText({ guide, isImageReady }: RunStepState): string {
 
 function ranHereText(state: RunState, worker: GuideSnapshot["worker"]): string {
   const start = "Your first job ran on this machine.";
+  if (state.name === "handedBack") {
+    return `${start} Another job of the same run didn't start here, so the run went to GitHub.${handBackReason(state.detail)}`;
+  }
   if (state.name !== "finished") return "Your first job is running on this machine.";
   if (state.conclusion !== null) {
     const result =

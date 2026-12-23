@@ -370,7 +370,8 @@ export class SetupGuide {
     const isOnOldStep = this.items.some(
       (item) => item.step !== step && item.title === document.activeElement,
     );
-    if (lostFocus || (isOnOldStep && step !== null)) this.focusStep(step);
+    const isButtonGone = step === null && document.activeElement === this.laterButton;
+    if (lostFocus || isButtonGone || (isOnOldStep && step !== null)) this.focusStep(step);
     this.image.show(this.guide.image);
     this.image.node.hidden = step === null;
     this.end.hidden = step !== null;
@@ -479,14 +480,15 @@ export class SetupGuide {
     const news =
       step === "firstRun" || step === null
         ? runText(this.runState)
-        : `Next: ${STEP_TITLES[step]}. ${this.engineNews(step)}`;
+        : `Next: ${STEP_TITLES[step]}. ${this.newsOf(step)}`;
     const text = `${steps}${news}`;
     // Not what the page starts with: that is read anyway.
     if (this.announced !== "" && this.announced !== text) this.announcer.textContent = text;
     this.announced = text;
   }
 
-  private engineNews(step: Step): string {
+  private newsOf(step: Step): string {
+    if (step === "github") return this.github.error ?? "";
     if (step !== "engine" || !this.start) return "";
     const { label, error } = this.start;
     return error === null ? `${label} is starting.` : `${label} didn't start: ${error}`;

@@ -387,6 +387,7 @@ describe("GitHub", () => {
     await settle();
 
     expect(text()).toMatch(/this link was not started here/);
+    expect(announced()).toMatch(/this link was not started here/);
   });
 });
 
@@ -573,6 +574,23 @@ describe("first run", () => {
     expect(text()).toMatch(/could not pull the image/);
   });
 
+  it("doesn't call a run that was handed back halfway running", async () => {
+    await openReady();
+
+    await shell.change({
+      firstJobRan: true,
+      run: {
+        runId: 42,
+        repository: "octo/one",
+        state: { name: "handedBack", detail: "no space left" },
+        ranHere: true,
+      },
+    });
+
+    expect(text()).toMatch(/first job ran on this machine/i);
+    expect(text()).toMatch(/another job.*no space left/i);
+  });
+
   it("explains a run that never asked Backyard", async () => {
     await openReady();
 
@@ -703,6 +721,15 @@ describe("leaving and coming back", () => {
     await settle();
 
     expect(document.activeElement?.textContent).toBe("Repository");
+  });
+
+  it("moves the keyboard on when the guide ends and Finish later goes away", async () => {
+    await openReady();
+    button(/Finish later/).focus();
+
+    await shell.change({ firstJobRan: true });
+
+    expect(document.activeElement?.textContent).toBe("First run");
   });
 
   it("leaves the focus alone when the user is elsewhere", async () => {
