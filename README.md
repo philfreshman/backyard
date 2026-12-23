@@ -48,7 +48,8 @@ Requirements: Node 22+, pnpm 10, Rust stable, and the
 ```sh
 pnpm install
 
-pnpm lint            # Biome, plus oxlint and oxfmt for the desktop UI
+pnpm lint            # oxlint, and the oxfmt format check
+pnpm format          # oxfmt
 pnpm lint:rust       # cargo fmt and clippy
 pnpm typecheck
 pnpm test            # all packages, including `cargo test` for the desktop crates
@@ -58,6 +59,3 @@ pnpm build:worker    # wrangler dry-run bundle into worker/dist
 pnpm build:action    # bundle into action/dist (committed, CI checks it is up to date)
 pnpm build:desktop   # tauri build
 ```
-
-The desktop UI (`desktop/src`, `desktop/test`) is linted with oxlint and formatted with oxfmt. The
-rest of the TypeScript is checked by Biome.
