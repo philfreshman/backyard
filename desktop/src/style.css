@@ -480,6 +480,9 @@ input[type="text"] {
   gap: 12px;
 }
 
+[data-pull-requests] {
+  font-size: 14px;
+}
 .pull-request {
   display: flex;
   flex-direction: column;
