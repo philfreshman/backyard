@@ -300,7 +300,7 @@ describe("POST /links/workflows", () => {
       expect((await post(routes.workflows, request)).status).toBe(401);
     });
 
-    it.each([undefined, "", "one", "octo/one/two", "../..", "octo/one?ref=x"])(
+    it.each([undefined, "", "one", "octo/one/two", "../..", "./one", "octo/.", "octo/one?ref=x"])(
       "rejects %j as a repository",
       async (repository) => {
         const request = { ...(await signedRequest(await linkedDevice())), repository };
