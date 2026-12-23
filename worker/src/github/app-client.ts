@@ -1,5 +1,11 @@
 import { signRs256Jwt } from "../jwt";
 import { importAppPrivateKey } from "./private-key";
+import {
+  type DirectoryEntry,
+  planReads,
+  WORKFLOW_FOLDER,
+  type WorkflowFile,
+} from "./workflow-files";
 
 const API_URL = "https://api.github.com";
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -7,6 +13,11 @@ const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const DEFAULT_RUNNER_GROUP = 1;
 /** The most items GitHub returns per page. */
 const PAGE_SIZE = 100;
+
+/** Asks GitHub for a file as it is, instead of base64 in JSON. */
+const RAW_CONTENT = "application/vnd.github.raw+json";
+/** GitHub's answer to a token request that names a repository the installation doesn't cover. */
+const NOT_COVERED = 422;
 
 /** The fields of a workflow run `pick` decides on. */
 export interface WorkflowRun {
@@ -49,6 +60,25 @@ export interface RunnerRef {
 export interface AppCredentials {
   appId: string;
   privateKey: string;
+}
+
+/** GitHub refused a request. The message names the request and the status, never the answer. */
+export class GitHubApiError extends Error {
+  constructor(
+    method: string,
+    path: string,
+    readonly status: number,
+  ) {
+    super(`GitHub API ${method} ${path} answered ${status}`);
+  }
+}
+
+type Permissions = Record<string, "read" | "write">;
+
+interface InstallationToken {
+  token: string;
+  /** The repositories the token is limited to. */
+  repositories?: { full_name: string }[];
 }
 
 type Fetch = typeof fetch;
@@ -126,7 +156,7 @@ export class GitHubAppClient {
     const response = await this.send(token, "POST", path);
     if (accepted.includes(response.status)) return "ok";
     if (response.status === 403 || response.status === 409) return "not_now";
-    throw new Error(`GitHub API POST ${path} answered ${response.status}`);
+    throw new GitHubApiError("POST", path, response.status);
   }
 
   /** Removes a runner, e.g. a JIT runner whose config never reached the device. */
@@ -150,6 +180,63 @@ export class GitHubAppClient {
     }
   }
 
+  /**
+   * The files in the default branch's `.github/workflows`, or nothing if the installation doesn't
+   * cover the repository. Their text is only passed on: never store or log it.
+   */
+  async readWorkflows(
+    installationId: number,
+    repository: string,
+  ): Promise<WorkflowFile[] | undefined> {
+    assertRepository(repository);
+    const token = await this.contentsToken(installationId, repository);
+    if (token === undefined) return undefined;
+    return Promise.all(
+      planReads(await this.listWorkflowFolder(token, repository)).map(async (file) =>
+        "skipped" in file
+          ? file
+          : { name: file.name, text: await this.readBlob(token, repository, file.sha) },
+      ),
+    );
+  }
+
+  /** A token that can only read this repository's files; none if the installation lacks it. */
+  private async contentsToken(
+    installationId: number,
+    repository: string,
+  ): Promise<string | undefined> {
+    try {
+      const { token, repositories } = await this.createInstallationToken(
+        installationId,
+        repository,
+        { contents: "read" },
+      );
+      // GitHub was only given the name, which another owner's repository can have too.
+      const isOther = repositories?.some(({ full_name }) => !isSameName(full_name, repository));
+      return isOther ? undefined : token;
+    } catch (error) {
+      if (error instanceof GitHubApiError && error.status === NOT_COVERED) return undefined;
+      throw error;
+    }
+  }
+
+  private async listWorkflowFolder(token: string, repository: string): Promise<DirectoryEntry[]> {
+    const path = `/repos/${repository}/contents/${WORKFLOW_FOLDER}`;
+    const response = await this.send(token, "GET", path);
+    // The token proves the repository is there, so only the folder is missing.
+    if (response.status === 404) return [];
+    if (!response.ok) throw new GitHubApiError("GET", path, response.status);
+    const listing = (await response.json()) as DirectoryEntry[] | DirectoryEntry;
+    return Array.isArray(listing) ? listing : [];
+  }
+
+  private async readBlob(token: string, repository: string, sha: string): Promise<string> {
+    const path = `/repos/${repository}/git/blobs/${sha}`;
+    const response = await this.send(token, "GET", path, { accept: RAW_CONTENT });
+    if (!response.ok) throw new GitHubApiError("GET", path, response.status);
+    return response.text();
+  }
+
   private runnerAdminToken(installationId: number, repository: string): Promise<string> {
     assertRepository(repository);
     return this.installationToken(installationId, repository, { administration: "write" });
@@ -159,16 +246,23 @@ export class GitHubAppClient {
   private async installationToken(
     installationId: number,
     repository: string | undefined,
-    permissions: Record<string, "read" | "write">,
+    permissions: Permissions,
   ): Promise<string> {
+    return (await this.createInstallationToken(installationId, repository, permissions)).token;
+  }
+
+  private async createInstallationToken(
+    installationId: number,
+    repository: string | undefined,
+    permissions: Permissions,
+  ): Promise<InstallationToken> {
     const scope = repository ? { repositories: [repository.split("/")[1]] } : {};
-    const { token } = await this.request<{ token: string }>(
+    return this.request<InstallationToken>(
       await this.appJwt(),
       "POST",
       `/app/installations/${installationId}/access_tokens`,
       { ...scope, permissions },
     );
-    return token;
   }
 
   /** A JWT identifying the App, valid for 9 minutes (GitHub allows 10) with 60 s of clock skew. */
@@ -182,17 +276,22 @@ export class GitHubAppClient {
   }
 
   private async request<T>(token: string, method: string, path: string, body?: unknown) {
-    const response = await this.send(token, method, path, body);
-    if (!response.ok) throw new Error(`GitHub API ${method} ${path} answered ${response.status}`);
+    const response = await this.send(token, method, path, { body });
+    if (!response.ok) throw new GitHubApiError(method, path, response.status);
     if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
   }
 
-  private send(token: string, method: string, path: string, body?: unknown): Promise<Response> {
+  private send(
+    token: string,
+    method: string,
+    path: string,
+    { body, accept = "application/vnd.github+json" }: { body?: unknown; accept?: string } = {},
+  ): Promise<Response> {
     return this.fetchFn(`${API_URL}${path}`, {
       method,
       headers: {
-        accept: "application/vnd.github+json",
+        accept,
         authorization: `Bearer ${token}`,
         "user-agent": "backyard-ci",
         "x-github-api-version": "2022-11-28",
@@ -203,10 +302,14 @@ export class GitHubAppClient {
   }
 }
 
+const isSameName = (one: string, other: string) => one.toLowerCase() === other.toLowerCase();
+
+/** Whether `name` is a plain `owner/name` that is safe in an API path. */
+export const isRepositoryName = (name: string): boolean =>
+  REPOSITORY.test(name) && !name.split("/").includes("..");
+
 function assertRepository(repository: string): void {
-  if (!REPOSITORY.test(repository) || repository.split("/").includes("..")) {
-    throw new Error(`invalid repository name: ${repository}`);
-  }
+  if (!isRepositoryName(repository)) throw new Error(`invalid repository name: ${repository}`);
 }
 
 interface RunPayload {

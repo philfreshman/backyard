@@ -1,10 +1,12 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { GitHubApiError } from "../../src/github/app-client";
 import { InstallerNotVerifiedError } from "../../src/github/oauth";
 import {
   type LinkDependencies,
   linkMessage,
   repositoriesMessage,
   unlinkMessage,
+  workflowsMessage,
 } from "../../src/links/flow";
 import { linkRoutes } from "../../src/links/routes";
 import { StorageLinkStore } from "../../src/links/store";
@@ -25,6 +27,8 @@ beforeEach(() => {
       return 1001;
     },
     listRepositories: async () => ["octo/one"],
+    readWorkflows: async (_installationId, repository) =>
+      repository === "octo/one" ? [{ name: "ci.yml", text: "on: push" }] : undefined,
     now: () => NOW,
   };
   routes = linkRoutes(deps);
@@ -204,5 +208,119 @@ describe("POST /links/repositories", () => {
 
   it("rejects a malformed body", async () => {
     expect((await post(routes.repositories, { installationId: 555 })).status).toBe(400);
+  });
+});
+
+describe("POST /links/workflows", () => {
+  type Device = Awaited<ReturnType<typeof createDevice>>;
+
+  async function linkedDevice(): Promise<Device> {
+    const device = await createDevice();
+    const nonce = await nonceFromSetup();
+    await post(routes.confirm, {
+      nonce,
+      publicKey: device.publicKeyText,
+      signature: await device.sign(linkMessage(nonce)),
+    });
+    return device;
+  }
+
+  const signedRequest = async (device: Device, repository = "octo/one", timestamp = NOW) => ({
+    installationId: 555,
+    repository,
+    publicKey: device.publicKeyText,
+    timestamp,
+    signature: await device.sign(workflowsMessage(555, repository, timestamp)),
+  });
+
+  it("passes on the workflow files of a linked repository", async () => {
+    const response = await post(routes.workflows, await signedRequest(await linkedDevice()));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      state: "linked",
+      files: [{ name: "ci.yml", text: "on: push" }],
+    });
+  });
+
+  it("stores nothing", async () => {
+    const storage = new MemoryStorage();
+    deps.store = new StorageLinkStore(storage);
+    const device = await linkedDevice();
+    const before = [...storage.entries.keys()];
+
+    await post(routes.workflows, await signedRequest(device));
+
+    expect([...storage.entries.keys()]).toEqual(before);
+  });
+
+  it("says when the App has no access to the repository", async () => {
+    const response = await post(
+      routes.workflows,
+      await signedRequest(await linkedDevice(), "octo/other"),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ state: "no_access" });
+  });
+
+  describe("without asking GitHub", () => {
+    beforeEach(() => {
+      deps.readWorkflows = async () => {
+        throw new Error("must not be called");
+      };
+    });
+
+    it("answers linked_elsewhere to any other device", async () => {
+      await linkedDevice();
+
+      const response = await post(routes.workflows, await signedRequest(await createDevice()));
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ state: "linked_elsewhere" });
+    });
+
+    it("answers not_linked when the installation isn't linked", async () => {
+      const response = await post(routes.workflows, await signedRequest(await createDevice()));
+
+      expect(await response.json()).toEqual({ state: "not_linked" });
+    });
+
+    it("refuses a signature for another repository", async () => {
+      const request = await signedRequest(await linkedDevice(), "octo/one");
+
+      const response = await post(routes.workflows, { ...request, repository: "octo/two" });
+
+      expect(response.status).toBe(401);
+    });
+
+    it("refuses a stale request", async () => {
+      const request = await signedRequest(await linkedDevice(), "octo/one", NOW - 6 * 60_000);
+
+      expect((await post(routes.workflows, request)).status).toBe(401);
+    });
+
+    it.each([undefined, "", "one", "octo/one/two", "../..", "octo/one?ref=x"])(
+      "rejects %j as a repository",
+      async (repository) => {
+        const request = { ...(await signedRequest(await linkedDevice())), repository };
+
+        expect((await post(routes.workflows, request)).status).toBe(400);
+      },
+    );
+  });
+
+  it("answers 502 when GitHub fails, without its answer", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    deps.readWorkflows = async () => {
+      throw new GitHubApiError("GET", "/repos/octo/one/contents/.github/workflows", 503);
+    };
+
+    const response = await post(routes.workflows, await signedRequest(await linkedDevice()));
+
+    expect(response.status).toBe(502);
+    expect(await response.text()).toMatch(/GitHub/);
+    expect(log).toHaveBeenCalledOnce();
+    log.mockRestore();
   });
 });
