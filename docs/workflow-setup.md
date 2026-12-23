@@ -40,6 +40,10 @@ A change can mean more than where a job runs. The app points out two things:
 - A job that collects the results of others, often called `all-green`, may not notice that they
   were skipped because `pick` failed. Add `pick` to its `needs` to be sure.
 
+If branch protection requires a ticked job, require `pick` too. The names of your jobs stay the
+same, but if `pick` fails, GitHub skips the jobs that wait for it, and a skipped job counts as
+passed there. `pick` answers `ubuntu-latest` when anything goes wrong at Backyard, so this is rare.
+
 ## When there is no change
 
 Some files need more than these fixed rules. The app then says so, and you can still change the file
@@ -48,14 +52,14 @@ by hand.
 | Code                    | Reason                                                                                                      |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `not_a_workflow`        | GitHub can't run the file                                                                                   |
-| `unusual_layout`        | It is written in a way that can't be changed line by line, such as a job in `{ … }`                         |
+| `unusual_layout`        | It can't be changed line by line, such as a job in `{ … }` or a file with line breaks that editors hide     |
 | `unreadable_characters` | It has characters that aren't UTF-8, which a copy would lose                                                |
 | `shared_text`           | The job shares text with another part of the file through a YAML anchor                                     |
 | `called_by_others`      | Other workflows can call the file (`workflow_call`), and each of them would have to allow `id-token: write` |
 | `name_taken`            | A job that doesn't ask Backyard is already called `pick`                                                    |
-| `pick_needs_fix`        | The existing `pick` job has a problem                                                                       |
+| `pick_needs_fix`        | The existing `pick` job has a problem, or its output isn't just the runner that Backyard names              |
 | `several_picks`         | There is more than one `pick` job                                                                           |
-| `pick_can_be_skipped`   | The existing `pick` job has an `if` or `needs`, so the ticked jobs could be skipped with it                 |
+| `pick_can_be_skipped`   | The existing `pick` job has an `if`, `needs` or `continue-on-error`, so ticked jobs could lack an answer    |
 | `nothing_ticked`        | No job was ticked                                                                                           |
 | `unknown_job`           | The ticked job is no longer in the file                                                                     |
 | `cannot_run_here`       | The job [can't run here](workflow-check.md#jobs-that-cant-run-here)                                         |
@@ -74,7 +78,9 @@ The rules are pure functions in
 - `setup_options`: a file's text in, its jobs and whether each can be ticked out.
 - `propose_setup`: text and ticked jobs in, the new text or a reason from the table out.
 - `compare_setup`: the text before and after and the ticked jobs in, the lines side by side out, or
-  an error if anything else changed. It doesn't care who made the change.
+  an error if anything else changed. It doesn't care who made the change. `runs-on` of a ticked job
+  may also become an expression that sends some variants of a matrix where `pick` says and the others
+  where they ran before. Whether the new file works is for `check_workflow` to say.
 
 `desktop/core/src/workflow_edit.rs` hands the new file over: clipboard first, then GitHub. The
 address needs the default branch, which the worker names along with the
