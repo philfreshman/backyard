@@ -23,8 +23,10 @@ const REQUESTS_LEFT_HEADER: &str = "x-ratelimit-remaining";
 /// How GitHub says that the App, not the user, lacks access.
 const NOT_FOR_THE_APP: &str = "Resource not accessible by integration";
 const MOST_PER_PAGE: &str = "100";
-/// A plain file that can't be executed, in Git's words.
-const PLAIN_FILE_MODE: &str = "100644";
+/// GitHub doesn't always add a header when an app does too much in a short time.
+const TOO_MUCH_AT_ONCE: &str = "secondary rate limit";
+/// Plain files in Git's words: one that can't be executed, and one that can.
+const PLAIN_FILE_MODES: [&str; 2] = ["100644", "100755"];
 
 /// The only two addresses that ever get a token.
 #[derive(Debug, Clone)]
@@ -84,6 +86,8 @@ impl From<reqwest::Error> for ApiError {
 #[derive(Deserialize)]
 pub struct Repository {
     pub default_branch: String,
+    #[serde(default)]
+    pub archived: bool,
     owner: Account,
     permissions: Option<Permissions>,
 }
@@ -117,6 +121,14 @@ pub struct Commit {
     pub sha: String,
     pub tree: Named,
     pub parents: Vec<Named>,
+}
+
+/// A file or folder in a tree.
+#[derive(Deserialize)]
+struct Entry {
+    path: String,
+    mode: String,
+    sha: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -188,10 +200,35 @@ impl RepositoryApi<'_> {
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
+    /// Git's mode of a plain file below the tree `base`, or None if it is something else, such as a
+    /// link. Reading its text doesn't tell: GitHub then answers with the text of the link's target.
+    pub async fn plain_file_mode(&self, base: &str, path: &[&str]) -> ApiResult<Option<String>> {
+        #[derive(Deserialize)]
+        struct Tree {
+            tree: Vec<Entry>,
+        }
+        let mut sha = base.to_string();
+        let mut mode = String::new();
+        for name in path {
+            let folder: Tree = self.get(&["git", "trees", &sha], &[]).await?;
+            let Some(entry) = folder.tree.into_iter().find(|entry| entry.path == *name) else {
+                return Ok(None);
+            };
+            (sha, mode) = (entry.sha, entry.mode);
+        }
+        Ok(PLAIN_FILE_MODES.contains(&mode.as_str()).then_some(mode))
+    }
+
     /// The files of `base` with one of them replaced. It stays invisible until a branch has it.
-    pub async fn create_tree(&self, base: &str, path: &[&str], text: &str) -> ApiResult<Named> {
+    pub async fn create_tree(
+        &self,
+        base: &str,
+        path: &[&str],
+        mode: &str,
+        text: &str,
+    ) -> ApiResult<Named> {
         let file = json!({
-            "path": path.join("/"), "mode": PLAIN_FILE_MODE, "type": "blob", "content": text
+            "path": path.join("/"), "mode": mode, "type": "blob", "content": text
         });
         let body = json!({ "base_tree": base, "tree": [file] });
         self.post(&["git", "trees"], body).await
@@ -339,7 +376,11 @@ async fn error_of(response: Response) -> ApiError {
         StatusCode::FORBIDDEN if headers.contains_key(ORGANIZATION_SIGN_IN_HEADER) => {
             ApiError::OrganizationSignIn
         }
-        StatusCode::FORBIDDEN if has_no_requests_left(&headers) => ApiError::RateLimited,
+        StatusCode::FORBIDDEN
+            if has_no_requests_left(&headers) || message.contains(TOO_MUCH_AT_ONCE) =>
+        {
+            ApiError::RateLimited
+        }
         StatusCode::FORBIDDEN if message.contains(NOT_FOR_THE_APP) => ApiError::NotForTheApp,
         _ if status.is_redirection() => ApiError::Moved,
         _ if status.is_server_error() => ApiError::Unclear(message),

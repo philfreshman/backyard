@@ -181,6 +181,8 @@ export type PullRequestRefusalReason =
   | "no_write_access"
   | "organization_sign_in"
   | "file_gone"
+  | "not_a_plain_file"
+  | "archived"
   | "moved"
   | "rate_limited"
   | "branch_refused"
