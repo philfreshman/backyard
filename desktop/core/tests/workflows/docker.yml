@@ -1,0 +1,43 @@
+name: Images
+
+on: [push]
+
+jobs:
+  build-action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/build-push-action@v7
+        with:
+          push: false
+
+  command:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          make assets
+          VERSION=1 docker build -t app .
+
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cd deploy && sudo docker compose up -d
+
+  image-as-step:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker://alpine:3.22
+
+  # Only talks about Docker.
+  no-docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/metadata-action@v6
+        with:
+          images: app
+      - run: |
+          # docker build comes later
+          echo "docker is not used here"
+          cat docker/Dockerfile

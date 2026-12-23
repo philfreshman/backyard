@@ -1,0 +1,40 @@
+# `test` runs where pick says. The other jobs are on GitHub on purpose.
+name: CI
+
+on: [push]
+
+permissions:
+  contents: read
+
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        uses: philfreshman/backyard-ci@v1
+
+  test:
+    needs: [pick]
+    runs-on: ${{ needs.pick.outputs.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: make test
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: make deploy
+
+  # Fails when any other job failed, so branch protection needs only this one.
+  all-green:
+    if: ${{ always() }}
+    needs: [pick, test, deploy]
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ contains(needs.*.result, 'failure') }}" = false

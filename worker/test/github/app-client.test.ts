@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { decodeBase64Url } from "../../src/encoding";
-import { GitHubAppClient } from "../../src/github/app-client";
+import { GitHubApiError, GitHubAppClient } from "../../src/github/app-client";
 import { mockGlobalFetch } from "../support/global-fetch";
 import { createRsaKey, type RsaKey } from "../support/rsa";
 
@@ -330,5 +330,152 @@ describe("GitHubAppClient.listRepositories", () => {
     });
 
     await expect(client(github.fetchFn).listRepositories(555)).rejects.toThrow(/404/);
+  });
+});
+
+describe("GitHubAppClient.readWorkflows", () => {
+  const DIRECTORY = "GET /repos/octo/repo/contents/.github/workflows";
+  const entry = (name: string, overrides: object = {}) => ({
+    type: "file",
+    name,
+    size: 10,
+    sha: `sha-${name}`,
+    ...overrides,
+  });
+
+  /** GitHub with these entries in `.github/workflows` and `text of <sha>` as every file's text. */
+  function fakeRepository(entries: object[], overrides: Record<string, Response> = {}) {
+    const github = fakeGitHub({
+      "POST /app/installations/555/access_tokens": Response.json(
+        { token: "ghs_installation", repositories: [{ full_name: "octo/repo" }] },
+        { status: 201 },
+      ),
+      [DIRECTORY]: Response.json(entries),
+      ...overrides,
+    });
+    const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      const blob = new URL(request.url).pathname.match(/^\/repos\/octo\/repo\/git\/blobs\/(.+)$/);
+      if (!blob || overrides[`GET ${new URL(request.url).pathname}`])
+        return github.fetchFn(request);
+      github.requests.push(request);
+      return new Response(`text of ${blob[1]}`);
+    });
+    return { fetchFn, requests: github.requests };
+  }
+
+  const read = (fetchFn: typeof fetch) => client(fetchFn).readWorkflows(555, "octo/repo");
+
+  it("returns the text of every workflow file", async () => {
+    const github = fakeRepository([entry("ci.yml"), entry("release.yaml")]);
+
+    expect(await read(github.fetchFn)).toEqual([
+      { name: "ci.yml", text: "text of sha-ci.yml" },
+      { name: "release.yaml", text: "text of sha-release.yaml" },
+    ]);
+  });
+
+  it("uses a token that can only read the contents of this repository", async () => {
+    const github = fakeRepository([entry("ci.yml")]);
+
+    await read(github.fetchFn);
+
+    const [tokenRequest, ...reads] = github.requests;
+    expect(await tokenRequest?.json()).toEqual({
+      repositories: ["repo"],
+      permissions: { contents: "read" },
+    });
+    expect(reads.map((request) => request.method)).toEqual(["GET", "GET"]);
+    expect(reads[1]?.headers.get("authorization")).toBe("Bearer ghs_installation");
+    expect(reads[1]?.headers.get("accept")).toBe("application/vnd.github.raw+json");
+  });
+
+  it("leaves out everything that isn't a workflow file", async () => {
+    const github = fakeRepository([
+      entry("README.md"),
+      entry("shared", { type: "dir" }),
+      entry("link.yml", { type: "symlink" }),
+      entry("ci.yml"),
+    ]);
+
+    expect(await read(github.fetchFn)).toEqual([{ name: "ci.yml", text: "text of sha-ci.yml" }]);
+  });
+
+  it.each([
+    ["has no workflow folder", new Response("not found", { status: 404 })],
+    ["has a file in its place", Response.json({ type: "file", name: "workflows" })],
+  ])("finds nothing when the repository %s", async (_case, listing) => {
+    const github = fakeRepository([], { [DIRECTORY]: listing });
+
+    expect(await read(github.fetchFn)).toEqual([]);
+  });
+
+  it("names large files without reading them", async () => {
+    const github = fakeRepository([
+      entry("ci.yml", { size: 256 * 1024 }),
+      entry("huge.yml", { size: 256 * 1024 + 1 }),
+    ]);
+
+    expect(await read(github.fetchFn)).toEqual([
+      { name: "ci.yml", text: "text of sha-ci.yml" },
+      { name: "huge.yml", skipped: "too_large" },
+    ]);
+    expect(github.requests.some((request) => request.url.includes("sha-huge.yml"))).toBe(false);
+  });
+
+  it("reads at most 40 files", async () => {
+    const names = Array.from({ length: 42 }, (_, i) => `w${i}.yml`);
+    const github = fakeRepository(names.map((name) => entry(name)));
+
+    const files = (await read(github.fetchFn)) ?? [];
+
+    expect(files).toHaveLength(42);
+    expect(files.filter((file) => "text" in file)).toHaveLength(40);
+    expect(files.at(-1)).toEqual({ name: "w41.yml", skipped: "too_many_files" });
+    expect(github.requests).toHaveLength(42); // the token, the listing and 40 files
+  });
+
+  it("reads at most 2 MiB in total", async () => {
+    const names = Array.from({ length: 9 }, (_, i) => `w${i}.yml`);
+    const github = fakeRepository(names.map((name) => entry(name, { size: 256 * 1024 })));
+
+    const files = (await read(github.fetchFn)) ?? [];
+
+    expect(files.filter((file) => "text" in file)).toHaveLength(8);
+    expect(files.at(-1)).toEqual({ name: "w8.yml", skipped: "too_large" });
+  });
+
+  it("reports a repository the installation doesn't cover", async () => {
+    const tokens = "POST /app/installations/555/access_tokens";
+    const refused = fakeRepository([], { [tokens]: new Response("no", { status: 422 }) });
+    // The token request takes only the name, so another owner's repository could answer for it.
+    const otherOwner = fakeRepository([], {
+      [tokens]: Response.json({ token: "t", repositories: [{ full_name: "other/repo" }] }),
+    });
+
+    expect(await read(refused.fetchFn)).toBeUndefined();
+    expect(await read(otherOwner.fetchFn)).toBeUndefined();
+    expect(otherOwner.requests).toHaveLength(1);
+  });
+
+  it.each([
+    ["listing", DIRECTORY],
+    ["a file", "GET /repos/octo/repo/git/blobs/sha-ci.yml"],
+  ])("fails when GitHub refuses %s", async (_case, route) => {
+    const github = fakeRepository([entry("ci.yml")], {
+      [route]: new Response("secret text", { status: 503 }),
+    });
+
+    const error = await read(github.fetchFn).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(GitHubApiError);
+    expect(error).toMatchObject({ status: 503 });
+    expect(String(error)).not.toContain("secret text");
+  });
+
+  it("rejects a repository name that isn't owner/name", async () => {
+    await expect(client(fakeGitHub().fetchFn).readWorkflows(555, "../../app")).rejects.toThrow(
+      /repository/,
+    );
   });
 });

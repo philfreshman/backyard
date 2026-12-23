@@ -52,6 +52,36 @@ aside) with one of:
 These are answers rather than `404`/`403`, so the app never drops a link because of an
 unrelated error such as a worker that doesn't have this route yet.
 
+## Reading a repository's workflows
+
+`POST <worker>/links/workflows` with
+
+```json
+{
+  "installationId": 555,
+  "repository": "owner/name",
+  "publicKey": "…",
+  "timestamp": 1800000000000,
+  "signature": "…"
+}
+```
+
+signed over `backyard-ci:workflows:<installationId>:<repository>:<timestamp>`. The answer is
+`200` with one of:
+
+- `{"state": "linked", "files": […]}` for the linked device: the `.yml` and `.yaml` files in
+  `.github/workflows/` of the default branch, each `{"name", "text"}`, or `{"name", "skipped"}`
+  with `too_large` or `too_many_files`. No workflow folder means no files.
+- `{"state": "no_access"}`: the App isn't installed on this repository (anymore)
+- `{"state": "not_linked"}` and `{"state": "linked_elsewhere"}`, as above
+
+The worker reads the files with an installation token limited to this repository and
+`contents: read`. It passes them on without storing or logging them. It reads at most 40 files,
+256 KiB each and 2 MiB together. If GitHub fails, the answer is `502`.
+
+A worker that doesn't have this route yet answers `404`; the app then says that the worker has to
+be updated. What the app does with the files: [workflow check](workflow-check.md).
+
 ## Devices
 
 A device ID is the base64url SHA-256 of the device's raw Ed25519 public key, so an ID can't be
@@ -69,4 +99,4 @@ In the `LinkRegistry` Durable Object (one instance, so every nonce is spent atom
 | `pending:<nonce>`   | installation ID, owner user ID, expiry (until confirmed or expired) |
 
 A Durable Object alarm deletes pending links once they expire. No logins, tokens, emails or
-repository contents are stored.
+repository contents are stored, including the workflow files the worker passes on.

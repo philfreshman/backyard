@@ -1,0 +1,33 @@
+# Linux goes where pick says, macOS stays on GitHub.
+name: Matrix
+
+on: [push]
+
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        uses: philfreshman/backyard-ci@v1
+
+  by-expression:
+    needs: pick
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && needs.pick.outputs.runner || matrix.os }}
+    steps:
+      - run: make test
+
+  by-value:
+    needs: pick
+    strategy:
+      matrix:
+        runner: ["${{ needs.pick.outputs.runner }}", ubuntu-latest]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - run: make test

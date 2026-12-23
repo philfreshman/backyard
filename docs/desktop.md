@@ -24,6 +24,9 @@ or moved to another device. **Unlink** removes a link on the worker and on this 
 
 Links are cached in `links.json` in the app's data folder; the worker is the source of truth.
 
+Next to each repository the dashboard shows whether its workflows can use this machine, with the
+exact problem if they can't ([workflow check](workflow-check.md)).
+
 ## Online status
 
 The app keeps the WebSocket from [device connection](device-connection.md) open, pings every

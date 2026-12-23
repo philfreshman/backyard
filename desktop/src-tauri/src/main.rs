@@ -21,6 +21,7 @@ use backyard_core::links::{LinkedInstallation, LinksFile};
 use backyard_core::runner_version::{RunnerVersions, LATEST_RELEASE_URL};
 use backyard_core::settings::{Settings, SettingsFile};
 use backyard_core::worker_client::{WorkerClient, DEFAULT_WORKER_URL};
+use backyard_core::workflow::RepositoryCheck;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -101,6 +102,20 @@ async fn refresh_links(state: State<'_, AppState>) -> Result<Vec<LinkedInstallat
     state
         .linker
         .refresh(now_ms())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Reads a repository's workflow files through the worker and says whether they can use Backyard.
+#[tauri::command]
+async fn check_workflows(
+    state: State<'_, AppState>,
+    installation_id: u64,
+    repository: String,
+) -> Result<RepositoryCheck, String> {
+    state
+        .linker
+        .check_workflows(installation_id, &repository, now_ms())
         .await
         .map_err(|e| e.to_string())
 }
@@ -412,6 +427,7 @@ fn main() {
             start_link,
             unlink,
             refresh_links,
+            check_workflows,
             engine_status,
             set_engine,
             set_repository_image,

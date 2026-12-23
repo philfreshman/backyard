@@ -1,0 +1,9 @@
+name: Shared
+
+on: [push]
+
+jobs:
+  shared:
+    uses: octo/workflows/.github/workflows/test.yml@v1
+    with:
+      node: 22
