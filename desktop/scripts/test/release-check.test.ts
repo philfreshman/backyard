@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { releaseProblems } from "../scripts/release-check";
+import { releaseProblems } from "../release-check.ts";
 
 const ALL_SECRETS = {
   APPLE_CERTIFICATE: "certificate",
