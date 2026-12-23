@@ -127,11 +127,12 @@ jobs:
           if command -v dnf; then
             dnf install -y dbus-daemon gnome-keyring libsecret xorg-x11-server-Xvfb xorg-x11-xauth \
               xwininfo xdg-utils procps-ng mesa-libEGL mesa-libGL mesa-libgbm libglvnd-gles \
-              glib2 fontconfig dejavu-sans-fonts
+              glib2 desktop-file-utils fontconfig dejavu-sans-fonts
           else
             apt-get update
             apt-get install -y --no-install-recommends dbus gnome-keyring libsecret-tools xvfb xauth \
-              x11-utils xdg-utils libglib2.0-bin procps libegl1 libgl1 libgbm1 fontconfig fonts-dejavu-core
+              x11-utils xdg-utils libglib2.0-bin desktop-file-utils procps libegl1 libgl1 libgbm1 \
+              fontconfig fonts-dejavu-core
           fi
       - name: Install the app
         if: matrix.format == 'deb'
@@ -154,7 +155,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gnome-keyring libsecret-tools xvfb x11-utils \
-            xdg-utils libglib2.0-bin libegl1 libgl1 libgbm1
+            xdg-utils libglib2.0-bin desktop-file-utils libegl1 libgl1 libgbm1
       - name: The app starts
         run: |
           chmod +x Backyard-linux-x64.AppImage
