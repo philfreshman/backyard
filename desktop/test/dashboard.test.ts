@@ -13,6 +13,7 @@ import type {
   RepositoryCheck,
 } from "../src/api";
 import { mountDashboard } from "../src/dashboard";
+import { FakePullRequests } from "./support/pull-requests";
 
 const engineStatus: EngineStatus = {
   choice: { mode: "auto" },
@@ -21,7 +22,7 @@ const engineStatus: EngineStatus = {
   health: { state: "healthy", product: "OrbStack", version: "27.3.1", apiVersion: "1.47" },
 };
 
-class FakeApi implements DesktopApi, EngineApi, GuideApi {
+class FakeApi extends FakePullRequests implements DesktopApi, EngineApi, GuideApi {
   engineStatus = vi.fn(async () => engineStatus);
   setEngine = vi.fn(async () => engineStatus);
   imageCache = vi.fn(async () => ({ images: [], totalSize: 0 }));
@@ -132,6 +133,16 @@ describe("dashboard", () => {
 
     expect(text("[data-status]")).toBe("Online");
     expect(root.querySelector("[data-status]")?.getAttribute("data-status")).toBe("online");
+  });
+
+  it("shows the sign-in for pull requests in the settings, as it is when they open", async () => {
+    await mountDashboard(root, api);
+    api.pullRequestAccess.mockResolvedValue({ state: "signedIn", login: "octo" });
+
+    root.querySelector<HTMLElement>('[data-nav="settings"]')?.click();
+    await flush();
+
+    expect(text("[data-pull-requests]")).toMatch(/Signed in as octo/);
   });
 
   it("invites linking when nothing is linked", async () => {

@@ -7,10 +7,12 @@ import type {
   GuideSnapshot,
   LinkedInstallation,
   RepositoryCheck,
+  PullRequestAnswer,
   RunState,
   SetupAnswer,
 } from "../src/api";
 import { type SetupGuideApi, SetupGuide } from "../src/guide";
+import { pullRequestApi } from "./support/pull-requests";
 
 const RUNNING_ENGINE: EngineStatus = {
   choice: { mode: "auto" },
@@ -89,6 +91,7 @@ class FakeShell {
   }
 
   readonly api = {
+    ...pullRequestApi(),
     engineStatus: vi.fn(async () => this.engine),
     setEngine: vi.fn(async () => this.engine),
     engineOptions: vi.fn(async () => this.options),
@@ -550,6 +553,57 @@ describe("workflow", () => {
 
     expect(text()).toMatch(/by itself/);
     expect(text()).not.toMatch(/Check again/);
+  });
+
+  describe("with a pull request that Backyard opened", () => {
+    async function openPullRequest() {
+      shell.api.pullRequestAccess.mockResolvedValue({ state: "signedIn", login: "octo" });
+      await openLinked();
+      page.querySelector<HTMLInputElement>("input[type=checkbox]")?.click();
+      await click(/Show the change/);
+      await click(/Open the pull request for me/);
+    }
+
+    it("waits until it is merged, and then goes on", async () => {
+      await openPullRequest();
+
+      expect(step()).toBe("workflow");
+      expect(text()).toMatch(/in pull request #12\. Merge it on GitHub if you haven't yet/);
+      shell.check = workflows("ready");
+      await seconds(15);
+      expect(step()).toBe("firstRun");
+      expect(text()).not.toMatch(/pull request #12/);
+    });
+
+    it("reminds of it when its own run was the first job here", async () => {
+      await openPullRequest();
+
+      await shell.runIs({ name: "running" }, true);
+      await shell.change({ firstJobRan: true });
+
+      expect(step()).toBeUndefined();
+      expect(text()).toMatch(/in pull request #12\. Merge it on GitHub if you haven't yet/);
+    });
+
+    it("doesn't take over the pull request of a repository that was left meanwhile", async () => {
+      let finish: (answer: PullRequestAnswer) => void = () => {};
+      shell.api.openPullRequest.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+      await openPullRequest();
+
+      await shell.change({ repository: { installationId: 9, name: "acme/two" } });
+      finish({ opened: { number: 12, isNew: true } });
+      await seconds(1);
+
+      expect(text()).not.toMatch(/#12/);
+    });
+
+    it("forgets it with the repository", async () => {
+      await openPullRequest();
+
+      await shell.change({ repository: { installationId: 9, name: "acme/two" } });
+
+      expect(text()).not.toMatch(/#12/);
+    });
   });
 
   it("says something useful about a repository without a workflow", async () => {

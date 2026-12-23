@@ -59,6 +59,11 @@ takes over ([runners](runners.md)).
 This is the [workflow setup](workflow-setup.md) of the dashboard. You commit the change on GitHub
 yourself, and the guide goes on once it is on the default branch.
 
+If the app [opened the pull request](pull-request.md) for you, the guide reminds you to merge
+it. It doesn't hear when you close it. Its own run should count as started by you, so your first job may
+run here before you merge. The guide then goes on, and reminds you once more at the end. It forgets the
+pull request when the app quits.
+
 A repository without any workflow has no jobs that could run here. The guide says so and opens
 GitHub's page for new workflows. Once you committed one, the guide shows what to change in it.
 

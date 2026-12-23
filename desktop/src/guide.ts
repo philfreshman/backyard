@@ -10,6 +10,7 @@ import type {
   GuideSnapshot,
   GuideView,
   LinkedInstallation,
+  PullRequestApi,
   RepositoryCheck,
   RepositoryPage,
 } from "./api";
@@ -32,6 +33,7 @@ import { Poller } from "./polling";
 
 export type SetupGuideApi = GuideApi &
   Pick<EngineApi, "engineStatus" | "setEngine"> &
+  PullRequestApi &
   Pick<
     DesktopApi,
     "startLink" | "refreshLinks" | "checkWorkflows" | "proposeWorkflow" | "editWorkflowOnGithub"
@@ -83,6 +85,8 @@ export class SetupGuide {
   private isChoosingRepository = false;
   private workflows: RepositoryCheck | null = null;
   private workflowError: string | null = null;
+  /** The pull request with the changed workflow, until the change is on the default branch. */
+  private pullRequest: number | null = null;
   /** The engine that was last asked for the image. Another one has its own images. */
   private imageSocket: string | null = null;
 
@@ -101,6 +105,7 @@ export class SetupGuide {
   private readonly announcer = element("p", "visually-hidden");
   private readonly laterButton = actionButton("", () => this.run(this.finishLater()));
   private readonly end = element("section", "guide-end");
+  private readonly mergeReminder = paragraph("");
   private announced = "";
 
   constructor(
@@ -198,6 +203,7 @@ export class SetupGuide {
   private forgetWorkflows(): void {
     this.workflows = null;
     this.workflowError = null;
+    this.pullRequest = null;
     this.workflowCheck.setActive(false);
     this.workflowCheck = new Poller(() => this.checkWorkflows(), WORKFLOW_CHECK);
   }
@@ -271,11 +277,20 @@ export class SetupGuide {
       const workflows = await this.api.checkWorkflows(installationId, name);
       if (!isCurrent()) return;
       this.workflows = workflows;
+      if (workflows.state === "ready") this.pullRequest = null;
       this.workflowError = null;
     } catch (error) {
       if (!isCurrent()) return;
       this.workflowError = `The workflow files could not be read: ${String(error)}. Backyard tries again by itself.`;
     }
+    this.draw();
+  }
+
+  private waitForMerge(repository: ChosenRepository, pullRequest: number): void {
+    // The answer may come after the user went on to another repository.
+    if (!isSameRepository(repository, this.guide.repository)) return;
+    this.pullRequest = pullRequest;
+    this.workflowCheck.startOver();
     this.draw();
   }
 
@@ -372,6 +387,7 @@ export class SetupGuide {
       paragraph(
         "From now on, runs that you start come to this machine while Backyard is running. Everything else goes to GitHub. On the dashboard you can set up more workflows and repositories.",
       ),
+      this.mergeReminder,
       actionButton("Go to the dashboard", () => this.run(this.leaveAs("closed")), "primary"),
     );
     this.page.replaceChildren(header, this.error, list, this.image.node, this.end, this.announcer);
@@ -390,6 +406,8 @@ export class SetupGuide {
     this.image.show(this.guide.image);
     this.image.node.hidden = step === null;
     this.end.hidden = step !== null;
+    this.mergeReminder.textContent = this.mergeText;
+    this.mergeReminder.hidden = this.mergeText === "";
     this.laterButton.hidden = step === null;
     this.laterButton.textContent =
       this.guide.view === "closed" ? "Close the guide" : "Finish later";
@@ -424,7 +442,16 @@ export class SetupGuide {
 
   /** A refused run doesn't finish the workflow step, but the user may be waiting for it. */
   private hintOf(step: Step): string {
-    return step === "workflow" && this.guide.run ? runText(this.runState) : "";
+    if (step !== "workflow") return "";
+    const run = this.guide.run ? runText(this.runState) : "";
+    return [this.mergeText, run].filter((text) => text !== "").join(" ");
+  }
+
+  /** The app doesn't hear when it is merged or closed, so this doesn't say that it is open. */
+  private get mergeText(): string {
+    return this.pullRequest === null
+      ? ""
+      : `The change is in pull request #${this.pullRequest}. Merge it on GitHub if you haven't yet. Until then, only runs of the pull request itself can come here.`;
   }
 
   private get runState(): RunStepState {
@@ -490,6 +517,7 @@ export class SetupGuide {
       chooseAnother: () => this.chooseAnother(),
       createWorkflow: () => this.run(this.openPage({ name: "newWorkflow" })),
       onHandedOver: () => this.workflowCheck.startOver(),
+      onPullRequest: (number: number) => this.waitForMerge(repository, number),
     };
     return {
       key: state,

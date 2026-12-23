@@ -10,6 +10,7 @@ import type {
   WorkflowFileCheck,
 } from "../src/api";
 import { type SetupApi, setupView } from "../src/workflow-setup";
+import { pullRequestApi } from "./support/pull-requests";
 
 const refusal = (overrides: Partial<Refusal>): Refusal => ({
   code: "computed_runner",
@@ -56,10 +57,11 @@ beforeEach(() => {
   edit = vi.fn<SetupApi["editWorkflowOnGithub"]>(async () => ({ opened: { isEditor: true } }));
 });
 
+const withoutPullRequests = { ...pullRequestApi(), openOnGithub: async () => {} };
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function show(shown: WorkflowFileCheck): HTMLElement {
-  const api = { proposeWorkflow: propose, editWorkflowOnGithub: edit };
+  const api = { ...withoutPullRequests, proposeWorkflow: propose, editWorkflowOnGithub: edit };
   const view = setupView(shown, { installationId: 5, repository: "octo/one" }, api);
   if (!view) throw new Error("nothing to set up");
   document.body.replaceChildren(view);
@@ -133,7 +135,7 @@ describe("choosing jobs", () => {
       { refusal: refusal({ code: "not_a_workflow" }), jobs: [] },
     ],
   ])("shows nothing for a file that %s", (_case, setup) => {
-    const api = { proposeWorkflow: propose, editWorkflowOnGithub: edit };
+    const api = { ...withoutPullRequests, proposeWorkflow: propose, editWorkflowOnGithub: edit };
 
     expect(setupView(file(setup), { installationId: 5, repository: "octo/one" }, api)).toBeNull();
   });

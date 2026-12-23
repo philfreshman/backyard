@@ -15,6 +15,7 @@ pub mod json_file;
 pub mod linking;
 pub mod links;
 pub mod messages;
+pub mod pull_request;
 pub mod runner;
 pub mod runner_version;
 pub mod runs;
