@@ -1,10 +1,19 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from "vitest";
-import type { JobCheck, RepositoryCheck, WorkflowCheck, WorkflowProblem } from "../src/api";
+import type {
+  Creation,
+  JobCheck,
+  RepositoryCheck,
+  Starter,
+  WorkflowCheck,
+  WorkflowProblem,
+} from "../src/api";
 import { WorkflowChecks } from "../src/workflows";
 import { pullRequestApi } from "./support/pull-requests";
 
-type Check = ConstructorParameters<typeof WorkflowChecks>[0]["checkWorkflows"];
+type Api = ConstructorParameters<typeof WorkflowChecks>[0];
+type Check = Api["checkWorkflows"];
+type Create = Api["createWorkflowOnGithub"];
 
 const problem = (overrides: Partial<WorkflowProblem>): WorkflowProblem => ({
   code: "no_pick_job",
@@ -24,11 +33,15 @@ const job = (id: string, overrides: Partial<JobCheck> = {}): JobCheck => ({
 
 const oneFile = (check: Partial<WorkflowCheck>, name = "ci.yml"): RepositoryCheck => {
   const checked: WorkflowCheck = { state: "ready", problems: [], jobs: [], ...check };
-  return { state: checked.state, workflows: [{ name, outcome: { checked }, setup: null }] };
+  return {
+    state: checked.state,
+    workflows: [{ name, outcome: { checked }, setup: null }],
+    starter: null,
+  };
 };
 
 /** The checks of an app that can check, but isn't asked for a proposal. */
-const checksWith = (checkWorkflows: Check) => {
+const checksWith = (checkWorkflows: Check, create?: Create) => {
   const unexpected = async () => Promise.reject("not expected");
   return new WorkflowChecks({
     ...pullRequestApi(),
@@ -36,14 +49,28 @@ const checksWith = (checkWorkflows: Check) => {
     checkWorkflows,
     proposeWorkflow: unexpected,
     editWorkflowOnGithub: unexpected,
+    createWorkflowOnGithub: create ?? unexpected,
   });
 };
+
+const RUST_STARTER: Starter = {
+  file: "ci.yml",
+  text: "on: push\njobs: {}\n",
+  branch: "main",
+  languages: ["rust"],
+  withoutTests: [],
+};
+const withStarter = (starter: Partial<Starter> = {}): RepositoryCheck => ({
+  state: "not_set_up",
+  workflows: [],
+  starter: { ...RUST_STARTER, ...starter },
+});
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** The panel of one repository after its check came back with `result`. */
-async function panelFor(result: RepositoryCheck): Promise<HTMLElement> {
-  const panel = checksWith(async () => result).panel(5, "octo/one");
+async function panelFor(result: RepositoryCheck, create?: Create): Promise<HTMLElement> {
+  const panel = checksWith(async () => result, create).panel(5, "octo/one");
   await flush();
   return panel;
 }
@@ -66,7 +93,7 @@ describe("workflow panel", () => {
   });
 
   it("says so when a repository has no workflow", async () => {
-    const panel = await panelFor({ state: "not_set_up", workflows: [] });
+    const panel = await panelFor(withStarter());
 
     expect(text(panel, "[data-check-state]")).toBe("Not set up");
     expect(text(panel, "[data-check-summary]")).toBe("This repository has no workflow yet.");
@@ -95,7 +122,7 @@ describe("workflow panel", () => {
       ...oneFile({ state: "ready" }, "ready.yml").workflows,
       ...oneFile({ state: "needs_fix", problems: [problem({})] }, "broken.yml").workflows,
     ];
-    const panel = await panelFor({ state: "needs_fix", workflows: files });
+    const panel = await panelFor({ state: "needs_fix", workflows: files, starter: null });
 
     const isOpen = [...panel.querySelectorAll("details")].map((details) => details.open);
     expect(isOpen).toEqual([false, true]);
@@ -159,6 +186,7 @@ describe("workflow panel", () => {
     const panel = await panelFor({
       state: null,
       workflows: [{ name: "huge.yml", outcome: { skipped: "too_large" }, setup: null }],
+      starter: null,
     });
 
     expect(text(panel, "[data-check-state]")).toBe("Not checked");
@@ -285,5 +313,90 @@ describe("checking", () => {
     await flush();
 
     expect(text(last, "[data-check-state]")).toBe("Ready");
+  });
+});
+
+describe("suggested workflow", () => {
+  const introOf = async (starter: Partial<Starter>) =>
+    text(await panelFor(withStarter(starter)), ".starter");
+  const createButton = (panel: HTMLElement) =>
+    panel.querySelector<HTMLButtonElement>(".starter button");
+
+  /** What the panel says after the user took the file to GitHub. */
+  async function statusAfter(create: Create): Promise<string | undefined> {
+    const panel = await panelFor(withStarter(), create);
+    createButton(panel)?.click();
+    await flush();
+    return text(panel, ".starter [role=status]");
+  }
+
+  it("shows the whole file with its name before anything opens", async () => {
+    const create = vi.fn<Create>();
+    const panel = await panelFor(withStarter(), create);
+
+    expect(panel.querySelector(".starter pre")?.textContent).toBe(RUST_STARTER.text);
+    expect(text(panel, ".starter figcaption")).toBe(".github/workflows/ci.yml");
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("names the languages it is for", async () => {
+    expect(await introOf({ languages: ["rust"] })).toMatch(/found Rust\b/);
+    expect(await introOf({ languages: ["node", "go", "rust"] })).toMatch(
+      /found JavaScript or TypeScript, Go and Rust\b/,
+    );
+  });
+
+  it("says that it is a general file when no language was recognised", async () => {
+    const intro = await introOf({ languages: [] });
+
+    expect(intro).toMatch(/no language .*general workflow/);
+    expect(intro).toMatch(/Replace/);
+  });
+
+  it("blames the server, not the repository, when an old one can't tell", async () => {
+    expect(await introOf({ languages: null })).toMatch(/server .*can't tell .*general workflow/);
+  });
+
+  it("says what is left to fill in", async () => {
+    expect(await introOf({ languages: ["node", "go"], withoutTests: ["node"] })).toMatch(
+      /how the JavaScript or TypeScript tests run/,
+    );
+    expect(await introOf({ languages: ["go"] })).not.toMatch(/tests run/);
+  });
+
+  it("opens the file that is shown on GitHub", async () => {
+    const create = vi.fn<Create>(async () => "filled_in");
+
+    expect(await statusAfter(create)).toMatch(/filled in.*Commit it.*Check again/);
+    expect(create).toHaveBeenCalledExactlyOnceWith("octo/one", RUST_STARTER);
+  });
+
+  it.each<[Creation, RegExp]>([
+    ["name_filled_in", /clipboard.*Paste/],
+    ["workflow_page", /clipboard.*set up a workflow yourself.*ci\.yml/],
+  ])("asks the user to paste the file when GitHub shows %s", async (creation, message) => {
+    expect(await statusAfter(async () => creation)).toMatch(message);
+  });
+
+  it("says why GitHub was not opened", async () => {
+    expect(await statusAfter(async () => Promise.reject("no browser"))).toBe(
+      "GitHub was not opened: no browser",
+    );
+  });
+
+  it("isn't there for a repository that has a workflow", async () => {
+    expect((await panelFor(oneFile({}))).querySelector(".starter")).toBeNull();
+  });
+
+  it("goes away when a later check fails", async () => {
+    const check = vi.fn<Check>(async () => Promise.reject("offline"));
+    check.mockResolvedValueOnce(withStarter());
+    const panel = checksWith(check).panel(5, "octo/one");
+    await flush();
+
+    againButton(panel)?.click();
+    await flush();
+
+    expect(panel.querySelector(".starter")).toBeNull();
   });
 });

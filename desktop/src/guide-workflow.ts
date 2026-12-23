@@ -1,5 +1,6 @@
 import type { ChosenRepository, RepositoryCheck, WorkflowFileCheck } from "./api";
 import { actionButton, paragraph } from "./guide-parts";
+import { type StarterApi, starterView } from "./starter-workflow";
 import { type SetupApi, setupView } from "./workflow-setup";
 import { summaryText } from "./workflow-texts";
 import { fileDetails } from "./workflows";
@@ -28,7 +29,7 @@ const GOES_ON =
 export function workflowStep(
   state: WorkflowStepState,
   actions: WorkflowStepActions,
-  api: SetupApi,
+  api: SetupApi & StarterApi,
 ): HTMLElement[] {
   const { check, hasFailed, canChooseAnother } = state;
   return [
@@ -46,15 +47,17 @@ function checkResult(
   check: RepositoryCheck,
   repository: ChosenRepository,
   actions: WorkflowStepActions,
-  api: SetupApi,
+  api: SetupApi & StarterApi,
 ): HTMLElement[] {
-  if (check.workflows.length === 0) return noWorkflow(repository, actions);
   const owner = { installationId: repository.installationId, repository: repository.name };
   const after = {
     nextStep: GOES_ON,
     onHandedOver: () => actions.onHandedOver(),
     onPullRequest: (number: number) => actions.onPullRequest(number),
   };
+  if (check.starter) {
+    return noWorkflow(repository, starterView(check.starter, repository.name, api, after), actions);
+  }
   const files = check.workflows.map((file) => ({ file, view: setupView(file, owner, api, after) }));
   const first = files.find(({ file }) => hasAvailableJob(file));
   return [
@@ -72,15 +75,20 @@ function checkResult(
 const hasAvailableJob = ({ setup }: WorkflowFileCheck) =>
   setup?.refusal === null && setup.jobs.some(({ choice }) => choice === "available");
 
-/** For a repository without any workflow. The starter workflows (#50) belong here. */
-function noWorkflow({ name }: ChosenRepository, actions: WorkflowStepActions): HTMLElement[] {
+/** For a repository without any workflow. */
+function noWorkflow(
+  { name }: ChosenRepository,
+  suggestion: HTMLElement,
+  actions: WorkflowStepActions,
+): HTMLElement[] {
   return [
     paragraph(
       `${name} has no workflow yet, so it has no jobs that could run here. A workflow is a file that tells GitHub what to do, for example to run your tests on every push.`,
     ),
+    suggestion,
     paragraph(
-      "GitHub suggests some that fit the repository. Commit one, and Backyard shows here what to change in it.",
+      "GitHub has workflows to choose from too. If you commit one of those, Backyard shows here what to change in it.",
     ),
-    actionButton("Choose a workflow on GitHub", () => actions.createWorkflow(), "primary"),
+    actionButton("Choose a workflow on GitHub", () => actions.createWorkflow()),
   ];
 }

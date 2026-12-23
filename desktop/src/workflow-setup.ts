@@ -37,7 +37,7 @@ export interface AfterHandover {
   onPullRequest?: (number: number) => void;
 }
 
-const CHECK_AGAIN: AfterHandover = {
+export const CHECK_AGAIN: AfterHandover = {
   nextStep: "Once it is on the default branch, choose Check again.",
 };
 

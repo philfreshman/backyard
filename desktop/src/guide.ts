@@ -36,7 +36,12 @@ export type SetupGuideApi = GuideApi &
   PullRequestApi &
   Pick<
     DesktopApi,
-    "startLink" | "refreshLinks" | "checkWorkflows" | "proposeWorkflow" | "editWorkflowOnGithub"
+    | "startLink"
+    | "refreshLinks"
+    | "checkWorkflows"
+    | "proposeWorkflow"
+    | "editWorkflowOnGithub"
+    | "createWorkflowOnGithub"
   >;
 
 const SECOND = 1000;

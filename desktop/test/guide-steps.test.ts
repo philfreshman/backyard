@@ -29,6 +29,7 @@ const check = (...states: ("ready" | "not_set_up" | "needs_fix")[]): RepositoryC
     outcome: { checked: { state, problems: [], jobs: [] } },
     setup: null,
   })),
+  starter: null,
 });
 const run = (name: "approved" | "running"): RunView => ({
   runId: 1,
