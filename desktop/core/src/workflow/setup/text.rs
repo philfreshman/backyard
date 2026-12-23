@@ -2,6 +2,15 @@
 
 use std::ops::Range;
 
+/// YAML's older rules, which GitHub's reader follows, also end a line at each of these. Editors, Git
+/// and this app's parser don't, or not at all of them, so a key can hide in what looks like a comment.
+const UNSEEN_LINE_BREAKS: [char; 4] = ['\r', '\u{85}', '\u{2028}', '\u{2029}'];
+
+/// Whether the text has other line breaks than the usual ones of Unix and Windows.
+pub fn has_unseen_line_breaks(text: &str) -> bool {
+    text.replace("\r\n", "").contains(UNSEEN_LINE_BREAKS)
+}
+
 /// Text to put in place of a part of the file. An empty part only adds text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edit {

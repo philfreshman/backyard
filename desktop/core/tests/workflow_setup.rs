@@ -567,6 +567,25 @@ fn finds_every_change_that_is_not_allowed() {
     }
 }
 
+/// Some YAML readers, GitHub's among them, start a new line at these. No editor shows it, so what
+/// looks like a comment can be a key.
+#[test]
+fn does_not_trust_line_breaks_that_nobody_sees() {
+    for hidden in ['\u{85}', '\u{2028}', '\u{2029}', '\r'] {
+        let before = NO_PICK_JOB.replace("quick, so", &format!("quick,{hidden}    if: x"));
+        assert_eq!(
+            propose(&before, &["test"]).unwrap_err().code,
+            RefusalCode::UnusualLayout
+        );
+
+        let after = propose(NO_PICK_JOB, &["test"]).unwrap().text;
+        let answer = "${{ needs.pick.outputs.runner }}\n";
+        let tampered = after.replace(answer, &format!("{}{hidden} \n", answer.trim_end()));
+        assert_ne!(tampered, after);
+        assert!(compare_setup(NO_PICK_JOB, &tampered, &["test".into()]).is_err());
+    }
+}
+
 #[test]
 fn a_change_may_not_drop_a_comment_inside_needs() {
     let before = with_job("    needs:\n      # why\n      - a\n    runs-on: ubuntu-latest\n    steps: [{ run: make }]\n");
