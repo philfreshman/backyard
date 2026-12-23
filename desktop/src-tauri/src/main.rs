@@ -577,6 +577,7 @@ fn main() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
+                let _ = window.app_handle().emit("window-shown", false);
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -647,6 +648,7 @@ pub(crate) fn show_dashboard(app: &AppHandle) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+        let _ = app.emit("window-shown", true);
     }
 }
 
