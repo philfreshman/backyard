@@ -99,6 +99,7 @@ struct Given {
     automatic: bool,
     last: LastUpdate,
     offer: bool,
+    place: Place,
 }
 
 impl Default for Given {
@@ -107,6 +108,7 @@ impl Default for Given {
             automatic: true,
             last: LastUpdate::default(),
             offer: true,
+            place: Place::Replaceable,
         }
     }
 }
@@ -125,7 +127,7 @@ fn start(given: Given) -> App {
         download: Mutex::new(Ok(())),
         install: Mutex::new(Ok(())),
         install_time: Mutex::new(Duration::ZERO),
-        place: Mutex::new(Place::Replaceable),
+        place: Mutex::new(given.place),
         window: Mutex::new(WindowUse {
             open: false,
             unused_for: WINDOW_UNUSED,
@@ -870,6 +872,17 @@ mod by_hand {
             assert!(!app.paused());
             assert_eq!(app.view().phase, Phase::Available { place });
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn says_from_the_start_that_the_user_installs_new_versions() {
+        assert!(!start(Given::default()).view().by_hand);
+        let given = Given {
+            place: Place::ByHand,
+            ..Given::default()
+        };
+
+        assert!(start(given).view().by_hand);
     }
 }
 
