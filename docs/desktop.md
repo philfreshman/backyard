@@ -56,7 +56,7 @@ Sockets it looks for, in this order:
 
 - **OrbStack** (macOS): `~/.orbstack/run/docker.sock`
 - **Docker Desktop**: `~/.docker/run/docker.sock` (macOS), `~/.docker/desktop/docker.sock`
-  (Linux), `\\.\pipe\docker_engine` (Windows)
+  (Linux), `\\.\pipe\dockerDesktopLinuxEngine` and `\\.\pipe\docker_engine` (Windows)
 - **Colima**: `~/.colima/default/docker.sock`, `~/.config/colima/default/docker.sock`
 - **Podman**: `~/.local/share/containers/podman/machine/podman.sock` and `…/machine/qemu/podman.sock`
   (macOS), `$XDG_RUNTIME_DIR/podman/podman.sock`, `/run/podman/podman.sock` (Linux),
@@ -65,7 +65,8 @@ Sockets it looks for, in this order:
 
 **Automatic** (the default) uses the first engine in that order that answers. A stopped engine can
 leave its socket behind, so a socket alone isn't enough. The app looks again for each job, and a job
-stays on the engine it started on. Picking an engine uses its
+stays on the engine it started on. An engine that runs Windows containers counts as not reachable,
+because jobs need Linux ones. Picking an engine uses its
 socket; **Custom socket** takes any path, e.g. a Podman machine socket elsewhere or a remote
 engine forwarded to a local socket. The choice is saved in `settings.json` in the app's data
 folder.
@@ -177,8 +178,8 @@ that reports them the way Docker Engine 29 does; others show "Size unknown".
 | `BACKYARD_CI_PULL_REQUEST_APP_SLUG`  | `backyard-ci-pull-requests`                                                                       |
 
 `pnpm --filter @backyard-ci/desktop tauri dev` runs the app against them. On Linux and Windows
-the `backyard-ci://` scheme is registered when the app starts; on macOS it is registered by the
-bundled app (`pnpm build:desktop`). [Releasing the app](releasing-app.md) covers the signed download.
+the `backyard-ci://` scheme is registered when the app starts, and by the installers; on macOS it is registered by the
+bundled app (`pnpm build:desktop`). [Releasing the app](releasing-app.md) covers the downloads.
 
 ## App icons
 

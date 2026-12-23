@@ -95,6 +95,10 @@ The device ID is the SHA-256 of the public key. Linking, unlinking and every con
 with the key, and connections answer a fresh challenge, so a device ID can't be used without the
 key ([linking](linking.md), [device connection](device-connection.md)).
 
+A Mac asks you before another program may read the key. Windows and most Linux desktops don't: there, any
+program that runs under your account can. A job can't, because it gets
+[neither your files nor the keychain](#what-a-job-can-reach-on-your-machine).
+
 ## Which files Backyard reads
 
 The dashboard shows whether a repository's workflows can use your machine
@@ -160,6 +164,8 @@ The app [updates itself](updates.md), so whoever can sign an update can run code
 - The private half is a secret of the repository's `release` environment. Only runs for a version tag can
   use it, so whoever can push such a tag can release an update.
 - On a Mac, the app inside is also signed with the project's Developer ID and checked by Apple.
+- On Windows and Linux the update key is the only signature. The first download has none, so
+  [check it](installing.md#check-a-download).
 - If you want to decide about each version yourself, turn off **Settings › Updates › Install updates
   automatically**.
 

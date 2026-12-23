@@ -145,9 +145,35 @@ impl Release {
     }
 }
 
+/// An app that these tests never replace.
+fn updater_of(app: &App<MockRuntime>) -> PluginUpdater<MockRuntime> {
+    updater_for(app, not_replaced())
+}
+
+fn updater_for(app: &App<MockRuntime>, installed: Installed) -> PluginUpdater<MockRuntime> {
+    PluginUpdater::new(app.handle().clone(), installed)
+}
+
+#[cfg(target_os = "macos")]
+fn not_replaced() -> Installed {
+    Installed::of("/nowhere/Backyard.app/Contents/MacOS/backyard-ci".into()).unwrap()
+}
+
+#[cfg(target_os = "linux")]
+fn not_replaced() -> Installed {
+    Installed::AppImage("/nowhere/Backyard.AppImage".into())
+}
+
+#[cfg(windows)]
+fn not_replaced() -> Installed {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("uninstall.exe"), "").unwrap();
+    Installed::of(folder.path().join("backyard-ci.exe")).unwrap()
+}
+
 /// Checks and downloads like the app does.
 async fn fetch(app: &App<MockRuntime>) -> Result<(), DownloadError> {
-    let updater = PluginUpdater::new(app.handle().clone());
+    let updater = updater_of(app);
     assert_eq!(updater.check().await.unwrap().unwrap().version, NEWER);
     updater.download().await
 }
@@ -160,7 +186,7 @@ fn is_refused(result: Result<(), DownloadError>) -> bool {
 async fn accepts_a_signed_update() {
     let release = Release::new(NEWER);
     let app = release.app();
-    let updater = PluginUpdater::new(app.handle().clone());
+    let updater = updater_of(&app);
 
     let offer = updater.check().await.unwrap().unwrap();
 
@@ -187,10 +213,7 @@ async fn refuses_an_update_without_a_signature() {
     let url = format!("{}/package", release.server.address);
     release.announce(NEWER, json!({ "url": url }));
     let app = release.app();
-    assert!(PluginUpdater::new(app.handle().clone())
-        .check()
-        .await
-        .is_err());
+    assert!(updater_of(&app).check().await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -219,7 +242,7 @@ async fn offers_neither_the_same_nor_an_older_version() {
         let release = Release::new(version);
         let app = release.app();
 
-        let offer = PluginUpdater::new(app.handle().clone()).check().await;
+        let offer = updater_of(&app).check().await;
 
         assert_eq!(offer, Ok(None), "{version}");
     }
@@ -232,7 +255,7 @@ async fn offers_a_test_version_only_to_those_who_use_one() {
     let normal = release.app();
     let tester = release.app_of_version("0.2.0-beta.1");
 
-    let offer = |app: &App<MockRuntime>| PluginUpdater::new(app.handle().clone());
+    let offer = |app: &App<MockRuntime>| updater_of(app);
     assert_eq!(offer(&normal).check().await, Ok(None));
     assert_eq!(
         offer(&tester).check().await.unwrap().unwrap().version,
@@ -263,10 +286,7 @@ async fn says_so_when_there_is_nothing_to_find() {
     release.server.replies.lock().unwrap().clear();
     let app = release.app();
 
-    let error = PluginUpdater::new(app.handle().clone())
-        .check()
-        .await
-        .unwrap_err();
+    let error = updater_of(&app).check().await.unwrap_err();
 
     assert_eq!(error, "GitHub has no information about a newer version");
 }
@@ -315,28 +335,25 @@ mod on_macos {
         tar.stdout
     }
 
-    struct Installed {
+    struct FakeInstall {
         _dirs: [tempfile::TempDir; 2],
         app: PathBuf,
         package: Vec<u8>,
     }
 
-    fn installed() -> Installed {
+    fn installed() -> FakeInstall {
         let (applications, build) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let app = fake_app(applications.path(), CURRENT);
         let package = archive(&fake_app(build.path(), NEWER));
-        Installed {
+        FakeInstall {
             _dirs: [applications, build],
             app,
             package,
         }
     }
 
-    fn updater_of(app: &App<MockRuntime>, installed: &Path) -> PluginUpdater<MockRuntime> {
-        PluginUpdater {
-            executable: installed.join("Contents/MacOS/backyard-ci"),
-            ..PluginUpdater::new(app.handle().clone())
-        }
+    fn installed_at(app: &Path) -> Installed {
+        Installed::of(app.join("Contents/MacOS/backyard-ci")).unwrap()
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -346,7 +363,7 @@ mod on_macos {
         let signature = sign(&release.key, &installed.package, NEWER);
         release.publish(NEWER, &installed.package, &signature);
         let app = release.app();
-        let updater = updater_of(&app, &installed.app);
+        let updater = updater_for(&app, installed_at(&installed.app));
 
         updater.check().await.unwrap().unwrap();
         updater.download().await.unwrap();
@@ -363,7 +380,7 @@ mod on_macos {
         let other = sign(&release.key, PACKAGE, NEWER);
         release.publish(NEWER, &installed.package, &other);
         let app = release.app();
-        let updater = updater_of(&app, &installed.app);
+        let updater = updater_for(&app, installed_at(&installed.app));
 
         updater.check().await.unwrap().unwrap();
         assert!(is_refused(updater.download().await));
@@ -377,7 +394,7 @@ mod on_macos {
         let installed = installed();
         let release = Release::new(NEWER);
         let app = release.app();
-        let updater = updater_of(&app, &installed.app);
+        let updater = updater_for(&app, installed_at(&installed.app));
 
         updater.check().await.unwrap().unwrap();
         updater.download().await.unwrap();
@@ -390,7 +407,7 @@ mod on_macos {
     fn knows_whether_the_app_can_be_replaced() {
         let installed = installed();
         let folder = installed.app.parent().unwrap();
-        let place = || place_of(&installed.app.join("Contents/MacOS/backyard-ci"));
+        let place = || installed_at(&installed.app).place();
         assert_eq!(place(), Place::Replaceable);
 
         let writable = std::fs::metadata(folder).unwrap().permissions();
@@ -403,22 +420,112 @@ mod on_macos {
     #[test]
     fn cannot_replace_an_app_on_a_disk_image_or_a_hidden_copy() {
         // macOS keeps the system itself on a disk nobody can write to.
-        let system = Path::new("/System/Applications/Calculator.app/Contents/MacOS/Calculator");
-        assert_eq!(place_of(system), Place::ReadOnly);
+        let system = "/System/Applications/Calculator.app/Contents/MacOS/Calculator";
+        let system = Installed::of(system.into()).unwrap();
+        assert_eq!(system.place(), Place::ReadOnly);
 
         let hidden = tempfile::tempdir().unwrap();
         let app = fake_app(&hidden.path().join("AppTranslocation/1234/d"), CURRENT);
-        assert_eq!(
-            place_of(&app.join("Contents/MacOS/backyard-ci")),
-            Place::ReadOnly
-        );
+        assert_eq!(installed_at(&app).place(), Place::ReadOnly);
     }
 
     #[test]
     fn replaces_only_a_real_app() {
-        assert!(is_app(Path::new(
+        let is_app = |executable: &str| Installed::of(executable.into()).is_some();
+        assert!(is_app(
             "/Applications/Backyard.app/Contents/MacOS/backyard-ci"
-        )));
-        assert!(!is_app(Path::new("/work/target/debug/backyard-ci")));
+        ));
+        assert!(!is_app("/work/target/debug/backyard-ci"));
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod on_linux {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    const NEW_APP_IMAGE: &[u8] = b"\x7fELF the new version";
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn replaces_the_app_image_with_the_new_version() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("Backyard.AppImage");
+        std::fs::write(&file, "the old version").unwrap();
+        let release = Release::new(NEWER);
+        let signature = sign(&release.key, NEW_APP_IMAGE, NEWER);
+        release.publish(NEWER, NEW_APP_IMAGE, &signature);
+        let app = release.app();
+        let updater = updater_for(&app, Installed::AppImage(file.clone()));
+        assert_eq!(updater.place(), Place::Replaceable);
+
+        updater.check().await.unwrap().unwrap();
+        updater.download().await.unwrap();
+        updater.install().await.unwrap();
+
+        assert_eq!(std::fs::read(&file).unwrap(), NEW_APP_IMAGE);
+    }
+
+    #[test]
+    fn leaves_an_app_image_to_the_user_that_they_cannot_change() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = Installed::AppImage(folder.path().join("Backyard.AppImage"));
+
+        let writable = std::fs::metadata(folder.path()).unwrap().permissions();
+        std::fs::set_permissions(folder.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let without_access = file.place();
+        std::fs::set_permissions(folder.path(), writable).unwrap();
+
+        assert_eq!(without_access, Place::ByHand);
+    }
+
+    #[test]
+    fn leaves_a_package_to_the_user() {
+        let package = Installed::Package("/usr/bin/backyard-ci".into());
+
+        assert_eq!(package.place(), Place::ByHand);
+    }
+
+    #[test]
+    fn replaces_only_what_was_packed() {
+        assert!(
+            Installed::find().is_none(),
+            "this is a program in a build folder"
+        );
+    }
+}
+
+/// The installer itself ends the app, so `desktop/scripts/check-windows-installer.ps1` tests that.
+#[cfg(windows)]
+mod on_windows {
+    use super::*;
+    use std::path::Path;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn keeps_running_if_the_update_is_no_installer() {
+        let release = Release::new(NEWER);
+        let app = release.app();
+        let updater = updater_of(&app);
+
+        updater.check().await.unwrap().unwrap();
+        updater.download().await.unwrap();
+
+        assert!(updater.install().await.is_err());
+    }
+
+    #[test]
+    fn knows_whether_the_user_can_replace_the_app() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("uninstall.exe"), "").unwrap();
+        let app = Installed::of(folder.path().join("backyard-ci.exe")).unwrap();
+        assert_eq!(app.place(), Place::Replaceable);
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+
+        drop(folder);
+        assert_eq!(app.place(), Place::ByHand);
+    }
+
+    #[test]
+    fn replaces_only_what_was_installed() {
+        assert!(Installed::of(Path::new(r"C:\work\target\debug\backyard-ci.exe").into()).is_none());
     }
 }

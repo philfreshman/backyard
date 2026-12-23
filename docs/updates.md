@@ -1,8 +1,9 @@
 # Updates of the app
 
 The app finds new versions by itself, installs them and restarts. It never stops a job for that, and
-it installs only what the Backyard project signed. For now this works on a Mac; Windows and Linux
-follow with their installers.
+it installs only what the Backyard project signed. This works on a Mac, on Windows, and on Linux with the
+AppImage. Where the app can't replace itself, it tells you about a new version and links to the download
+([below](#on-each-system)).
 
 Updates are **off until the project has a key to sign them with**
 ([how to create it](releasing-app.md#turn-on-automatic-updates-once)). Until then **Settings ›
@@ -81,6 +82,22 @@ The text about what changed is shown as plain text: nothing in it can run or loa
 The updates themselves are found, checked and installed by
 [Tauri's updater](https://v2.tauri.app/plugin/updater/).
 
+## On each system
+
+| Installed as                                                    | How an update is installed                                                                   |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Mac app                                                         | The new app is unpacked on the same disk, and macOS swaps the two in one step                |
+| Windows installer                                               | The app starts the new installer, which ends the app, replaces its files and starts it again |
+| AppImage                                                        | The new file is written next to the old one and takes its name in one step                   |
+| .deb                                                            | By hand. The package belongs to the system, and replacing it needs an administrator          |
+| Windows or AppImage, in a folder that your account can't change | By hand                                                                                      |
+
+On Windows nothing can run after the installer has started, because it ends the app. So everything the app
+does before a restart, such as asking whether a job is on its way, is done before that.
+
+If Windows blocks the installer, or it stops halfway, the app may not start again. Nothing in it can notice
+that. Install the newest version by hand then; the key and the settings are still there.
+
 ## When something goes wrong
 
 | What happens                                   | What the app does                                                                                             |
@@ -92,11 +109,11 @@ The updates themselves are found, checked and installed by
 | Your account can't write to the app's folder   | Doesn't install by itself. **Update now** makes macOS ask for an administrator's password                     |
 | The app runs from the disk image               | Asks you to move it to the Applications folder. The same goes for a copy that macOS runs from a hidden folder |
 
-The new version is unpacked on the same disk first, and macOS then swaps the two in one step. The app you have
-stays complete until then.
+On a Mac and with an AppImage, the app you have stays complete until the new one takes its place.
 
-Your device key and your settings stay. The keychain gives them to the new version without a question,
-because it is signed by the same developer.
+Your device key and your settings stay. A Mac's keychain gives the key to the new version without a
+question, because it is signed by the same developer. Windows and Linux don't tell programs of the same
+user apart.
 
 If you delete a release on GitHub, apps that already downloaded it still install it. Publish a newer
 version instead.
@@ -106,6 +123,7 @@ version instead.
 - `desktop/core/src/activity.rs` counts what is unfinished.
 - `desktop/core/src/updates/` decides when to update, and keeps `update.json` in the app's data folder
   while an update is being installed.
-- `desktop/src-tauri/src/updater/` connects that to Tauri's updater. Its tests run the real one against
-  a local server.
+- `desktop/src-tauri/src/updater/` connects that to Tauri's updater, with a file for each system. Its tests
+  run the real one against a local server.
+- `desktop/core/src/app_image.rs` replaces an AppImage.
 - `worker/src/devices/session.ts` holds back new runs.

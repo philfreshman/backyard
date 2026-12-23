@@ -99,6 +99,7 @@ struct Given {
     automatic: bool,
     last: LastUpdate,
     offer: bool,
+    place: Place,
 }
 
 impl Default for Given {
@@ -107,6 +108,7 @@ impl Default for Given {
             automatic: true,
             last: LastUpdate::default(),
             offer: true,
+            place: Place::Replaceable,
         }
     }
 }
@@ -125,7 +127,7 @@ fn start(given: Given) -> App {
         download: Mutex::new(Ok(())),
         install: Mutex::new(Ok(())),
         install_time: Mutex::new(Duration::ZERO),
-        place: Mutex::new(Place::Replaceable),
+        place: Mutex::new(given.place),
         window: Mutex::new(WindowUse {
             open: false,
             unused_for: WINDOW_UNUSED,
@@ -269,6 +271,25 @@ async fn installs_an_update_while_nothing_is_running() {
     // New runs go to GitHub from the last look until the app is gone.
     assert!(app.paused());
     assert_eq!(app.view().phase, Phase::Installing);
+}
+
+/// On Windows the installer ends the app, so nothing after `install` runs.
+#[tokio::test(start_paused = true)]
+async fn everything_is_done_before_an_installer_that_ends_the_app() {
+    let app = start(Given::default());
+    app.connect();
+    *app.updater.install_time.lock().unwrap() = Duration::MAX;
+    let job = app.activity.begin(Work::Job);
+    app.find_update().await;
+    assert_eq!(app.updater.count("install"), 0);
+
+    drop(job);
+    soon().await;
+
+    assert_eq!(app.updater.count("install"), 1);
+    assert!(app.paused(), "the worker sends nothing to an app that ends");
+    let record = RecordFile::new(app.dir.path().join("data/update.json"));
+    assert!(record.finish(&NEWER.parse().unwrap()).updated);
 }
 
 #[tokio::test(start_paused = true)]
@@ -837,23 +858,31 @@ mod by_hand {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn installs_nothing_from_the_disk_image() {
-        let app = start(Given::default());
-        app.connect();
-        *app.updater.place.lock().unwrap() = Place::ReadOnly;
-        app.find_update().await;
+    async fn only_announces_what_it_cannot_install() {
+        for place in [Place::ReadOnly, Place::ByHand] {
+            let app = start(Given::default());
+            app.connect();
+            *app.updater.place.lock().unwrap() = place;
+            app.find_update().await;
 
-        app.updates.request(Request::Install);
-        soon().await;
+            app.updates.request(Request::Install);
+            soon().await;
 
-        assert_eq!(app.updater.count("download"), 0);
-        assert!(!app.paused());
-        assert_eq!(
-            app.view().phase,
-            Phase::Available {
-                place: Place::ReadOnly
-            }
-        );
+            assert_eq!(app.updater.count("download"), 0, "{place:?}");
+            assert!(!app.paused());
+            assert_eq!(app.view().phase, Phase::Available { place });
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn says_from_the_start_that_the_user_installs_new_versions() {
+        assert!(!start(Given::default()).view().by_hand);
+        let given = Given {
+            place: Place::ByHand,
+            ..Given::default()
+        };
+
+        assert!(start(given).view().by_hand);
     }
 }
 
