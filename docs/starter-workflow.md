@@ -34,6 +34,8 @@ one is called `test`; several are called `node`, `python`, `ruby`, `go` and `rus
 
 - **Package manager:** the field `packageManager` in `package.json` decides, then the lock file: pnpm,
   Yarn, Bun, or else npm. If there is a lock file, exactly what it says is installed.
+- **Bun:** the workflow sets up Bun in the version that `package.json` names, or the latest. It doesn't set
+  up Node.js, so `.nvmrc` has no effect. Scripts that need Node.js get the one that is already there.
 - **Python:** installs `requirements.txt` if there is one, or else the project itself, and pytest. Test
   tools that are only listed as extras or dependency groups have to be added by hand.
 - **No tests found:** if `package.json` has no `test` script (or only the one from `npm init`, which
@@ -44,8 +46,8 @@ one is called `test`; several are called `node`, `python`, `ruby`, `go` and `rus
 - **Java** isn't recognised yet. Which Java version a project needs is only in its build file, in many
   different ways, and the image for jobs on your machine comes without Maven and Gradle.
 
-The workflow runs for pushes to the default branch and for pull requests. If the branch has a name that
-GitHub could read as a pattern, such as `c++`, it runs for every push. The jobs can only read the
+The workflow runs for pushes to the default branch and for pull requests. If the name of that branch has
+invisible characters or symbols such as emoji, it runs for every push. The jobs can only read the
 repository, and `pick` can only prove which run is asking.
 
 ## For developers
@@ -54,8 +56,9 @@ repository, and `pick` can only prove which run is asking.
   a pure function: names and `package.json` in, file out. It adds the `pick` job with `propose_setup`, so
   it is the same as in a [changed workflow](workflow-setup.md).
 - [`workflow_create.rs`](../desktop/core/src/workflow_create.rs) builds the address. GitHub's
-  documentation doesn't mention the parameters `filename` and `value` of its page for a new file. Its
-  server answers `414` for addresses of about 9000 characters, and Windows opens none over 2083.
+  documentation doesn't mention the parameters `filename` and `value` of its page for a new file. When
+  tried without signing in, addresses of about 6000 characters worked, 7000 and 8000 gave a server error,
+  and 9000 gave `414`. Windows opens none over 2083.
 - [`starter-workflow.ts`](../desktop/src/starter-workflow.ts) is the view for both pages.
 - The worker decides which names it passes on, in
   [`project-files.ts`](../worker/src/github/project-files.ts). A new language needs its names there.
@@ -64,5 +67,6 @@ Every variant has a small sample project in
 [`desktop/core/tests/starters`](../desktop/core/tests/starters), with the workflow that the app should
 suggest for it. The tests compare the two and check the file with actionlint.
 [`starter-samples.yml`](../.github/workflows/starter-samples.yml) runs the steps on GitHub's runner
-and in the default image for jobs on your machine, whenever a sample changes. It leaves out `pick`,
-which would ask the real Backyard.
+and in the default image for jobs on your machine, on Intel and ARM, whenever a sample changes. In the
+image it first removes the tools that GitHub's runner shares with it, as your machine doesn't have
+them. It leaves out `pick`, which would ask the real Backyard. No sample has a `rust-toolchain` file.
