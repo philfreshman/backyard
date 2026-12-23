@@ -154,6 +154,9 @@ The app [updates itself](updates.md), so whoever can sign an update can run code
 
 - An update is installed only if it was signed with the project's update key. The app has the public half
   built in. A break-in at Backyard's server or a changed file on GitHub isn't enough.
+- Someone who can change the files of a release, but doesn't have the update key, can't install their own
+  code or an older version. They can hide a new version, change the text about it, or offer another
+  newer version that the project really signed, such as one that was withdrawn.
 - The private half is a secret of the repository's `release` environment. Only runs for a version tag can
   use it, so whoever can push such a tag can release an update.
 - On a Mac, the app inside is also signed with the project's Developer ID and checked by Apple.

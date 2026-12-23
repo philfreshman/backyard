@@ -53,7 +53,7 @@ While a device is paused, `pick` sends new runs to GitHub (`device_paused`). Job
 approved before still arrive.
 
 - `pause` stops new runs at once. With `"onlyIfIdle":true` it does so only if no approved run is still
-  open, and otherwise changes nothing.
+  open. Otherwise the device takes new runs, even if it was paused before.
 - The answer names the `id` of the question, whether the device is paused now, and how many approved
   runs are still open. A run is open until GitHub says that it is completed. The worker looks up at
   most ten runs per question; the others, and those GitHub can't answer for, count as open.
