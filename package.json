@@ -11,6 +11,7 @@
     "build:action": "pnpm --filter @backyard-ci/pick-runner build",
     "build:desktop": "pnpm --filter @backyard-ci/desktop build:app",
     "test": "pnpm -r run test",
+    "test:mac-installers": "pnpm --filter @backyard-ci/desktop test:mac-installers",
     "typecheck": "pnpm -r run typecheck",
     "lint": "biome check . && pnpm --filter @backyard-ci/desktop lint",
     "format": "biome check --write . && pnpm --filter @backyard-ci/desktop format"
