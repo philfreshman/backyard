@@ -304,9 +304,9 @@ export class GitHubAppClient {
 
 const isSameName = (one: string, other: string) => one.toLowerCase() === other.toLowerCase();
 
-/** Whether `name` is a plain `owner/name` that is safe in an API path. */
+/** Whether `name` is a plain `owner/name` that is safe in an API path, where dots go up or vanish. */
 export const isRepositoryName = (name: string): boolean =>
-  REPOSITORY.test(name) && !name.split("/").includes("..");
+  REPOSITORY.test(name) && !name.split("/").some((part) => part === "." || part === "..");
 
 function assertRepository(repository: string): void {
   if (!isRepositoryName(repository)) throw new Error(`invalid repository name: ${repository}`);
