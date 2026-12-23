@@ -23,7 +23,8 @@ pub enum RefusalCode {
     PickNeedsFix,
     /// There is more than one `pick` job.
     SeveralPicks,
-    /// The existing `pick` job waits for other jobs or can be skipped, and so could the ticked job.
+    /// The existing `pick` job waits for other jobs, can be skipped or may fail unnoticed. The
+    /// ticked job could then be skipped too, or have no runner.
     PickCanBeSkipped,
     /// No job was ticked.
     NothingTicked,

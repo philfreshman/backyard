@@ -132,10 +132,11 @@ const REFUSAL_TEXTS: Record<RefusalCode, string> = {
   called_by_others:
     'Other workflows can call this file, and each of them would have to allow "id-token: write".',
   name_taken: 'There is already a job called "pick" that doesn\'t ask Backyard.',
-  pick_needs_fix: "The pick job has a problem. Fix that first.",
+  pick_needs_fix:
+    "The pick job has a problem, or its output isn't just the runner that Backyard names. Fix that first.",
   several_picks: "There is more than one pick job.",
   pick_can_be_skipped:
-    "The pick job waits for other jobs or can be skipped, and the ticked jobs would be skipped with it.",
+    "The pick job waits for other jobs, can be skipped or may fail unnoticed. The ticked jobs could then be skipped too or find no runner.",
   nothing_ticked: "Tick at least one job.",
   unknown_job: "This job is no longer in the file. Check the repository again.",
   cannot_run_here: "It can't run on this machine.",

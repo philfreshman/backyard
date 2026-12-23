@@ -13,7 +13,8 @@ pub fn is_pick_job(job: &Node) -> bool {
     pick_step(job).is_some()
 }
 
-fn pick_step(job: &Node) -> Option<&Node> {
+/// The step that runs Backyard's action.
+pub fn pick_step(job: &Node) -> Option<&Node> {
     job.get("steps")?.items().iter().find(|step| {
         step.get("uses")
             .and_then(Node::text)
