@@ -249,6 +249,18 @@ impl RepositoryApi<'_> {
         self.post(&["pulls"], body).await
     }
 
+    /// The paths that a pull request changes; of a long list only the start.
+    pub async fn changed_files(&self, pull_request: PullRequest) -> ApiResult<Vec<String>> {
+        #[derive(Deserialize)]
+        struct Changed {
+            filename: String,
+        }
+        let number = pull_request.number.to_string();
+        let path = ["pulls", number.as_str(), "files"];
+        let changed: Vec<Changed> = self.get(&path, &[]).await?;
+        Ok(changed.into_iter().map(|file| file.filename).collect())
+    }
+
     /// Whether the App is installed and active for the repository's owner.
     pub async fn is_app_installed(&self) -> ApiResult<bool> {
         let request = self
