@@ -4,17 +4,14 @@
 use super::super::expression::{expressions, job_outputs, names, quoted_texts};
 use super::super::jobs::{Job, Picks};
 use super::super::yaml::{Node, Value};
+use super::moves::moved_labels;
 
 /// What a condition on a matrix value needs. None of them can make up the name of a runner.
 const HARMLESS_NAMES: [&str; 5] = ["contains", "startsWith", "endsWith", "true", "false"];
 const MATRIX_VALUE: &str = "matrix.";
 
 /// `picks` are the `pick` jobs of the new file.
-pub fn may_become(old: &Job, new: &Job, picks: &Picks) -> bool {
-    waits_only_for_pick_as_well(old, new, picks) && runs_where_it_may(old, new, picks)
-}
-
-fn waits_only_for_pick_as_well(old: &Job, new: &Job, picks: &Picks) -> bool {
+pub fn waits_only_for_pick_as_well(old: &Job, new: &Job, picks: &Picks) -> bool {
     let is_map = |node: &Node| matches!(node.value, Value::Map(_));
     if new.body.get("needs").is_some_and(is_map) {
         return false;
@@ -39,7 +36,8 @@ fn needed_jobs<'a>(job: &Job<'a>) -> &'a [Node] {
     job.body.get("needs").map(Node::items).unwrap_or_default()
 }
 
-fn runs_where_it_may(old: &Job, new: &Job, picks: &Picks) -> bool {
+/// `picks` are the `pick` jobs of the new file.
+pub fn runs_where_it_may(old: &Job, new: &Job, picks: &Picks) -> bool {
     let (old_runner, new_runner) = match (old.body.get("runs-on"), new.body.get("runs-on")) {
         (Some(old), Some(new)) => (old, new),
         (old, new) => return old.is_none() && new.is_none(),
@@ -67,7 +65,9 @@ fn runs_where_it_may(old: &Job, new: &Job, picks: &Picks) -> bool {
             .collect(),
         picks,
     };
-    asks_pick && texts(new_runner).into_iter().all(|text| known.has(text))
+    asks_pick
+        && texts(new_runner).into_iter().all(|text| known.has(text))
+        && moved_labels(old, new, picks).is_ok()
 }
 
 /// Every single value in a tree. No keys, as those don't name a runner.

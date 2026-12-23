@@ -627,14 +627,18 @@ fn a_ticked_job_may_only_run_where_pick_says_or_where_it_ran_before() {
     };
 
     for allowed in [
-        "${{ needs.pick.outputs.runner }}",
-        "[\"${{ needs['pick'].outputs.runner }}\"]",
         "${{ matrix.os == 'ubuntu-latest' && needs.pick.outputs.runner || matrix.os }}",
         "${{ startsWith(matrix.os, 'ubuntu') && needs.pick.outputs.runner || matrix['os'] }}",
     ] {
         assert!(becomes("${{ matrix.os }}", allowed), "{allowed}");
     }
     for forbidden in [
+        // The macOS part would come along.
+        "${{ needs.pick.outputs.runner }}",
+        "[\"${{ needs['pick'].outputs.runner }}\"]",
+        "${{ matrix.os == 'macos-latest' && needs.pick.outputs.runner || matrix.os }}",
+        // The Linux part would go to macOS.
+        "${{ matrix.os == 'ubuntu-latest' && 'macos-latest' || needs.pick.outputs.runner }}",
         "someone-elses",
         "${{ needs.pick.outputs.runner || 'someone-elses' }}",
         "${{ needs.pick.outputs.runner || vars.RUNNER }}",
@@ -649,6 +653,14 @@ fn a_ticked_job_may_only_run_where_pick_says_or_where_it_ran_before() {
     ] {
         assert!(!becomes("${{ matrix.os }}", forbidden), "{forbidden}");
     }
+    let fixed = |runner: &str| {
+        may_become(
+            "    runs-on: ubuntu-latest\n",
+            &format!("    needs: pick\n    runs-on: {runner}\n"),
+        )
+    };
+    assert!(fixed("${{ needs.pick.outputs.runner }}"));
+    assert!(fixed("[\"${{ needs['pick'].outputs.runner }}\"]"));
     // Without waiting for `pick`, there is no answer.
     assert!(!may_become(
         "    runs-on: ubuntu-latest\n",
@@ -746,6 +758,7 @@ fn says_for_each_job_whether_it_can_be_ticked() {
         let choice = match &job.choice {
             JobChoice::Available => "available".to_owned(),
             JobChoice::AlreadySetUp => "already".to_owned(),
+            JobChoice::NeedsClaude(refusal) => format!("claude:{:?}", refusal.code),
             JobChoice::Refused(refusal) => format!("{:?}", refusal.code),
         };
         (job.id.as_str(), choice)
@@ -756,7 +769,7 @@ fn says_for_each_job_whether_it_can_be_ticked() {
             ("test", "already".to_owned()),
             ("extra", "available".to_owned()),
             ("mac", "CannotRunHere".to_owned()),
-            ("every-system", "ComputedRunner".to_owned()),
+            ("every-system", "claude:ComputedRunner".to_owned()),
         ]
     );
 }

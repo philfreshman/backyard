@@ -217,7 +217,7 @@ fn other_system(label: &str) -> Option<BlockerCode> {
 
 /// `ubuntu-latest` or `ubuntu-<version>`. Others, such as `ubuntu-24.04-arm`, are different
 /// machines, and `pick` would send the job to `ubuntu-latest` whenever the user is offline.
-fn is_standard_linux_label(label: &str) -> bool {
+pub fn is_standard_linux_label(label: &str) -> bool {
     let label = label.to_ascii_lowercase();
     let Some(version) = label.strip_prefix("ubuntu-") else {
         return false;

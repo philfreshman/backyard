@@ -3,9 +3,10 @@
 //! Knows nothing about how the change was made, so it can judge one from anywhere. It says nothing
 //! about whether the new file works: that is what `check_workflow` is for.
 
-use super::super::jobs::{Job, Picks, DEFAULT_PICK_ID};
+use super::super::jobs::{Job, Picks};
 use super::super::read;
 use super::super::yaml::{self, Node};
+use super::rule::{BrokenRule, RuleCode};
 use super::{pick_job, text, ticked_job};
 use serde::Serialize;
 use std::ops::RangeInclusive;
@@ -40,38 +41,35 @@ pub struct Row {
     pub after: Option<Line>,
 }
 
-/// Something else changed than what may.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the change touches more than the pick job and the ticked jobs")]
-pub struct ForbiddenChange;
-
 /// Both files side by side, if `after` only adds Backyard's `pick` job and changes `needs` and
 /// `runs-on` of the ticked `jobs`. Those may only get a `pick` job as another job to wait for, and
-/// run where it says or where they could run before. Everything else must be the same to the letter,
+/// run where it says or where they ran before. Everything else must be the same to the letter,
 /// comments and order included.
-pub fn compare_setup(
-    before: &str,
-    after: &str,
-    jobs: &[String],
-) -> Result<Vec<Row>, ForbiddenChange> {
+pub fn compare_setup(before: &str, after: &str, jobs: &[String]) -> Result<Vec<Row>, BrokenRule> {
+    let of_file = |code| BrokenRule::of_file(code);
     if text::has_unseen_line_breaks(before) || text::has_unseen_line_breaks(after) {
-        return Err(ForbiddenChange);
+        return Err(of_file(RuleCode::HiddenLineBreak));
     }
-    let old_tree = read(before).map_err(|_| ForbiddenChange)?;
-    let new_tree = read(after).map_err(|_| ForbiddenChange)?;
+    let old_tree = read(before).map_err(|_| of_file(RuleCode::NotAWorkflow))?;
+    let new_tree = read(after).map_err(|_| of_file(RuleCode::NotAWorkflow))?;
     let old_jobs = Job::all_of(&old_tree);
     let new_jobs = Job::all_of(&new_tree);
     let added = added_job(after, &old_jobs, &new_jobs)?;
 
-    if !means_the_same_elsewhere(&old_tree, &new_tree, jobs)
-        || !ticked_jobs_may_change(&old_jobs, &new_jobs, jobs)
-    {
-        return Err(ForbiddenChange);
+    means_the_same_outside_jobs(&old_tree, &new_tree)?;
+    let picks = Picks::of(&new_jobs);
+    for old in &old_jobs {
+        let same_job = new_jobs.iter().find(|new| new.id == old.id);
+        let new = same_job.ok_or(of_file(RuleCode::JobsChanged))?;
+        may_become(old, new, &picks, super::is_listed(jobs, old))?;
     }
-    let old = Side::new(before, &old_jobs, jobs).ok_or(ForbiddenChange)?;
-    let mut new = Side::new(after, &new_jobs, jobs).ok_or(ForbiddenChange)?;
-    if old.comments != new.comments || before.ends_with('\n') != after.ends_with('\n') {
-        return Err(ForbiddenChange);
+    let old = Side::new(before, &old_jobs, jobs)?;
+    let mut new = Side::new(after, &new_jobs, jobs)?;
+    if old.comments != new.comments {
+        return Err(of_file(RuleCode::CommentsChanged));
+    }
+    if before.ends_with('\n') != after.ends_with('\n') {
+        return Err(BrokenRule::at_line(new.lines.len()));
     }
     if let Some(job) = added {
         new.free_job(job, old.fixed_lines());
@@ -80,62 +78,71 @@ pub fn compare_setup(
 }
 
 /// The job that is only in the new file. It must be the one Backyard adds, and there can't be
-/// another one yet.
+/// another one yet. All others must be the same, in the same order.
 fn added_job<'a, 'b>(
     text: &str,
     old: &[Job],
     new: &'b [Job<'a>],
-) -> Result<Option<&'b Job<'a>>, ForbiddenChange> {
+) -> Result<Option<&'b Job<'a>>, BrokenRule> {
     let is_new = |job: &&Job| !old.iter().any(|old| old.id == job.id);
-    let added: Vec<&Job> = new.iter().filter(is_new).collect();
+    let (added, kept): (Vec<&Job>, Vec<&Job>) = new.iter().partition(is_new);
+    let is_same_order = old
+        .iter()
+        .map(|job| job.id)
+        .eq(kept.iter().map(|job| job.id));
+    let refuse = |code| Err(BrokenRule::of_file(code));
     match added.as_slice() {
+        _ if !is_same_order => refuse(RuleCode::JobsChanged),
         [] => Ok(None),
-        [job]
-            if job.id == DEFAULT_PICK_ID
-                && pick_job::is_unchanged(job.body)
-                && comments_in(text, job) == [pick_job::COMMENT] =>
-        {
-            Ok(Some(job))
+        [job] if Picks::of(old).is_empty() => {
+            let has_name = pick_job::free_id(old) == Some(job.id);
+            if !has_name || !pick_job::is_unchanged(job.body, text_below(text, job)) {
+                refuse(RuleCode::PickJobChanged)
+            } else if new.first().is_none_or(|first| first.id != job.id) {
+                refuse(RuleCode::PickNotFirst)
+            } else {
+                Ok(Some(job))
+            }
         }
-        _ => Err(ForbiddenChange),
+        _ => refuse(RuleCode::JobsChanged),
     }
 }
 
-fn comments_in<'a>(text: &'a str, job: &Job) -> Vec<&'a str> {
+/// The job without its name. Something behind the name counts too, such as a comment.
+fn text_below<'a>(text: &'a str, job: &Job) -> &'a str {
+    let name = &text[job.start..];
+    let start = job.start + name.find(':').map_or(name.len(), |colon| colon + 1);
     let end = text::line_end(text, job.body.source.range.end);
-    comments(text, job.start, end, job.body)
+    text.get(start..end).unwrap_or_default()
 }
 
-fn ticked_jobs_may_change(old: &[Job], new: &[Job], ticked: &[String]) -> bool {
-    let picks = Picks::of(new);
-    let is_ticked = |job: &&Job| super::is_listed(ticked, job);
-    old.iter().filter(is_ticked).all(|old| {
-        let same_job = new.iter().find(|new| new.id == old.id);
-        same_job.is_some_and(|new| ticked_job::may_become(old, new, &picks))
-    })
+fn means_the_same_outside_jobs(old: &Node, new: &Node) -> Result<(), BrokenRule> {
+    let is_same = same_entries(old.entries(), new.entries(), |key, old, new| {
+        key == "jobs" || old.means_the_same_as(new)
+    });
+    let changed = BrokenRule::of_file(RuleCode::OutsideJobsChanged);
+    is_same.then_some(()).ok_or(changed)
 }
 
-/// Compares what both files mean, without the parts that may change.
-fn means_the_same_elsewhere(old: &Node, new: &Node, ticked: &[String]) -> bool {
-    same_entries(old.entries(), new.entries(), |key, old, new| {
-        if key != "jobs" {
-            return old.means_the_same_as(new);
-        }
-        let old_jobs = old.entries();
-        let new_jobs: Vec<_> = new
-            .entries()
-            .iter()
-            .filter(|(id, _)| id.text().is_some_and(|id| old.get(id).is_some()))
-            .cloned()
-            .collect();
-        same_entries(old_jobs, &new_jobs, |id, old, new| {
-            if ticked.iter().any(|ticked| ticked == id) {
-                job_means_the_same(old, new)
-            } else {
-                old.means_the_same_as(new)
-            }
-        })
-    })
+/// Compares what a job means before and after. Only a ticked one may change.
+fn may_become(old: &Job, new: &Job, picks: &Picks, is_ticked: bool) -> Result<(), BrokenRule> {
+    let broken = |code| Err(BrokenRule::of_job(code, old.id));
+    if !is_ticked {
+        return match old.body.means_the_same_as(new.body) {
+            true => Ok(()),
+            false => broken(RuleCode::OtherJobChanged),
+        };
+    }
+    if !job_means_the_same(old.body, new.body) {
+        return broken(RuleCode::TooMuchChanged);
+    }
+    if !ticked_job::waits_only_for_pick_as_well(old, new, picks) {
+        return broken(RuleCode::NeedsChanged);
+    }
+    if !ticked_job::runs_where_it_may(old, new, picks) {
+        return broken(RuleCode::RunnerChanged);
+    }
+    Ok(())
 }
 
 fn same_entries(
@@ -173,8 +180,8 @@ struct Side<'a> {
 }
 
 impl<'a> Side<'a> {
-    /// None if a ticked job shares text with other parts of the file, or shares lines with them.
-    fn new(text: &'a str, jobs: &[Job], ticked: &[String]) -> Option<Self> {
+    /// Refuses a ticked job that shares text or lines with other parts of the file.
+    fn new(text: &'a str, jobs: &[Job], ticked: &[String]) -> Result<Self, BrokenRule> {
         let lines: Vec<&str> = text.split_inclusive('\n').collect();
         let mut side = Self {
             is_free: vec![false; lines.len()],
@@ -182,20 +189,21 @@ impl<'a> Side<'a> {
             comments: vec![],
         };
         for job in jobs.iter().filter(|job| super::is_listed(ticked, job)) {
+            let shared = || Err(BrokenRule::of_job(RuleCode::SharedText, job.id));
             if job.body.source.is_marked || job.body.source.is_flow {
-                return None;
+                return shared();
             }
             for (key, value) in CHANGEABLE_KEYS.iter().filter_map(|key| job.body.entry(key)) {
                 let start = key.source.range.start;
                 if value.source.is_marked || !text::starts_its_line(text, start) {
-                    return None;
+                    return shared();
                 }
                 let end = text::line_end(text, value.source.range.end.max(key.source.range.end));
                 side.free(lines_of(text, start, end));
                 side.comments.extend(comments(text, start, end, value));
             }
         }
-        Some(side)
+        Ok(side)
     }
 
     fn free(&mut self, lines: RangeInclusive<usize>) {
@@ -283,7 +291,7 @@ fn value_around(node: &Node, position: usize) -> Option<usize> {
 }
 
 /// Goes through both files at once. Lines that may not differ must match one by one.
-fn rows(old: &Side, new: &Side) -> Result<Vec<Row>, ForbiddenChange> {
+fn rows(old: &Side, new: &Side) -> Result<Vec<Row>, BrokenRule> {
     let mut rows = vec![];
     let (mut before, mut after) = (0, 0);
     while before < old.lines.len() || after < new.lines.len() {
@@ -294,7 +302,7 @@ fn rows(old: &Side, new: &Side) -> Result<Vec<Row>, ForbiddenChange> {
             continue;
         }
         if old.lines.get(before) != new.lines.get(after) {
-            return Err(ForbiddenChange);
+            return Err(BrokenRule::at_line(after + 1));
         }
         rows.push(row(
             LineChange::Same,

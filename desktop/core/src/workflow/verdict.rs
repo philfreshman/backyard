@@ -26,6 +26,8 @@ pub enum ProblemCode {
     NoRunsOn,
     /// The job names a job in `needs` that isn't there (`detail`), so GitHub refuses the whole file.
     UnknownNeed,
+    /// The job waits for itself, directly or through other jobs, so GitHub refuses the whole file.
+    CircularNeeds,
     /// No job runs Backyard's action.
     NoPickJob,
     /// The `pick` job lacks `id-token: write`, so it can't prove which run is asking.
