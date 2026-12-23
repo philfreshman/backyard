@@ -2,7 +2,7 @@
 //! GitHub's editor can't be filled in from outside for a file that exists, so the user pastes it.
 
 use crate::github_page::{page_url, parts};
-use crate::workflow::{propose_setup, Proposal, Refusal, WorkflowFile};
+use crate::workflow::{propose_setup, ProjectFiles, Proposal, Refusal, WorkflowFile};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,8 @@ pub struct WorkflowFolder {
     /// Unknown with a worker that doesn't name it yet.
     pub default_branch: Option<String>,
     pub files: Vec<WorkflowFile>,
+    /// What the root folder has, if there are no workflows and the worker looks at it.
+    pub project: Option<ProjectFiles>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

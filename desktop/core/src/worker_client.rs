@@ -2,7 +2,7 @@
 
 use crate::device_key::DeviceKey;
 use crate::messages;
-use crate::workflow::WorkflowFile;
+use crate::workflow::{ProjectFiles, WorkflowFile};
 use serde::Deserialize;
 use serde_json::json;
 use std::time::Duration;
@@ -56,6 +56,9 @@ pub enum WorkflowFiles {
         #[serde(rename = "defaultBranch")]
         default_branch: Option<String>,
         files: Vec<WorkflowFile>,
+        /// Only for a repository without workflows, and missing with a worker that doesn't look
+        /// at the root folder yet.
+        project: Option<ProjectFiles>,
     },
     /// The App isn't installed on this repository (anymore).
     NoAccess,
@@ -425,7 +428,8 @@ mod tests {
                         name: "huge.yml".into(),
                         content: FileContent::Skipped(SkipReason::TooLarge),
                     },
-                ]
+                ],
+                project: None,
             }
         );
     }
