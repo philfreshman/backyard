@@ -1,6 +1,8 @@
 //! GUI-free logic of the backyard-ci desktop app, testable without Tauri.
 
 pub mod activity;
+#[cfg(unix)]
+pub mod app_image;
 pub mod cache;
 pub mod connection;
 pub mod device_key;

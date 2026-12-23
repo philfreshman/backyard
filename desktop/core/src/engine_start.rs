@@ -232,6 +232,10 @@ impl StartCommand {
 
     fn command(&self) -> tokio::process::Command {
         let mut command = tokio::process::Command::new(&self.program);
+        #[cfg(target_os = "linux")]
+        if let Some(app_image) = crate::app_image::AppImage::running() {
+            app_image.restore_environment(command.as_std_mut());
+        }
         command
             .args(&self.args)
             .env("PATH", self.search_path())

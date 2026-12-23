@@ -1,6 +1,8 @@
 // Hide the console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "linux")]
+mod browser;
 mod keychain;
 mod tray;
 mod updater;
@@ -210,6 +212,10 @@ fn open_on_github(app: AppHandle, repository: String, page: RepositoryPage) -> R
 }
 
 fn open_in_browser(app: &AppHandle, url: &str) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if browser::open_from_app_image(url) {
+        return Ok(());
+    }
     app.opener()
         .open_url(url, None::<&str>)
         .map_err(|e| e.to_string())
