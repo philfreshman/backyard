@@ -28,6 +28,8 @@ jobs:
   mac-installer:
     name: mac-installer (${{ matrix.processor }})
     strategy:
+      # GitHub often has no Mac free for one of the two. The other one should still give a result.
+      fail-fast: false
       matrix:
         include:
           - { processor: arm64, target: aarch64-apple-darwin }
