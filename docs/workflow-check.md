@@ -10,7 +10,7 @@ check only reads. It never changes a file.
 | **Not set up**  | No workflow has a `pick` job, so everything runs on GitHub. A repository without any workflow is told apart.   |
 | **Needs a fix** | A workflow is meant to use Backyard but something in it keeps that from working, or GitHub can't run the file. |
 | **Ready**       | At least one workflow sends jobs where its `pick` job says, and no workflow has a problem.                     |
-| **Not checked** | The files could not be read, or a file that was left out could change the answer.                              |
+| **Not checked** | The files could not be read, or one was left out and the others have no problem.                               |
 
 Ready says nothing about whether the machine is online or who started a run. The worker decides
 that for every run ([pick](pick.md)).
