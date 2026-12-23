@@ -48,14 +48,13 @@ Requirements: Node 22+, pnpm 10, Rust stable, and the
 ```sh
 pnpm install
 
-pnpm lint            # oxlint, and the oxfmt format check
-pnpm format          # oxfmt
-pnpm lint:rust       # cargo fmt and clippy
+pnpm lint            # Biome (lint + format check) for all TypeScript
 pnpm typecheck
 pnpm test            # all packages, including `cargo test` for the desktop crates
-pnpm run check       # all of the above; run it before committing
 
 pnpm build:worker    # wrangler dry-run bundle into worker/dist
 pnpm build:action    # bundle into action/dist (committed, CI checks it is up to date)
 pnpm build:desktop   # tauri build
 ```
+
+Rust code is checked with `cargo fmt` and `cargo clippy` from `desktop/`.
