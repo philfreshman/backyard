@@ -544,6 +544,8 @@ mod tests {
         (root, String::from_utf8(output.stderr).unwrap())
     }
 
+    // Unix only: the script runs in a Linux container, and links work differently on Windows.
+    #[cfg(unix)]
     #[test]
     fn setup_links_the_work_folder_when_the_job_has_it() {
         let cargo = tempfile::tempdir().unwrap();
@@ -558,6 +560,7 @@ mod tests {
         assert!(!without.join("runner/_work").exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn setup_keeps_the_cargo_registry_in_the_package_cache() {
         let cargo = tempfile::tempdir().unwrap();

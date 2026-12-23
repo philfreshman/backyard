@@ -454,6 +454,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn linux() -> Platform {
         Platform {
             os: Os::Linux,
