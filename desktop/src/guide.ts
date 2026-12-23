@@ -65,11 +65,14 @@ export interface GuideStart {
 interface StepBody {
   key: unknown;
   build(): HTMLElement[];
+  /** A problem that may pass by itself. It is shown above, without building the rest again. */
+  problem?: string | null;
 }
 
 /** The page that leads a new user to their first job on this machine. */
 export class SetupGuide {
   private engine: EngineStatus | null = null;
+  private engineError: string | null = null;
   private options: EngineOption[] = [];
   private start: EngineStart | null = null;
   private links: LinkedInstallation[];
@@ -219,14 +222,26 @@ export class SetupGuide {
   }
 
   private async askEngine(): Promise<void> {
-    const [engine, options] = await Promise.all([
-      this.api.engineStatus(),
-      this.api.engineOptions(),
-    ]);
-    this.engine = engine;
-    this.options = options;
+    try {
+      const [engine, options] = await Promise.all([this.engineStatus(), this.api.engineOptions()]);
+      this.engine = engine;
+      this.options = options;
+      this.engineError = null;
+    } catch (error) {
+      this.engineError = `Backyard can't look for an engine: ${String(error)}`;
+    }
     if (engineAnswers(this.facts)) this.start = null;
     this.draw();
+  }
+
+  /**
+   * Asks a second time before it gives up an engine that answered until now. One that unpacks an
+   * image can be too busy for once, and going back a step would lose what the user ticked.
+   */
+  private async engineStatus(): Promise<EngineStatus> {
+    const engine = await this.api.engineStatus();
+    const isLost = engineAnswers(this.facts) && !engineAnswers({ engine });
+    return isLost ? this.api.engineStatus() : engine;
   }
 
   private async fetchImage(): Promise<void> {
@@ -259,7 +274,7 @@ export class SetupGuide {
       this.workflowError = null;
     } catch (error) {
       if (!isCurrent()) return;
-      this.workflowError = `The workflow files could not be read: ${String(error)}`;
+      this.workflowError = `The workflow files could not be read: ${String(error)}. Backyard tries again by itself.`;
     }
     this.draw();
   }
@@ -425,6 +440,7 @@ export class SetupGuide {
               openInstallPage: (kind) => this.run(this.api.openInstallPage(kind)),
               useAnyEngine: () => this.run(this.useAnyEngine()),
             }),
+          problem: this.engineError,
         };
       }
       case "github":
@@ -462,7 +478,7 @@ export class SetupGuide {
     const state = {
       repository,
       check: this.workflows,
-      error: this.workflowError,
+      hasFailed: this.workflows === null && this.workflowError !== null,
       canChooseAnother: this.repositories.length > 1,
     };
     const actions = {
@@ -470,7 +486,11 @@ export class SetupGuide {
       createWorkflow: () => this.run(this.openPage({ name: "newWorkflow" })),
       onHandedOver: () => this.workflowCheck.startOver(),
     };
-    return { key: state, build: () => workflowStep(state, actions, this.api) };
+    return {
+      key: state,
+      build: () => workflowStep(state, actions, this.api),
+      problem: this.workflowError,
+    };
   }
 
   /** Tells screen readers about what changed without them, once. */
@@ -518,6 +538,7 @@ class StepItem {
   private readonly mark = element("span", "guide-mark");
   private readonly state = element("span", "guide-state");
   private readonly summary = paragraph("", "hint");
+  private readonly problem = paragraph("", "error");
   private readonly body = element("div", "guide-body");
   private bodyKey = "";
 
@@ -533,7 +554,7 @@ class StepItem {
     this.body.hidden = true;
     const head = element("div", "guide-head");
     head.append(this.mark, this.title, this.state);
-    this.node.append(head, this.summary, this.body);
+    this.node.append(head, this.summary, this.problem, this.body);
   }
 
   /** Returns whether the control with the keyboard focus went away. */
@@ -545,6 +566,8 @@ class StepItem {
     this.state.textContent = STATE_TEXTS[state];
     this.summary.textContent = summary;
     this.summary.hidden = summary === "";
+    this.problem.textContent = body?.problem ?? "";
+    this.problem.hidden = !body?.problem;
     return this.updateBody(body);
   }
 

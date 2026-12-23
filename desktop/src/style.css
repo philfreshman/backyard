@@ -690,8 +690,17 @@ input[type="text"] {
 
 /* Below the title, not below the number. */
 .guide-step > .hint,
+.guide-step > .error,
 .guide-body {
   margin: 4px 0 0 38px;
+}
+
+.guide-step > .error {
+  margin-top: 12px;
+}
+
+.guide-step > .error + .guide-body {
+  margin-top: 12px;
 }
 
 .guide-step > .hint {
@@ -842,6 +851,7 @@ progress:indeterminate {
 
 @media (max-width: 800px) {
   .guide-step > .hint,
+  .guide-step > .error,
   .guide-body {
     margin-left: 0;
     margin-top: 12px;
