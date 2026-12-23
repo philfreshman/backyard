@@ -15,7 +15,8 @@ machine, in five steps. The app ticks each one off by itself, so there is no "ch
 
 The current step is the first one that isn't done. The app saves no step number: it works the step out
 from what it finds. So a restart continues at the same step, and an engine that stops halfway brings
-you back to the first one. After the first job all five stay done.
+you back to the first one. It has to miss two questions in a row, since a busy engine can miss one.
+After the first job all five stay done.
 
 Reading workflow files costs GitHub requests, so the app asks less and less often. It asks nothing at
 all once the guide is finished, while another page is open, or while the window is closed or hidden.

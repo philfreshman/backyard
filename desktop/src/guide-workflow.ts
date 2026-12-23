@@ -8,7 +8,8 @@ export interface WorkflowStepState {
   repository: ChosenRepository;
   /** Null until the files have been read. */
   check: RepositoryCheck | null;
-  error: string | null;
+  /** The files could not be read, not even once. */
+  hasFailed: boolean;
   canChooseAnother: boolean;
 }
 
@@ -28,18 +29,17 @@ export function workflowStep(
   actions: WorkflowStepActions,
   api: SetupApi,
 ): HTMLElement[] {
-  const { check, error, canChooseAnother } = state;
+  const { check, hasFailed, canChooseAnother } = state;
   return [
-    ...(error === null ? [] : [paragraph(`${error}. Backyard tries again by itself.`, "error")]),
-    ...(check ? checkResult(check, state.repository, actions, api) : reading(error)),
+    ...(check ? checkResult(check, state.repository, actions, api) : reading(hasFailed)),
     ...(canChooseAnother
       ? [actionButton("Choose another repository", () => actions.chooseAnother())]
       : []),
   ];
 }
 
-const reading = (error: string | null) =>
-  error === null ? [paragraph("Reading the workflow files on GitHub…")] : [];
+const reading = (hasFailed: boolean) =>
+  hasFailed ? [] : [paragraph("Reading the workflow files on GitHub…")];
 
 function checkResult(
   check: RepositoryCheck,

@@ -297,6 +297,29 @@ describe("container engine", () => {
     expect(shell.api.setEngine).toHaveBeenCalledWith({ mode: "auto" });
   });
 
+  it("doesn't fall back when a busy engine misses one question", async () => {
+    await openLinked();
+    const box = () => page.querySelector<HTMLInputElement>("input[value=test]");
+    if (box()) (box() as HTMLInputElement).checked = true;
+    shell.api.engineStatus.mockResolvedValueOnce(NO_ENGINE);
+
+    await seconds(30);
+
+    expect(step()).toBe("workflow");
+    // Going back and forth would have built the step again.
+    expect(box()?.checked).toBe(true);
+  });
+
+  it("says why it can't look for an engine", async () => {
+    shell.api.engineStatus.mockRejectedValueOnce("settings.json is corrupt");
+    await open();
+    expect(text()).toMatch(/settings.json is corrupt/);
+
+    await seconds(3);
+
+    expect(text()).not.toMatch(/corrupt/);
+  });
+
   it("comes back to this step when the engine stops later", async () => {
     await openLinked();
     expect(step()).toBe("workflow");
@@ -486,6 +509,21 @@ describe("workflow", () => {
     await seconds(15);
 
     expect(shell.api.checkWorkflows).toHaveBeenCalledTimes(2);
+    expect(box()?.checked).toBe(true);
+  });
+
+  it("keeps the ticks when GitHub can't be asked for a moment", async () => {
+    await openLinked();
+    const box = () => page.querySelector<HTMLInputElement>("input[value=test]");
+    if (box()) (box() as HTMLInputElement).checked = true;
+    shell.api.checkWorkflows.mockRejectedValueOnce("no connection");
+
+    await seconds(15);
+    expect(text()).toMatch(/no connection/);
+    expect(box()?.checked).toBe(true);
+
+    await seconds(30);
+    expect(text()).not.toMatch(/no connection/);
     expect(box()?.checked).toBe(true);
   });
 
