@@ -5,18 +5,20 @@ import type {
   GuideApi,
   GuideSnapshot,
   LinkedInstallation,
+  UpdateApi,
 } from "./api";
 import { element, required } from "./dom";
 import { type GuideStart, SetupGuide } from "./guide";
 import { PullRequestSettings } from "./pull-request-settings";
 import { mountEngineSettings } from "./settings";
 import { statusLabel } from "./status";
+import { followUpdates } from "./updates";
 import { WorkflowChecks } from "./workflows";
 
 /** Renders the app (dashboard, setup guide and settings) into `root` and keeps it up to date. */
 export async function mountDashboard(
   root: HTMLElement,
-  api: DesktopApi & EngineApi & GuideApi,
+  api: DesktopApi & EngineApi & GuideApi & UpdateApi,
 ): Promise<void> {
   const [initial, guideSnapshot] = await Promise.all([
     api.dashboard(),
@@ -121,6 +123,8 @@ export async function mountDashboard(
     api.onLinks(showLinks),
     api.onLinkError(showLinkError),
     guide?.listen(),
+    // The dashboard also works without knowing about updates.
+    followUpdates(root, api, () => navigation.open("settings")).catch(() => {}),
   ]);
   navigation.open(guide?.view === "open" ? "guide" : "dashboard");
   // The worker knows best: drop links that were uninstalled or moved, and fill in repositories.
@@ -151,6 +155,10 @@ function layout(deviceId: string): DocumentFragment {
         <button class="primary" type="button" data-link-repository>Link repository</button>
       </header>
       <p class="error" role="alert" data-error hidden></p>
+      <section class="card" aria-label="Update" data-update-banner hidden>
+        <p></p>
+        <button class="secondary" type="button">Show update</button>
+      </section>
       <section class="card" aria-label="Setup guide" data-guide-banner hidden>
         <p>Your first job hasn't run on this machine yet. The setup guide goes on where you left it.</p>
         <div class="actions">
@@ -166,6 +174,7 @@ function layout(deviceId: string): DocumentFragment {
     <main class="content" data-page="guide" hidden></main>
     <main class="content" data-page="settings" hidden>
       <header><h1>Settings</h1></header>
+      <section class="card" data-updates hidden></section>
       <div data-settings></div>
       <section class="card" data-pull-requests hidden></section>
     </main>`;

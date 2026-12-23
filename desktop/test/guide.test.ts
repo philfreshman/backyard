@@ -699,6 +699,9 @@ describe("first run", () => {
     expect(text()).toMatch(/fork/);
     expect(step()).toBe("firstRun");
 
+    await shell.runIs({ name: "refused", reason: "device_paused" });
+    expect(text()).toMatch(/getting ready to update Backyard/);
+
     await shell.runIs({ name: "refused", reason: "something_new" });
     expect(text()).toMatch(/something_new/);
 
