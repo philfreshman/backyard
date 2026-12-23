@@ -168,7 +168,9 @@ export type PullRequestAccess =
   | { state: "unavailable" }
   | { state: "signedOut" }
   /** `login` is null if GitHub didn't say it. */
-  | { state: "signedIn"; login: string | null };
+  | { state: "signedIn"; login: string | null }
+  /** The keychain is locked, or the user didn't allow it. */
+  | { state: "unreadable"; error: string };
 
 export type SignInEnd = "signed_in" | "denied" | "expired" | "cancelled";
 
@@ -367,7 +369,7 @@ export interface PullRequestApi {
   openAccessPage(page: AccessPage): Promise<void>;
   /** Opens a pull request with the change, if the file is still the `version` shown. */
   openPullRequest(choice: WorkflowChoice, version: string): Promise<PullRequestAnswer>;
-  /** Forgets the sign-in. Returns whether GitHub made its tokens useless too. */
+  /** Forgets the sign-in. Returns whether GitHub accepted the request to revoke its tokens. */
   signOutOfPullRequests(): Promise<boolean>;
 }
 

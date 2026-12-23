@@ -47,6 +47,15 @@ it("says when nobody is signed in", async () => {
   expect(text()).toMatch(/not signed in/);
 });
 
+it("doesn't claim that nobody is signed in when the keychain can't be read", async () => {
+  api.pullRequestAccess.mockResolvedValue({ state: "unreadable", error: "it is locked" });
+
+  await settings.refresh();
+
+  expect(text()).toMatch(/it is locked/);
+  expect(text()).not.toMatch(/not signed in/);
+});
+
 it("shows who is signed in, and signs out", async () => {
   api.pullRequestAccess.mockResolvedValue({ state: "signedIn", login: "octo" });
   await settings.refresh();
