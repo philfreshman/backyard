@@ -38,13 +38,14 @@ describe("visitorSystem", () => {
     expect(visitorSystem(firefox)).toBe("linux");
   });
 
-  it("doesn't guess when it doesn't know the system", () => {
-    const freebsd = browser({
-      userAgent: "Mozilla/5.0 (X11; FreeBSD amd64; rv:146.0) Gecko/20100101 Firefox/146.0",
-      platform: "FreeBSD amd64",
-    });
-
-    expect(visitorSystem(freebsd)).toBe("unknown");
+  it.each([
+    ["FreeBSD", "Mozilla/5.0 (X11; FreeBSD amd64; rv:146.0) Gecko/20100101 Firefox/146.0"],
+    [
+      "ChromeOS",
+      "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+    ],
+  ])("doesn't guess on %s", (_name, userAgent) => {
+    expect(visitorSystem(browser({ userAgent }))).toBe("unknown");
   });
 
   it.each([
@@ -100,24 +101,24 @@ describe("visitorSystem", () => {
       const windows = browser({
         userAgent: CHROME_ON_WINDOWS,
         platform: "Win32",
-        hints: { platform: "Windows", architecture: "arm" },
+        hints: { architecture: "arm" },
       });
       const linux = browser({
         userAgent: CHROME_ON_LINUX,
         platform: "Linux x86_64",
-        hints: { platform: "Linux", architecture: "arm" },
+        hints: { architecture: "arm" },
       });
 
       expect(visitorSystem(windows)).toBe("windows-on-arm");
       expect(visitorSystem(linux)).toBe("linux-on-arm");
     });
 
-    it("notices an Android tablet that asks for desktop pages", () => {
+    it("notices an Android tablet that asks for desktop pages, and then calls itself Linux on x86", () => {
       const tablet = browser({
         userAgent: CHROME_ON_LINUX,
         platform: "Linux armv81",
         maxTouchPoints: 5,
-        hints: { platform: "Android", architecture: "" },
+        hints: { architecture: "x86" },
       });
 
       expect(visitorSystem(tablet)).toBe("phone-or-tablet");
@@ -128,7 +129,7 @@ describe("visitorSystem", () => {
         userAgent: CHROME_ON_MAC,
         platform: "MacIntel",
         maxTouchPoints: 5,
-        hints: { platform: "macOS", architecture: "arm" },
+        hints: { architecture: "arm" },
       });
 
       expect(visitorSystem(mac)).toBe("mac");
@@ -144,17 +145,12 @@ describe("readBrowser", () => {
       ...firefox,
       userAgentData: {
         getHighEntropyValues: async (names: string[]) => ({
-          platform: "Windows",
-          mobile: false,
           architecture: names.includes("architecture") ? "arm" : "",
         }),
       },
     };
 
-    expect((await readBrowser(chromium)).hints).toMatchObject({
-      platform: "Windows",
-      architecture: "arm",
-    });
+    expect((await readBrowser(chromium)).hints).toEqual({ architecture: "arm" });
   });
 
   it("does without hints in other browsers, and when they are refused", async () => {
