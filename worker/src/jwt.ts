@@ -32,13 +32,10 @@ export function decodeJwt(token: string): DecodedJwt | null {
   }
 }
 
-function encodeJson(value: object): string {
-  return encodeBase64Url(new TextEncoder().encode(JSON.stringify(value)));
-}
-
 /** Signs `claims` as an RS256 JWT. */
 export async function signRs256Jwt(claims: object, privateKey: CryptoKey): Promise<string> {
-  const input = `${encodeJson({ alg: "RS256", typ: "JWT" })}.${encodeJson(claims)}`;
+  const json = (value: object) => encodeBase64Url(new TextEncoder().encode(JSON.stringify(value)));
+  const input = `${json({ alg: "RS256", typ: "JWT" })}.${json(claims)}`;
   const signature = await crypto.subtle.sign(RS256, privateKey, new TextEncoder().encode(input));
   return `${input}.${encodeBase64Url(new Uint8Array(signature))}`;
 }
