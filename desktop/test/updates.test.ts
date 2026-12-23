@@ -90,6 +90,14 @@ describe("the update settings", () => {
     expect(buttons()).toEqual(["Check now", "Open downloads on GitHub"]);
   });
 
+  it("don't offer automatic updates where the app can't install them", () => {
+    show({ byHand: true });
+    expect(automatic()).toBeUndefined();
+
+    show({ byHand: false });
+    expect(automatic()?.checked).toBe(true);
+  });
+
   it("say what a downloaded update waits for, and let the user hurry", () => {
     show({ phase: { state: "waiting", oldWorker: false }, offer });
 

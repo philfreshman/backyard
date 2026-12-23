@@ -123,6 +123,7 @@ impl<U: Updater> Service<U> {
         let (view, view_receiver) = watch::channel(UpdateView {
             current_version: setup.current_version,
             automatic: setup.automatic,
+            by_hand: updater.place() == Place::ByHand,
             updated: setup.last.updated,
             phase: Phase::NotChecked,
             offer: None,

@@ -76,6 +76,8 @@ pub struct UpdateView {
     pub current_version: String,
     /// Whether updates install by themselves.
     pub automatic: bool,
+    /// The app can't replace itself, so the user installs new versions.
+    pub by_hand: bool,
     /// The app was just updated to `current_version`.
     pub updated: bool,
     pub phase: Phase,
@@ -200,6 +202,7 @@ impl Updates {
         let view = UpdateView {
             current_version: current_version.to_string(),
             automatic,
+            by_hand: false,
             updated: false,
             phase: Phase::Off { reason },
             offer: None,
@@ -253,6 +256,7 @@ mod tests {
         UpdateView {
             current_version: "0.1.0".into(),
             automatic: true,
+            by_hand: false,
             updated: false,
             phase,
             offer: Some(Offer {

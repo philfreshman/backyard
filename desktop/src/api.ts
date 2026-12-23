@@ -464,6 +464,8 @@ export interface UpdateView {
   currentVersion: string;
   /** Whether updates install by themselves. */
   automatic: boolean;
+  /** The app can't replace itself, so the user installs new versions. */
+  byHand: boolean;
   /** This is the first start of this version. */
   updated: boolean;
   phase: UpdatePhase;
