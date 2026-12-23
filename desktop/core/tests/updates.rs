@@ -90,6 +90,8 @@ struct App {
     activity: Activity,
     status: watch::Sender<ConnectionStatus>,
     worker: Arc<Mutex<FakeWorker>>,
+    /// Whether messages get through to the worker. They wait while they don't.
+    line: watch::Sender<bool>,
     dir: tempfile::TempDir,
 }
 
@@ -148,23 +150,29 @@ fn start(given: Given) -> App {
     tokio::spawn(service.run());
     let updates = Arc::new(updates);
     let worker = Arc::new(Mutex::new(FakeWorker::default()));
-    tokio::spawn(answer(worker.clone(), outgoing, updates.clone()));
+    let (line, line_rx) = watch::channel(false);
+    tokio::spawn(answer(worker.clone(), line_rx, outgoing, updates.clone()));
     App {
         updater,
         updates,
         activity,
         status,
         worker,
+        line,
         dir,
     }
 }
 
 async fn answer(
     worker: Arc<Mutex<FakeWorker>>,
+    mut line: watch::Receiver<bool>,
     mut outgoing: mpsc::UnboundedReceiver<Outgoing>,
     updates: Arc<Updates>,
 ) {
     while let Some(message) = outgoing.recv().await {
+        if line.wait_for(|works| *works).await.is_err() {
+            return;
+        }
         let message = message.message().clone();
         let mut worker = worker.lock().unwrap();
         worker.heard.push(message.clone());
@@ -193,6 +201,7 @@ impl App {
     fn connect_to(&self, features: &[&str]) {
         // The pause belongs to the connection.
         self.worker.lock().unwrap().paused = false;
+        self.line.send_replace(true);
         self.status.send_replace(ConnectionStatus::Online);
         self.updates.on_event(&WorkerEvent::Ready {
             features: features.iter().map(|name| name.to_string()).collect(),
@@ -200,7 +209,13 @@ impl App {
     }
 
     fn disconnect(&self) {
+        self.break_line();
         self.status.send_replace(ConnectionStatus::Offline);
+    }
+
+    /// The app doesn't notice this at once.
+    fn break_line(&self) {
+        self.line.send_replace(false);
     }
 
     fn view(&self) -> UpdateView {
@@ -627,6 +642,26 @@ async fn restarts_only_after_work_that_began_during_the_installation() {
     drop(work);
     soon().await;
     assert!(app.restarted());
+}
+
+#[tokio::test(start_paused = true)]
+async fn takes_back_a_pause_that_was_still_on_its_way_when_the_connection_broke() {
+    let app = start(Given::default());
+    app.connect();
+    let _job = app.activity.begin(Work::Job);
+    app.find_update().await;
+    app.break_line();
+    app.updates.request(Request::Install);
+    soon().await;
+    app.disconnect();
+    app.updates.request(Request::KeepTakingRuns);
+    soon().await;
+
+    app.connect();
+    soon().await;
+
+    assert!(app.pauses() > 0);
+    assert!(!app.paused());
 }
 
 mod by_hand {

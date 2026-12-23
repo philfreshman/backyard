@@ -67,7 +67,7 @@ pub struct Service<U> {
 
     worker: Worker,
     last_run_seen: Instant,
-    /// The latest question to the worker on this connection.
+    /// The latest question to the worker on this connection, until it is taken back.
     asked: Option<Question>,
     last_question: u64,
 
@@ -375,7 +375,8 @@ impl<U: Updater> Service<U> {
         self.tell_worker(DeviceMessage::Pause { id, only_if_idle });
     }
 
-    /// Ends a pause, also one the worker is still working on.
+    /// Ends a pause, also one the worker is still working on. Needed after a lost connection too:
+    /// the pause ended with it, but one that wasn't sent yet goes out on the next connection.
     fn take_runs(&mut self) {
         if self.asked.take().is_some() {
             self.tell_worker(DeviceMessage::Resume);
@@ -446,8 +447,7 @@ impl<U: Updater> Service<U> {
                 self.view.send_modify(|view| view.automatic = automatic);
             }
             Input::Ready { can_pause } => {
-                // A pause ends with its connection.
-                self.asked = None;
+                self.take_runs();
                 self.worker = Worker::Online { can_pause };
                 self.note_status();
             }
@@ -463,7 +463,7 @@ impl<U: Updater> Service<U> {
     fn note_status(&mut self) {
         let offline = *self.status.borrow_and_update() == ConnectionStatus::Offline;
         if offline && !matches!(self.worker, Worker::Offline { .. }) {
-            self.asked = None;
+            self.take_runs();
             self.worker = Worker::Offline {
                 since: Instant::now(),
             };
