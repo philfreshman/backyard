@@ -130,6 +130,19 @@ Like every request to the worker, the files are readable to the worker while it 
 so to whoever runs it. The App's Contents permission itself covers all files of the repositories
 it is installed on.
 
+## If you ask Claude for a change
+
+This is optional, and only happens after a click that follows a full view of what is sent
+([proposals by Claude](claude-proposals.md)).
+
+- The workflow file, the jobs you ticked, Backyard's rules, the kind of your computer and your note go to
+  Anthropic, through the Claude Code that you installed and signed in to. Backyard's server isn't involved.
+- Backyard never reads or stores that login.
+- Claude gets no tools and none of your settings, so text in a workflow file can't make it do anything on
+  your computer.
+- Its answer is only shown if fixed rules find that nothing changed but where the ticked jobs run. You
+  still commit it yourself.
+
 ## If the app opens pull requests for you
 
 This is optional and off until you sign in for it ([opening the pull request](pull-request.md)). It

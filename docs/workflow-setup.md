@@ -49,7 +49,8 @@ passed there. `pick` answers `ubuntu-latest` when anything goes wrong at Backyar
 
 ## When there is no change
 
-Some files need more than these fixed rules. The app then says so, and you can still change the file
+Some files need more than these fixed rules. The app then says so. For `computed_runner` and
+`name_taken` it can often [ask Claude](claude-proposals.md) for a proposal. You can always change the file
 by hand.
 
 | Code                    | Reason                                                                                                      |
@@ -81,9 +82,9 @@ The rules are pure functions in
 - `setup_options`: a file's text in, its jobs and whether each can be ticked out.
 - `propose_setup`: text and ticked jobs in, the new text or a reason from the table out.
 - `compare_setup`: the text before and after and the ticked jobs in, the lines side by side out, or
-  an error if anything else changed. It doesn't care who made the change. `runs-on` of a ticked job
+  the rule that the change breaks. It doesn't care who made the change. `runs-on` of a ticked job
   may also become an expression that sends some variants of a matrix where `pick` says and the others
-  where they ran before. Whether the new file works is for `check_workflow` to say.
+  where they ran before. It works that out for each variant, and refuses when it isn't sure. Whether the new file works is for `check_workflow` to say.
 
 `desktop/core/src/workflow_edit.rs` hands the new file over: clipboard first, then GitHub. The
 address needs the default branch, which the worker names along with the

@@ -7,7 +7,7 @@ export const NOT_INSTALLED =
   "Claude Code isn't installed on this computer, or Backyard can't find it. Everything else in Backyard works without it. To use it here, install it from claude.com/claude-code, run claude in a terminal once and sign in.";
 
 export const SENT_BY_CLAUDE_CODE =
-  "Claude Code itself adds the name of an empty temporary folder, your system and its version, and today's date.";
+  "Claude Code itself adds the path of an empty temporary folder, your system with its version and shell, the name of the model, and today's date.";
 
 export const WHERE_IT_GOES =
   "Your Claude Code sends this to Anthropic, and it counts towards the plan or account you signed in to it with. Backyard never sees that login. Claude gets no tools, so it can't open or change anything on this computer.";
