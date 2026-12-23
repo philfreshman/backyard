@@ -151,8 +151,18 @@ fn runs_for_pushes_to_the_default_branch() {
     let only = |branch| format!("  push:\n    branches: [\"{branch}\"]\n  pull_request:");
     assert_eq!(trigger(Some("trunk")), only("trunk"));
     assert_eq!(trigger(Some("release/1.0")), only("release/1.0"));
-    // GitHub would read these as a pattern, or not at all.
-    for odd in [Some("c++"), Some("!main"), Some("a\"b"), None] {
+    // GitHub reads a branch as a pattern, where a backslash makes a character stand for itself.
+    assert_eq!(trigger(Some("c++")), only(r"c\\+\\+"));
+    assert_eq!(trigger(Some("!main")), only(r"\\!main"));
+    assert_eq!(trigger(Some("a\"b")), only(r#"a\"b"#));
+    assert_eq!(trigger(Some("größe")), only("größe"));
+    // Git allows line breaks that editors hide, and characters that stand for unreadable ones.
+    for odd in [
+        Some("a\u{2028}b"),
+        Some("a\u{85}b"),
+        Some("a\u{fffd}b"),
+        None,
+    ] {
         assert_eq!(trigger(odd), "  push:\n  pull_request:", "{odd:?}");
     }
 }

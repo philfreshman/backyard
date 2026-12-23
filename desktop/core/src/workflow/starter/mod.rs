@@ -97,14 +97,26 @@ fn workflow(jobs: &[NamedJob], branch: Option<&str>) -> String {
     )
 }
 
+/// The characters that can be in a branch's name and have a meaning in a pattern.
+const PATTERN_CHARACTERS: [char; 2] = ['+', '!'];
+
 /// Limits pushes to this branch, so that a push to a pull request starts one run and not two.
 fn only_on(branch: &str) -> String {
-    let is_plain = |c: char| c.is_ascii_alphanumeric() || "-_./".contains(c);
-    match branch.chars().all(is_plain) {
-        true => format!("    branches: [\"{branch}\"]\n"),
-        // GitHub reads a branch as a pattern, where other characters can have a meaning.
-        false => String::new(),
+    // Others could be line breaks that editors hide, and then no change to the file is safe.
+    let is_visible = |c: char| c.is_alphanumeric() || c.is_ascii_graphic();
+    if !branch.chars().all(is_visible) {
+        return String::new();
     }
+    let mut pattern = String::new();
+    for character in branch.chars() {
+        if PATTERN_CHARACTERS.contains(&character) {
+            pattern.push('\\');
+        }
+        pattern.push(character);
+    }
+    // Text in JSON is also text in YAML, with every quote and backslash escaped.
+    let quoted = serde_json::Value::from(pattern);
+    format!("    branches: [{quoted}]\n")
 }
 
 /// Makes the same change as for a file that exists, so that both get the same `pick` job.
