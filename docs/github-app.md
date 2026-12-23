@@ -62,6 +62,7 @@ the installer's numeric GitHub user ID, which becomes the owner of the linked re
 
    Then delete the downloaded `.pem`. For local development copy
    [`worker/.dev.vars.example`](../worker/.dev.vars.example) to `worker/.dev.vars`.
+
 5. Give the App the desktop app's logo (the manifest can't carry one): in the App's settings,
    under **Display information**, upload
    [`github-app-logo.png`](../desktop/src-tauri/icons/github-app-logo.png) and set the badge
