@@ -5,6 +5,7 @@
 use crate::engine::{EngineKind, Os, Platform};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 /// Folders command line tools are installed in on macOS and Linux. An app started from the
 /// desktop doesn't get the user's PATH.
@@ -56,6 +57,8 @@ pub enum EngineSetup {
 pub struct StartCommand {
     program: PathBuf,
     args: Vec<String>,
+    /// The program is the engine itself, and only ends when the user quits it.
+    keeps_running: bool,
 }
 
 /// How an engine that was found on disk is started.
@@ -117,9 +120,13 @@ fn find_start(
         (Os::Linux, EngineKind::DockerDesktop) => {
             exists("/opt/docker-desktop/bin/docker-desktop").then(|| user_service("docker-desktop"))
         }
-        (Os::Windows, EngineKind::DockerDesktop) => {
-            exists(DOCKER_DESKTOP_EXE).then(|| run(DOCKER_DESKTOP_EXE, &[]))
-        }
+        (Os::Windows, EngineKind::DockerDesktop) => exists(DOCKER_DESKTOP_EXE).then(|| {
+            Start::Run(StartCommand {
+                program: DOCKER_DESKTOP_EXE.into(),
+                args: vec![],
+                keeps_running: true,
+            })
+        }),
         (Os::Linux, EngineKind::Podman) => {
             find_tool("podman", exists).map(|_| user_service("podman.socket"))
         }
@@ -167,6 +174,7 @@ fn run(program: &str, args: &[&str]) -> Start {
     Start::Run(StartCommand {
         program: program.into(),
         args: args.iter().map(|arg| arg.to_string()).collect(),
+        keeps_running: false,
     })
 }
 
@@ -193,20 +201,25 @@ fn has_podman_machine(platform: &Platform, exists: &impl Fn(&str) -> bool) -> bo
 }
 
 impl StartCommand {
-    /// Runs the command to its end. An engine may need longer than that before it answers, and on
-    /// Windows the program can be the engine itself, which only ends when the user quits it.
+    /// Runs the command to its end, or only launches it if it is the engine itself. An engine
+    /// may need longer than that before it answers.
     pub async fn run(&self) -> Result<(), String> {
-        let mut command = tokio::process::Command::new(&self.program);
-        command
-            .args(&self.args)
-            .env("PATH", self.search_path())
-            .stdin(std::process::Stdio::null());
-        #[cfg(windows)]
-        command.creation_flags(CREATE_NO_WINDOW);
-        let output = command
-            .output()
-            .await
-            .map_err(|error| format!("{}: {error}", self.program.display()))?;
+        let failed = |error: std::io::Error| format!("{}: {error}", self.program.display());
+        if self.keeps_running {
+            // Without pipes: they would break under the engine when the app quits.
+            return self
+                .command()
+                .stderr(Stdio::null())
+                .spawn()
+                .map(drop)
+                .map_err(failed);
+        }
+        let running = self
+            .command()
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(failed)?;
+        let output = running.wait_with_output().await.map_err(failed)?;
         if output.status.success() {
             return Ok(());
         }
@@ -217,14 +230,29 @@ impl StartCommand {
         })
     }
 
-    /// The app's PATH plus the program's own folder: colima needs the tools installed next to it.
+    fn command(&self) -> tokio::process::Command {
+        let mut command = tokio::process::Command::new(&self.program);
+        command
+            .args(&self.args)
+            .env("PATH", self.search_path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null());
+        #[cfg(windows)]
+        command.creation_flags(CREATE_NO_WINDOW);
+        command
+    }
+
+    /// The app's PATH plus the program's own folder and, on macOS and Linux, the usual ones:
+    /// colima needs limactl from next to it, and `docker` from wherever that is.
     fn search_path(&self) -> std::ffi::OsString {
         let current = std::env::var_os("PATH").unwrap_or_default();
         let folder = self.program.parent().map(Path::to_path_buf);
+        let usual: &[&str] = if cfg!(unix) { &TOOL_FOLDERS } else { &[] };
         let folders = folder
             .into_iter()
             .filter(|folder| !folder.as_os_str().is_empty())
-            .chain(std::env::split_paths(&current));
+            .chain(std::env::split_paths(&current))
+            .chain(usual.iter().map(PathBuf::from));
         std::env::join_paths(folders).unwrap_or(current)
     }
 }
@@ -256,6 +284,7 @@ mod tests {
         StartCommand {
             program: program.into(),
             args: args.iter().map(|arg| arg.to_string()).collect(),
+            keeps_running: false,
         }
     }
 
@@ -369,7 +398,10 @@ mod tests {
 
         assert_eq!(
             command_for(&windows, EngineKind::DockerDesktop, &[docker]),
-            Some(command(docker, &[]))
+            Some(StartCommand {
+                keeps_running: true,
+                ..command(docker, &[])
+            })
         );
         assert_eq!(
             option(&windows, EngineKind::Podman, &[podman]).setup,
@@ -427,6 +459,31 @@ mod tests {
             assert!(silent.unwrap_err().contains('3'));
 
             assert!(command("/nowhere/colima", &["start"]).run().await.is_err());
+        }
+
+        #[tokio::test]
+        async fn finds_programs_in_the_other_tool_folders() {
+            // colima from Homebrew also needs `docker`, which Docker Desktop puts elsewhere.
+            let path = command("/bin/sh", &["-c", "echo $PATH >&2; exit 1"])
+                .run()
+                .await
+                .unwrap_err();
+
+            for folder in TOOL_FOLDERS {
+                assert!(path.split(':').any(|part| part == folder), "{path}");
+            }
+        }
+
+        #[tokio::test]
+        async fn does_not_wait_for_a_program_that_is_the_engine() {
+            let engine = StartCommand {
+                keeps_running: true,
+                ..command("/bin/sh", &["-c", "sleep 30"])
+            };
+
+            let started = tokio::time::timeout(std::time::Duration::from_secs(5), engine.run());
+
+            assert_eq!(started.await, Ok(Ok(())));
         }
 
         #[tokio::test]
