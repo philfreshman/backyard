@@ -98,13 +98,13 @@ export type LinkStatus =
 /** Lists the repositories of an installation, for the device it is linked to. */
 export async function listRepositories(
   request: SignedInstallationRequest,
-  { store, listRepositories, now }: LinkDependencies,
+  { store, listRepositories: listInstalled, now }: LinkDependencies,
 ): Promise<LinkStatus> {
   const deviceId = await signingDevice(request, repositoriesMessage, now);
   const link = await store.getLink(request.installationId);
   if (!link) return { state: "not_linked" };
   if (link.deviceId !== deviceId) return { state: "linked_elsewhere" };
-  return { state: "linked", repositories: await listRepositories(request.installationId) };
+  return { state: "linked", repositories: await listInstalled(request.installationId) };
 }
 
 /** Checks a fresh signed request and returns the ID of the device that signed it. */

@@ -11,7 +11,8 @@
   },
   "rules": {
     "import/no-unassigned-import": "off",
-    "vitest/require-mock-type-parameters": "off"
+    "vitest/require-mock-type-parameters": "off",
+    "unicorn/no-array-sort": "off"
   },
   "overrides": [
     {
@@ -20,5 +21,6 @@
         "unicorn/consistent-function-scoping": "off"
       }
     }
-  ]
+  ],
+  "ignorePatterns": ["**/dist/**", "design/**", "desktop/src-tauri/gen/**"]
 }

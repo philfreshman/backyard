@@ -7,7 +7,12 @@ import type { RecoveryRequest } from "./recovery";
 
 /** What happened to a job event. */
 export type DispatchOutcome =
-  "not_linked" | "status_forwarded" | "not_approved" | "device_offline" | "failed" | "dispatched";
+  | "not_linked"
+  | "status_forwarded"
+  | "not_approved"
+  | "device_offline"
+  | "failed"
+  | "dispatched";
 
 export interface DispatchDependencies {
   getLink: (installationId: number) => Promise<Link | undefined>;
