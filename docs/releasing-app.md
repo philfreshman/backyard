@@ -163,7 +163,10 @@ app doesn't look for updates and releases work without them.
 4. Copy the one line in `~/backyard-update.key.pub` into `plugins.updater.pubkey` in
    `desktop/src-tauri/tauri.conf.json`, and merge that to `main`. The public key is no secret.
 5. Delete the private key from the disk: `rm ~/backyard-update.key`.
-6. Release a version. It is the first one that can update itself. People who have an older one download
+6. Deploy the worker from the current `main`, so that it can hold back new runs while an app updates:
+   `pnpm --filter @backyard-ci/worker exec wrangler deploy`. With an older worker, updates work too, but
+   the app [waits longer](updates.md#with-an-older-server).
+7. Release a version. It is the first one that can update itself. People who have an older one download
    it by hand once.
 
 From then on, a release stops before anything is built if one of the two secrets is missing, and before
