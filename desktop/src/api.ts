@@ -435,6 +435,9 @@ export interface GuideApi {
   onWindowShown(listener: (isShown: boolean) => void): Promise<void>;
 }
 
+/** `byHand`: the app can't replace itself, so the user installs new versions. */
+export type UpdatePlace = "replaceable" | "needsPermission" | "readOnly" | "byHand";
+
 export type UpdatePhase =
   /** `noKey`: built without the key that updates are checked with. */
   | { state: "off"; reason: "noKey" | "notInstalled" }
@@ -442,7 +445,7 @@ export type UpdatePhase =
   | { state: "checking" }
   | { state: "upToDate" }
   /** Waits for the user. `place` says whether the app can be replaced where it is. */
-  | { state: "available"; place: "replaceable" | "needsPermission" | "readOnly" }
+  | { state: "available"; place: UpdatePlace }
   | { state: "downloading" }
   /** Downloaded, and waits until nothing is running. New runs still come. */
   | { state: "waiting"; oldWorker: boolean }
