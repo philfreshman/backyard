@@ -59,13 +59,15 @@ chmod +x Backyard-linux-x64.AppImage
 
 If it says that it can't mount itself, install FUSE (`sudo apt install fuse3`).
 
-Two things are different from one Linux desktop to another:
+Some things are different from one Linux desktop to another:
 
 - **A password store.** The app keeps its key in the desktop's own one, such as GNOME Keyring or
   KWallet, and doesn't start without it. Most desktops have one. A small window manager may not; install
   `gnome-keyring` there.
 - **The tray icon.** GNOME shows tray icons only with an extension; Ubuntu comes with it. Without
   one, start Backyard again to get the window back: the running app comes to the front.
+- **Links from the browser.** Linking a repository ends with a link that opens the app. With only a window
+  manager and no desktop such as GNOME or KDE, Chrome may not find the app; use Firefox there.
 
 ## Check a download
 
