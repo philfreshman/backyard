@@ -11,9 +11,12 @@ import type {
 } from "./api";
 import { beforeAfterView } from "./before-after";
 import { element } from "./dom";
+import { type PullRequestHost, PullRequestPanel, type PullRequestPanelApi } from "./pull-request";
+import { OUTDATED as NOT_OPENED } from "./pull-request-texts";
 import { count, noteText, problemText, refusalText } from "./workflow-texts";
 
-export type SetupApi = Pick<DesktopApi, "proposeWorkflow" | "editWorkflowOnGithub">;
+export type SetupApi = Pick<DesktopApi, "proposeWorkflow" | "editWorkflowOnGithub"> &
+  PullRequestPanelApi;
 
 /** Where a workflow file is. */
 export interface FileOwner {
@@ -30,6 +33,8 @@ export interface AfterHandover {
   /** What to do once the change is committed. */
   nextStep: string;
   onHandedOver?: () => void;
+  /** Backyard opened a pull request with the change, or found it open. */
+  onPullRequest?: (number: number) => void;
 }
 
 const CHECK_AGAIN: AfterHandover = {
@@ -85,6 +90,7 @@ class SetupForm {
   private readonly status = element("p", "setup-status");
   private readonly result = element("div", "setup-result");
   private readonly proposeButton = element("button", "secondary", "Show the change");
+  private pullRequest: PullRequestPanel | null = null;
   /** Counts the choices, so that an answer to an earlier one can be told apart. */
   private choiceNumber = 0;
   /** The choice that a request is running for. */
@@ -128,6 +134,8 @@ class SetupForm {
   private forgetProposal(): void {
     this.choiceNumber += 1;
     this.status.textContent = "";
+    this.pullRequest?.close();
+    this.pullRequest = null;
     this.result.replaceChildren();
   }
 
@@ -151,6 +159,7 @@ class SetupForm {
   }
 
   private async handOver(choice: WorkflowChoice, version: string): Promise<void> {
+    this.pullRequest?.close();
     await this.ask("Checking the file on GitHub…", async (isCurrent) => {
       try {
         const handover = await this.api.editWorkflowOnGithub(choice, version);
@@ -203,12 +212,28 @@ class SetupForm {
     const button = element("button", "primary", "Copy the new file and open GitHub");
     button.type = "button";
     button.addEventListener("click", () => void this.handOver(choice, version));
+    this.pullRequest?.close();
+    const host = this.pullRequestHost(choice);
+    this.pullRequest = new PullRequestPanel(choice, version, this.api, host);
     this.result.replaceChildren(
       ...notesOf(proposal),
       // Above the lines, so that what `status` says after a click is in sight.
       button,
+      this.pullRequest.node,
       beforeAfterView(choice.file, proposal.rows),
     );
+  }
+
+  private pullRequestHost(choice: WorkflowChoice): PullRequestHost {
+    return {
+      say: (text) => {
+        this.status.textContent = text;
+      },
+      ask: (waiting, request) => this.ask(waiting, request),
+      showOutdated: (answer) => this.show(answer, choice, NOT_OPENED),
+      nextStep: this.after.nextStep,
+      onPullRequest: (number) => this.after.onPullRequest?.(number),
+    };
   }
 
   private refusalOf(refusal: Refusal): string {
