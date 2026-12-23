@@ -28,6 +28,20 @@ describe("parseWorkflowJobEvent", () => {
     });
   });
 
+  it("reads how a completed job ended", () => {
+    const completed = payload({ action: "completed" });
+    const event = (conclusion: unknown) =>
+      parseWorkflowJobEvent("workflow_job", {
+        ...completed,
+        workflow_job: { ...completed.workflow_job, conclusion },
+      });
+
+    expect(event("failure")?.conclusion).toBe("failure");
+    // Only informs the user, so an odd value must not keep the event from being handled.
+    expect(event(null)).toEqual(expect.not.objectContaining({ conclusion: expect.anything() }));
+    expect(event({ odd: true })?.conclusion).toBeUndefined();
+  });
+
   it("reads the run attempt of a re-run", () => {
     const rerun = payload();
     rerun.workflow_job.run_attempt = 2;

@@ -160,7 +160,7 @@ pub fn detect(platform: &Platform, exists: impl Fn(&str) -> bool) -> Vec<Detecte
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "kebab-case")]
 pub enum EngineChoice {
-    /// The first engine found, in the platform's preference order.
+    /// The first engine that answers, in the platform's preference order.
     #[default]
     Auto,
     Engine {
@@ -203,6 +203,26 @@ pub fn resolve(choice: &EngineChoice, detected: &[DetectedEngine]) -> Result<Str
     }
 }
 
+/// Like [`resolve`], but `Auto` skips engines that don't answer: a stopped engine can leave its
+/// socket behind, and would hide the one that runs.
+pub async fn resolve_answering(
+    choice: &EngineChoice,
+    detected: &[DetectedEngine],
+) -> Result<String, EngineError> {
+    let sockets: Vec<_> = detected
+        .iter()
+        .filter_map(|engine| engine.socket.as_ref())
+        .collect();
+    if *choice == EngineChoice::Auto && sockets.len() > 1 {
+        for socket in sockets {
+            if matches!(check_health(socket).await, EngineHealth::Healthy { .. }) {
+                return Ok(socket.clone());
+            }
+        }
+    }
+    resolve(choice, detected)
+}
+
 /// The result of asking the engine for its version.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
@@ -228,9 +248,7 @@ pub async fn check_health(socket: &str) -> EngineHealth {
         Ok(Err(error)) => EngineHealth::Unreachable {
             error: error.to_string(),
         },
-        Err(_) => EngineHealth::Unreachable {
-            error: format!("no answer within {} s", HEALTH_TIMEOUT.as_secs()),
-        },
+        Err(_) => EngineHealth::Unreachable { error: no_answer() },
     }
 }
 
@@ -249,6 +267,48 @@ async fn version(socket: &str) -> Result<EngineHealth, bollard::errors::Error> {
     })
 }
 
+/// Tells one engine from another, for as long as it keeps its images.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct EngineId(pub String);
+
+/// The component that only Podman lists in its version.
+const PODMAN_COMPONENT: &str = "Podman Engine";
+
+/// Finds out which engine `docker`, a client for `socket`, talks to.
+///
+/// Docker's own ID is the best answer: a socket such as `/var/run/docker.sock` can lead to another
+/// engine tomorrow. Podman makes up a new ID for every answer, so it is known by its socket and the
+/// folder of its images. That folder tells rootful from rootless Podman, which can share a socket.
+pub async fn identify(docker: &Docker, socket: &str) -> Result<EngineId, String> {
+    let answers = async { tokio::try_join!(docker.version(), docker.info()) };
+    let (version, info) = tokio::time::timeout(HEALTH_TIMEOUT, answers)
+        .await
+        .map_err(|_| no_answer())?
+        .map_err(|error| error.to_string())?;
+    let is_podman = version
+        .components
+        .unwrap_or_default()
+        .iter()
+        .any(|component| component.name == PODMAN_COMPONENT);
+    let own_id = info.id.filter(|id| !id.is_empty() && !is_podman);
+    Ok(EngineId(own_id.unwrap_or_else(|| {
+        let images = info.docker_root_dir.unwrap_or_default();
+        format!("{} {images}", real_path(socket))
+    })))
+}
+
+/// Where a link to a socket leads. A named pipe on Windows is never a link.
+fn real_path(socket: &str) -> String {
+    if cfg!(windows) {
+        return socket.to_string();
+    }
+    std::fs::canonicalize(socket).map_or_else(|_| socket.to_string(), |path| path_text(&path))
+}
+
+fn no_answer() -> String {
+    format!("no answer within {} s", HEALTH_TIMEOUT.as_secs())
+}
+
 /// Everything the Settings screen shows about the engine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -262,7 +322,7 @@ pub struct EngineStatus {
 
 /// Resolves `choice` against the detected engines and checks the engine it points to.
 pub async fn status(choice: EngineChoice, engines: Vec<DetectedEngine>) -> EngineStatus {
-    let (socket, health) = match resolve(&choice, &engines) {
+    let (socket, health) = match resolve_answering(&choice, &engines).await {
         Ok(socket) => {
             let health = check_health(&socket).await;
             (Some(socket), health)
@@ -610,6 +670,115 @@ mod tests {
             );
         }
 
+        /// Who `socket` says it is once an engine that answers with `body` listens there.
+        async fn identity(socket: &Path, body: &'static str) -> EngineId {
+            let _ = std::fs::remove_file(socket);
+            fake_engine(socket, body);
+            let socket = path_text(socket);
+            identify(&connect(&socket).unwrap(), &socket).await.unwrap()
+        }
+
+        #[tokio::test]
+        async fn knows_a_docker_engine_by_its_own_id() {
+            let dir = tempfile::tempdir().unwrap();
+            let (first, second) = (dir.path().join("a.sock"), dir.path().join("b.sock"));
+            const ONE: &str =
+                r#"{"ID":"engine-1","Components":[{"Name":"Engine","Version":"27"}]}"#;
+            const TWO: &str =
+                r#"{"ID":"engine-2","Components":[{"Name":"Engine","Version":"27"}]}"#;
+
+            let id = identity(&first, ONE).await;
+
+            assert_eq!(identity(&second, ONE).await, id);
+            // /var/run/docker.sock can lead to another engine tomorrow.
+            assert_ne!(identity(&first, TWO).await, id);
+        }
+
+        #[tokio::test]
+        async fn knows_podman_by_its_socket_and_storage() {
+            let dir = tempfile::tempdir().unwrap();
+            let (socket, other) = (dir.path().join("a.sock"), dir.path().join("b.sock"));
+            const ROOTLESS: &str = r#"{"ID":"random-1","DockerRootDir":"/home/core/storage","Isolation":"","CgroupDriver":"systemd","CgroupVersion":"2","Components":[{"Name":"Podman Engine","Version":"5"}]}"#;
+            // Podman makes up a new ID for every answer.
+            const ROOTLESS_AGAIN: &str = r#"{"ID":"random-2","DockerRootDir":"/home/core/storage","Components":[{"Name":"Podman Engine","Version":"5"}]}"#;
+            const ROOTFUL: &str = r#"{"ID":"random-3","DockerRootDir":"/var/lib/containers/storage","Components":[{"Name":"Podman Engine","Version":"5"}]}"#;
+
+            let id = identity(&socket, ROOTLESS).await;
+
+            assert_eq!(identity(&socket, ROOTLESS_AGAIN).await, id);
+            assert_ne!(identity(&socket, ROOTFUL).await, id);
+            assert_ne!(identity(&other, ROOTLESS).await, id);
+        }
+
+        #[tokio::test]
+        async fn follows_a_link_to_the_socket_of_an_engine_without_an_id() {
+            let dir = tempfile::tempdir().unwrap();
+            let (socket, link) = (dir.path().join("a.sock"), dir.path().join("link.sock"));
+            let id = identity(&socket, "{}").await;
+            std::os::unix::fs::symlink(&socket, &link).unwrap();
+            let link = path_text(&link);
+
+            assert_eq!(identify(&connect(&link).unwrap(), &link).await, Ok(id));
+        }
+
+        #[tokio::test]
+        async fn does_not_guess_who_a_silent_engine_is() {
+            let dir = tempfile::tempdir().unwrap();
+            let left_behind = dir.path().join("docker.sock");
+            drop(UnixListener::bind(&left_behind).unwrap());
+            let socket = path_text(&left_behind);
+
+            assert!(identify(&connect(&socket).unwrap(), &socket).await.is_err());
+        }
+
+        fn detected(kind: EngineKind, socket: &str) -> DetectedEngine {
+            DetectedEngine {
+                kind,
+                label: kind.label(),
+                socket: Some(socket.to_string()),
+            }
+        }
+
+        #[tokio::test]
+        async fn auto_skips_an_engine_that_left_its_socket_behind() {
+            let dir = tempfile::tempdir().unwrap();
+            let stopped = path_text(&dir.path().join("orbstack.sock"));
+            let running = path_text(&dir.path().join("docker.sock"));
+            fake_engine(
+                Path::new(&running),
+                r#"{"Version":"27.3.1","ApiVersion":"1.47"}"#,
+            );
+            let engines = vec![
+                detected(EngineKind::OrbStack, &stopped),
+                detected(EngineKind::DockerDesktop, &running),
+            ];
+
+            assert_eq!(
+                resolve_answering(&EngineChoice::Auto, &engines).await,
+                Ok(running.clone())
+            );
+            let status = status(EngineChoice::Auto, engines.clone()).await;
+            assert_eq!(status.socket, Some(running));
+            // A choice the user made is never replaced.
+            let chosen = EngineChoice::Engine {
+                kind: EngineKind::OrbStack,
+            };
+            assert_eq!(resolve_answering(&chosen, &engines).await, Ok(stopped));
+        }
+
+        #[tokio::test]
+        async fn auto_names_the_first_engine_when_none_answers() {
+            let engines = vec![
+                detected(EngineKind::OrbStack, "/nowhere/orbstack.sock"),
+                detected(EngineKind::DockerDesktop, "/nowhere/docker.sock"),
+            ];
+
+            assert_eq!(
+                resolve_answering(&EngineChoice::Auto, &engines).await,
+                Ok("/nowhere/orbstack.sock".into())
+            );
+        }
+
         #[tokio::test]
         async fn status_explains_when_no_engine_is_found() {
             let engines = detect(&super::mac(), |_| false);
@@ -638,6 +807,10 @@ mod tests {
 
             println!("{socket}: {health:?}");
             assert!(matches!(health, EngineHealth::Healthy { .. }));
+
+            let docker = connect(&socket).unwrap();
+            let id = identify(&docker, &socket).await.unwrap();
+            assert_eq!(identify(&docker, &socket).await, Ok(id));
         }
 
         #[tokio::test]

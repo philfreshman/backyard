@@ -5,6 +5,7 @@ overview.
 
 - [Getting started](getting-started.md): link a repository and opt a workflow in
 - [Security model](security.md): which runs reach your machine, what jobs can reach there, and what the worker stores
+- [Setup guide](setup-guide.md): the five steps to the first job, and how the app notices that each is done
 - [GitHub App](github-app.md): permissions, settings and how to register it
 - [Linking](linking.md): how a repository gets linked to a device, and what is stored
 - [Device connection](device-connection.md): WebSocket handshake, heartbeat, presence and job messages

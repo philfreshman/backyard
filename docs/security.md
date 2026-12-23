@@ -128,6 +128,10 @@ All state lives in Durable Objects of the worker.
 |                              | When the device went offline                                                          | Until it is back                     |
 | `RunRecovery` (per run)      | Installation ID, repository, run ID, whether to re-run, progress of cancel and re-run | 24 hours after it finished           |
 
+When a run of a linked repository goes to GitHub instead, the worker tells the linked device the run
+ID, the repository and the reason, and stores none of it. It doesn't say who started the run. For a
+job labelled `backyard-<run_id>` it also passes on GitHub's result, such as `failure`.
+
 The worker **never stores**: OIDC tokens or installation tokens (used for one request), JIT
 runner configs, your email, repository contents, workflow logs, or secrets. The only login it
 stores is the triggering actor's, which the device needs for its own check. Errors go to the
@@ -140,6 +144,7 @@ Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
 
 - The device's private key, in the OS keychain.
 - In the app's data folder: `links.json` (linked installations and their repositories),
-  `settings.json` (engine, default image per repository) and `images.json` (images the app pulled,
-  so it only ever prunes those).
+  `settings.json` (engine, default image per repository), `images.json` (images the app pulled
+  and on which engine, so it only ever prunes those) and `guide.json` (the [setup guide](setup-guide.md)'s repository,
+  and whether a first job ran).
 - Images and volumes on your container engine, which Settings shows and clears.

@@ -7,7 +7,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Notify};
 use tokio_tungstenite::tungstenite::Message;
 use url::Url;
 
@@ -37,10 +37,16 @@ pub enum WorkerMessage {
     Challenge {
         nonce: String,
     },
-    Ready,
+    Ready {
+        /// What the worker can tell that older ones couldn't; an older one names nothing.
+        #[serde(default)]
+        features: Vec<String>,
+    },
     Pong,
     Prepare(RunApproval),
+    RunRefused(RunRefusal),
     Job(JobAssignment),
+    JobStatus(JobStatus),
     #[serde(other)]
     Other,
 }
@@ -87,11 +93,58 @@ pub struct RunApproval {
     pub image: Option<String>,
 }
 
-/// What the device has to act on, passed on from the worker.
+/// A run that `pick` sent to GitHub.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunRefusal {
+    pub run_id: u64,
+    pub repository: String,
+    /// One of `pick`'s reasons (docs/pick.md), or one that a newer worker knows.
+    pub reason: String,
+}
+
+/// What GitHub says about a job of a run `pick` sent here.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobStatus {
+    pub run_id: u64,
+    pub job_id: u64,
+    pub action: JobAction,
+    /// How a completed job ended, e.g. `success`. Missing with an older worker.
+    pub conclusion: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobAction {
+    Queued,
+    InProgress,
+    Completed,
+}
+
+/// What the app acts on or shows, passed on from the worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkerEvent {
+    /// The device is online, with a worker that has these features.
+    Ready {
+        features: Vec<String>,
+    },
     Prepare(RunApproval),
+    RunRefused(RunRefusal),
     Job(JobAssignment),
+    JobStatus(JobStatus),
+}
+
+/// The event a worker frame stands for, if it is one.
+fn event_of(message: WorkerMessage) -> Option<WorkerEvent> {
+    match message {
+        WorkerMessage::Ready { features } => Some(WorkerEvent::Ready { features }),
+        WorkerMessage::Prepare(approval) => Some(WorkerEvent::Prepare(approval)),
+        WorkerMessage::RunRefused(refusal) => Some(WorkerEvent::RunRefused(refusal)),
+        WorkerMessage::Job(job) => Some(WorkerEvent::Job(job)),
+        WorkerMessage::JobStatus(status) => Some(WorkerEvent::JobStatus(status)),
+        WorkerMessage::Challenge { .. } | WorkerMessage::Pong | WorkerMessage::Other => None,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -157,7 +210,9 @@ pub fn next_retry(previous: Duration, settings: &ConnectionSettings) -> Duration
     (previous * 2).min(settings.max_retry)
 }
 
-/// Keeps the device connected for as long as the task runs, reporting its status.
+/// Keeps the device connected for as long as the task runs, reporting its status. `retry_now`
+/// ends a wait early: the worker refuses a device until its first link, and by then the wait can
+/// be so long that the first run would find the device offline.
 pub async fn run(
     url: Url,
     key: Arc<DeviceKey>,
@@ -165,6 +220,7 @@ pub async fn run(
     status: watch::Sender<ConnectionStatus>,
     events: mpsc::UnboundedSender<WorkerEvent>,
     mut outgoing: mpsc::UnboundedReceiver<DeviceMessage>,
+    retry_now: Arc<Notify>,
 ) {
     let mut retry = settings.first_retry;
     loop {
@@ -175,8 +231,10 @@ pub async fn run(
         if was_online {
             retry = settings.first_retry;
         }
-        tokio::time::sleep(retry).await;
-        retry = next_retry(retry, &settings);
+        tokio::select! {
+            () = tokio::time::sleep(retry) => retry = next_retry(retry, &settings),
+            () = retry_now.notified() => retry = settings.first_retry,
+        }
     }
 }
 
@@ -205,23 +263,17 @@ async fn connect_once(
                     _ => continue,
                 };
                 let Ok(message) = serde_json::from_str::<WorkerMessage>(&text) else { continue };
-                if message == WorkerMessage::Ready && !online {
+                if matches!(message, WorkerMessage::Ready { .. }) && !online {
                     online = true;
                     status.send_replace(ConnectionStatus::Online);
                     heartbeat.reset();
                 }
-                // Nobody listening only means the app is shutting down.
-                match &message {
-                    WorkerMessage::Prepare(approval) => {
-                        let _ = events.send(WorkerEvent::Prepare(approval.clone()));
-                    }
-                    WorkerMessage::Job(job) => {
-                        let _ = events.send(WorkerEvent::Job(job.clone()));
-                    }
-                    _ => {}
-                }
                 if let Some(reply) = answer(&message, key) {
                     sink.send(text_frame(&reply)).await?;
+                }
+                if let Some(event) = event_of(message) {
+                    // Nobody listening only means the app is shutting down.
+                    let _ = events.send(event);
                 }
             }
             _ = heartbeat.tick(), if online => {
@@ -270,11 +322,53 @@ mod tests {
             parse(r#"{"type":"challenge","nonce":"n1"}"#),
             WorkerMessage::Challenge { nonce: "n1".into() }
         );
-        assert_eq!(parse(r#"{"type":"ready"}"#), WorkerMessage::Ready);
-        assert_eq!(parse(r#"{"type":"pong"}"#), WorkerMessage::Pong);
         assert_eq!(
-            parse(r#"{"type":"job_status","runId":1}"#),
+            parse(r#"{"type":"ready"}"#),
+            WorkerMessage::Ready { features: vec![] }
+        );
+        assert_eq!(
+            parse(r#"{"type":"ready","features":["run_refused"]}"#),
+            WorkerMessage::Ready {
+                features: vec!["run_refused".into()]
+            }
+        );
+        assert_eq!(parse(r#"{"type":"pong"}"#), WorkerMessage::Pong);
+        // A newer worker may add fields.
+        assert_eq!(parse(r#"{"type":"pong","since":[1]}"#), WorkerMessage::Pong);
+        assert_eq!(
+            parse(r#"{"type":"something_newer","runId":1}"#),
             WorkerMessage::Other
+        );
+        assert_eq!(
+            parse(
+                r#"{"type":"run_refused","runId":1,"repository":"octo/repo","reason":"actor_not_owner"}"#
+            ),
+            WorkerMessage::RunRefused(RunRefusal {
+                run_id: 1,
+                repository: "octo/repo".into(),
+                reason: "actor_not_owner".into()
+            })
+        );
+        let status = |conclusion: Option<&str>| {
+            WorkerMessage::JobStatus(JobStatus {
+                run_id: 1,
+                job_id: 2,
+                action: JobAction::Completed,
+                conclusion: conclusion.map(Into::into),
+            })
+        };
+        assert_eq!(
+            parse(
+                r#"{"type":"job_status","runId":1,"jobId":2,"repository":"octo/repo","action":"completed","conclusion":"failure"}"#
+            ),
+            status(Some("failure"))
+        );
+        // An older worker doesn't say how the job ended.
+        assert_eq!(
+            parse(
+                r#"{"type":"job_status","runId":1,"jobId":2,"repository":"octo/repo","action":"completed"}"#
+            ),
+            status(None)
         );
         let job = parse(
             r#"{"type":"job","runId":1,"jobId":2,"repository":"octo/repo","triggeringActor":"octocat","labels":["backyard-1"],"jitConfig":"secret"}"#,
@@ -323,7 +417,7 @@ mod tests {
                 key.sign(&format!("backyard-ci:connect:{}:n1", key.device_id()))
             )
         );
-        assert_eq!(answer(&WorkerMessage::Ready, &key), None);
+        assert_eq!(answer(&WorkerMessage::Pong, &key), None);
         assert_eq!(
             serde_json::to_string(&DeviceMessage::Ping).unwrap(),
             r#"{"type":"ping"}"#
@@ -426,6 +520,7 @@ mod tests {
             status_tx,
             events_tx,
             outgoing,
+            Arc::default(),
         ));
 
         let mut socket = accept_device(&listener, &key).await;
@@ -456,6 +551,10 @@ mod tests {
             .unwrap();
         assert_eq!(
             events.recv().await,
+            Some(WorkerEvent::Ready { features: vec![] })
+        );
+        assert_eq!(
+            events.recv().await,
             Some(WorkerEvent::Prepare(RunApproval {
                 run_id: 7,
                 repository: "octo/repo".into(),
@@ -468,6 +567,39 @@ mod tests {
         let _again = accept_device(&listener, &key).await;
         wait_for(&mut status, ConnectionStatus::Online).await;
 
+        client.abort();
+    }
+
+    #[tokio::test]
+    async fn retries_right_away_when_asked() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("ws://{}/", listener.local_addr().unwrap())).unwrap();
+        let (status_tx, mut status) = watch::channel(ConnectionStatus::Offline);
+        let (events_tx, _events) = mpsc::unbounded_channel();
+        let (_outgoing_tx, outgoing) = mpsc::unbounded_channel();
+        let retry_now = Arc::new(Notify::new());
+        let key = key();
+        let client = tokio::spawn(run(
+            url,
+            key.clone(),
+            ConnectionSettings {
+                first_retry: Duration::from_secs(600),
+                ..fast_settings()
+            },
+            status_tx,
+            events_tx,
+            outgoing,
+            retry_now.clone(),
+        ));
+        // Refused, like a device the worker doesn't know until its first link.
+        drop(listener.accept().await.unwrap());
+
+        retry_now.notify_one();
+
+        let _socket = tokio::time::timeout(Duration::from_secs(5), accept_device(&listener, &key))
+            .await
+            .expect("a retry before the backoff ends");
+        wait_for(&mut status, ConnectionStatus::Online).await;
         client.abort();
     }
 
@@ -485,6 +617,7 @@ mod tests {
             status_tx,
             events_tx,
             outgoing,
+            Arc::default(),
         ));
 
         let (tcp, _) = listener.accept().await.unwrap();

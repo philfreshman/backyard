@@ -10,6 +10,9 @@ Keychain, Windows Credential Manager, Secret Service on Linux) under the service
 `dev.backyard-ci.desktop`. The key never leaves the machine; the worker only sees the public key
 and the device ID derived from it (see [linking](linking.md)).
 
+It then opens the [setup guide](setup-guide.md), which leads to the first job on this machine. The
+sidebar opens it again any time.
+
 ## Linking a repository
 
 1. **Link repository** opens the App's GitHub install page with a fresh random `state`.
@@ -57,10 +60,15 @@ Sockets it looks for, in this order:
   `\\.\pipe\podman-machine-default` (Windows)
 - **Docker Engine** (Linux): `/var/run/docker.sock`
 
-**Automatic** (the default) uses the first engine found in that order. Picking an engine uses its
+**Automatic** (the default) uses the first engine in that order that answers. A stopped engine can
+leave its socket behind, so a socket alone isn't enough. The app looks again for each job, and a job
+stays on the engine it started on. Picking an engine uses its
 socket; **Custom socket** takes any path, e.g. a Podman machine socket elsewhere or a remote
 engine forwarded to a local socket. The choice is saved in `settings.json` in the app's data
 folder.
+
+Settings only chooses between engines. The [setup guide](setup-guide.md#container-engine) also helps to
+install one, or starts one that isn't running.
 
 The app speaks Docker API 1.41 (Docker 20.10), which all of these engines accept. An engine
 refuses clients that ask for a newer API than its own, so the newest version is not used.
@@ -78,9 +86,17 @@ When `pick` approves a run the worker sends `prepare`, and the app pulls that im
 so the job doesn't wait for it. An image already on disk is not pulled again, and the same image
 is never pulled twice at once. A reference without tag or digest means `:latest`.
 
+The [setup guide](setup-guide.md#the-default-image) downloads the third one before the first run.
+
 The engine is usually shared with the user's own work, so the app remembers the images it pulled
 (`images.json` in its data folder) and only ever lists and removes those. An image that was
 already on disk when a run needed it is not the app's and stays.
+
+It remembers them per engine and only touches those of the engine in use, because you may have pulled
+the same image on another one. A Docker engine is known by the ID it reports. Podman makes up a new ID
+for every answer, so the app uses its socket and the folder it keeps images in. When an engine doesn't
+say who it is, the image is still used but not remembered. Images that an older version of the app
+noted without an engine are no longer listed or removed; delete those yourself if you don't need them.
 
 **Settings → Images** lists those images with their sizes. The total counts layers shared
 between images once per image, so the space on disk is at most that. **Prune unused** removes

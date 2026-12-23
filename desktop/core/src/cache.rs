@@ -700,7 +700,7 @@ mod tests {
         use futures_util::StreamExt;
         let socket = std::env::var("BACKYARD_CI_ENGINE_SOCKET").unwrap();
         let docker = crate::engine::connect(&socket).unwrap();
-        ensure(&DockerImages::new(docker.clone()), "busybox:1.36")
+        ensure(&DockerImages::new(docker.clone()), "busybox:1.36", &|_| {})
             .await
             .unwrap();
         let caches = DockerCaches::new(docker.clone())

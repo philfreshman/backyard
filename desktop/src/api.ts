@@ -228,6 +228,72 @@ export interface EngineStatus {
   health: EngineHealth;
 }
 
+/** An engine this machine can have, and what it takes to get it running. */
+export interface EngineOption {
+  kind: EngineKind;
+  label: string;
+  setup:
+    | { name: "notInstalled" }
+    /** `startEngine` starts it. */
+    | { name: "startable" }
+    /** The user has to run this in a terminal. */
+    | { name: "inTerminal"; command: string };
+}
+
+/** Open: the app starts with the guide. Set aside: the dashboard offers to continue. */
+export type GuideView = "open" | "setAside" | "closed";
+
+export interface ChosenRepository {
+  installationId: number;
+  /** `owner/name` */
+  name: string;
+}
+
+/** What became of a run; the states of desktop/core/src/runs.rs. */
+export type RunState =
+  | { name: "approved" }
+  | { name: "preparing" }
+  | { name: "running" }
+  /** `conclusion` is GitHub's result, null while (or if) nobody has said it. */
+  | { name: "finished"; conclusion: string | null }
+  | { name: "refused"; reason: string }
+  | { name: "handedBack"; detail: string | null };
+
+export interface RunView {
+  runId: number;
+  repository: string;
+  state: RunState;
+  /** Whether at least one of its jobs really started on this machine. */
+  ranHere: boolean;
+}
+
+export type ImageDownload =
+  | { name: "notStarted" }
+  | { name: "downloading"; received: number; total: number }
+  | { name: "unpacking" }
+  | { name: "ready" }
+  | { name: "failed"; error: string };
+
+export interface GuideSnapshot {
+  /** Higher is newer. */
+  revision: number;
+  view: GuideView;
+  /** The chosen repository, or the only linked one. */
+  repository: ChosenRepository | null;
+  firstJobRan: boolean;
+  /** The run of `repository` to show, since the app started. */
+  run: RunView | null;
+  /** What the server can tell about runs; null until this machine has been online. */
+  worker: { tellsRefusals: boolean; tellsResults: boolean } | null;
+  image: ImageDownload;
+}
+
+/** A page of a repository on GitHub. */
+export type RepositoryPage =
+  | { name: "runs" }
+  | { name: "run"; runId: number }
+  | { name: "newWorkflow" };
+
 /** What the engine settings need from the app shell. */
 export interface EngineApi {
   engineStatus(): Promise<EngineStatus>;
@@ -264,12 +330,29 @@ export interface DesktopApi {
   onLinkError(listener: (message: string) => void): Promise<void>;
 }
 
+/** What the setup guide needs from the app shell besides `DesktopApi` and `EngineApi`. */
+export interface GuideApi {
+  guide(): Promise<GuideSnapshot>;
+  showGuide(view: GuideView): Promise<GuideSnapshot>;
+  chooseGuideRepository(repository: ChosenRepository): Promise<GuideSnapshot>;
+  onGuide(listener: (guide: GuideSnapshot) => void): Promise<void>;
+  /** Ends when the image is there or the download failed; `onGuide` tells how far it is. */
+  fetchDefaultImage(): Promise<void>;
+  engineOptions(): Promise<EngineOption[]>;
+  /** Starts an installed engine. It can take a while longer until the engine answers. */
+  startEngine(kind: EngineKind): Promise<void>;
+  openInstallPage(kind: EngineKind): Promise<void>;
+  openOnGithub(repository: string, page: RepositoryPage): Promise<void>;
+  /** The window was closed to the tray, or opened again. */
+  onWindowShown(listener: (isShown: boolean) => void): Promise<void>;
+}
+
 async function on<T>(event: string, listener: (payload: T) => void): Promise<void> {
   await listen<T>(event, ({ payload }) => listener(payload));
 }
 
 /** The Tauri commands and events of src-tauri/src/main.rs. */
-export const tauriApi: DesktopApi & EngineApi = {
+export const tauriApi: DesktopApi & EngineApi & GuideApi = {
   dashboard: () => invoke("dashboard"),
   startLink: () => invoke("start_link"),
   unlink: (installationId) => invoke("unlink", { installationId }),
@@ -290,4 +373,14 @@ export const tauriApi: DesktopApi & EngineApi = {
   onStatus: (listener) => on("status-changed", listener),
   onLinks: (listener) => on("links-changed", listener),
   onLinkError: (listener) => on("link-error", listener),
+  guide: () => invoke("guide"),
+  showGuide: (view) => invoke("show_guide", { view }),
+  chooseGuideRepository: (repository) => invoke("choose_guide_repository", { repository }),
+  onGuide: (listener) => on("guide-changed", listener),
+  fetchDefaultImage: () => invoke("fetch_default_image"),
+  engineOptions: () => invoke("engine_options"),
+  startEngine: (kind) => invoke("start_engine", { kind }),
+  openInstallPage: (kind) => invoke("open_install_page", { kind }),
+  openOnGithub: (repository, page) => invoke("open_on_github", { repository, page }),
+  onWindowShown: (listener) => on("window-shown", listener),
 };
