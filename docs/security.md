@@ -126,12 +126,12 @@ uses a second GitHub App, so nobody else is asked for more access.
   key or client secret for that App, neither on the worker nor in the app. So a break-in at Backyard's
   server gives no write access to anybody's code.
 - Whoever can read your keychain while you are signed in could use it: an access token works for 8
-  hours, and it can be renewed for up to 6 months at a time. **Settings › Pull requests › Sign out** makes both
-  useless.
+  hours, and it can be renewed for up to 6 months at a time. **Settings › Pull requests › Sign out** removes
+  both from the keychain and asks GitHub to revoke them.
 - A job can't reach it: jobs get no folder of your machine and no keychain.
 - A workflow can do whatever its file says, so whoever has this sign-in could also change what runs on
   your machine. The checks above still apply to such a run.
-- GitHub counts the pull request's own run as started by you. So the jobs you ticked can run on your
+- The pull request's own run should count as started by you. So the jobs you ticked can run on your
   machine before you merge the change.
 - Whoever controls the GitHub account that owns the App could create a private key for it later, and
   with it write to every repository the App is installed on. Uninstall the App when you no longer use

@@ -126,7 +126,9 @@ describe("the button", () => {
     signedIn();
     await showChange();
 
-    expect(text()).toMatch(/counts as started by you.*can already run on this machine/);
+    expect(text()).toMatch(
+      /should count as started by the account you sign in with.*can already run on this machine/,
+    );
   });
 
   it("says when the pull request was open already", async () => {

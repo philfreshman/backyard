@@ -4,7 +4,7 @@ import { actionButton, paragraph } from "./guide-parts";
 
 const SIGNED_OUT =
   "You are not signed in. Backyard explains what GitHub will ask when you open the first pull request.";
-const REVOKED = "Signed out. GitHub was told to make the sign-in useless.";
+const REVOKED = "Signed out. GitHub was asked to make the sign-in useless.";
 const NOT_REVOKED =
   "Signed out on this computer, but GitHub couldn't be told. To be sure, choose Manage access on GitHub and revoke it there.";
 

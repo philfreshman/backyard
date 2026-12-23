@@ -1,7 +1,7 @@
 import type { PullRequestRefusal, PullRequestRefusalReason, SignInEnd } from "./api";
 
 export const OWN_RUN =
-  "If the pull request starts a run of this workflow, it counts as started by you, so the ticked jobs can already run on this machine.";
+  "If the pull request starts a run of this workflow, it should count as started by the account you sign in with. If that is the account you linked Backyard with, the ticked jobs can already run on this machine.";
 
 export const EXPLANATION =
   "Copying the file needs no extra access. To open the pull request for you, Backyard has to write to the repository. That is the job of a second, separate GitHub App, and GitHub asks you to allow it:";
