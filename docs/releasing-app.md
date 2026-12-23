@@ -32,7 +32,9 @@ as a pre-release, so the download links in [getting started](getting-started.md)
 
 Nothing is published before `publish`, and that job uploads the files to a draft that becomes
 public once all of them are there. When a run fails, fix the cause and choose **Re-run failed
-jobs**. If the fix needs a new commit, delete the tag, then tag that commit and push again:
+jobs**. That is also the answer when a `mac` job is cancelled after 15 minutes without having
+started: GitHub had no Mac free. If the fix needs a new commit, delete the tag, then tag that
+commit and push again:
 
 ```sh
 git push --delete origin v0.1.0
