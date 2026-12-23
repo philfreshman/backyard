@@ -32,6 +32,7 @@ Backyard can't open a pull request with a proposal by Claude.
 | ----------------- | -------------------------------------------------- | -------------------------------------------------------------------- |
 | `computed_runner` | `runs-on` is an expression, such as a matrix value | the file itself says where each variant runs, and one is plain Linux |
 | `name_taken`      | Another job is called `pick`                       | the name `pick-runner` is free                                       |
+| `unusual_layout`  | `runs-on` or `needs` is written in an unusual way  | it stands on lines of its own                                        |
 
 For all [other reasons](workflow-setup.md#when-there-is-no-change), no proposal could pass the rules
 below, so the app doesn't offer one.
@@ -46,7 +47,7 @@ Claude Code sends to Anthropic:
 - your note, if you wrote one;
 - what Claude Code adds by itself. In version 2.1.357 that is the path of the empty temporary folder it
   runs in, your system and its version, the shell, the name of the model, and the date. The path can
-  contain the name of your user account.
+  contain the name of your user account. It also adds the form that the answer must have.
 
 If the first answer breaks a rule, Backyard sends the same again, and says which rule it was. It never
 asks a third time.
@@ -65,11 +66,12 @@ doesn't rely on Claude to ignore it:
   anything.
 - Your settings, hooks, plugins, skills, `CLAUDE.md` files and memory are left out. Settings that an
   organization enforces on a computer still apply; Claude Code doesn't let anybody turn them off.
-- It runs in a new, empty folder that is deleted afterwards. The question isn't saved as a session.
+- It runs in a new, empty folder that is deleted afterwards, unless Backyard quits first. The
+  question isn't saved as a session.
 - Claude Code gets the file through its input, not as an argument that other users of the computer could
   see.
-- It ends after 5 minutes, after too much output, when you cancel, and when Backyard quits, together with
-  every process it started.
+- It ends after 5 minutes, after too much output, when you cancel, tick other jobs or check the repository
+  again, and when Backyard quits, together with every process it started.
 - What Claude writes is shown as plain text, shortened, and without hidden characters.
 
 Claude Code may still write its own files, such as its settings and logs, to its folder.
@@ -82,12 +84,14 @@ change:
 - GitHub can read the new file, and the [workflow check](workflow-check.md) finds it Ready.
 - Only the jobs you ticked changed, and only in `needs` and `runs-on`. Every other line is the same to
   the letter, including comments and blank lines.
-- `needs` only got the `pick` job. An added `pick` job is Backyard's, word for word, and comes first. It is
-  called `pick-runner` only if another job already is called `pick`.
-- Each variant of a matrix runs where it did before or where `pick` says. Only `ubuntu-latest` and
-  `ubuntu-<version>` may be given up.
+- Comments stay next to what they were next to, and `runs-on` stays where it was in the job.
+- `needs` only got the `pick` job, as its last entry. An added `pick` job is Backyard's, word for
+  word, and comes first. It is called `pick-runner` only if another job already is called `pick`.
+- Each variant of a matrix runs where it did before or where `pick` says, and at least one goes there.
+  Only `ubuntu-latest` and `ubuntu-<version>` may be given up.
 - No changed job can run after `pick` failed, or looks at the results of all jobs in its `needs`.
-- What Claude says about each job is what happened to it. A ticked job that stays needs a reason.
+- What Claude says about each job is what happened to it, and it gives a reason for every change and every
+  ticked job that stays. Whether its sentences are right is for you to judge.
 
 If the rules can't tell for sure, they refuse.
 
@@ -97,16 +101,16 @@ failed jobs can turn green when `pick` itself fails.
 
 ## When there is no proposal
 
-| Code            | Meaning                                                                          |
-| --------------- | -------------------------------------------------------------------------------- |
-| `not_installed` | Backyard doesn't find Claude Code                                                |
-| `not_signed_in` | Run `claude` in a terminal and sign in                                           |
-| `limit_reached` | The limit of your plan is reached. The app shows what Claude Code says about it  |
-| `too_old`       | Claude Code doesn't know an option that Backyard needs. Run `claude update`      |
-| `timed_out`     | It took longer than 5 minutes. Without a network, Claude Code can wait that long |
-| `cancelled`     | You cancelled it                                                                 |
-| `broke_rules`   | Two answers in a row broke a rule                                                |
-| `failed`        | Anything else. The app shows what Claude Code says                               |
+| Code            | Meaning                                                                                            |
+| --------------- | -------------------------------------------------------------------------------------------------- |
+| `not_installed` | Backyard doesn't find Claude Code                                                                  |
+| `not_signed_in` | Run `claude` in a terminal and sign in                                                             |
+| `limit_reached` | The limit of your plan is reached. The app shows what Claude Code says about it                    |
+| `too_old`       | Claude Code doesn't know an option that Backyard needs. Run `claude update`                        |
+| `timed_out`     | It took longer than 5 minutes. Without a network, Claude Code can wait that long, signed in or not |
+| `cancelled`     | You cancelled it                                                                                   |
+| `broke_rules`   | Two answers in a row broke a rule                                                                  |
+| `failed`        | Anything else. The app shows what Claude Code says                                                 |
 
 ## For developers
 
