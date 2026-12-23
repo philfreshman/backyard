@@ -47,7 +47,7 @@ export class PullRequestPanel {
     "Open the pull request for me",
     () => void this.start(),
   );
-  /** Counts the sign-ins, so that the end of one that was left is ignored. */
+  /** Counts the sign-ins and `close`, so that the end of something that was left is ignored. */
   private signInNumber = 0;
   private isSigningIn = false;
 
@@ -88,7 +88,10 @@ export class PullRequestPanel {
   }
 
   private async start(): Promise<void> {
+    const before = this.signInNumber;
     const access = await this.access();
+    // The keychain may have asked the user, who ticked other jobs instead.
+    if (before !== this.signInNumber) return;
     if (access.state === "signedIn") await this.open();
     else if (access.state === "unreadable") this.host.say(notOpenedText(access.error));
     else this.explain();
