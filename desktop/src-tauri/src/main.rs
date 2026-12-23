@@ -3,6 +3,7 @@
 
 mod keychain;
 mod tray;
+mod updater;
 
 use backyard_core::activity::{Activity, InProgress, Work};
 use backyard_core::cache::{self, CacheGroup, CacheSizes, Cleared, DockerCaches, WorkspaceLeases};
@@ -27,6 +28,7 @@ use backyard_core::pull_request::{
 };
 use backyard_core::runner_version::{RunnerVersions, LATEST_RELEASE_URL};
 use backyard_core::settings::{Settings, SettingsFile};
+use backyard_core::updates::{self, OffReason, RecordFile, Request, UpdateView, Updates};
 use backyard_core::worker_client::{WorkerClient, DEFAULT_WORKER_URL};
 use backyard_core::workflow::{RepositoryCheck, Starter};
 use backyard_core::workflow_create::Creation;
@@ -36,7 +38,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent, Wry};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
@@ -52,6 +54,9 @@ const DEFAULT_APP_SLUG: &str = "backyard-ci";
 const PULL_REQUEST_CLIENT_ID: &str = "";
 /// The URL name of that App.
 const PULL_REQUEST_APP_SLUG: &str = "backyard-ci-pull-requests";
+
+/// Where every version can be downloaded by hand.
+const RELEASES_PAGE: &str = "https://github.com/philfreshman/backyard/releases";
 
 struct AppState {
     linker: Linker,
@@ -73,6 +78,9 @@ struct AppState {
     activity: Activity,
     /// Ends the wait before the next connection attempt.
     connect_now: Arc<Notify>,
+    updates: Updates,
+    /// `None` while updates are off.
+    updater: Option<Arc<updater::PluginUpdater<Wry>>>,
 }
 
 #[derive(Serialize)]
@@ -455,6 +463,44 @@ async fn clear_cache(state: State<'_, AppState>, group: CacheGroup) -> Result<Cl
         .map_err(|e| e.to_string())
 }
 
+/// What Settings and the dashboard show about updates of the app.
+#[tauri::command]
+fn update_state(state: State<'_, AppState>) -> UpdateView {
+    state.updates.view()
+}
+
+#[tauri::command]
+fn check_for_updates(state: State<'_, AppState>) {
+    state.updates.request(Request::Check);
+}
+
+/// Installs the update once the jobs of this machine are done.
+#[tauri::command]
+fn install_update(state: State<'_, AppState>) {
+    state.updates.request(Request::Install);
+}
+
+/// Takes new runs again although an update is waiting.
+#[tauri::command]
+fn keep_taking_runs(state: State<'_, AppState>) {
+    state.updates.request(Request::KeepTakingRuns);
+}
+
+#[tauri::command]
+fn set_automatic_updates(state: State<'_, AppState>, automatic: bool) -> Result<(), String> {
+    let file = state.settings.lock().unwrap();
+    let mut settings = file.load().map_err(|e| e.to_string())?;
+    settings.automatic_updates = automatic;
+    file.save(&settings).map_err(|e| e.to_string())?;
+    state.updates.request(Request::SetAutomatic(automatic));
+    Ok(())
+}
+
+#[tauri::command]
+fn open_releases_page(app: AppHandle) -> Result<(), String> {
+    open_in_browser(&app, RELEASES_PAGE)
+}
+
 fn load_pulled_images(state: &AppState, engine: &EngineId) -> Result<BTreeSet<String>, String> {
     state
         .pulled_images
@@ -496,7 +542,10 @@ fn handle_worker_events(app: AppHandle, mut events: mpsc::UnboundedReceiver<Work
             announce_guide(&app);
             // Work counts from here on, not from when its task starts: the next event may be the
             // worker's word that nothing is left to do.
-            let activity = &app.state::<AppState>().activity;
+            let state = app.state::<AppState>();
+            let activity = &state.activity;
+            // Taken in by the updates once the work it brings counts.
+            let news = event.clone();
             match event {
                 WorkerEvent::Prepare(approval) => {
                     let work = activity.begin(Work::ImageDownload);
@@ -522,6 +571,7 @@ fn handle_worker_events(app: AppHandle, mut events: mpsc::UnboundedReceiver<Work
                 | WorkerEvent::JobStatus(_)
                 | WorkerEvent::PauseState(_) => {}
             }
+            state.updates.on_event(&news);
         }
     });
 }
@@ -652,6 +702,7 @@ fn main() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let handle = app.handle();
             let key = Arc::new(device_key::load_or_create(
@@ -678,6 +729,24 @@ fn main() {
             let (events_tx, events) = mpsc::unbounded_channel();
             let (to_worker, outgoing) = mpsc::unbounded_channel();
             let connect_now = Arc::new(Notify::new());
+
+            let current_version = &app.package_info().version;
+            let record = RecordFile::new(data_dir.join("update.json"));
+            let last_update = record.finish(current_version);
+            let keep_window_closed = last_update.keep_window_closed;
+            let activity = Activity::default();
+            let setup = updates::Setup {
+                current_version: current_version.to_string(),
+                // Without readable settings, nothing says that the user wants this.
+                automatic: settings.load().is_ok_and(|s| s.automatic_updates),
+                last: last_update,
+                record,
+                activity: activity.clone(),
+                status: status.clone(),
+                to_worker: to_worker.clone(),
+            };
+            let (updates, updater) = start_updates(handle, setup);
+            let update_view = updates.watch();
             app.manage(AppState {
                 linker: Linker::new(key.clone(), worker, InstallFlow::new(app_slug), links),
                 pull_requests,
@@ -694,8 +763,10 @@ fn main() {
                 runner_versions: RunnerVersions::new(Url::parse(LATEST_RELEASE_URL)?),
                 workspaces: WorkspaceLeases::default(),
                 to_worker,
-                activity: Activity::default(),
+                activity,
                 connect_now: connect_now.clone(),
+                updates,
+                updater,
             });
 
             tauri::async_runtime::spawn(connection::run(
@@ -708,7 +779,12 @@ fn main() {
                 connect_now,
             ));
             handle_worker_events(handle.clone(), events);
-            report_status(handle.clone(), status, tray::Tray::build(handle)?);
+            let tray = Arc::new(tray::Tray::build(handle)?);
+            report_status(handle.clone(), status, tray.clone());
+            report_updates(handle.clone(), update_view, tray);
+            if !keep_window_closed {
+                show_dashboard(handle);
+            }
 
             #[cfg(any(windows, target_os = "linux"))]
             if let Err(error) = app.deep_link().register_all() {
@@ -723,13 +799,21 @@ fn main() {
             }
             Ok(())
         })
-        .on_window_event(|window, event| {
+        .on_window_event(|window, event| match event {
             // Closing the window keeps the app running in the tray, so jobs keep running.
-            if let WindowEvent::CloseRequested { api, .. } = event {
+            WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 let _ = window.hide();
                 let _ = window.app_handle().emit("window-shown", false);
             }
+            WindowEvent::Focused(_) => {
+                // Windows can get the focus before the state is there.
+                let state = window.app_handle().try_state::<AppState>();
+                if let Some(updater) = state.as_ref().and_then(|state| state.updater.as_ref()) {
+                    updater.note_window_use();
+                }
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             dashboard,
@@ -762,14 +846,60 @@ fn main() {
             engine_options,
             start_engine,
             open_install_page,
-            open_on_github
+            open_on_github,
+            update_state,
+            check_for_updates,
+            install_update,
+            keep_taking_runs,
+            set_automatic_updates,
+            open_releases_page
         ])
         .run(tauri::generate_context!())
         .expect("error while running backyard-ci");
 }
 
+/// Starts looking for updates, unless this app can't be updated.
+fn start_updates(
+    app: &AppHandle,
+    setup: updates::Setup,
+) -> (Updates, Option<Arc<updater::PluginUpdater<Wry>>>) {
+    let off_reason = if !updater::has_public_key(app) {
+        Some(OffReason::NoKey)
+    } else if !updater::is_installed() {
+        Some(OffReason::NotInstalled)
+    } else {
+        None
+    };
+    if let Some(reason) = off_reason {
+        let updates = Updates::off(&setup.current_version, setup.automatic, reason);
+        return (updates, None);
+    }
+    let updater = Arc::new(updater::PluginUpdater::new(app.clone()));
+    let (updates, service) = updates::Service::new(updater.clone(), setup);
+    tauri::async_runtime::spawn(service.run());
+    (updates, Some(updater))
+}
+
+/// Mirrors the state of an update to the tray and the window.
+fn report_updates(app: AppHandle, mut view: watch::Receiver<UpdateView>, tray: Arc<tray::Tray>) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let current = view.borrow_and_update().clone();
+            let _ = tray.show_update(current.tray_label().as_deref());
+            let _ = app.emit("update-changed", current);
+            if view.changed().await.is_err() {
+                return;
+            }
+        }
+    });
+}
+
 /// Mirrors the connection status to the tray and the dashboard.
-fn report_status(app: AppHandle, mut status: watch::Receiver<ConnectionStatus>, tray: tray::Tray) {
+fn report_status(
+    app: AppHandle,
+    mut status: watch::Receiver<ConnectionStatus>,
+    tray: Arc<tray::Tray>,
+) {
     tauri::async_runtime::spawn(async move {
         loop {
             let current = *status.borrow_and_update();

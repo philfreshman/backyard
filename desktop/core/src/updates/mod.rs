@@ -80,6 +80,27 @@ pub struct UpdateView {
     pub problem: Option<Problem>,
 }
 
+impl UpdateView {
+    /// The line in the tray's menu, if there is something to say.
+    pub fn tray_label(&self) -> Option<String> {
+        if self.problem.as_ref().map(|problem| problem.kind) == Some(ProblemKind::Refused) {
+            return Some("An update was refused".into());
+        }
+        let version = &self.offer.as_ref()?.version;
+        match self.phase {
+            Phase::Available { .. } => Some(format!("Backyard {version} is available")),
+            Phase::Waiting { .. } => Some(format!("Backyard {version} installs after your jobs")),
+            Phase::Finishing { .. } => Some("Finishing jobs before the update".into()),
+            Phase::Installing => Some(format!("Installing Backyard {version}")),
+            Phase::Off { .. }
+            | Phase::NotChecked
+            | Phase::Checking
+            | Phase::UpToDate
+            | Phase::Downloading => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum Phase {
@@ -218,5 +239,69 @@ impl Updates {
             // The service only ends with the app.
             let _ = inputs.send(input);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(phase: Phase) -> UpdateView {
+        UpdateView {
+            current_version: "0.1.0".into(),
+            automatic: true,
+            updated: false,
+            phase,
+            offer: Some(Offer {
+                version: "0.2.0".into(),
+                notes: String::new(),
+            }),
+            problem: None,
+        }
+    }
+
+    #[test]
+    fn the_tray_says_what_an_update_waits_for() {
+        let label = |phase| view(phase).tray_label();
+
+        assert_eq!(
+            label(Phase::Available {
+                place: Place::Replaceable
+            }),
+            Some("Backyard 0.2.0 is available".into())
+        );
+        assert_eq!(
+            label(Phase::Waiting { old_worker: false }),
+            Some("Backyard 0.2.0 installs after your jobs".into())
+        );
+        assert_eq!(
+            label(Phase::Finishing {
+                jobs: 1,
+                open_runs: None
+            }),
+            Some("Finishing jobs before the update".into())
+        );
+        assert_eq!(label(Phase::Downloading), None);
+    }
+
+    #[test]
+    fn the_tray_says_when_an_update_was_refused_but_not_every_failed_check() {
+        let with_problem = |kind| {
+            UpdateView {
+                offer: None,
+                problem: Some(Problem {
+                    kind,
+                    detail: String::new(),
+                }),
+                ..view(Phase::NotChecked)
+            }
+            .tray_label()
+        };
+
+        assert_eq!(
+            with_problem(ProblemKind::Refused),
+            Some("An update was refused".into())
+        );
+        assert_eq!(with_problem(ProblemKind::Check), None);
     }
 }
