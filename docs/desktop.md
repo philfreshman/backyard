@@ -153,7 +153,7 @@ that reports them the way Docker Engine 29 does; others show "Size unknown".
 
 `pnpm --filter @backyard-ci/desktop tauri dev` runs the app against them. On Linux and Windows
 the `backyard-ci://` scheme is registered when the app starts; on macOS it is registered by the
-bundled app (`pnpm build:desktop`).
+bundled app (`pnpm build:desktop`). [Releasing the app](releasing-app.md) covers the signed download.
 
 ## App icons
 
