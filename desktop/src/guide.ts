@@ -286,7 +286,9 @@ export class SetupGuide {
     this.draw();
   }
 
-  private waitForMerge(pullRequest: number): void {
+  private waitForMerge(repository: ChosenRepository, pullRequest: number): void {
+    // The answer may come after the user went on to another repository.
+    if (!isSameRepository(repository, this.guide.repository)) return;
     this.pullRequest = pullRequest;
     this.workflowCheck.startOver();
     this.draw();
@@ -445,10 +447,11 @@ export class SetupGuide {
     return [this.mergeText, run].filter((text) => text !== "").join(" ");
   }
 
+  /** The app doesn't hear when it is merged or closed, so this doesn't say that it is open. */
   private get mergeText(): string {
     return this.pullRequest === null
       ? ""
-      : `Pull request #${this.pullRequest} with the change waits for you to merge it. Until then, only runs of the pull request itself can come here.`;
+      : `The change is in pull request #${this.pullRequest}. Merge it on GitHub if you haven't yet. Until then, only runs of the pull request itself can come here.`;
   }
 
   private get runState(): RunStepState {
@@ -514,7 +517,7 @@ export class SetupGuide {
       chooseAnother: () => this.chooseAnother(),
       createWorkflow: () => this.run(this.openPage({ name: "newWorkflow" })),
       onHandedOver: () => this.workflowCheck.startOver(),
-      onPullRequest: (number: number) => this.waitForMerge(number),
+      onPullRequest: (number: number) => this.waitForMerge(repository, number),
     };
     return {
       key: state,
