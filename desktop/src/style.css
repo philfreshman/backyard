@@ -547,6 +547,62 @@ input[type="text"] {
   letter-spacing: 0.08em;
   user-select: all;
 }
+.claude {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  align-self: stretch;
+  gap: 12px;
+}
+.claude > p,
+.claude > ul {
+  max-width: 68ch;
+}
+.claude h3,
+.claude h4 {
+  margin: 0;
+  font-size: 14px;
+}
+.claude h4 {
+  margin-bottom: -8px;
+}
+.claude-sent {
+  align-self: stretch;
+}
+.claude-sent summary {
+  cursor: pointer;
+}
+.claude-sent pre {
+  max-height: 320px;
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border: 1px solid #2c2e33;
+  border-radius: 8px;
+  background: #131416;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.claude-note {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: 4px;
+  max-width: 68ch;
+}
+.claude-note textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #45484f;
+  border-radius: 8px;
+  background: #131416;
+  color: #ecedef;
+  font: inherit;
+  resize: vertical;
+}
 .setup-notes {
   margin: 0;
   padding-left: 18px;

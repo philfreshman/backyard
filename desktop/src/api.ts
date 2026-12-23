@@ -18,6 +18,7 @@ export type ProblemCode =
   | "not_a_workflow"
   | "no_runs_on"
   | "unknown_need"
+  | "circular_needs"
   | "no_pick_job"
   | "no_id_token"
   | "no_runner_output"
@@ -106,7 +107,12 @@ export interface Refusal {
   problems: WorkflowProblem[];
 }
 
-export type JobChoice = "available" | "already_set_up" | { refused: Refusal };
+export type JobChoice =
+  | "available"
+  | "already_set_up"
+  /** The fixed rules can't change it, for this reason. Claude might. */
+  | { needs_claude: Refusal }
+  | { refused: Refusal };
 
 /** The jobs of a file that the user can tick. */
 export interface SetupOptions {
@@ -146,6 +152,8 @@ export interface SetupAnswer {
   /** Stands for the file on GitHub that the outcome is based on. */
   version: string;
   outcome: { proposal: Proposal } | { refused: Refusal };
+  /** Whether to offer that Claude looks at it. */
+  claudeCanTry: boolean;
 }
 
 /** The jobs the user ticked in a workflow file. */
@@ -162,6 +170,60 @@ export type Handover =
   | { only_copied: { url: string; error: string } }
   /** The file changed on GitHub since the proposal. Nothing was copied. */
   | { outdated: SetupAnswer };
+
+/** Everything that Claude would get to read, apart from the user's note. */
+export interface ClaudePreview {
+  /** Stands for the file on GitHub that is sent. */
+  version: string;
+  instructions: string;
+  /** Includes the file and the ticked jobs. */
+  message: string;
+  isInstalled: boolean;
+}
+
+/** An answer that passed Backyard's rules. The sentences in it are Claude's. */
+export interface ClaudeProposal {
+  /** To take the new file by; null if every job stays as it is. */
+  id: string | null;
+  reviewed: {
+    proposal: Proposal | null;
+    changes: { job: string; what: string; why: string }[];
+    leftAlone: { job: string; why: string }[];
+    unsure: string[];
+  };
+  /** Of this computer. */
+  processor: "arm" | "x64";
+}
+
+/** Why there is no answer; the codes of desktop/core/src/claude/output.rs. */
+export type ClaudeFailure =
+  | {
+      code:
+        | "not_installed"
+        | "not_signed_in"
+        | "too_old"
+        | "timed_out"
+        | "cancelled"
+        | "broke_rules";
+    }
+  | { code: "limit_reached" | "failed"; detail: string };
+
+/** A change that the user's own Claude Code proposes. */
+export interface ClaudeApi {
+  /** Reads the file again, and doesn't start Claude Code. */
+  previewForClaude(
+    choice: WorkflowChoice,
+  ): Promise<{ preview: ClaudePreview } | { outdated: SetupAnswer }>;
+  /** Sends nothing if the file is no longer the `version` from the preview. */
+  askClaude(
+    choice: WorkflowChoice,
+    version: string,
+    note: string,
+  ): Promise<{ proposed: ClaudeProposal } | { outdated: SetupAnswer } | { failed: ClaudeFailure }>;
+  cancelClaude(): Promise<void>;
+  /** Copies the proposal with this `id` and opens the file on GitHub. */
+  editClaudeProposalOnGithub(choice: WorkflowChoice, id: string): Promise<Handover>;
+}
 
 /** Whether the app can open pull requests. The tokens for it never get here. */
 export type PullRequestAccess =
@@ -397,7 +459,7 @@ export interface PullRequestApi {
 }
 
 /** What the dashboard needs from the app shell. */
-export interface DesktopApi extends PullRequestApi {
+export interface DesktopApi extends PullRequestApi, ClaudeApi {
   dashboard(): Promise<DashboardState>;
   /** Opens GitHub's install page; the link completes through the deep link. */
   startLink(): Promise<void>;
@@ -501,6 +563,11 @@ export const tauriApi: DesktopApi & EngineApi & GuideApi & UpdateApi = {
     invoke("check_workflows", { installationId, repository }),
   proposeWorkflow: (choice) => invoke("propose_workflow", { choice }),
   editWorkflowOnGithub: (choice, version) => invoke("edit_workflow_on_github", { choice, version }),
+  previewForClaude: (choice) => invoke("preview_for_claude", { choice }),
+  askClaude: (choice, version, note) => invoke("ask_claude", { choice, version, note }),
+  cancelClaude: () => invoke("cancel_claude"),
+  editClaudeProposalOnGithub: (choice, id) =>
+    invoke("edit_claude_proposal_on_github", { choice, id }),
   createWorkflowOnGithub: (repository, starter) =>
     invoke("create_workflow_on_github", { repository, starter }),
   pullRequestAccess: () => invoke("pull_request_access"),

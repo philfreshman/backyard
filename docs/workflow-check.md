@@ -42,6 +42,7 @@ as Not set up and doesn't change the state of the repository.
 | `not_a_workflow`      | `on` or `jobs` is missing                                                                |
 | `no_runs_on`          | A job has neither `runs-on` nor `uses`                                                   |
 | `unknown_need`        | A job names a job in `needs` that isn't there, so GitHub refuses the whole file          |
+| `circular_needs`      | A job waits for itself, directly or through other jobs, so GitHub refuses the whole file |
 | `no_pick_job`         | No job runs `philfreshman/backyard-ci`                                                   |
 | `no_id_token`         | The `pick` job lacks `id-token: write`, on the job or on the workflow                    |
 | `no_runner_output`    | The `pick` job doesn't pass on the `runner` output of its step                           |

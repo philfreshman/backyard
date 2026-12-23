@@ -1,6 +1,6 @@
 //! One job of a workflow, and the jobs around it that matter for `pick`.
 
-use super::expression::{expressions, uses_all_needs};
+use super::expression::{expressions, job_outputs, uses_all_needs};
 use super::pick;
 use super::runs_on::{self, outputs_in, Choice};
 use super::verdict::{Problem, ProblemCode};
@@ -144,6 +144,24 @@ fn looks_at_all_needs(node: &Node) -> bool {
         || node.children().into_iter().any(looks_at_all_needs)
 }
 
+/// Whether the job waits for the other one, directly or through jobs in between.
+pub fn depends_on(jobs: &[Job], job: &Job, other: &str) -> bool {
+    let mut seen: Vec<&str> = vec![];
+    let mut waiting: Vec<&str> = job.needs().collect();
+    while let Some(id) = waiting.pop() {
+        if id.eq_ignore_ascii_case(other) {
+            return true;
+        }
+        if seen.contains(&id) {
+            continue;
+        }
+        seen.push(id);
+        let needed = jobs.iter().filter(|job| job.id.eq_ignore_ascii_case(id));
+        waiting.extend(needed.flat_map(Job::needs));
+    }
+    false
+}
+
 /// Backyard's own jobs in a workflow. Usually one; a workflow may have more.
 pub struct Picks<'a> {
     picks: Vec<Pick<'a>>,
@@ -152,6 +170,7 @@ pub struct Picks<'a> {
 struct Pick<'a> {
     id: &'a str,
     runner_outputs: Vec<&'a str>,
+    plain_outputs: Vec<&'a str>,
 }
 
 impl<'a> Picks<'a> {
@@ -162,6 +181,7 @@ impl<'a> Picks<'a> {
             .map(|job| Pick {
                 id: job.id,
                 runner_outputs: pick::runner_outputs(job.body),
+                plain_outputs: pick::plain_runner_outputs(job.body),
             })
             .collect();
         Self { picks }
@@ -169,6 +189,10 @@ impl<'a> Picks<'a> {
 
     pub fn is_empty(&self) -> bool {
         self.picks.is_empty()
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = &'a str> + '_ {
+        self.picks.iter().map(|pick| pick.id)
     }
 
     pub fn contains(&self, id: &str) -> bool {
@@ -208,6 +232,16 @@ impl<'a> Picks<'a> {
                     && !names.any(|name| name.eq_ignore_ascii_case(output))
             })
         })
+    }
+
+    /// Whether a path in an expression, such as `needs.pick.outputs.runner`, is their answer.
+    pub fn answer_at(&self, path: &str) -> bool {
+        let [(id, output)] = job_outputs(path).try_into().unwrap_or_default();
+        let names_runner = |pick: &Pick| {
+            let mut names = pick.plain_outputs.iter();
+            names.any(|name| name.eq_ignore_ascii_case(&output))
+        };
+        self.find(&id).is_some_and(names_runner)
     }
 
     pub fn are_needed_by(&self, job: &Job) -> bool {

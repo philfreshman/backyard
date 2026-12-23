@@ -2,7 +2,9 @@
 //! GitHub's editor can't be filled in from outside for a file that exists, so the user pastes it.
 
 use crate::github_page::{page_url, parts};
-use crate::workflow::{propose_setup, ProjectFiles, Proposal, Refusal, WorkflowFile};
+use crate::workflow::{
+    claude_can_try, propose_setup, ProjectFiles, Proposal, Refusal, WorkflowFile,
+};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -33,10 +35,13 @@ pub struct WorkflowFolder {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SetupAnswer {
     /// Stands for the text the outcome is based on.
     pub version: String,
     pub outcome: SetupOutcome,
+    /// Whether to offer that Claude looks at it. Never for a file with a proposal.
+    pub claude_can_try: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -46,10 +51,16 @@ pub enum SetupOutcome {
     Refused(Refusal),
 }
 
+/// Stands for a text, and changes with it.
+pub(crate) fn version_of(text: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(text))
+}
+
 impl SetupAnswer {
     pub fn of(text: &str, jobs: &[String]) -> Self {
         Self {
-            version: URL_SAFE_NO_PAD.encode(Sha256::digest(text)),
+            version: version_of(text),
+            claude_can_try: claude_can_try(text, jobs),
             outcome: match propose_setup(text, jobs) {
                 Ok(proposal) => SetupOutcome::Proposal(proposal),
                 Err(refusal) => SetupOutcome::Refused(refusal),

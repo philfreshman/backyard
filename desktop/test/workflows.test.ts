@@ -9,6 +9,7 @@ import type {
   WorkflowProblem,
 } from "../src/api";
 import { WorkflowChecks } from "../src/workflows";
+import { claudeApi } from "./support/claude";
 import { pullRequestApi } from "./support/pull-requests";
 
 type Api = ConstructorParameters<typeof WorkflowChecks>[0];
@@ -45,6 +46,7 @@ const checksWith = (checkWorkflows: Check, create?: Create) => {
   const unexpected = async () => Promise.reject("not expected");
   return new WorkflowChecks({
     ...pullRequestApi(),
+    ...claudeApi(),
     openOnGithub: unexpected,
     checkWorkflows,
     proposeWorkflow: unexpected,

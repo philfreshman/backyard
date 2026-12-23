@@ -36,20 +36,18 @@ impl Answer {
         if is_called_by_others(workflow) {
             return Err(Refusal::of_file(RefusalCode::CalledByOthers));
         }
-        let namesake = |job: &&Job| job.id.eq_ignore_ascii_case(DEFAULT_PICK_ID);
-        if let Some(job) = jobs.iter().find(namesake) {
-            return Err(Refusal::of_job(RefusalCode::NameTaken, job));
-        }
+        let Some(id) = pick_job::free_id(jobs) else {
+            return Err(name_taken(jobs).expect("a job has the name"));
+        };
         Ok(Self {
-            job: DEFAULT_PICK_ID.to_owned(),
+            job: id.to_owned(),
             output: pick_job::RUNNER_OUTPUT.to_owned(),
             is_new: true,
         })
     }
 
     fn of_existing_job(job: &Job, check: &WorkflowCheck) -> Result<Self, Refusal> {
-        let mut outputs = pick::runner_outputs(job.body).into_iter();
-        let output = outputs.find(|output| is_plain_answer(job, output));
+        let output = pick::plain_runner_outputs(job.body).into_iter().next();
         let problems = problems_of(check, job.id);
         let Some(output) = output.filter(|_| problems.is_empty()) else {
             let refusal = Refusal::of_job(RefusalCode::PickNeedsFix, job);
@@ -86,14 +84,11 @@ impl Answer {
     }
 }
 
-/// Whether the output is the runner's name and nothing else. The workflow check also accepts
-/// something made of it, as only GitHub can tell what that results in.
-fn is_plain_answer(pick: &Job, output: &str) -> bool {
-    let value = pick.body.get("outputs").and_then(|all| all.get(output));
-    value
-        .and_then(Node::text)
-        .and_then(whole_expression)
-        .is_some_and(|expression| only_reference(expression, "steps").is_some())
+/// Says which job has the name that the docs give Backyard's.
+pub fn name_taken(jobs: &[Job]) -> Option<Refusal> {
+    let namesake = |job: &&Job| job.id.eq_ignore_ascii_case(DEFAULT_PICK_ID);
+    let job = jobs.iter().find(namesake)?;
+    Some(Refusal::of_job(RefusalCode::NameTaken, job))
 }
 
 /// Whether jobs that wait for `pick` may be skipped with it, or go on although it has no answer.
