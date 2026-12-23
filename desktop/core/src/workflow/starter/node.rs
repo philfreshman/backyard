@@ -83,7 +83,12 @@ impl PackageManager {
         } else {
             ("node-version", "lts/*")
         };
-        let node = step::uses("actions/setup-node@v7", &[version]);
+        let mut inputs = vec![version];
+        if self == Npm && !self.is_locked_in(project) {
+            // Otherwise the action fails without a lock file if package.json names npm.
+            inputs.push(("package-manager-cache", "false"));
+        }
+        let node = step::uses("actions/setup-node@v7", &inputs);
         match self {
             Npm => vec![node],
             // Refuses to work without a version, and with two.
