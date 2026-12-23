@@ -14,7 +14,7 @@ mod refusal;
 mod text;
 
 use super::jobs::Job;
-use super::verdict::{Placement, SetupState, WorkflowCheck};
+use super::verdict::{JobCheck, Placement, SetupState, WorkflowCheck};
 use super::yaml::Node;
 use super::{check_workflow, read};
 use answer::{problems_of, Answer};
@@ -79,6 +79,9 @@ pub fn setup_options(text: &str) -> SetupOptions {
 }
 
 fn read_file(text: &str) -> Result<Node, Refusal> {
+    if text.contains(char::REPLACEMENT_CHARACTER) {
+        return Err(Refusal::of_file(RefusalCode::UnreadableCharacters));
+    }
     read(text)
         .map_err(|problem| Refusal::of_file(RefusalCode::NotAWorkflow).with_problems(vec![problem]))
 }
@@ -185,11 +188,17 @@ impl<'a> File<'a> {
         self.jobs.iter().any(|job| job.id == id)
     }
 
+    fn check_of(&self, job: &Job) -> Option<&JobCheck> {
+        self.check.jobs.iter().find(|check| check.id == job.id)
+    }
+
     fn placement(&self, job: &Job) -> Option<Placement> {
-        let mut checks = self.check.jobs.iter();
-        checks
-            .find(|check| check.id == job.id)
-            .map(|check| check.placement)
+        self.check_of(job).map(|check| check.placement)
+    }
+
+    fn can_run_here(&self, job: &Job) -> bool {
+        self.check_of(job)
+            .is_some_and(|check| check.blockers.is_empty())
     }
 
     /// Whether the job already goes where `pick` says, with nothing left to fix.

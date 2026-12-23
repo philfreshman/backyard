@@ -5,7 +5,10 @@ use crate::device_key::DeviceKey;
 use crate::install::{DeepLinkError, InstallFlow};
 use crate::links::{LinkedInstallation, LinksError, LinksFile};
 use crate::worker_client::{LinkState, WorkerClient, WorkerError, WorkflowFiles};
-use crate::workflow::{check_repository, RepositoryCheck};
+use crate::workflow::{check_repository, FileContent, RepositoryCheck, WorkflowFile};
+use crate::workflow_edit::{
+    GithubPage, PreparedEdit, SetupAnswer, SetupOutcome, WorkflowChoice, WorkflowFolder,
+};
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, thiserror::Error)]
@@ -22,6 +25,10 @@ pub enum LinkingError {
     NotLinked,
     #[error("this repository is linked to another device")]
     LinkedElsewhere,
+    #[error("this file is no longer in the repository")]
+    FileGone,
+    #[error("this file couldn't be read, as it is too large or there are too many")]
+    FileNotRead,
 }
 
 pub struct Linker {
@@ -124,12 +131,80 @@ impl Linker {
         repository: &str,
         now_ms: u64,
     ) -> Result<RepositoryCheck, LinkingError> {
+        let folder = self
+            .workflow_folder(installation_id, repository, now_ms)
+            .await?;
+        Ok(check_repository(folder.files))
+    }
+
+    /// The change that lets the ticked jobs run on this machine, for the file as it is on GitHub
+    /// right now.
+    pub async fn propose_workflow(
+        &self,
+        choice: &WorkflowChoice,
+        now_ms: u64,
+    ) -> Result<SetupAnswer, LinkingError> {
+        let (text, _) = self.workflow_text(choice, now_ms).await?;
+        Ok(SetupAnswer::of(&text, &choice.jobs))
+    }
+
+    /// The proposal for the user to take, unless the file on GitHub is no longer the `version`
+    /// that it was made for.
+    pub async fn prepare_edit(
+        &self,
+        choice: &WorkflowChoice,
+        version: &str,
+        now_ms: u64,
+    ) -> Result<PreparedEdit, LinkingError> {
+        let (text, branch) = self.workflow_text(choice, now_ms).await?;
+        let answer = SetupAnswer::of(&text, &choice.jobs);
+        Ok(match answer.outcome {
+            SetupOutcome::Proposal(proposal) if answer.version == version => PreparedEdit::Ready {
+                text: proposal.text,
+                page: GithubPage::of_workflow(&choice.repository, branch.as_deref(), &choice.file),
+            },
+            _ => PreparedEdit::Outdated(answer),
+        })
+    }
+
+    /// The text of the chosen file, and the branch it is from.
+    async fn workflow_text(
+        &self,
+        choice: &WorkflowChoice,
+        now_ms: u64,
+    ) -> Result<(String, Option<String>), LinkingError> {
+        let folder = self
+            .workflow_folder(choice.installation_id, &choice.repository, now_ms)
+            .await?;
+        let mut files = folder.files.into_iter();
+        match files.find(|file| file.name == choice.file) {
+            Some(WorkflowFile {
+                content: FileContent::Text(text),
+                ..
+            }) => Ok((text, folder.default_branch)),
+            Some(_) => Err(LinkingError::FileNotRead),
+            None => Err(LinkingError::FileGone),
+        }
+    }
+
+    async fn workflow_folder(
+        &self,
+        installation_id: u64,
+        repository: &str,
+        now_ms: u64,
+    ) -> Result<WorkflowFolder, LinkingError> {
         match self
             .worker
             .workflow_files(&self.key, installation_id, repository, now_ms)
             .await?
         {
-            WorkflowFiles::Linked { files } => Ok(check_repository(files)),
+            WorkflowFiles::Linked {
+                default_branch,
+                files,
+            } => Ok(WorkflowFolder {
+                default_branch,
+                files,
+            }),
             WorkflowFiles::NoAccess => Err(LinkingError::NoAccess),
             WorkflowFiles::NotLinked => Err(LinkingError::NotLinked),
             WorkflowFiles::LinkedElsewhere => Err(LinkingError::LinkedElsewhere),
@@ -140,7 +215,7 @@ impl Linker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workflow::SetupState;
+    use crate::workflow::{RefusalCode, SetupState};
     use serde_json::json;
     use url::Url;
     use wiremock::matchers::{body_partial_json, path};
@@ -402,6 +477,115 @@ mod tests {
 
             let message = error.unwrap_err().to_string();
             assert!(message.contains(expected), "{message}");
+        }
+    }
+
+    const WORKFLOW: &str =
+        "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps: [{ run: make }]\n";
+
+    async fn has_workflow(server: &MockServer, text: &str) {
+        server.reset().await;
+        let answer = workflow_files(json!({
+            "state": "linked",
+            "defaultBranch": "trunk",
+            "files": [
+                { "name": "ci.yml", "text": text },
+                { "name": "huge.yml", "skipped": "too_large" },
+            ]
+        }));
+        reply(server, "/links/workflows", 555, answer).await;
+    }
+
+    fn ticked(jobs: &[&str]) -> WorkflowChoice {
+        WorkflowChoice {
+            installation_id: 555,
+            repository: "octo/one".into(),
+            file: "ci.yml".into(),
+            jobs: jobs.iter().map(|job| job.to_string()).collect(),
+        }
+    }
+
+    #[tokio::test]
+    async fn proposes_a_change_of_the_file_as_it_is_on_github() {
+        let f = fixture().await;
+        has_workflow(&f.server, WORKFLOW).await;
+
+        let answer = f.linker.propose_workflow(&ticked(&["test"]), NOW).await;
+
+        let SetupOutcome::Proposal(proposal) = answer.unwrap().outcome else {
+            panic!("refused");
+        };
+        assert!(proposal.text.contains("    needs: pick\n"));
+    }
+
+    #[tokio::test]
+    async fn says_why_it_proposes_nothing() {
+        let f = fixture().await;
+        has_workflow(&f.server, &WORKFLOW.replace("ubuntu", "macos")).await;
+
+        let answer = f.linker.propose_workflow(&ticked(&["test"]), NOW).await;
+
+        let SetupOutcome::Refused(refusal) = answer.unwrap().outcome else {
+            panic!("not refused");
+        };
+        assert_eq!(refusal.code, RefusalCode::CannotRunHere);
+    }
+
+    #[tokio::test]
+    async fn hands_out_the_new_file_while_the_old_one_is_unchanged() {
+        let f = fixture().await;
+        has_workflow(&f.server, WORKFLOW).await;
+        let choice = ticked(&["test"]);
+        let shown = f.linker.propose_workflow(&choice, NOW).await.unwrap();
+
+        let edit = f.linker.prepare_edit(&choice, &shown.version, NOW).await;
+
+        let SetupOutcome::Proposal(proposal) = shown.outcome else {
+            panic!("refused");
+        };
+        let expected = PreparedEdit::Ready {
+            text: proposal.text,
+            page: GithubPage {
+                url: "https://github.com/octo/one/edit/trunk/.github/workflows/ci.yml".into(),
+                is_editor: true,
+            },
+        };
+        assert_eq!(edit.unwrap(), expected);
+    }
+
+    #[tokio::test]
+    async fn shows_a_new_proposal_when_the_file_changed_on_github() {
+        let f = fixture().await;
+        has_workflow(&f.server, WORKFLOW).await;
+        let choice = ticked(&["test"]);
+        let shown = f.linker.propose_workflow(&choice, NOW).await.unwrap();
+        has_workflow(&f.server, &WORKFLOW.replace("make", "make all")).await;
+
+        let edit = f.linker.prepare_edit(&choice, &shown.version, NOW).await;
+
+        let Ok(PreparedEdit::Outdated(answer)) = edit else {
+            panic!("{edit:?}");
+        };
+        assert_ne!(answer.version, shown.version);
+        let SetupOutcome::Proposal(proposal) = answer.outcome else {
+            panic!("refused");
+        };
+        assert!(proposal.text.contains("make all"));
+    }
+
+    #[tokio::test]
+    async fn says_when_the_file_is_gone_or_was_not_read() {
+        let f = fixture().await;
+        has_workflow(&f.server, WORKFLOW).await;
+        for (file, expected) in [("old.yml", "no longer"), ("huge.yml", "couldn't be read")] {
+            let choice = WorkflowChoice {
+                file: file.into(),
+                ..ticked(&["test"])
+            };
+
+            let error = f.linker.propose_workflow(&choice, NOW).await.unwrap_err();
+
+            assert!(error.to_string().contains(expected), "{error}");
         }
     }
 }

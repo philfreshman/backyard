@@ -338,6 +338,12 @@ fn refuses_a_file_it_cannot_change_by_its_rules() {
             "test",
             SeveralPicks,
         ),
+        // Stands for bytes that weren't UTF-8. A copy of the file would lose them.
+        (
+            fresh("quick, so", "quick\u{fffd} so"),
+            "test",
+            UnreadableCharacters,
+        ),
         (NO_PICK_JOB.into(), "tset", UnknownJob),
         (READY.into(), "test", NothingToChange),
         // Another job has a problem that ticking this one doesn't solve.
