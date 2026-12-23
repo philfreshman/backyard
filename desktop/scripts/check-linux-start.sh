@@ -2,7 +2,7 @@
 # Starts the app on a screen and with a password store that only exist for this check, and looks
 # whether it works as far as it can without GitHub and a server.
 #   scripts/check-linux-start.sh <AppImage | the installed command>
-# Needs: dbus-run-session, xvfb-run, gnome-keyring-daemon, secret-tool, xwininfo, xdg-mime
+# Needs: dbus-run-session, xvfb-run, gnome-keyring-daemon, secret-tool, xwininfo, xdg-open
 # and gio.
 set -euo pipefail
 
@@ -32,8 +32,7 @@ has_window() { xwininfo -root -tree 2>/dev/null | grep -q '"Backyard"'; }
 has_page() { pgrep -f WebKitWebProcess >/dev/null; }
 has_device_key() { secret-tool lookup service "$SERVICE" username device-key >/dev/null 2>&1; }
 
-# The browser ends linking with such a link. Asks like GNOME and Firefox do: without a desktop it
-# knows, xdg-mime can't read the quotes that Tauri rightly puts around the program.
+# The browser ends linking with such a link. This asks like GNOME and Firefox do.
 opens_links() {
   local handler
   handler=$(gio mime "x-scheme-handler/$LINK_SCHEME" 2>/dev/null | sed -n '1s/.*: //p')
@@ -55,8 +54,9 @@ check_start() {
   wait_for "device key in the password store" has_device_key
   wait_for "registration for $LINK_SCHEME:// links" opens_links
 
-  # A second start hands the link over to the app that runs.
-  BACKYARD_CI_WORKER_URL=$NO_WORKER timeout "$PATIENCE" "$APP" "$LINK_SCHEME://linked?state=check" \
+  # Like Chrome does. There is no desktop such as GNOME here, which is the hardest case for
+  # xdg-open. It starts the app a second time, which hands the link over to the one that runs.
+  BACKYARD_CI_WORKER_URL=$NO_WORKER timeout "$PATIENCE" xdg-open "$LINK_SCHEME://linked?state=check" \
     >>"$HOME/app.log" 2>&1 || fail "A link doesn't reach the app that is running."
   kill -0 "$app" 2>/dev/null || fail "The app has ended."
   echo "$(basename "$APP") starts, keeps its key and opens links."
