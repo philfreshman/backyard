@@ -840,6 +840,7 @@ fn the_app_gets_the_result_with_stable_names() {
     assert_eq!(
         json,
         serde_json::json!({
+            "starter": null,
             "state": "needs_fix",
             "workflows": [{
                 "name": "follows-pick-with-services.yml",

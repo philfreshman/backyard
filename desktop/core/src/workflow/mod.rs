@@ -11,6 +11,7 @@ mod pick;
 mod repository;
 mod runs_on;
 mod setup;
+mod starter;
 mod verdict;
 mod yaml;
 
@@ -25,6 +26,7 @@ pub use setup::{
     compare_setup, propose_setup, setup_options, ForbiddenChange, JobChoice, JobOption, Line,
     LineChange, Note, NoteCode, Proposal, Refusal, RefusalCode, Row, SetupOptions,
 };
+pub use starter::{suggest_starter, Language, ProjectFiles, Starter};
 pub use verdict::{JobCheck, Placement, Problem, ProblemCode, SetupState, WorkflowCheck};
 use yaml::Node;
 

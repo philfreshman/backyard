@@ -10,6 +10,7 @@ import type {
   PullRequestAnswer,
   RunState,
   SetupAnswer,
+  Starter,
 } from "../src/api";
 import { type SetupGuideApi, SetupGuide } from "../src/guide";
 import { pullRequestApi } from "./support/pull-requests";
@@ -42,8 +43,16 @@ const workflows = (state: "ready" | "not_set_up"): RepositoryCheck => ({
       setup: { refusal: null, jobs: [{ id: "test", choice: "available" }] },
     },
   ],
+  starter: null,
 });
-const NO_WORKFLOW: RepositoryCheck = { state: "not_set_up", workflows: [] };
+const STARTER: Starter = {
+  file: "ci.yml",
+  text: "on: push",
+  branch: "main",
+  languages: ["go"],
+  withoutTests: [],
+};
+const NO_WORKFLOW: RepositoryCheck = { state: "not_set_up", workflows: [], starter: STARTER };
 const PROPOSAL: SetupAnswer = {
   version: "v1",
   outcome: { proposal: { text: "new", rows: [], notes: [] } },
@@ -103,6 +112,7 @@ class FakeShell {
     checkWorkflows: vi.fn(async () => this.check),
     proposeWorkflow: vi.fn(async () => PROPOSAL),
     editWorkflowOnGithub: vi.fn(async () => ({ opened: { isEditor: true } })),
+    createWorkflowOnGithub: vi.fn(async () => "filled_in" as const),
     guide: vi.fn(async () => this.snapshot),
     showGuide: vi.fn(async (view) => this.update({ view })),
     chooseGuideRepository: vi.fn(async (repository) => this.update({ repository })),
@@ -606,10 +616,28 @@ describe("workflow", () => {
     });
   });
 
-  it("says something useful about a repository without a workflow", async () => {
+  it("suggests a workflow for a repository without one, and notices when it is there", async () => {
     shell.check = NO_WORKFLOW;
     await openLinked();
     expect(text()).toMatch(/no workflow yet/);
+    expect(text()).toMatch(/found Go/);
+    await seconds(15);
+    const asked = shell.api.checkWorkflows.mock.calls.length;
+
+    await click(/Create this file on GitHub/);
+
+    expect(shell.api.createWorkflowOnGithub).toHaveBeenCalledWith("octo/one", STARTER);
+    expect(text()).toMatch(/filled in.*this page goes on by itself/);
+    // The wait starts over, as a commit is likely to follow.
+    shell.check = workflows("ready");
+    await seconds(15);
+    expect(shell.api.checkWorkflows).toHaveBeenCalledTimes(asked + 1);
+    expect(step()).toBe("firstRun");
+  });
+
+  it("still offers GitHub's own workflows", async () => {
+    shell.check = NO_WORKFLOW;
+    await openLinked();
 
     await click(/Choose a workflow on GitHub/);
 

@@ -5,7 +5,9 @@ use crate::device_key::DeviceKey;
 use crate::install::{DeepLinkError, InstallFlow};
 use crate::links::{LinkedInstallation, LinksError, LinksFile};
 use crate::worker_client::{LinkState, WorkerClient, WorkerError, WorkflowFiles};
-use crate::workflow::{check_repository, FileContent, RepositoryCheck, WorkflowFile};
+use crate::workflow::{
+    check_repository, suggest_starter, FileContent, RepositoryCheck, WorkflowFile,
+};
 use crate::workflow_edit::{
     GithubPage, PreparedEdit, SetupAnswer, SetupOutcome, WorkflowChoice, WorkflowFolder,
 };
@@ -124,7 +126,8 @@ impl Linker {
         Ok(file.load()?)
     }
 
-    /// Whether the repository's workflows can use Backyard. Their text isn't kept.
+    /// Whether the repository's workflows can use Backyard, or a workflow to start with if there is
+    /// none. The text of the files isn't kept.
     pub async fn check_workflows(
         &self,
         installation_id: u64,
@@ -134,7 +137,14 @@ impl Linker {
         let folder = self
             .workflow_folder(installation_id, repository, now_ms)
             .await?;
-        Ok(check_repository(folder.files))
+        let starter = folder
+            .files
+            .is_empty()
+            .then(|| suggest_starter(folder.project.as_ref(), folder.default_branch.as_deref()));
+        Ok(RepositoryCheck {
+            starter,
+            ..check_repository(folder.files)
+        })
     }
 
     /// The change that lets the ticked jobs run on this machine, for the file as it is on GitHub
@@ -211,9 +221,11 @@ impl Linker {
             WorkflowFiles::Linked {
                 default_branch,
                 files,
+                project,
             } => Ok(WorkflowFolder {
                 default_branch,
                 files,
+                project,
             }),
             WorkflowFiles::NoAccess => Err(LinkingError::NoAccess),
             WorkflowFiles::NotLinked => Err(LinkingError::NotLinked),
@@ -225,7 +237,7 @@ impl Linker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workflow::{RefusalCode, SetupState};
+    use crate::workflow::{Language, RefusalCode, SetupState};
     use serde_json::json;
     use url::Url;
     use wiremock::matchers::{body_partial_json, path};
@@ -470,6 +482,33 @@ mod tests {
 
         assert_eq!(check.state, Some(SetupState::NotSetUp));
         assert_eq!(check.workflows[0].name, "ci.yml");
+    }
+
+    #[tokio::test]
+    async fn suggests_a_workflow_only_where_there_is_none() {
+        let starter_for = async |answer| {
+            let f = fixture().await;
+            reply(&f.server, "/links/workflows", 555, workflow_files(answer)).await;
+            let check = f.linker.check_workflows(555, "octo/one", NOW).await;
+            check.unwrap().starter
+        };
+
+        let of_rust = starter_for(json!({
+            "state": "linked",
+            "defaultBranch": "trunk",
+            "files": [],
+            "project": { "files": ["Cargo.toml"] }
+        }));
+        let of_rust = of_rust.await.unwrap();
+        assert_eq!(of_rust.languages, Some(vec![Language::Rust]));
+        assert_eq!(of_rust.branch.as_deref(), Some("trunk"));
+
+        // A worker that doesn't look at the root folder yet.
+        let old_worker = json!({ "state": "linked", "files": [] });
+        assert_eq!(starter_for(old_worker).await.unwrap().languages, None);
+
+        let has_one = json!({ "state": "linked", "files": [{ "name": "ci.yml", "text": "" }] });
+        assert_eq!(starter_for(has_one).await, None);
     }
 
     #[tokio::test]

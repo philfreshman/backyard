@@ -27,7 +27,8 @@ use backyard_core::pull_request::{
 use backyard_core::runner_version::{RunnerVersions, LATEST_RELEASE_URL};
 use backyard_core::settings::{Settings, SettingsFile};
 use backyard_core::worker_client::{WorkerClient, DEFAULT_WORKER_URL};
-use backyard_core::workflow::RepositoryCheck;
+use backyard_core::workflow::{RepositoryCheck, Starter};
+use backyard_core::workflow_create::Creation;
 use backyard_core::workflow_edit::{Handover, SetupAnswer, WorkflowChoice};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -257,13 +258,29 @@ async fn edit_workflow_on_github(
         .await
         .map_err(|e| e.to_string())?;
     edit.hand_over(
-        |text| {
-            app.clipboard()
-                .write_text(text)
-                .map_err(|e| format!("the new file couldn't be copied: {e}"))
-        },
+        |text| copy_file(&app, text),
         |url| open_in_browser(&app, url),
     )
+}
+
+/// Opens GitHub's page for a new file with the workflow that was suggested for `repository`.
+#[tauri::command]
+fn create_workflow_on_github(
+    app: AppHandle,
+    repository: String,
+    starter: Starter,
+) -> Result<Creation, String> {
+    starter.hand_over(
+        &repository,
+        |text| copy_file(&app, text),
+        |url| open_in_browser(&app, url),
+    )
+}
+
+fn copy_file(app: &AppHandle, text: String) -> Result<(), String> {
+    app.clipboard()
+        .write_text(text)
+        .map_err(|e| format!("the new file couldn't be copied: {e}"))
 }
 
 /// Whether the app can open pull requests, and as whom.
@@ -699,6 +716,7 @@ fn main() {
             check_workflows,
             propose_workflow,
             edit_workflow_on_github,
+            create_workflow_on_github,
             pull_request_access,
             start_pull_request_sign_in,
             finish_pull_request_sign_in,

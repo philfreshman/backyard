@@ -64,8 +64,9 @@ it. It doesn't hear when you close it. Its own run should count as started by yo
 run here before you merge. The guide then goes on, and reminds you once more at the end. It forgets the
 pull request when the app quits.
 
-A repository without any workflow has no jobs that could run here. The guide says so and opens
-GitHub's page for new workflows. Once you committed one, the guide shows what to change in it.
+A repository without any workflow has no jobs that could run here. The guide then suggests one that
+fits the repository ([starter workflow](starter-workflow.md)) and opens GitHub with the file filled in.
+You can also choose one of GitHub's own; the guide then shows what to change in it.
 
 ## First run
 
@@ -107,5 +108,3 @@ whether a first job ran. Runs themselves are not saved.
 - [`desktop/core/src/guide.rs`](../desktop/core/src/guide.rs) keeps what is saved.
   [`runs.rs`](../desktop/core/src/runs.rs) follows the latest runs in memory; a job history can build
   on it.
-- `noWorkflow` in [`guide-workflow.ts`](../desktop/src/guide-workflow.ts) is the place for starter
-  workflows (#50).

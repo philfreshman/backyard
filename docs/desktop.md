@@ -31,7 +31,7 @@ Next to each repository the dashboard shows whether its workflows can use this m
 exact problem if they can't ([workflow check](workflow-check.md)). It can also work out the change
 a workflow needs and copy the new file for GitHub's editor ([workflow setup](workflow-setup.md)), or [open the pull request](pull-request.md) if
 you signed in for that. The tokens for it are in the keychain entry `pull-request-tokens` of the same
-service.
+service. For a repository without a workflow it suggests one ([starter workflow](starter-workflow.md)).
 
 ## Online status
 
