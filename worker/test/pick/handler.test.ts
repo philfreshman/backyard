@@ -16,6 +16,7 @@ function setup(overrides: Partial<PickDependencies> = {}) {
   const device = {
     isOnline: vi.fn(async () => true),
     approveRun: vi.fn(async () => {}),
+    runRefused: vi.fn(async () => {}),
   };
   const deps: PickDependencies = {
     verifyToken: vi.fn(async () => ({ runId: 42, repository: "octo/repo", repositoryId: 7 })),
@@ -92,6 +93,41 @@ describe("handlePick", () => {
       reason: "device_offline",
     });
     expect(device.approveRun).not.toHaveBeenCalled();
+  });
+
+  it("tells the linked device why its run goes to GitHub", async () => {
+    const { deps, device } = setup({
+      fetchRun: vi.fn(async () => ({ installationId: 555, run: { ...run, actorId: 2002 } })),
+    });
+
+    await pick(deps);
+
+    expect(device.runRefused).toHaveBeenCalledWith({
+      runId: 42,
+      repository: "octo/repo",
+      reason: "actor_not_owner",
+    });
+  });
+
+  it("doesn't tell the device about a run that isn't the one its token names", async () => {
+    const { deps, device } = setup({
+      fetchRun: vi.fn(async () => ({ installationId: 555, run: { ...run, repositoryId: 8 } })),
+    });
+
+    expect(await (await pick(deps)).json()).toMatchObject({ reason: "run_mismatch" });
+    expect(device.runRefused).not.toHaveBeenCalled();
+  });
+
+  it("answers the same when the device can't be told", async () => {
+    const { deps, device } = setup({
+      fetchRun: vi.fn(async () => ({ installationId: 555, run: { ...run, actorId: 2002 } })),
+    });
+    device.runRefused.mockRejectedValue(new Error("device session is gone"));
+
+    expect(await (await pick(deps)).json()).toEqual({
+      runner: "ubuntu-latest",
+      reason: "actor_not_owner",
+    });
   });
 
   it("falls back when the installation isn't linked", async () => {

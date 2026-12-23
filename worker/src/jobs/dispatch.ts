@@ -55,6 +55,7 @@ export async function dispatchJobEvent(
     runId: event.runId,
     jobId: event.jobId,
     repository,
+    ...(event.conclusion ? { conclusion: event.conclusion } : {}),
   });
   if (!queued) return "status_forwarded";
 

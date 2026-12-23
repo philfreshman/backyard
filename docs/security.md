@@ -128,6 +128,9 @@ All state lives in Durable Objects of the worker.
 |                              | When the device went offline                                                          | Until it is back                     |
 | `RunRecovery` (per run)      | Installation ID, repository, run ID, whether to re-run, progress of cancel and re-run | 24 hours after it finished           |
 
+When a run of a linked repository goes to GitHub instead, the worker tells the linked device the run
+ID, the repository and the reason, and stores none of it. It doesn't say who started the run.
+
 The worker **never stores**: OIDC tokens or installation tokens (used for one request), JIT
 runner configs, your email, repository contents, workflow logs, or secrets. The only login it
 stores is the triggering actor's, which the device needs for its own check. Errors go to the
