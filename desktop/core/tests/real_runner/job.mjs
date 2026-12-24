@@ -44,7 +44,11 @@ const message = {
     ],
   },
   contextData: {
-    github: dictionary({ repository: "octo/live-log-test", run_id: "42", triggering_actor: "octocat" }),
+    github: dictionary({
+      repository: "octo/live-log-test",
+      run_id: "42",
+      triggering_actor: "octocat",
+    }),
   },
   steps: steps.map(({ name, run, if: condition = "success()" }) => ({
     type: "action",
