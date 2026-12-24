@@ -150,6 +150,20 @@ fn a_job_that_the_app_leaves_behind_keeps_what_there_is() {
 }
 
 #[test]
+fn text_that_leaves_the_app_has_none_of_its_secrets_even_while_the_job_runs() {
+    let app = App::new();
+    backyard_core::redact::remember("staple-battery/horses+pin");
+    app.begins(415, NOW);
+    app.prints(415, "got staple-battery/horses+pin");
+
+    let whole = app.archive.text(415).unwrap();
+    let step = app.archive.step_text(415, 0).unwrap();
+
+    assert!(whole.ends_with("\ngot [hidden]\n"), "{whole}");
+    assert_eq!(step, "got [hidden]\n");
+}
+
+#[test]
 fn a_job_without_a_log_leaves_no_file() {
     let app = App::new();
     app.live.begin(415);
