@@ -6,7 +6,7 @@ use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE_NO_PAD
 use base64::Engine;
 use regex::{Captures, Regex};
 use serde::{Deserialize, Deserializer};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::{LazyLock, PoisonError, RwLock};
 
@@ -240,18 +240,26 @@ fn home_spellings(home: &Path) -> impl Iterator<Item = String> {
 
 /// Names and what to write for them.
 pub struct Names {
-    /// The longest first, as it can contain a shorter one.
-    replacements: Vec<(String, String)>,
+    /// By the first byte in lower case, so that a long log with many names doesn't take seconds.
+    /// The longest name first, as it can contain a shorter one.
+    replacements: HashMap<u8, Vec<(String, String)>>,
 }
 
 impl Names {
     pub fn new(replacements: impl IntoIterator<Item = (String, String)>) -> Self {
-        let mut replacements: Vec<_> = replacements
-            .into_iter()
-            .filter(|(name, _)| !name.is_empty())
-            .collect();
-        replacements.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
-        Self { replacements }
+        let mut by_start: HashMap<u8, Vec<_>> = HashMap::new();
+        for (name, replacement) in replacements {
+            if let Some(first) = name.bytes().next() {
+                let same_start = by_start.entry(first.to_ascii_lowercase()).or_default();
+                same_start.push((name, replacement));
+            }
+        }
+        for names in by_start.values_mut() {
+            names.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
+        }
+        Self {
+            replacements: by_start,
+        }
     }
 
     /// Replaces each name where it isn't a part of a longer word. Capital letters don't matter.
@@ -262,8 +270,11 @@ impl Names {
         while let Some(next) = rest.chars().next() {
             let found = self
                 .replacements
-                .iter()
-                .find(|(name, _)| starts_with_word(before, rest, name));
+                .get(&rest.as_bytes()[0].to_ascii_lowercase())
+                .and_then(|names| {
+                    let mut names = names.iter();
+                    names.find(|(name, _)| starts_with_word(before, rest, name))
+                });
             let length = match found {
                 Some((name, replacement)) => {
                     replaced.push_str(replacement);
