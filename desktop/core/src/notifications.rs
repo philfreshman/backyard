@@ -57,7 +57,7 @@ fn has_failed(state: &JobState) -> bool {
 }
 
 fn notification(job: &JobRecord) -> Option<JobNotification> {
-    let ending = ending(&job.state)?;
+    let ending = ending(job)?;
     let name = job
         .name
         .clone()
@@ -69,8 +69,8 @@ fn notification(job: &JobRecord) -> Option<JobNotification> {
     })
 }
 
-fn ending(state: &JobState) -> Option<String> {
-    let conclusion = match state {
+fn ending(job: &JobRecord) -> Option<String> {
+    let conclusion = match &job.state {
         JobState::NotStarted { .. } => return Some("didn't start here".into()),
         JobState::Finished { conclusion } => conclusion.as_deref()?,
         JobState::Preparing | JobState::Running => return None,
@@ -79,6 +79,8 @@ fn ending(state: &JobState) -> Option<String> {
         FAILURE | STARTUP_FAILURE => "failed".into(),
         TIMED_OUT => "timed out".into(),
         "success" => "passed".into(),
+        // Cancelling is how the worker takes a run away from this machine.
+        "cancelled" if job.moved_because.is_some() => "moved to GitHub".into(),
         "cancelled" => "was cancelled".into(),
         other => format!("ended: {}", other.replace('_', " ")),
     })

@@ -1,7 +1,7 @@
 //! Which results of jobs lead to a notification, from the worker's message to the words.
 
 use backyard_core::connection::{
-    JobAction, JobAssignment, JobDetails, JobOutcome, JobStatus, WorkerEvent,
+    JobAction, JobAssignment, JobDetails, JobOutcome, JobStatus, RunRefusal, WorkerEvent,
 };
 use backyard_core::history::JobHistory;
 use backyard_core::notifications::{self, JobNotification, RESULT_IS_NEWS_MS};
@@ -57,6 +57,11 @@ impl Machine {
         self.history.on_event(&WorkerEvent::JobStatus(status), NOW);
     }
 
+    fn went_to_github(&self, refusal: RunRefusal) {
+        self.history
+            .on_event(&WorkerEvent::RunRefused(refusal), NOW);
+    }
+
     fn due(&self) -> Vec<JobNotification> {
         notifications::due(&self.history, &self.settings, NOW)
     }
@@ -92,6 +97,27 @@ fn result(job_id: u64, conclusion: Option<&str>) -> JobStatus {
         completed_at: Some(NOW),
         delivery: None,
         details: JobDetails::default(),
+    }
+}
+
+fn refusal(run_id: u64) -> RunRefusal {
+    RunRefusal {
+        run_id,
+        repository: REPOSITORY.into(),
+        reason: "device_offline".into(),
+        run_attempt: Some(1),
+        refused_at: Some(NOW),
+        ..RunRefusal::default()
+    }
+}
+
+/// The run of the jobs here, which the worker started again on GitHub.
+fn moved() -> RunRefusal {
+    RunRefusal {
+        reason: "device_lost".into(),
+        run_attempt: Some(2),
+        moved_from: Some(1),
+        ..refusal(1)
     }
 }
 
@@ -295,4 +321,71 @@ fn old_results_that_arrive_late_send_none() {
 
     let jobs: Vec<_> = machine.due().iter().map(|due| due.job_id).collect();
     assert_eq!(jobs, [11]);
+}
+
+#[test]
+fn runs_that_went_to_github_send_none() {
+    // As many as the worker can keep for a machine that was off.
+    const KEPT_BY_THE_WORKER: u64 = 150;
+    let mut machine = Machine::running(&[10]);
+    machine
+        .settings
+        .set_notifications(REPOSITORY, NotifyWhen::Always);
+
+    for run_id in 2..2 + KEPT_BY_THE_WORKER {
+        machine.went_to_github(refusal(run_id));
+    }
+    assert_eq!(machine.due(), []);
+
+    machine.github_says(10, "failure");
+    assert_eq!(machine.titles(), ["test failed"]);
+}
+
+#[test]
+fn a_job_that_was_cancelled_to_move_it_hasnt_failed() {
+    let machine = Machine::running(&[10]);
+
+    machine.github_says(10, "cancelled");
+    machine.went_to_github(moved());
+
+    assert_eq!(machine.due(), []);
+}
+
+#[test]
+fn tells_once_that_a_job_was_moved_if_the_user_wants_that() {
+    let mut machine = Machine::running(&[10]);
+    machine
+        .settings
+        .set_notifications(REPOSITORY, NotifyWhen::Always);
+
+    machine.went_to_github(moved());
+    assert_eq!(machine.due(), []);
+    machine.github_says(10, "cancelled");
+
+    assert_eq!(machine.titles(), ["test moved to GitHub"]);
+    assert_eq!(machine.due(), []);
+}
+
+#[test]
+fn why_a_job_was_cancelled_can_come_too_late_for_its_notification() {
+    let mut machine = Machine::running(&[10]);
+    machine
+        .settings
+        .set_notifications(REPOSITORY, NotifyWhen::Always);
+
+    machine.github_says(10, "cancelled");
+    assert_eq!(machine.titles(), ["test was cancelled"]);
+    machine.went_to_github(moved());
+
+    assert_eq!(machine.due(), []);
+}
+
+#[test]
+fn a_job_that_failed_before_its_run_was_moved_still_counts_as_failed() {
+    let machine = Machine::running(&[10]);
+
+    machine.went_to_github(moved());
+    machine.github_says(10, "failure");
+
+    assert_eq!(machine.titles(), ["test failed"]);
 }
