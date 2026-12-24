@@ -329,7 +329,10 @@ mod tests {
         let log = transcript(vec![step(
             "Print correct-horse/batteries+pin",
             Succeeded,
-            &["env: correct-horse/batteries+pin", "password=of-the-user"],
+            &[
+                "env: correct-horse/batteries+pin",
+                "see https://example.test/page?of=the-user",
+            ],
         )]);
 
         logs.save(415, log).unwrap();
@@ -339,7 +342,10 @@ mod tests {
         let saved = logs.read(415).unwrap().unwrap();
         assert_eq!(saved.steps[0].lines[0], line("env: [hidden]"));
         // What only looks like a secret is part of the log, as on GitHub.
-        assert_eq!(saved.steps[0].lines[1], line("password=of-the-user"));
+        assert_eq!(
+            saved.steps[0].lines[1],
+            line("see https://example.test/page?of=the-user")
+        );
     }
 
     #[test]
