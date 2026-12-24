@@ -123,11 +123,14 @@ impl JobHistory {
         });
     }
 
-    /// Each repository once, also one that was unlinked since.
+    /// Each repository once, also one that was unlinked since or that no job here is from. A
+    /// problem report hides the names it finds here.
     pub fn repositories(&self) -> Vec<String> {
         let state = self.state.lock().unwrap();
-        let names = state.saved.jobs.iter().map(|job| job.repository.clone());
-        names.collect::<BTreeSet<_>>().into_iter().collect()
+        let of_jobs = state.saved.jobs.iter().map(|job| &job.repository);
+        let of_runs = state.saved.github_runs.iter().map(|run| &run.repository);
+        let names: BTreeSet<_> = of_jobs.chain(of_runs).cloned().collect();
+        names.into_iter().collect()
     }
 
     pub fn view(&self, now: u64) -> HistoryView {
