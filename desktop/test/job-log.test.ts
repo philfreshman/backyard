@@ -183,6 +183,14 @@ describe("the way to a log", () => {
 });
 
 describe("the steps", () => {
+  it("can't turn the text around them with their names", async () => {
+    logs.start("Build \u202etset").state = "failed";
+    await openLog();
+
+    expect(steps()).toEqual([expect.stringMatching(/^Build tset Failed/)]);
+    expect(text(root.querySelector('.job-log-pane [role="status"]'))).toBe("Build tset · Failed");
+  });
+
   it("have their states and times", async () => {
     Object.assign(logs.start("Build"), { state: "failed", endedAt: Date.now() + 65_000 });
     Object.assign(logs.start("Skip"), { state: "skipped", endedAt: Date.now() });
