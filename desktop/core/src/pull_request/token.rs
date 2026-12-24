@@ -1,6 +1,7 @@
 //! The user's GitHub tokens: how they are kept, and that they don't leak.
 
 use crate::device_key::{KeyError, SecretStore};
+use crate::redact;
 use serde::{Deserialize, Serialize, Serializer};
 use std::fmt;
 
@@ -17,7 +18,7 @@ pub trait TokenStore: SecretStore + Send + Sync {
 /// A secret text. It can't be printed or sent to the window by accident.
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(transparent)]
-pub struct Token(String);
+pub struct Token(#[serde(deserialize_with = "redact::remembered")] String);
 
 impl Token {
     pub fn expose(&self) -> &str {
@@ -100,5 +101,18 @@ mod tests {
         let printed = format!("{tokens:?} {:?}", Some(&tokens.access));
 
         assert!(!printed.contains("ticket"), "{printed}");
+    }
+
+    #[test]
+    fn a_token_can_be_told_from_other_text_once_the_app_has_it() {
+        serde_json::from_value::<GrantedTokens>(serde_json::json!({
+            "access_token": "red ticket", "refresh_token": "white ticket"
+        }))
+        .unwrap();
+
+        assert_eq!(
+            crate::redact::without_secrets("sent red ticket, then white ticket"),
+            "sent [hidden], then [hidden]"
+        );
     }
 }
