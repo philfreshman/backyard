@@ -16,6 +16,8 @@ const HOME: &str = "~";
 
 /// A shorter one would also be found in the middle of ordinary words.
 const SHORTEST_SECRET: usize = 6;
+/// In bytes. A shorter one is a corrupt entry of the keychain.
+const SHORTEST_KEY: usize = 16;
 /// Each job brings a credential that works only once, so the old ones can be forgotten.
 const REMEMBERED: usize = 100;
 /// Text without a space of at least this length is a secret rather than a name if it mixes
@@ -53,6 +55,9 @@ pub fn remember(secret: &str) {
 
 /// Like [`remember`], for a key made of bytes, however it is written.
 pub fn remember_key(key: &[u8]) {
+    if key.len() < SHORTEST_KEY {
+        return;
+    }
     let hex: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
     let spellings = [
         // With the padding first, or the padding would stay.
@@ -313,6 +318,7 @@ mod tests {
     fn an_empty_or_tiny_secret_does_not_blank_the_text() {
         remember("");
         remember("a");
+        remember_key(&[]);
 
         assert_eq!(without_secrets("a plain text"), "a plain text");
     }
