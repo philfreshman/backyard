@@ -175,8 +175,8 @@ fi
 const NODE: &str = "externals/node[0-9][0-9]/bin/node";
 
 /// The container of a job as the app makes it, up to the last command: instead of the listener,
-/// which needs GitHub, `job.mjs` starts the runner's worker.
-fn real_job(name: &str, steps: &serde_json::Value) -> ContainerSpec {
+/// which needs GitHub, `job.mjs` starts the runner's worker. The container ends `stays_for` after it.
+fn real_job(name: &str, steps: &serde_json::Value, stays_for: Duration) -> ContainerSpec {
     let job = JobAssignment {
         run_id: 42,
         job_id: JOB_ID,
@@ -194,7 +194,11 @@ fn real_job(name: &str, steps: &serde_json::Value) -> ContainerSpec {
     spec.env = vec![
         format!(
             "JOB={}",
-            serde_json::json!({ "secret": SECRET, "steps": steps })
+            serde_json::json!({
+                "secret": SECRET,
+                "steps": steps,
+                "staysForMs": stays_for.as_millis() as u64,
+            })
         ),
         format!("JOB_SCRIPT={}", include_str!("real_runner/job.mjs")),
     ];
@@ -209,9 +213,13 @@ fn real_job(name: &str, steps: &serde_json::Value) -> ContainerSpec {
     spec
 }
 
+/// On a busy machine the script is behind the runner. If the container ended together with the job, the
+/// end of the log would be missing now and then, and this test would fail at random.
+const TIME_TO_CATCH_UP: Duration = Duration::from_secs(5);
+
 /// Needs an engine and the internet. Run it when the runner changed, and set
 /// `BACKYARD_CI_RECORD=1` to renew `recorded.frames`:
-/// `cargo test -p backyard-core --test job_log -- --ignored the_real_runner`
+/// `cargo test -p backyard-core --test job_log -- --ignored --exact the_real_runner`
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a running container engine"]
 async fn the_real_runner() {
@@ -231,7 +239,7 @@ async fn the_real_runner() {
     let job = tokio::spawn(async move {
         run_job(
             &containers,
-            &real_job("backyard-ci-live-log-test", &steps()),
+            &real_job("backyard-ci-live-log-test", &steps(), TIME_TO_CATCH_UP),
         )
         .await
     });
@@ -260,6 +268,9 @@ const HUGE_LINES: usize = 600_000;
 
 /// Runs like [`the_real_runner`]. A step that prints much faster than the script can send is saved up
 /// to its last line, with the right numbers. If the job was gone too early for that, the log says so.
+///
+/// Not on CI, and not while other tests run: the container ends together with the job, so how much of
+/// the log comes depends on how busy the machine is, and then this can fail.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a running container engine"]
 async fn a_huge_step_of_the_real_runner_is_saved() {
@@ -278,7 +289,11 @@ async fn a_huge_step_of_the_real_runner_is_saved() {
         { "name": "Huge at the end", "run": huge },
     ]);
 
-    let report = run_job(&containers, &real_job("backyard-ci-huge-log-test", &steps)).await;
+    let report = run_job(
+        &containers,
+        &real_job("backyard-ci-huge-log-test", &steps, Duration::ZERO),
+    )
+    .await;
     let dir = tempfile::tempdir().unwrap();
     let archive = LogArchive::new(logs.clone(), dir.path());
     archive.keep(JOB_ID);

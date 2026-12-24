@@ -1,8 +1,6 @@
 //! The container engine for the tests that are ignored because they "need a running container
-//! engine". CI runs all of them, see `.github/workflows/ci.yml`. On your machine they use the same
-//! engine as the app:
-//!
-//! `cargo test -p backyard-core -- --ignored real_engine`
+//! engine". CI runs them, and `.github/workflows/ci.yml` names the few that it leaves out. On your
+//! machine they use the same engine as the app: `cargo test -p backyard-core -- --ignored real_engine`
 
 use backyard_core::engine::{
     detect, socket_exists, status, DetectedEngine, EngineChoice, EngineHealth, Platform,

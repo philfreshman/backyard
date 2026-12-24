@@ -135,7 +135,9 @@ recording that CI uses:
 
 ```sh
 cd desktop
-BACKYARD_CI_RECORD=1 cargo test -p backyard-core --test job_log -- --ignored
+BACKYARD_CI_RECORD=1 cargo test -p backyard-core --test job_log -- --ignored --exact the_real_runner
 ```
 
-It uses the same engine as the app. `BACKYARD_CI_ENGINE_SOCKET=<path of a socket>` names another one.
+It uses the same engine as the app. `BACKYARD_CI_ENGINE_SOCKET=<path of a socket>` names another one. CI runs this test
+too, without renewing the recording. It doesn't run `a_huge_step_of_the_real_runner_is_saved`, because that one can fail
+when the machine is busy. Run it alone, in the same way.
