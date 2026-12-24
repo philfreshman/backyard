@@ -276,9 +276,12 @@ Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
 - In the folder `logs` there, the [logs of the jobs](live-log.md#saved-logs), one file per job, for 14 days or as long as
   you choose, and at most 500 MB. **Settings › Saved logs** deletes all of them at once. They have what the steps
   printed, with secrets as `***` where the runner has replaced them. Backyard also takes out the secrets that only the app
-  knows, such as its own tokens. Nothing else is taken out, not even what looks like a secret, because that would
+  knows, such as its own tokens and the runner credential, also if a step prints them in several lines. A few characters at
+  the ends of one can stay. Nothing else is taken out, not even what looks like a secret, because that would
   damage logs. Only your user can read the files, and they aren't encrypted. Backups of your home folder
-  contain them.
+  contain them, also after the app has deleted them.
+- A log that you **export** goes through the same filter. The file is where you save it, only your user can read it, and
+  the app never deletes it.
 - [Notifications](desktop.md#notifications) are handed to your operating system, which can show them on a locked
   screen and keeps them in its notification center. They have the job's name, how it ended and the repository,
   never anything from a log. Nothing is sent over the network for them.
