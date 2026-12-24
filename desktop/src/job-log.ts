@@ -1,9 +1,10 @@
-import type { GuideApi, JobLog, JobLogApi, LogStep } from "./api";
+import type { GuideApi, JobLog, JobLogApi, LogPlace, LogStep } from "./api";
 import { element } from "./dom";
 import { actionButton, paragraph } from "./guide-parts";
 import type { HistoryRow } from "./job-history-rows";
 import {
   logNote,
+  missingLinesText,
   newLinesText,
   noLinesText,
   STATE_GROUPS,
@@ -11,6 +12,7 @@ import {
   stepName,
   stepTime,
 } from "./job-log-texts";
+import { LogSearch } from "./log-search";
 import { LogView } from "./log-view";
 import { Poller } from "./polling";
 
@@ -18,7 +20,12 @@ type LogPageApi = JobLogApi & Pick<GuideApi, "openOnGithub">;
 
 const POLL_MS = 1000;
 
+/** So many lines before a line that the user is led to come with it. */
+const LINES_BEFORE = 1000;
+
 const SECRETS_NOTE = "Secrets show as ***, hidden by the runner in the same way as on GitHub.";
+const KEPT_NOTE =
+  "Backyard keeps logs only on this machine. Settings › Saved logs says for how long.";
 
 /** Shows the steps of a job and the log of one of them, while the job runs and for a while after. */
 export class JobLogPage {
@@ -35,7 +42,13 @@ export class JobLogPage {
   private readonly newLines = element("span", "hint");
   private readonly earlier = actionButton("Show earlier lines", () => void this.showEarlier());
   private readonly follow = actionButton("Follow the log", () => this.followAgain());
+  private readonly missing = paragraph("", "hint");
+  private readonly later = actionButton("Show later lines", () => void this.showLater());
+  private readonly exportButton = actionButton("Export all steps", () => void this.export());
+  /** What became of copying or exporting. */
+  private readonly outcome = paragraph("", "hint");
   private readonly view = new LogView(() => this.onFollow());
+  private readonly search: LogSearch;
   private readonly poller = new Poller(() => this.refresh(), { delays: [POLL_MS] });
   private stepViews: StepView[] = [];
   private row: HistoryRow | undefined;
@@ -50,6 +63,9 @@ export class JobLogPage {
   private oldest = 0;
   /** Where the log ended when the user stopped following it. */
   private seenEnd = 0;
+  /** Counts the ways to a line, so that only the last one ends there. */
+  private jumps = 0;
+  private isExporting = false;
 
   constructor(
     private readonly api: LogPageApi,
@@ -63,8 +79,16 @@ export class JobLogPage {
     this.title.tabIndex = -1;
     // Says so when the log goes on to the next step.
     this.stepTitle.setAttribute("role", "status");
-    this.panes.append(this.steps, this.logPane());
-    this.element.append(this.header(), this.error, this.note, this.panes);
+    this.outcome.setAttribute("role", "status");
+    this.search = new LogSearch(api, {
+      shownStep: () => this.shownStep,
+      goTo: (place) => this.goToLine(place),
+      mark: (pattern) => this.view.mark(pattern),
+      showError: (failure) => this.showError(failure),
+    });
+    this.panes.append(this.search.element, this.steps, this.logPane());
+    this.element.append(this.header(), this.error, this.outcome, this.note, this.panes);
+    document.addEventListener("keydown", (event) => this.onKey(event));
   }
 
   /** Opens the log of the job in this row. */
@@ -76,10 +100,13 @@ export class JobLogPage {
     this.steps.replaceChildren();
     this.error.hidden = true;
     this.note.hidden = true;
-    this.panes.hidden = true;
+    this.showPanes(false);
     this.view.clear("Log");
     this.goesOn = true;
     this.view.follow();
+    this.jumps += 1;
+    this.outcome.textContent = "";
+    this.search.open(jobId);
     this.showRow(row, Date.now());
     this.title.focus();
   }
@@ -113,13 +140,19 @@ export class JobLogPage {
     }
   }
 
+  private showPanes(isThere: boolean): void {
+    this.panes.hidden = !isThere;
+    this.exportButton.hidden = !isThere;
+  }
+
   private async show(log: JobLog): Promise<void> {
+    const mayHaveChanged = this.log?.state !== "ended";
     this.log = log;
     this.error.hidden = true;
     const note = logNote(log);
     this.note.textContent = note;
     this.note.hidden = note === "";
-    this.panes.hidden = log.steps.length === 0;
+    this.showPanes(log.steps.length > 0);
     if (log.shown) {
       if (this.shownStep === null) this.changeStep(log.shown.step);
       this.oldest = log.shown.oldest;
@@ -128,6 +161,7 @@ export class JobLogPage {
       if (step) this.view.explainEmpty(noLinesText(step));
     }
     this.draw();
+    if (mayHaveChanged) void this.search.refresh();
     const isElsewhere = log.current !== null && log.current !== this.shownStep;
     if (this.isFollowing && isElsewhere) return this.goTo(log.current);
     if (log.state === "ended") this.poller.setActive(false);
@@ -160,8 +194,37 @@ export class JobLogPage {
   private choose(step: number): void {
     this.goesOn = step === this.log?.current;
     this.view.follow();
-    if (step === this.shownStep) this.draw();
+    if (step === this.shownStep && !this.view.hasLater) this.draw();
     else void this.goTo(step);
+  }
+
+  /** Leads the user to a line, also in another step or before the lines that are here. */
+  private async goToLine({ step, line }: LogPlace): Promise<void> {
+    this.jumps += 1;
+    const jump = this.jumps;
+    this.goesOn = false;
+    this.view.stopFollowing();
+    if (step !== this.shownStep) await this.goTo(step);
+    if (jump !== this.jumps) return;
+    if (!this.view.has(line)) {
+      const from = Math.max(0, line - LINES_BEFORE);
+      const part = await this.api.logLinesFrom(this.jobId, step, from);
+      if (jump !== this.jumps || step !== this.shownStep) return;
+      this.oldest = part.oldest;
+      this.view.showPart(part);
+    }
+    this.view.reveal(line);
+    this.seenEnd = this.view.end;
+    this.draw();
+  }
+
+  /** The browser's own search doesn't know the lines that aren't here. */
+  private onKey(event: KeyboardEvent): void {
+    const hasModifier = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey;
+    if (!hasModifier || event.key.toLowerCase() !== "f") return;
+    if (!this.panes.isConnected || this.panes.closest("[hidden]")) return;
+    event.preventDefault();
+    this.search.focus();
   }
 
   private followAgain(): void {
@@ -199,6 +262,53 @@ export class JobLogPage {
     if (this.earlier.hidden) this.view.element.focus();
   }
 
+  private async showLater(): Promise<void> {
+    const [jobId, step, from] = [this.jobId, this.shownStep, this.view.next];
+    if (step === null || from === null) return;
+    try {
+      const part = await this.api.logLinesFrom(jobId, step, from);
+      if (jobId !== this.jobId || step !== this.shownStep) return;
+      this.view.showLater(part);
+    } catch (failure) {
+      this.showError(failure);
+    }
+    this.draw();
+    if (this.later.hidden) this.view.element.focus();
+  }
+
+  private async copyStep(): Promise<void> {
+    const [step, shown] = [this.shownStep, this.shown()];
+    if (step === null || !shown) return;
+    await this.attempt(async () => {
+      await this.api.copyLogStep(this.jobId, step);
+      return `Copied the step ${stepName(shown)}.`;
+    });
+  }
+
+  private async export(): Promise<void> {
+    // The window for saving doesn't block this one on every system.
+    if (this.isExporting) return;
+    this.isExporting = true;
+    await this.attempt(async () => {
+      const file = await this.api.exportLog(this.jobId);
+      return file === null ? "" : `Saved all steps as ${file}.`;
+    });
+    this.isExporting = false;
+  }
+
+  /** Does something with the log and says how it went, unless another log is open by then. */
+  private async attempt(action: () => Promise<string>): Promise<void> {
+    const { jobId } = this;
+    this.error.hidden = true;
+    this.outcome.textContent = "";
+    try {
+      const outcome = await action();
+      if (jobId === this.jobId) this.outcome.textContent = outcome;
+    } catch (failure) {
+      if (jobId === this.jobId) this.showError(failure);
+    }
+  }
+
   private showError(failure: unknown): void {
     this.error.textContent = String(failure);
     this.error.hidden = false;
@@ -212,6 +322,9 @@ export class JobLogPage {
     // Screen readers read it out whenever it is set.
     if (this.stepTitle.textContent !== title) this.stepTitle.textContent = title;
     this.earlier.hidden = this.view.isEmpty || this.view.begin <= this.oldest;
+    this.missing.textContent = missingLinesText(this.oldest);
+    this.missing.hidden = this.missing.textContent === "";
+    this.later.hidden = !this.view.hasLater;
     const isOver = this.log?.state === "ended";
     this.follow.hidden = this.isFollowing || isOver;
     this.newLines.textContent = this.view.isFollowing
@@ -239,10 +352,12 @@ export class JobLogPage {
     state.append(this.result, " ", this.time);
     text.append(this.title, this.origin, state);
     const header = element("header", "");
-    header.append(
-      text,
+    const actions = element("div", "actions");
+    actions.append(
+      this.exportButton,
       actionButton("Open on GitHub", () => this.openOnGithub()),
     );
+    header.append(text, actions);
     const top = element("div", "job-log-top");
     top.append(
       actionButton("All runs", () => this.onBack()),
@@ -253,9 +368,16 @@ export class JobLogPage {
 
   private logPane(): HTMLElement {
     const top = element("div", "job-log-bar");
-    top.append(this.stepTitle, this.newLines, this.follow, this.earlier);
+    const copy = actionButton("Copy this step", () => void this.copyStep());
+    top.append(this.stepTitle, this.newLines, this.follow, this.earlier, copy);
     const pane = element("section", "job-log-pane");
-    pane.append(top, this.view.element, paragraph(SECRETS_NOTE, "hint"));
+    pane.append(
+      top,
+      this.missing,
+      this.view.element,
+      this.later,
+      paragraph(`${SECRETS_NOTE} ${KEPT_NOTE}`, "hint"),
+    );
     return pane;
   }
 

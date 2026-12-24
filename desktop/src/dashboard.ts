@@ -9,6 +9,7 @@ import type {
   LinkedInstallation,
   NotificationApi,
   ProblemReportApi,
+  SavedLogsApi,
   UpdateApi,
 } from "./api";
 import { element, required } from "./dom";
@@ -17,6 +18,7 @@ import { JobHistoryPage } from "./job-history";
 import { NotificationSettingsCard } from "./notification-settings";
 import { ProblemReportCard } from "./problem-report";
 import { PullRequestSettings } from "./pull-request-settings";
+import { SavedLogsCard } from "./saved-logs-settings";
 import { mountEngineSettings } from "./settings";
 import { statusLabel } from "./status";
 import { followUpdates } from "./updates";
@@ -32,7 +34,8 @@ export async function mountDashboard(
     JobHistoryApi &
     JobLogApi &
     NotificationApi &
-    ProblemReportApi,
+    ProblemReportApi &
+    SavedLogsApi,
 ): Promise<void> {
   const [initial, guideSnapshot] = await Promise.all([
     api.dashboard(),
@@ -106,9 +109,11 @@ export async function mountDashboard(
     api,
     () => currentLinks.flatMap(({ repositories }) => repositories),
   );
+  const savedLogs = new SavedLogsCard(required(root, "[data-saved-logs]"), api);
   const navigation = new Navigation(root, (page) => {
     history.setShown(page === "runs");
     notifications.setShown(page === "settings");
+    savedLogs.setShown(page === "settings");
     guide?.setShown(page === "guide");
     if (page === "settings") {
       loadSettings(root, api);
@@ -218,6 +223,7 @@ function layout(deviceId: string): DocumentFragment {
       <section class="card" data-updates hidden></section>
       <div data-settings></div>
       <section class="card" data-notifications></section>
+      <section class="card" data-saved-logs></section>
       <section class="card" data-pull-requests hidden></section>
       <section class="card" data-problem-report></section>
     </main>`;

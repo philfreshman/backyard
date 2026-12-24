@@ -1,5 +1,6 @@
-import type { LogLine, LogLines } from "./api";
+import type { LogLine, LogLines, LogPart } from "./api";
 import { element } from "./dom";
+import { markPieces } from "./log-marks";
 import { readLine } from "./log-text";
 
 /** So many lines at once keep the window quick. The oldest go first, and can be asked for again. */
@@ -25,6 +26,14 @@ export class LogView {
   private knownEnd = 0;
   private follows = true;
   private lastTop = 0;
+  /** The user was led to lines before the end, so the end of the box isn't the end of the log. */
+  private isExcerpt = false;
+  /** What to mark in the lines. */
+  private pattern: RegExp | null = null;
+  /** The number of the line that the view points at. */
+  private revealed: number | undefined;
+  /** What the program printed in each line that is here. */
+  private readonly printed = new WeakMap<Element, LogLine>();
 
   constructor(private readonly onFollow: () => void) {
     this.element.setAttribute("role", "region");
@@ -57,8 +66,14 @@ export class LogView {
     return this.count + this.newestCount === 0;
   }
 
+  /** Whether there are lines after the ones that are here. */
+  get hasLater(): boolean {
+    return this.first + this.count + this.newestCount < this.knownEnd;
+  }
+
   /** Makes room for another log. */
   clear(label: string): void {
+    this.revealed = undefined;
     this.element.setAttribute("aria-label", label);
     this.reset(0);
     this.showNewest([]);
@@ -84,6 +99,7 @@ export class LogView {
     if (first !== this.next) this.reset(first);
     this.append(lines);
     this.showNewest(newest);
+    this.isExcerpt &&= this.hasLater;
     if (this.follows) this.forgetOldest();
     if (this.follows || isNew) this.scrollToEnd();
   }
@@ -97,12 +113,70 @@ export class LogView {
   showEarlier({ first, lines }: LogLines): void {
     if (first + lines.length !== this.first) return;
     const { scrollHeight, scrollTop } = this.element;
-    const blocks = toBlocks(first, lines);
+    const blocks = this.toBlocks(first, lines);
     this.element.prepend(...blocks);
     this.blocks.unshift(...blocks);
     this.first = first;
     this.count += lines.length;
     this.scrollTo(scrollTop + this.element.scrollHeight - scrollHeight);
+  }
+
+  /** Shows lines from the middle of a log in place of those that are here. */
+  showPart(part: LogPart): void {
+    this.reset(part.first);
+    this.showLater(part);
+    this.isExcerpt = this.hasLater;
+  }
+
+  /** Puts the lines after the last one that is here below it. */
+  showLater({ first, end, lines }: LogPart): void {
+    if (first !== this.first + this.count) return;
+    this.append(lines);
+    this.showNewest([]);
+    this.knownEnd = Math.max(this.knownEnd, end);
+    this.isExcerpt &&= this.hasLater;
+  }
+
+  /** Marks what the pattern finds in all lines, also in those that are still to come. The view no
+   * longer points at the line it led to before. */
+  mark(pattern: RegExp | null): void {
+    this.pattern = pattern;
+    this.pointAt(undefined);
+    for (const node of this.element.querySelectorAll<HTMLElement>(".log-line")) {
+      const line = this.printed.get(node);
+      const isMarked = node.querySelector("mark") !== null;
+      const hasHit = pattern !== null && (node.textContent ?? "").search(pattern) !== -1;
+      if (line && (isMarked || hasHit)) this.write(node, line);
+    }
+  }
+
+  has(number: number): boolean {
+    return this.lineNode(number) !== null;
+  }
+
+  /** Points at a line and brings it into view. */
+  reveal(number: number): void {
+    this.setFollowing(false);
+    this.pointAt(number);
+    const node = this.lineNode(number);
+    if (!node) return;
+    const [line, box] = [node.getBoundingClientRect(), this.element.getBoundingClientRect()];
+    const margin = (this.element.clientHeight - line.height) / 2;
+    this.scrollTo(this.element.scrollTop + line.top - box.top - margin);
+    // In a small window the steps are above the log, and can push it out of sight.
+    this.element.scrollIntoView({ block: "nearest" });
+  }
+
+  private pointAt(number: number | undefined): void {
+    if (this.revealed !== undefined) {
+      this.lineNode(this.revealed)?.removeAttribute("aria-current");
+    }
+    this.revealed = number;
+    if (number !== undefined) this.lineNode(number)?.setAttribute("aria-current", "true");
+  }
+
+  private lineNode(number: number): Element | null {
+    return this.element.querySelector(`[data-line="${number + 1}"]`);
   }
 
   follow(): void {
@@ -124,8 +198,11 @@ export class LogView {
     const { scrollTop, scrollHeight, clientHeight } = this.element;
     const isAtEnd = scrollHeight - scrollTop - clientHeight <= END_TOLERANCE;
     const isUp = scrollTop < this.lastTop;
+    const isRevealed = this.revealed !== undefined && scrollTop === this.lastTop;
     this.lastTop = scrollTop;
-    if (isAtEnd) this.setFollowing(true);
+    // The browser also tells of the scrolling to a line that the user was led to.
+    if (isRevealed) return;
+    if (isAtEnd && !this.isExcerpt) this.setFollowing(true);
     else if (isUp) this.setFollowing(false);
   }
 
@@ -144,14 +221,15 @@ export class LogView {
     this.blocks = [];
     this.first = first;
     this.count = 0;
+    this.isExcerpt = false;
   }
 
   private append(lines: LogLine[]): void {
     const last = this.blocks.at(-1);
     const room = last ? BLOCK_LINES - last.childElementCount : 0;
     const next = this.first + this.count;
-    last?.append(...lines.slice(0, room).map((line, index) => lineElement(next + index, line)));
-    const blocks = toBlocks(next + room, lines.slice(room));
+    last?.append(...this.toLines(next, lines.slice(0, room)));
+    const blocks = this.toBlocks(next + room, lines.slice(room));
     this.newest.before(...blocks);
     this.blocks.push(...blocks);
     this.count += lines.length;
@@ -160,7 +238,7 @@ export class LogView {
   private showNewest(lines: LogLine[]): void {
     this.newestCount = lines.length;
     const next = this.first + this.count;
-    this.newest.replaceChildren(...lines.map((line, index) => lineElement(next + index, line)));
+    this.newest.replaceChildren(...this.toLines(next, lines));
   }
 
   private forgetOldest(): void {
@@ -172,27 +250,38 @@ export class LogView {
       this.count -= block.childElementCount;
     }
   }
-}
-
-function toBlocks(first: number, lines: LogLine[]): HTMLElement[] {
-  const blocks: HTMLElement[] = [];
-  for (let begin = 0; begin < lines.length; begin += BLOCK_LINES) {
-    const block = element("div", "log-block");
-    const part = lines.slice(begin, begin + BLOCK_LINES);
-    block.append(...part.map((line, index) => lineElement(first + begin + index, line)));
-    blocks.push(block);
+  private toBlocks(first: number, lines: LogLine[]): HTMLElement[] {
+    const blocks: HTMLElement[] = [];
+    for (let begin = 0; begin < lines.length; begin += BLOCK_LINES) {
+      const block = element("div", "log-block");
+      block.append(...this.toLines(first + begin, lines.slice(begin, begin + BLOCK_LINES)));
+      blocks.push(block);
+    }
+    return blocks;
   }
-  return blocks;
-}
 
-function lineElement(number: number, line: LogLine): HTMLElement {
-  const { kind, pieces } = readLine(line.text);
-  const node = element("div", "log-line");
-  node.dataset.kind = kind;
-  // Shown by the style sheet, so that copied text is free of the numbers.
-  node.dataset.line = String(number + 1);
-  for (const { text, style } of pieces) {
-    node.append(style ? element("span", style, text) : text);
+  private toLines(first: number, lines: LogLine[]): HTMLElement[] {
+    return lines.map((line, index) => this.toLine(first + index, line));
   }
-  return node;
+
+  private toLine(number: number, line: LogLine): HTMLElement {
+    const node = element("div", "log-line");
+    // Shown by the style sheet, so that copied text is free of the numbers.
+    node.dataset.line = String(number + 1);
+    if (number === this.revealed) node.setAttribute("aria-current", "true");
+    this.printed.set(node, line);
+    this.write(node, line);
+    return node;
+  }
+
+  private write(node: HTMLElement, line: LogLine): void {
+    const { kind, pieces } = readLine(line.text);
+    node.dataset.kind = kind;
+    node.replaceChildren(
+      ...markPieces(pieces, this.pattern).map(({ text, style, isHit }) => {
+        if (isHit) return element("mark", style, text);
+        return style ? element("span", style, text) : text;
+      }),
+    );
+  }
 }
