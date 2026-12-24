@@ -148,7 +148,11 @@ impl Shape {
     }
 }
 
-static SHAPES: LazyLock<[Shape; 10]> = LazyLock::new(|| {
+/// What a value is called that must not be shown.
+const SECRET_NAMES: &str = "(?:token|secret|passwo?r?d|passphrase|credential|jit[_-]?config|\
+    api[_-]?key|private[_-]?key|signature|nonce)";
+
+static SHAPES: LazyLock<[Shape; 12]> = LazyLock::new(|| {
     [
         // A private key in a file.
         Shape::new(
@@ -160,8 +164,8 @@ static SHAPES: LazyLock<[Shape; 10]> = LazyLock::new(|| {
             r#"([a-zA-Z][\w+.-]*://[^\s?"'<>]+)\?[^\s"'<>]+"#,
             "$1?[hidden]",
         ),
-        // A user name and password in an address.
-        Shape::new(r#"(://)[^\s/@"']+@"#, "$1[hidden]@"),
+        // A user name and password in an address. The password can have an @ as well.
+        Shape::new(r#"(://)[^\s/"']+@"#, "$1[hidden]@"),
         // Tokens of GitHub, Docker Hub and GitLab.
         Shape::new(
             r"\b(?:gh[a-z]_|github_pat_|dckr_pat_|glpat-)[\w.-]*[\w-]",
@@ -171,15 +175,23 @@ static SHAPES: LazyLock<[Shape; 10]> = LazyLock::new(|| {
         Shape::new(r"\b(?:eyI|eyJ|ewog|ewoJ|ew0K)[\w+/=.-]{8,}", HIDDEN),
         // A key as a list of its bytes.
         Shape::new(r"\[?(?:\d{1,3}\s*,\s*){15,}\d{1,3}\]?", HIDDEN),
-        // A value that is called a secret.
+        // A value that is called a secret, in quotes and so with spaces and commas.
         Shape::new(
-            r#"(?i)(authorization[\\"']*\s*[=:]\s*[\\"']*)(?:(?:bearer|basic)\s+)?[^\s"'\\,;&}]+"#,
+            &format!(
+                r#"(?i)((?:authorization|{SECRET_NAMES}[\w-]*)[\\"']*\s*[=:]\s*\\*")[^"\\\n]+"#
+            ),
+            "$1[hidden]",
+        ),
+        // The same without quotes.
+        Shape::new(
+            r#"(?i)(authorization[\\"']*\s*[=:]\s*[\\"']*)(?:(?:bearer|basic|token)\s+)?[^\s"'\\,;&}]+"#,
             "$1[hidden]",
         ),
         Shape::new(
-            r#"(?i)((?:token|secret|passwo?r?d|credential|jit[_-]?config|api[_-]?key|private[_-]?key|signature|nonce)[\w-]*[\\"']*\s*[=:]\s*[\\"']*)[^\s"'\\,;&}]+"#,
+            &format!(r#"(?i)({SECRET_NAMES}[\w-]*[\\"']*\s*[=:]\s*[\\"']*)[^\s"'\\,;&}}]+"#),
             "$1[hidden]",
         ),
+        Shape::new(r"(?i)\b(bearer\s+)[\w+/=.~-]{8,}", "$1[hidden]"),
         // The code that the user types on GitHub to sign in.
         Shape::new(r"\b[A-Z0-9]{4}-[A-Z0-9]{4}\b", HIDDEN),
         Shape::new(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", HIDDEN),
@@ -458,6 +470,16 @@ mod tests {
                 r#"{"password":"[hidden]","a":1}"#,
             ),
             (
+                r#"{"password":"hunter 2, long;pw&x","a":1}"#,
+                r#"{"password":"[hidden]","a":1}"#,
+            ),
+            (
+                r#"{\"Authorization\":\"Digest one, two\"}"#,
+                r#"{\"Authorization\":\"[hidden]\"}"#,
+            ),
+            ("Authorization: token abc123def", "Authorization: [hidden]"),
+            ("sent Bearer abc123def to it", "sent Bearer [hidden] to it"),
+            (
                 r#"env \"BACKYARD_CI_JIT_CONFIG=ab/cd+ef==\" is bad"#,
                 r#"env \"BACKYARD_CI_JIT_CONFIG=[hidden]\" is bad"#,
             ),
@@ -469,6 +491,10 @@ mod tests {
             (
                 "no route to https://mira:pw@registry.example/v2/",
                 "no route to https://[hidden]@registry.example/v2/",
+            ),
+            (
+                "bad proxy http://mira:p@ss@proxy:3128/",
+                "bad proxy http://[hidden]@proxy:3128/",
             ),
             ("enter 7F3A-19BC now", "enter [hidden] now"),
             (
@@ -506,6 +532,7 @@ mod tests {
             "could not remove container backyard-ci-20418415-415-runner",
             "2026-12-24T09:15:02Z info  Backyard 0.1.0-beta.2 on macOS 27.3 (aarch64)",
             "could not open ~/Library/Application Support/dev.backyard-ci.desktop/settings.json",
+            "https://registry.example/v2/node@sha256:4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a",
             r"no answer from \\.\pipe\dockerDesktopLinuxEngine within 5 s",
         ] {
             assert_eq!(without_secrets(text), text);
