@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { loadConfig } from "../config";
 import { GitHubAppClient } from "../github/app-client";
 import type { Env } from "../index";
-import { Recovery, type RecoveryRequest } from "./recovery";
+import { type Move, Recovery, type RecoveryRequest } from "./recovery";
 
 /** One instance per run ID: drives that run's cancel/re-run with alarms. */
 export class RunRecovery extends DurableObject<Env> {
@@ -18,6 +18,11 @@ export class RunRecovery extends DurableObject<Env> {
   /** The request in progress, if any (for tests and debugging). */
   pending(): Promise<RecoveryRequest | undefined> {
     return this.recovery.pending();
+  }
+
+  /** Why the run was moved to GitHub, if it was in the last day. */
+  move(): Promise<Move | undefined> {
+    return this.recovery.move();
   }
 
   override async alarm(): Promise<void> {

@@ -1,9 +1,10 @@
 import type { RunApproval, RunRefusal } from "../devices/protocol";
 import type { WorkflowRun } from "../github/app-client";
 import { type ActionsTokenClaims, InvalidTokenError } from "../github/oidc";
+import type { Move } from "../jobs/recovery";
 import type { Link } from "../links/store";
 import { decide, FALLBACK_RUNNER } from "./decide";
-import { isSomeoneElses, type PickReason } from "./reasons";
+import { isSomeoneElses, type MoveReason, type PickReason } from "./reasons";
 
 /** A container image reference: no whitespace or shell metacharacters, at most 255 characters. */
 const IMAGE = /^[A-Za-z0-9][A-Za-z0-9._\-/:@]{0,254}$/;
@@ -21,6 +22,8 @@ export interface PickDependencies {
     approveRun(approval: RunApproval): Promise<boolean>;
     runRefused(refusal: RunRefusal): Promise<void>;
   };
+  /** Why the worker moved a run to GitHub, if it did. */
+  moveOf: (runId: number) => Promise<Move | undefined>;
 }
 
 interface PickAnswer {
@@ -60,7 +63,9 @@ async function pick(request: Request, deps: PickDependencies): Promise<PickAnswe
   });
   const refuse = async (reason: PickReason) => {
     if (device && belongsToDevice(reason)) {
-      await tellDevice(device, refusalOf(run, claims.repository, reason));
+      await tellDevice(run.id, async () =>
+        device.runRefused(refusalOf(run, claims.repository, await realReason(run, reason, deps))),
+      );
     }
     return onGitHub(reason);
   };
@@ -80,7 +85,7 @@ async function pick(request: Request, deps: PickDependencies): Promise<PickAnswe
 const refusalOf = (
   { id, attempt, workflowFile }: WorkflowRun,
   repository: string,
-  reason: PickReason,
+  reason: PickReason | MoveReason,
 ): RunRefusal => ({
   runId: id,
   runAttempt: attempt,
@@ -89,19 +94,27 @@ const refusalOf = (
   reason,
 });
 
+/** Looks behind a re-run by the App, which only moves a run to GitHub. */
+async function realReason(
+  { id, attempt }: WorkflowRun,
+  reason: PickReason,
+  { moveOf }: PickDependencies,
+): Promise<PickReason | MoveReason> {
+  if (reason !== "triggering_actor_not_owner") return reason;
+  const move = await moveOf(id);
+  return move && attempt === move.fromAttempt + 1 ? move.reason : reason;
+}
+
 /** A mismatched run may be from a repository that isn't the device's. */
 const belongsToDevice = (reason: PickReason) =>
   reason !== "not_linked" && reason !== "run_mismatch";
 
 /** Only informs the user, so a failure must not change where the run goes. */
-async function tellDevice(
-  device: ReturnType<PickDependencies["device"]>,
-  refusal: RunRefusal,
-): Promise<void> {
+async function tellDevice(runId: number, tell: () => Promise<void>): Promise<void> {
   try {
-    await device.runRefused(refusal);
+    await tell();
   } catch (error) {
-    console.error(`telling the device about run ${refusal.runId} failed`, error);
+    console.error(`telling the device about run ${runId} failed`, error);
   }
 }
 

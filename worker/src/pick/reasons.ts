@@ -19,6 +19,21 @@ export const PICK_REASONS = [
 
 export type PickReason = (typeof PICK_REASONS)[number];
 
+/**
+ * Why the worker itself moved a run to GitHub that `pick` had approved for the device. `pick` then
+ * sees a run that the App started again, which says nothing to the user.
+ */
+export const MOVE_REASONS = [
+  /** The device was offline when the job was queued, or for too long afterwards. */
+  "device_lost",
+  /** The device couldn't start the job, or not in time. */
+  "job_not_started",
+  /** No runner could be made for the job. */
+  "no_runner",
+] as const;
+
+export type MoveReason = (typeof MOVE_REASONS)[number];
+
 /** Whether the run is someone else's, so that the device learns no more than that it was there. */
-export const isSomeoneElses = (reason: string): boolean =>
+export const isSomeoneElses = (reason: PickReason | MoveReason): boolean =>
   reason === "actor_not_owner" || reason === "triggering_actor_not_owner";

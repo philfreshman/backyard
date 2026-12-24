@@ -3,7 +3,7 @@ import { loadConfig } from "../config";
 import { randomToken } from "../encoding";
 import { GitHubAppClient } from "../github/app-client";
 import type { Env } from "../index";
-import { ActiveJobs, type TrackedJob } from "../jobs/active-jobs";
+import { ActiveJobs, type RunToMove, runToMove, type TrackedJob } from "../jobs/active-jobs";
 import { verifyDeviceSignature } from "../links/device-key";
 import { isSomeoneElses } from "../pick/reasons";
 import { RunApprovals } from "./approvals";
@@ -265,13 +265,7 @@ export class DeviceSession extends DurableObject<Env> {
   private async jobFinished({ jobId, outcome }: JobFinishedMessage): Promise<void> {
     const job = await this.jobs.take(jobId);
     if (job && outcome === "not_started") {
-      const { runId, repository, installationId } = job;
-      await this.env.RUNS.get(this.env.RUNS.idFromName(String(runId))).start({
-        runId,
-        repository,
-        installationId,
-        rerun: true,
-      });
+      await this.moveToGitHub(runToMove(job, "job_not_started"));
     }
     await this.scheduleCheck();
   }
@@ -279,12 +273,12 @@ export class DeviceSession extends DurableObject<Env> {
   /** Hands runs the device can't finish (offline too long, job never started) to RunRecovery. */
   private async checkJobs(): Promise<void> {
     const runs = await this.jobs.due(this.onlineSocket() !== undefined);
-    for (const run of runs) {
-      await this.env.RUNS.get(this.env.RUNS.idFromName(String(run.runId))).start({
-        ...run,
-        rerun: true,
-      });
-    }
+    for (const run of runs) await this.moveToGitHub(run);
+  }
+
+  private async moveToGitHub(run: RunToMove): Promise<void> {
+    const recovery = this.env.RUNS.get(this.env.RUNS.idFromName(String(run.runId)));
+    await recovery.start({ ...run, rerun: true });
   }
 
   private sendToDevice(message: WorkerMessage): boolean {

@@ -67,6 +67,7 @@ function pickDependencies(env: Env): PickDependencies {
     fetchRun: (repository, runId) => app.fetchRun(repository, runId),
     getLink: (installationId) => registry.getLink(installationId),
     device: (deviceId) => env.DEVICES.get(env.DEVICES.idFromName(deviceId)),
+    moveOf: (runId) => env.RUNS.get(env.RUNS.idFromName(String(runId))).move(),
   };
 }
 
