@@ -57,7 +57,9 @@ on GitHub. If the device comes back within the 2-minute grace period, nothing is
 
 Each run is handled by its own `RunRecovery` Durable Object. It cancels first, then retries the
 re-run with backoff until the cancelled run has finished (at most 20 attempts per step). It
-remembers the run for 24 hours, so the worker re-runs a run at most once: no re-run loops.
+remembers the run for 24 hours, so the worker re-runs a run at most once: no re-run loops. It also
+remembers why, so that the device hears the real reason when `pick` is asked for the re-run
+([pick](pick.md#runs-that-the-worker-moved)).
 
 Refused runs are only cancelled. The run's page shows it was cancelled by the Backyard CI App.
 (A check run with a written explanation would need the App's `checks: write` permission.)
