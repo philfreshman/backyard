@@ -26,8 +26,6 @@ const SECRET_FOUND = 1;
 const NOT_SIGNED_IN = 3;
 const SERVER_UNAVAILABLE = 4;
 const UNEXPECTED_ERROR = 128;
-/** What the shell makes of the signal that ends a scan at the time limit. */
-const STOPPED_BY_ALARM = 142;
 
 let folder: string;
 let tools: string;
@@ -231,7 +229,6 @@ describe.skipIf(process.platform === "win32")("the hook before a push", () => {
     it.each([
       [NOT_SIGNED_IN, "ggshield isn't signed in"],
       [SERVER_UNAVAILABLE, "GitGuardian can't be reached"],
-      [STOPPED_BY_ALARM, "GitGuardian took too long"],
     ])("when ggshield ends with %i: %s", (exitCode, reason) => {
       fakeGgshield(exitCode);
 
@@ -241,6 +238,17 @@ describe.skipIf(process.platform === "win32")("the hook before a push", () => {
       expect(remoteBranches()).toEqual(["main"]);
       expect(output).toContain(`Secret scan skipped: ${reason}`);
       expect(output).not.toContain("ggshield says");
+    });
+
+    it("at the time limit, also when ggshield leaves a process of its own behind", () => {
+      // The signal of the time limit, without the wait for it.
+      addTool("ggshield", "sleep 15 &\nkill -ALRM $$");
+
+      const { ok, output } = push("origin", "main");
+
+      expect(ok).toBe(true);
+      expect(output).toContain("Secret scan skipped: GitGuardian took too long");
+      expect(output).not.toContain("Alarm");
     });
 
     it("when ggshield fails in another way, with its own words, such as a used up quota", () => {

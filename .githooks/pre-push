@@ -30,7 +30,7 @@ with_time_limit() {
 
 # Python ends with 1 when a program crashes, just like ggshield after a finding.
 is_crash() {
-  printf '%s\n' "$1" | grep -q '^Traceback (most recent call last)'
+  grep -q '^Traceback (most recent call last)' "$report"
 }
 
 # ggshield also ends with 1 after Ctrl-C.
@@ -55,7 +55,11 @@ cd "$(git rev-parse --git-common-dir)" || let_through "the git folder wasn't fou
 # shellcheck disable=SC2046
 unset $(git rev-parse --local-env-vars)
 
-report=$(with_time_limit ggshield secret scan commit-range "$* --not --remotes" 2>&1)
+# Into a file, because `$(…)` would also wait for processes that ggshield leaves behind. The outer
+# redirection hides the shell's own message about the alarm.
+report=$(mktemp) || let_through "there is no place for its report."
+trap 'rm -f "$report"' EXIT
+{ with_time_limit ggshield secret scan commit-range "$* --not --remotes" >"$report" 2>&1; } 2>/dev/null
 exit_code=$?
 
 case $exit_code in
@@ -64,9 +68,9 @@ case $exit_code in
   "$STOPPED_BY_ALARM") let_through "GitGuardian took too long." ;;
 esac
 
-printf '%s\n' "$report" >&2
+cat "$report" >&2
 [ "$exit_code" -eq "$NOTHING_FOUND" ] && exit 0
-if [ "$exit_code" -ne "$SECRET_FOUND" ] || is_crash "$report"; then
+if [ "$exit_code" -ne "$SECRET_FOUND" ] || is_crash; then
   let_through "ggshield failed with exit code $exit_code."
 fi
 echo "Push stopped: take the secret out of the commit it is in. A new commit on top isn't enough." >&2
