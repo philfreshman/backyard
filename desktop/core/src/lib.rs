@@ -30,6 +30,7 @@ pub mod private_file;
 pub mod problem_report;
 pub mod pull_request;
 pub mod redact;
+pub mod report_detail;
 pub mod runner;
 pub mod runner_version;
 pub mod runs;
