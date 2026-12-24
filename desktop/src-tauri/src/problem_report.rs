@@ -1,14 +1,12 @@
 //! The commands behind Settings › Problem report.
 
-use crate::{logged_status, AppState};
+use crate::{logged_status, save_window, AppState};
 use backyard_core::app_log;
 use backyard_core::engine::Platform;
 use backyard_core::log_events;
 use backyard_core::problem_report::{self, Facts, ProblemReports, Report, ReportChoice};
 use backyard_core::system;
-use rfd::{AsyncFileDialog, FileHandle};
 use tauri::{AppHandle, State, WebviewWindow};
-use tokio::sync::oneshot;
 
 /// Puts a report together, for the user to look at first.
 #[tauri::command]
@@ -49,29 +47,7 @@ pub async fn save_problem_report(
     choice: ReportChoice,
 ) -> Result<Option<String>, String> {
     let text = reports.file(&choice).map_err(|e| e.to_string())?;
-    let Some(file) = ask_where_to_save(window).await? else {
-        return Ok(None);
-    };
-    std::fs::write(file.path(), text).map_err(|e| e.to_string())?;
-    Ok(Some(file.file_name()))
-}
-
-async fn ask_where_to_save(window: WebviewWindow) -> Result<Option<FileHandle>, String> {
-    let (opened, answer) = oneshot::channel();
-    let parent = window.clone();
-    // macOS and GTK only open windows on the main thread. The answer is awaited here, because
-    // the app stands still for as long as that thread waits.
-    window
-        .run_on_main_thread(move || {
-            let answer = AsyncFileDialog::new()
-                .set_parent(&parent)
-                .set_file_name(problem_report::file_name())
-                .add_filter("Text", &["txt"])
-                .save_file();
-            let _ = opened.send(answer);
-        })
-        .map_err(|e| e.to_string())?;
-    Ok(answer.await.map_err(|e| e.to_string())?.await)
+    save_window::save_text(window, problem_report::file_name(), text).await
 }
 
 /// Logs an error that a command gave the window, which only shows it for a moment.
