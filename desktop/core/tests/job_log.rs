@@ -1,6 +1,9 @@
 //! The live log against what the real runner writes. `real_runner/recorded.frames` holds what the
 //! script in the container sent during `the_real_runner`, with actions/runner 2.339.1.
 
+#[path = "support/real_engine.rs"]
+mod real_engine;
+
 use backyard_core::connection::{JobAssignment, JobDetails, JobOutcome};
 use backyard_core::executor::{container_spec, run_job, ContainerSpec, DockerContainers};
 use backyard_core::images::{ensure, DockerImages, DEFAULT_IMAGE};
@@ -204,11 +207,11 @@ fn real_job(name: &str, steps: &serde_json::Value) -> ContainerSpec {
 
 /// Needs an engine and the internet. Run it when the runner changed, and set
 /// `BACKYARD_CI_RECORD=1` to renew `recorded.frames`:
-/// `BACKYARD_CI_ENGINE_SOCKET=/var/run/docker.sock cargo test --test job_log -- --ignored`
+/// `cargo test -p backyard-core --test job_log -- --ignored the_real_runner`
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a running container engine"]
 async fn the_real_runner() {
-    let socket = std::env::var("BACKYARD_CI_ENGINE_SOCKET").unwrap();
+    let socket = real_engine::socket().await;
     let docker = backyard_core::engine::connect(&socket).unwrap();
     ensure(&DockerImages::new(docker.clone()), DEFAULT_IMAGE, &|_| {})
         .await
@@ -256,7 +259,7 @@ const HUGE_LINES: usize = 600_000;
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a running container engine"]
 async fn a_huge_step_of_the_real_runner_is_saved() {
-    let socket = std::env::var("BACKYARD_CI_ENGINE_SOCKET").unwrap();
+    let socket = real_engine::socket().await;
     let docker = backyard_core::engine::connect(&socket).unwrap();
     ensure(&DockerImages::new(docker.clone()), DEFAULT_IMAGE, &|_| {})
         .await

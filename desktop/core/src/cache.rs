@@ -693,15 +693,14 @@ mod tests {
         assert_eq!(store.names(), ["a-tools", "b-workspace"]);
     }
 
-    /// Needs a running engine that can pull from Docker Hub:
-    /// `BACKYARD_CI_ENGINE_SOCKET=/var/run/docker.sock cargo test -- --ignored real_engine_caches`
+    /// Needs a running engine that can pull from Docker Hub.
     #[tokio::test]
     #[ignore = "needs a running container engine"]
     async fn real_engine_caches() {
         use crate::images::{ensure, DockerImages};
         use bollard::query_parameters::{RemoveContainerOptions, WaitContainerOptions};
         use futures_util::StreamExt;
-        let socket = std::env::var("BACKYARD_CI_ENGINE_SOCKET").unwrap();
+        let socket = crate::real_engine::socket().await;
         let docker = crate::engine::connect(&socket).unwrap();
         ensure(&DockerImages::new(docker.clone()), "busybox:1.36", &|_| {})
             .await
