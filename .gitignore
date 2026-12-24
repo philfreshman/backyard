@@ -9,3 +9,4 @@ target/
 !action/dist/
 .dev.vars
 *.pem
+.cache_ggshield
