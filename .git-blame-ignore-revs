@@ -1,0 +1,6 @@
+# Commits that only change the formatting. GitHub leaves them out of its blame view by itself.
+
+# style: reformat with 4 spaces and 100 columns
+f543f333e5b56d08637b4571ddc5595276019d1b2d051da615fd0c233e164c3f
+# style: indent shell scripts with 4 spaces
+9f1a2f77216cdc482282a20a230269bc3447500da4905d426f0b15cb49b7e91f
