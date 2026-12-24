@@ -7,7 +7,9 @@ edition = "2021"
 license = "MIT"
 
 # The app logs through `app_log`. These would crash it once nobody takes its output any more.
-# Tests may print, see clippy.toml.
+# Tests may print, see clippy.toml. A crate gets the rules only with `[lints] workspace = true`, which
+# `cargo new` adds. The core has them in its lib.rs instead: there they come with a reason and leave
+# the helpers in `core/tests` alone.
 [workspace.lints.clippy]
 dbg_macro = "deny"
 print_stderr = "deny"

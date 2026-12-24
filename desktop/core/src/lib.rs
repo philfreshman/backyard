@@ -1,4 +1,10 @@
 //! GUI-free logic of the backyard-ci desktop app, testable without Tauri.
+#![deny(
+    clippy::dbg_macro,
+    clippy::print_stderr,
+    clippy::print_stdout,
+    reason = "log with `app_log` instead: printing crashes the app once nobody takes its output any more"
+)]
 
 pub mod activity;
 #[cfg(unix)]
