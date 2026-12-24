@@ -21,7 +21,10 @@ pub use frames::{Frame, FrameError, FrameReader};
 pub use job::JobLog;
 pub use kept_lines::KeptLines;
 pub use step::StepLog;
-pub use store::{EarlierLines, JobLogView, JobLogs, LogState, ShownLines, StepView, WantedLines};
+pub use store::{
+    EarlierLines, JobLogView, JobLogs, LogState, ShownLines, StepView, WantedLines,
+    MAX_LINES_AT_ONCE,
+};
 
 use serde::{Deserialize, Serialize};
 

@@ -94,6 +94,7 @@ impl<C: Containers, S: LogSource + 'static> Containers for Followed<C, S> {
             let ends = tokio::time::timeout(LAST_LINES_TIMEOUT, &mut following);
             if ends.await.is_err() {
                 following.abort();
+                self.logs.break_off(self.job_id);
             }
             self.logs.end(self.job_id);
         }
@@ -110,6 +111,7 @@ async fn follow(source: Arc<impl LogSource>, container: String, logs: Arc<JobLog
         app_log::warn(format_args!(
             "job {job_id}: its log can't be followed, {error}"
         ));
+        logs.break_off(job_id);
     }
     logs.end(job_id);
 }
@@ -209,6 +211,8 @@ mod tests {
         Ends(Vec<Vec<u8>>),
         /// The engine never says that the container ended.
         Hangs(Vec<Vec<u8>>),
+        /// The connection to the engine is lost after these pieces.
+        Breaks(Vec<Vec<u8>>),
         Fails,
     }
 
@@ -218,6 +222,10 @@ mod tests {
             match self {
                 Self::Ends(sent) => Ok(pieces(sent).boxed()),
                 Self::Hangs(sent) => Ok(pieces(sent).chain(stream::pending()).boxed()),
+                Self::Breaks(sent) => {
+                    let error = Err(LogSourceError("the connection broke".into()));
+                    Ok(pieces(sent).chain(stream::iter([error])).boxed())
+                }
                 Self::Fails => Err(LogSourceError("no such container".into())),
             }
         }
@@ -257,7 +265,20 @@ mod tests {
 
         let log = log.unwrap();
         assert_eq!(log.state, LogState::Ended);
+        assert!(!log.is_incomplete);
         assert_eq!(log.steps[0].state, StepState::Unknown);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn says_when_the_end_of_a_log_never_came() {
+        let hangs = FakeSource::Hangs(vec![trace(STEP)]);
+        let breaks = FakeSource::Breaks(vec![trace(STEP)]);
+        for source in [hangs, breaks] {
+            let log = run(source, CacheAccess::ReadOnly).await.unwrap();
+
+            assert_eq!(log.state, LogState::Ended);
+            assert!(log.is_incomplete);
+        }
     }
 
     #[tokio::test]

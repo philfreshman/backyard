@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readLine } from "../src/log-text";
+import examples from "./support/log-lines.json";
 
 const ESC = "\u001b";
 
@@ -77,5 +78,13 @@ describe("a line of a log", () => {
 
     expect(read.kind).toBe(kind);
     expect(read.pieces.map((piece) => piece.text).join("")).toBe(text);
+  });
+
+  it.each(examples)("shows of $line what a search finds", ({ line, plain }) => {
+    const { kind, pieces } = readLine(line);
+
+    // The style sheet hides the end of a group.
+    const shown = kind === "groupEnd" ? null : pieces.map(({ text }) => text).join("");
+    expect(shown).toBe(plain);
   });
 });

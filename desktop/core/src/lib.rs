@@ -22,6 +22,7 @@ pub mod json_file;
 pub mod link_handler;
 pub mod linking;
 pub mod links;
+pub mod log_archive;
 pub mod log_events;
 pub mod messages;
 pub mod problem_report;
