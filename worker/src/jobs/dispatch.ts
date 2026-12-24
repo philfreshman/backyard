@@ -76,7 +76,14 @@ export async function dispatchJobEvent(
     console.error(`dispatching job ${event.jobId} failed`, error);
     outcome = "failed";
   }
-  if (outcome !== "dispatched") await deps.recoverRun({ ...run, rerun: true });
+  if (outcome !== "dispatched") {
+    const reason = outcome === "device_offline" ? "device_lost" : "no_runner";
+    await deps.recoverRun({
+      ...run,
+      rerun: true,
+      move: { fromAttempt: event.runAttempt, reason },
+    });
+  }
   return outcome;
 }
 
@@ -115,6 +122,7 @@ async function startOnDevice(
   await device.trackJob({
     jobId: event.jobId,
     runId: event.runId,
+    runAttempt: event.runAttempt,
     repository,
     installationId: event.installationId,
   });

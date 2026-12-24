@@ -11,6 +11,8 @@ const input = (overrides: Partial<PickInput> = {}): PickInput => ({
     triggeringActor: "octocat",
     repositoryId: 7,
     headRepositoryId: 7,
+    attempt: 1,
+    workflowFile: "ci.yml",
   },
   ownerId: 1001,
   deviceOnline: true,

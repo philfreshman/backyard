@@ -1,30 +1,39 @@
-//! The jobs that came to this machine, kept in `jobs.json` in the app's data folder. Written here
-//! and not by the window, so that jobs count that run while the window is closed.
+//! The jobs that came to this machine and the runs that went to GitHub instead, kept in `jobs.json`
+//! in the app's data folder. Written here and not by the window, so that jobs count that run while
+//! the window is closed.
 
+mod github_run;
 mod record;
 #[cfg(test)]
 mod tests;
 
+pub use github_run::GithubRun;
 pub use record::{JobRecord, JobState};
 
 use crate::app_log;
-use crate::connection::{DeviceMessage, JobOutcome, JobStatus, WorkerEvent};
+use crate::connection::{DeviceMessage, JobOutcome, WorkerEvent};
 use crate::json_file;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// How long a job stays in the history.
+/// How long a job or run stays in the history.
 pub const KEPT_DAYS: u64 = 90;
 const KEPT_MS: u64 = KEPT_DAYS * 24 * 60 * 60 * 1000;
 /// The whole file is written on every change, so it mustn't grow without end.
 pub const MAX_JOBS: usize = 1000;
+/// Apart from the jobs, because other people's runs can come in any number.
+pub const MAX_GITHUB_RUNS: usize = 500;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SavedHistory {
     /// Oldest first.
     jobs: Vec<JobRecord>,
+    /// Oldest first.
+    #[serde(default)]
+    github_runs: Vec<GithubRun>,
 }
 
 /// What the window shows.
@@ -33,6 +42,8 @@ struct SavedHistory {
 pub struct HistoryView {
     /// Newest first.
     pub jobs: Vec<JobRecord>,
+    /// Newest first.
+    pub github_runs: Vec<GithubRun>,
     pub kept_days: u64,
     /// The saved history couldn't be read when the app started, so it began a new one.
     pub was_unreadable: bool,
@@ -54,24 +65,26 @@ impl JobHistory {
     /// Reads the history. A job that was under way when the app ended counts as interrupted.
     pub fn load(path: impl Into<PathBuf>, now: u64) -> Self {
         let path = path.into();
-        let (jobs, was_unreadable) = match json_file::read::<SavedHistory>(&path) {
-            Ok(saved) => (saved.map(|saved| saved.jobs).unwrap_or_default(), false),
+        let (saved, was_unreadable) = match json_file::read::<SavedHistory>(&path) {
+            Ok(saved) => (saved.unwrap_or_default(), false),
             Err(error) => {
                 app_log::error(format_args!("the job history starts over: {error}"));
                 set_aside(&path);
-                (Vec::new(), true)
+                (SavedHistory::default(), true)
             }
         };
         let history = Self {
             path,
             state: Mutex::new(State {
-                saved: SavedHistory { jobs },
+                saved,
                 is_unsaved: false,
                 was_unreadable,
             }),
         };
-        history.change(now, |jobs| {
-            jobs.iter_mut()
+        history.change(now, |saved| {
+            saved
+                .jobs
+                .iter_mut()
                 .filter(|job| job.is_under_way())
                 .for_each(JobRecord::interrupt);
         });
@@ -81,41 +94,43 @@ impl JobHistory {
     /// Takes in what the worker says. Returns the answer to a message that the worker keeps until
     /// it is saved here.
     pub fn on_event(&self, event: &WorkerEvent, now: u64) -> Option<DeviceMessage> {
-        let is_saved = self.change(now, |jobs| match event {
+        let is_saved = self.change(now, |saved| match event {
             WorkerEvent::Job(job) => {
-                jobs.retain(|known| known.job_id != job.job_id);
-                jobs.push(JobRecord::new(job, now));
+                saved.jobs.retain(|known| known.job_id != job.job_id);
+                saved.jobs.push(JobRecord::new(job, now));
             }
             WorkerEvent::JobStatus(status) => {
-                if let Some(job) = find(jobs, status.job_id) {
+                if let Some(job) = find(&mut saved.jobs, status.job_id) {
                     job.follow(status, now);
                 }
             }
-            WorkerEvent::Ready { .. }
-            | WorkerEvent::Prepare(_)
-            | WorkerEvent::RunRefused(_)
-            | WorkerEvent::PauseState(_) => {}
+            WorkerEvent::RunRefused(refusal) => saved.went_to_github(refusal, now),
+            WorkerEvent::Ready { .. } | WorkerEvent::Prepare(_) | WorkerEvent::PauseState(_) => {}
         });
-        match event {
-            WorkerEvent::JobStatus(status) if is_saved => receipt(status),
-            _ => None,
+        if is_saved {
+            receipt(event)
+        } else {
+            None
         }
     }
 
     /// Takes in how a job's container ended.
     pub fn job_ended(&self, job_id: u64, outcome: JobOutcome, detail: &str, now: u64) {
-        self.change(now, |jobs| {
-            if let Some(job) = find(jobs, job_id) {
+        self.change(now, |saved| {
+            if let Some(job) = find(&mut saved.jobs, job_id) {
                 job.container_ended(outcome, detail, now);
             }
         });
     }
 
-    /// Each repository once, also one that was unlinked since.
+    /// Each repository once, also one that was unlinked since or that no job here is from. A
+    /// problem report hides the names it finds here.
     pub fn repositories(&self) -> Vec<String> {
         let state = self.state.lock().unwrap();
-        let names = state.saved.jobs.iter().map(|job| job.repository.clone());
-        names.collect::<BTreeSet<_>>().into_iter().collect()
+        let of_jobs = state.saved.jobs.iter().map(|job| &job.repository);
+        let of_runs = state.saved.github_runs.iter().map(|run| &run.repository);
+        let names: BTreeSet<_> = of_jobs.chain(of_runs).cloned().collect();
+        names.into_iter().collect()
     }
 
     pub fn view(&self, now: u64) -> HistoryView {
@@ -123,19 +138,21 @@ impl JobHistory {
         let state = self.state.lock().unwrap();
         HistoryView {
             jobs: state.saved.jobs.iter().rev().cloned().collect(),
+            github_runs: state.saved.github_runs.iter().rev().cloned().collect(),
             kept_days: KEPT_DAYS,
             was_unreadable: state.was_unreadable,
         }
     }
 
-    /// Changes the jobs, drops old ones and saves what is new. Returns whether the file is up to
-    /// date.
-    fn change(&self, now: u64, edit: impl FnOnce(&mut Vec<JobRecord>)) -> bool {
+    /// Changes the history, drops what is old and saves what is new. Returns whether the file is
+    /// up to date.
+    fn change(&self, now: u64, edit: impl FnOnce(&mut SavedHistory)) -> bool {
         let mut state = self.state.lock().unwrap();
-        let before = state.saved.jobs.clone();
-        edit(&mut state.saved.jobs);
-        forget_old(&mut state.saved.jobs, now);
-        if state.saved.jobs != before || state.is_unsaved {
+        let before = state.saved.clone();
+        edit(&mut state.saved);
+        forget_old_jobs(&mut state.saved.jobs, now);
+        forget_old_runs(&mut state.saved.github_runs, now);
+        if state.saved != before || state.is_unsaved {
             let written = json_file::write(&self.path, &state.saved);
             if let Err(error) = &written {
                 app_log::error(format_args!("could not save the job history: {error}"));
@@ -150,19 +167,32 @@ fn find(jobs: &mut [JobRecord], job_id: u64) -> Option<&mut JobRecord> {
     jobs.iter_mut().find(|job| job.job_id == job_id)
 }
 
-fn receipt(status: &JobStatus) -> Option<DeviceMessage> {
-    let delivery = status.delivery.clone()?;
+fn receipt(event: &WorkerEvent) -> Option<DeviceMessage> {
+    let delivery = match event {
+        WorkerEvent::JobStatus(status) => status.delivery.clone(),
+        WorkerEvent::RunRefused(refusal) => refusal.delivery.clone(),
+        _ => None,
+    }?;
     Some(DeviceMessage::Received { delivery })
 }
 
 /// A job that is still under way always stays.
-fn forget_old(jobs: &mut Vec<JobRecord>, now: u64) {
+fn forget_old_jobs(jobs: &mut Vec<JobRecord>, now: u64) {
     jobs.retain(|job| job.is_under_way() || now.saturating_sub(job.arrived_at) < KEPT_MS);
     while jobs.len() > MAX_JOBS {
         let Some(oldest) = jobs.iter().position(|job| !job.is_under_way()) else {
             return;
         };
         jobs.remove(oldest);
+    }
+}
+
+/// Other people's runs make room first, because a busy repository has many of them.
+fn forget_old_runs(runs: &mut Vec<GithubRun>, now: u64) {
+    runs.retain(|run| now.saturating_sub(run.refused_at) < KEPT_MS);
+    while runs.len() > MAX_GITHUB_RUNS {
+        let oldest = runs.iter().position(GithubRun::is_someone_elses);
+        runs.remove(oldest.unwrap_or(0));
     }
 }
 

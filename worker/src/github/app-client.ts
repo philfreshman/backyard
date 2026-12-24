@@ -34,6 +34,10 @@ export interface WorkflowRun {
   repositoryId: number;
   /** `null` when the head repository is gone (e.g. a deleted fork). */
   headRepositoryId: number | null;
+  /** 1 for the first attempt, higher for re-runs. */
+  attempt: number;
+  /** The name of the workflow's file, such as `ci.yml`. */
+  workflowFile?: string;
 }
 
 export interface JitRunnerRequest {
@@ -363,14 +367,24 @@ interface RunPayload {
   triggering_actor: { id: number; login: string };
   repository: { id: number };
   head_repository: { id: number } | null;
+  run_attempt?: number;
+  /** Where the workflow's file is, sometimes with `@` and the branch behind it. */
+  path?: string;
 }
 
-const toWorkflowRun = (run: RunPayload): WorkflowRun => ({
-  id: run.id,
-  event: run.event,
-  actorId: run.actor.id,
-  triggeringActorId: run.triggering_actor.id,
-  triggeringActor: run.triggering_actor.login,
-  repositoryId: run.repository.id,
-  headRepositoryId: run.head_repository?.id ?? null,
-});
+function toWorkflowRun(run: RunPayload): WorkflowRun {
+  const workflowFile = fileNameOf(run.path);
+  return {
+    id: run.id,
+    event: run.event,
+    actorId: run.actor.id,
+    triggeringActorId: run.triggering_actor.id,
+    triggeringActor: run.triggering_actor.login,
+    repositoryId: run.repository.id,
+    headRepositoryId: run.head_repository?.id ?? null,
+    attempt: run.run_attempt ?? 1,
+    ...(workflowFile ? { workflowFile } : {}),
+  };
+}
+
+const fileNameOf = (path: string | undefined) => path?.split("@")[0]?.split("/").at(-1);

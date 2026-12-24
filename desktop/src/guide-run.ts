@@ -1,25 +1,13 @@
 import type { ConnectionStatus, GuideSnapshot, RepositoryPage, RunState } from "./api";
 import { element } from "./dom";
 import { actionButton, paragraph } from "./guide-parts";
+import { refusalText } from "./refusal-texts";
 
 export interface RunStepState {
   guide: Pick<GuideSnapshot, "run" | "worker" | "firstJobRan">;
   status: ConnectionStatus;
   isImageReady: boolean;
 }
-
-/** Why `pick` sent a run to GitHub, and what helps; the reasons of docs/pick.md. */
-const REFUSALS: Record<string, string> = {
-  actor_not_owner:
-    "Someone else started it. Only runs started by the person who linked the repository come here. Push a commit with your own GitHub account, or start the workflow yourself.",
-  triggering_actor_not_owner:
-    "Someone else, or an app, started it again. Only runs that you start come here. Start the workflow yourself.",
-  fork_pull_request:
-    "It belongs to a pull request from a fork, and code from forks never runs here. Push to a branch of the repository itself.",
-  device_offline: "This machine was offline at that moment. Start the workflow again.",
-  device_paused:
-    "This machine was getting ready to update Backyard and took no new runs. Start the workflow again once the update is installed.",
-};
 
 const START_LIMIT = "GitHub takes over if the job hasn't started within 10 minutes.";
 
@@ -72,8 +60,10 @@ function ranHereText(state: RunState, worker: GuideSnapshot["worker"]): string {
     : `${start} This version of the Backyard server can't tell the app whether it passed. GitHub shows it.`;
 }
 
-const refusalReason = (reason: string) =>
-  REFUSALS[reason] ?? `The Backyard server gave the reason "${reason}".`;
+function refusalReason(reason: string): string {
+  const { why, fix } = refusalText(reason);
+  return fix ? `${why} ${fix}` : why;
+}
 
 const handBackReason = (detail: string | null) => (detail === null ? "" : ` Reason: ${detail}.`);
 
@@ -104,7 +94,7 @@ export function runStep(
 function hints(worker: GuideSnapshot["worker"]): HTMLElement {
   const items = [
     "No run on GitHub? The file's on: section says what starts the workflow. Push a commit, or choose Run workflow on GitHub if the file allows it.",
-    "A run on GitHub, but nothing here? Then its pick job never asked Backyard, or this machine was offline. Open the run and read the log of the pick job.",
+    "A run on GitHub, but nothing here? Then its pick job never asked Backyard, or this machine is offline and hears of the run later. Open the run and read the log of the pick job.",
     ...(worker && !worker.tellsRefusals
       ? [
           "This version of the Backyard server can't tell the app why a run went to GitHub. The log of the pick job says it.",

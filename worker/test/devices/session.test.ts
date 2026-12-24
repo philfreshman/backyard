@@ -258,7 +258,12 @@ describe("what the worker can tell", () => {
 });
 
 describe("runRefused", () => {
-  const refusal = { runId: 42, repository: "octo/repo", reason: "actor_not_owner" };
+  const refusal = {
+    runId: 42,
+    runAttempt: 1,
+    repository: "octo/repo",
+    reason: "actor_not_owner",
+  } as const;
 
   it("tells the connected device", async () => {
     const device = await registeredDevice();
@@ -266,19 +271,7 @@ describe("runRefused", () => {
 
     await deviceSession(device.id).runRefused(refusal);
 
-    expect(await connection.next()).toEqual({ type: "run_refused", ...refusal });
-  });
-
-  it("stores nothing for a device that is offline", async () => {
-    const device = await registeredDevice();
-
-    await deviceSession(device.id).runRefused(refusal);
-
-    const stored = await runInDurableObject(
-      deviceSession(device.id),
-      async (_session, state) => (await state.storage.list()).size,
-    );
-    expect(stored).toBe(0);
+    expect(await connection.next()).toMatchObject({ type: "run_refused", ...refusal });
   });
 });
 
