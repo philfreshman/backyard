@@ -24,9 +24,6 @@
     "lint": "bun lint && bun fmt --check",
     "format": "bun lint --fix && bun fmt"
   },
-  "devDependencies": {
-    "typescript": "^5.9.0"
-  },
   "trustedDependencies": [
     "esbuild",
     "workerd"

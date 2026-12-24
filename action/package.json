@@ -5,7 +5,7 @@
   "scripts": {
     "build": "esbuild src/main.ts --bundle --platform=node --target=node24 --minify --format=cjs --outfile=dist/index.cjs",
     "test": "vitest run",
-    "typecheck": "tsc -p ."
+    "typecheck": "bun check -p ."
   },
   "dependencies": {
     "@actions/core": "^3.0.1"

@@ -8,7 +8,7 @@
     "build:app": "tauri build",
     "test": "vitest run && cargo test --workspace",
     "test:mac-installers": "scripts/test-mac-installers.sh",
-    "typecheck": "tsc -p . && tsc -p scripts",
+    "typecheck": "bun check -p . && bun check -p scripts",
     "tauri": "tauri"
   },
   "devDependencies": {
