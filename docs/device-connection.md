@@ -48,9 +48,9 @@ the connection over a message it doesn't know, so the app sends `pause` and `res
 that names `pause` in `features`, and `received` only to one that names `deliveries`.
 
 The `detail` of a finished job says in words how it ended, such as `runner exited with 1` or why it didn't start.
-The app takes out [what is or looks like a secret](security.md#the-apps-log-and-problem-reports) and shortens
-the text to 1000 characters, counted as JavaScript does: an emoji is two. A worker shortens a longer `detail`
-itself, because an older app sends it whole. An older worker closes the connection over it, and the report is lost.
+The app takes out [secrets and the home folder](security.md#the-apps-log-and-problem-reports) and shortens the text to
+1000 characters, counted as JavaScript does: an emoji is two. A worker shortens a longer `detail` itself, because
+an older app sends it whole. An older worker closes the connection over it, and the report is lost.
 
 `…details` stands for `"name"?,"workflow"?,"branch"?,"commit"?`: what the job is about, for the app to
 show. `startedAt` and `completedAt` are GitHub's times in ms. An older worker sends none of these, and no

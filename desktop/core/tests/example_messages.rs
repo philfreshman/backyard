@@ -10,6 +10,7 @@ use backyard_core::report_detail::ReportDetail;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::path::Path;
 
 /// By type and by what is special about it.
 type Messages<T> = BTreeMap<String, BTreeMap<String, T>>;
@@ -65,7 +66,7 @@ fn finished(
         run_id,
         job_id,
         outcome,
-        detail: detail.map(ReportDetail::new),
+        detail: detail.map(|text| ReportDetail::new(text, Path::new("/Users/mira"))),
     }
 }
 
