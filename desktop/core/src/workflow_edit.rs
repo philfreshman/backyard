@@ -1,6 +1,7 @@
 //! Hands a changed workflow over to the user: into the clipboard, and on to GitHub's editor.
 //! GitHub's editor can't be filled in from outside for a file that exists, so the user pastes it.
 
+use crate::app_log;
 use crate::github_page::{page_url, parts};
 use crate::workflow::{
     claude_can_try, propose_setup, ProjectFiles, Proposal, Refusal, WorkflowFile,
@@ -136,10 +137,13 @@ impl PreparedEdit {
             Ok(()) => Handover::Opened {
                 is_editor: page.is_editor,
             },
-            Err(error) => Handover::OnlyCopied {
-                url: page.url,
-                error,
-            },
+            Err(error) => {
+                app_log::warn(format_args!("could not open GitHub: {error}"));
+                Handover::OnlyCopied {
+                    url: page.url,
+                    error,
+                }
+            }
         })
     }
 }

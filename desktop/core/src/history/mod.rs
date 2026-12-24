@@ -10,9 +10,11 @@ mod tests;
 pub use github_run::GithubRun;
 pub use record::{JobRecord, JobState};
 
+use crate::app_log;
 use crate::connection::{DeviceMessage, JobOutcome, WorkerEvent};
 use crate::json_file;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -66,7 +68,7 @@ impl JobHistory {
         let (saved, was_unreadable) = match json_file::read::<SavedHistory>(&path) {
             Ok(saved) => (saved.unwrap_or_default(), false),
             Err(error) => {
-                eprintln!("the job history starts over: {error}");
+                app_log::error(format_args!("the job history starts over: {error}"));
                 set_aside(&path);
                 (SavedHistory::default(), true)
             }
@@ -121,6 +123,13 @@ impl JobHistory {
         });
     }
 
+    /// Each repository once, also one that was unlinked since.
+    pub fn repositories(&self) -> Vec<String> {
+        let state = self.state.lock().unwrap();
+        let names = state.saved.jobs.iter().map(|job| job.repository.clone());
+        names.collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
     pub fn view(&self, now: u64) -> HistoryView {
         self.change(now, |_| {});
         let state = self.state.lock().unwrap();
@@ -143,7 +152,7 @@ impl JobHistory {
         if state.saved != before || state.is_unsaved {
             let written = json_file::write(&self.path, &state.saved);
             if let Err(error) = &written {
-                eprintln!("could not save the job history: {error}");
+                app_log::error(format_args!("could not save the job history: {error}"));
             }
             state.is_unsaved = written.is_err();
         }
@@ -185,7 +194,10 @@ fn forget_old_runs(runs: &mut Vec<GithubRun>, now: u64) {
 fn set_aside(path: &Path) {
     let aside = path.with_extension("unreadable.json");
     match std::fs::rename(path, &aside) {
-        Ok(()) => eprintln!("the old job history is in {}", aside.display()),
-        Err(error) => eprintln!("could not keep the old job history: {error}"),
+        Ok(()) => app_log::info(format_args!(
+            "the old job history is in {}",
+            aside.display()
+        )),
+        Err(error) => app_log::error(format_args!("could not keep the old job history: {error}")),
     }
 }
