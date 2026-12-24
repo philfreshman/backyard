@@ -5,10 +5,12 @@ import type {
   GuideApi,
   GuideSnapshot,
   LinkedInstallation,
+  ProblemReportApi,
   UpdateApi,
 } from "./api";
 import { element, required } from "./dom";
 import { type GuideStart, SetupGuide } from "./guide";
+import { ProblemReportCard } from "./problem-report";
 import { PullRequestSettings } from "./pull-request-settings";
 import { mountEngineSettings } from "./settings";
 import { statusLabel } from "./status";
@@ -18,7 +20,7 @@ import { WorkflowChecks } from "./workflows";
 /** Renders the app (dashboard, setup guide and settings) into `root` and keeps it up to date. */
 export async function mountDashboard(
   root: HTMLElement,
-  api: DesktopApi & EngineApi & GuideApi & UpdateApi,
+  api: DesktopApi & EngineApi & GuideApi & UpdateApi & ProblemReportApi,
 ): Promise<void> {
   const [initial, guideSnapshot] = await Promise.all([
     api.dashboard(),
@@ -82,6 +84,7 @@ export async function mountDashboard(
     guide?.showLinkError(message);
   };
 
+  void new ProblemReportCard(required(root, "[data-problem-report]"), api);
   const pullRequests = new PullRequestSettings(required(root, "[data-pull-requests]"), api);
   const navigation = new Navigation(root, (page) => {
     guide?.setShown(page === "guide");
@@ -177,6 +180,7 @@ function layout(deviceId: string): DocumentFragment {
       <section class="card" data-updates hidden></section>
       <div data-settings></div>
       <section class="card" data-pull-requests hidden></section>
+      <section class="card" data-problem-report></section>
     </main>`;
   const fragment = template.content;
   required(fragment, "[data-device-id]").textContent = deviceId;
