@@ -1,3 +1,7 @@
+[install]
+# `bun add` writes the exact version, without a `^`.
+exact = true
+
 # What `bun lint` and `bun fmt` check, in the whole repository.
 
 [lint]
