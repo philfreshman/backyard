@@ -263,6 +263,23 @@ describe("a hit in the middle of a long log that still grows", () => {
   });
 });
 
+describe("a log that goes on faster than the window", () => {
+  it("goes on after the lines that are gone", async () => {
+    log.logs.state = "following";
+    const long = log.logs.start("Long", numbers(0, 9000));
+    await log.open();
+    await type("line 4321");
+
+    Object.assign(long, { oldest: 50_000, lines: numbers(50_000, 51_000) });
+    await vi.advanceTimersByTimeAsync(1000);
+    await log.click("Show later lines");
+
+    expect(log.lines()).toEqual(numbers(50_000, 51_000));
+    expect(log.text).toContain("The first 50000 lines of this step are missing");
+    expect(log.button("Show later lines")).toBeUndefined();
+  });
+});
+
 describe("the first error", () => {
   it("is one click away", async () => {
     log.logs.firstError = { step: 0, line: 1 };
@@ -343,7 +360,7 @@ describe("a log with gaps", () => {
     log.logs.isIncomplete = true;
     await log.open();
 
-    expect(log.text).toContain("This log is not complete");
+    expect(log.text).toContain("Lines can be missing in this log");
     expect(log.lines()).toHaveLength(3);
   });
 });

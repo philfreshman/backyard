@@ -40,7 +40,7 @@ export function logNote({ state, isIncomplete }: JobLog): string {
     return "Backyard can't read the log of this job. You can see it on GitHub.";
   }
   if (isIncomplete) {
-    return "This log is not complete, because Backyard stopped following the job before it ended. GitHub has the rest.";
+    return "Lines can be missing in this log, because Backyard didn't get all of it before the job was gone or the app quit. GitHub has the whole log.";
   }
   return "";
 }
