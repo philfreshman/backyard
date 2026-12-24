@@ -189,13 +189,15 @@ The app keeps [a log](desktop.md#the-apps-log) on your machine, and can save a
 [problem report](desktop.md#problem-report) with that log as a file. It sends neither of them anywhere.
 You see the whole report before it is saved, and decide whom you give it to.
 
-Both can have error messages of the container engine, the system or a server, and those can repeat what
-they were given. So every message goes through the same filter before it is written, and a report goes
+Both can have error messages of the container engine, the system, a server or Claude Code, and those can
+repeat what they were given. So every message goes through the same filter before it is written, and a report goes
 through it once more:
 
 - **What the app knows is secret** is remembered at the moment the app gets it, and replaced wherever it
   turns up: the device key in every usual spelling, the runner credential of each job, the tokens for
-  pull requests and the code of a sign-in.
+  pull requests, and the codes of a sign-in and of a link. This also works if one is cut off, broken into
+  lines or escaped, as long as fifteen of its letters and digits follow each other. Up to three characters
+  can stay at each end of such a piece.
 - **What looks like a secret** is replaced too: tokens of GitHub, Docker and GitLab, long codes, private keys,
   passwords in addresses, everything after the `?` of an address, email addresses, and any value that is
   called a token, a secret, a password or the like. This also hides some harmless text.
