@@ -106,7 +106,7 @@ fn begins_with_hex(text: &[u8], digits: usize) -> bool {
 mod tests {
     use super::*;
 
-    const SECRET: &str = "q7Rz0LmXw2/Vb9TnK4+sYd8Pf3";
+    const SECRET: &str = "correct-horse/batteries+pin";
 
     fn hide(pieces: &SecretPieces, text: &str) -> String {
         pieces.hide(text, "[hidden]")
@@ -131,13 +131,13 @@ mod tests {
         pieces.add(SECRET);
 
         for (text, expected) in [
-            ("ü q7Rz0LmXw2\\u002FVb ü", "ü [hidden] ü"),
+            ("ü correct\\u002Fhorse ü", "ü [hidden] ü"),
             // One that begins or ends elsewhere keeps a few characters.
-            ("7Rz0LmXw2/Vb9TnK4+", "7Rz[hidden]4+"),
-            ("q7Rz0LmXw2/Vb, q7Rz0LmXw2/Vb", "[hidden], [hidden]"),
+            ("orrect-horse/batteries+", "orr[hidden]s+"),
+            ("correct/horse, correct horse", "[hidden], [hidden]"),
             (
-                "only q7Rz0LmXw2 is too short",
-                "only q7Rz0LmXw2 is too short",
+                "only correct-hors is too short",
+                "only correct-hors is too short",
             ),
             ("", ""),
         ] {
