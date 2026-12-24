@@ -2,7 +2,7 @@ import type { GuideApi, JobHistory, JobHistoryApi, JobLogApi } from "./api";
 import { CannotAskNotice, type CannotAsk } from "./cannot-ask";
 import { element } from "./dom";
 import { actionButton, paragraph } from "./guide-parts";
-import { historyRows, type HistoryRow } from "./job-history-rows";
+import { historyRows, type HistoryRow, jobKey } from "./job-history-rows";
 import { countText, type JobResult, type ResultGroup, startText } from "./job-history-texts";
 import { JobLogPage } from "./job-log";
 
@@ -61,6 +61,9 @@ export class JobHistoryPage {
   /** Counts the requests, so that a slow answer can't replace a newer one. */
   private requests = 0;
   private timer: ReturnType<typeof setInterval> | undefined;
+  /** The job to put the focus on once the list is there. */
+  private toReveal: string | undefined;
+  private revealed: RowView | undefined;
 
   constructor(
     page: HTMLElement,
@@ -104,9 +107,21 @@ export class JobHistoryPage {
     this.isShown = isShown;
     clearInterval(this.timer);
     this.log.setShown(isShown && this.openedKey !== undefined);
-    if (!isShown) return;
+    if (!isShown) {
+      this.toReveal = undefined;
+      this.revealed?.setRevealed(false);
+      return;
+    }
     this.timer = setInterval(() => this.tick(), TICK_MS);
     void this.refresh();
+  }
+
+  /** Has the page show this job when it next opens, whatever it was filtered by. */
+  reveal(jobId: number): void {
+    this.repository.value = ALL;
+    this.result.value = ALL;
+    this.toReveal = jobKey(jobId);
+    if (this.openedKey !== undefined) this.closeLog();
   }
 
   /** Shows the workflows whose runs never get into this list. */
@@ -139,6 +154,15 @@ export class JobHistoryPage {
     this.kept.textContent = `${LISTED} Each stays in this list for ${keptDays} days.`;
     this.offerRepositories();
     this.draw();
+    if (this.toReveal !== undefined) this.showRevealed(this.views.get(this.toReveal));
+  }
+
+  private showRevealed(row: RowView | undefined): void {
+    this.toReveal = undefined;
+    this.revealed?.setRevealed(false);
+    this.revealed = row;
+    row?.setRevealed(true);
+    row?.focusRow();
   }
 
   private showError(failure: unknown): void {
@@ -325,6 +349,19 @@ class RowView {
       cell("td", "time", this.time),
       cell("td", "github", this.log, this.open),
     );
+  }
+
+  /** Not only by its focus, which doesn't show while another window is in front. */
+  setRevealed(isRevealed: boolean): void {
+    if (isRevealed) this.element.setAttribute("aria-current", "true");
+    else this.element.removeAttribute("aria-current");
+  }
+
+  /** The whole row, for a user who comes from outside of the list. */
+  focusRow(): void {
+    this.element.tabIndex = -1;
+    this.element.focus({ preventScroll: true });
+    this.element.scrollIntoView({ block: "center" });
   }
 
   show(row: HistoryRow, now: number): void {
