@@ -12,6 +12,7 @@ mod frames;
 mod job;
 mod kept_lines;
 mod lines;
+mod page_progress;
 mod step;
 mod store;
 mod trace;

@@ -1,11 +1,11 @@
 //! A log as plain text, for the clipboard and for a file.
 
-use super::plain::plain_text;
+use super::plain::{plain_text, without_controls};
 use super::transcript::{Transcript, TranscriptStep};
 use crate::job_log::StepState;
 
 const INCOMPLETE: &str =
-    "This log is not complete: Backyard stopped following the job before it ended.\n\n";
+    "Lines can be missing in this log, because Backyard didn't get all of it.\n\n";
 
 impl Transcript {
     /// Every step under a heading of its own.
@@ -19,6 +19,7 @@ impl Transcript {
                 text.push('\n');
             }
             let name = step.name.as_deref().unwrap_or("Step without a name");
+            let name = without_controls(name);
             let state = state_text(step.state);
             text.push_str(&format!("==== {}. {name} ({state}) ====\n", index + 1));
             step.write_lines(&mut text);
@@ -77,7 +78,7 @@ mod tests {
         long.first = 1200;
         let log = transcript(vec![
             step(
-                "Build",
+                "Bu\u{202e}ild\n",
                 StepState::Succeeded,
                 &["##[group]Install", "one", "##[endgroup]", "", "two"],
             ),
@@ -103,7 +104,7 @@ mod tests {
         let mut log = transcript(vec![step("Build", StepState::Unknown, &["one"])]);
         log.is_complete = false;
 
-        assert!(log.text().starts_with("This log is not complete"));
+        assert!(log.text().starts_with("Lines can be missing in this log"));
     }
 
     #[test]

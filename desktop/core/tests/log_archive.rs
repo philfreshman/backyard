@@ -60,8 +60,8 @@ impl App {
     }
 
     fn prints(&self, job_id: u64, line: &str) {
-        let message = format!("Enqueue web console line queue: {line}");
-        self.says(job_id, "JobServerQueue", &message);
+        let page = Frame::Page("t_build_1.log".into(), format!("{line}\n").into_bytes());
+        self.live.add(job_id, &page);
     }
 
     fn says(&self, job_id: u64, source: &str, message: &str) {
@@ -146,7 +146,7 @@ fn a_job_that_the_app_leaves_behind_keeps_what_there_is() {
     assert_eq!(view.steps[0].state, StepState::Unknown);
     assert_eq!(app.lines(415), ["halfway"]);
     let text = app.archive.text(415).unwrap();
-    assert!(text.starts_with("This log is not complete"));
+    assert!(text.starts_with("Lines can be missing in this log"));
 }
 
 #[test]
@@ -272,10 +272,202 @@ fn a_damaged_or_missing_file_says_so_and_points_to_github() {
     );
 }
 
+/// What the script in the container sends at once at most.
+const CHUNK_BYTES: usize = 256 * 1024;
+/// The runner begins a new page after so much.
+const PAGE_BYTES: usize = 8 * 1024 * 1024;
+
+/// The pages of a step that prints 20 MB. Each line begins with its number.
+fn pages_of_a_huge_step(line_bytes: usize) -> Vec<String> {
+    let lines_per_page = PAGE_BYTES / line_bytes;
+    let page = |page: usize| {
+        let lines = page * lines_per_page..(page + 1) * lines_per_page;
+        let line = |n: usize| format!("{:.<1$}\n", format!("{n} "), line_bytes - 1);
+        lines.map(line).collect()
+    };
+    let mut pages: Vec<String> = (0..3).map(page).collect();
+    let half = pages[2].len() / line_bytes / 2 * line_bytes;
+    pages[2].truncate(half);
+    pages
+}
+
+impl App {
+    fn gets_page(&self, job_id: u64, number: usize, page: &str) {
+        let name = format!("t_huge_{number}.log");
+        for chunk in page.as_bytes().chunks(CHUNK_BYTES) {
+            self.live
+                .add(job_id, &Frame::Page(name.clone(), chunk.to_vec()));
+        }
+        self.live.add(job_id, &Frame::PageEnd(name));
+    }
+
+    /// Checks that the saved step has the last lines up to number `end`, all with their right
+    /// numbers, and says how many are missing before them.
+    fn has_last_lines(&self, job_id: u64, end: usize) -> usize {
+        let file = std::fs::read(self.log_file(job_id)).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&file).unwrap();
+        let step = &saved["steps"][0];
+        let first = usize::try_from(step["first"].as_u64().unwrap()).unwrap();
+        let lines = step["lines"].as_array().unwrap();
+        for (number, line) in (first..).zip(lines) {
+            let text = line["text"].as_str().unwrap();
+            assert!(text.starts_with(&format!("{number} ")), "{number}: {text}");
+        }
+        assert_eq!(first + lines.len(), end);
+        first
+    }
+}
+
+#[test]
+fn a_step_with_far_more_than_8_mb_is_saved_in_order_up_to_its_last_line() {
+    for (line_bytes, kept) in [(100, 20_000), (1000, PAGE_BYTES / 999)] {
+        let app = App::new();
+        app.begins(415, NOW);
+        let pages = pages_of_a_huge_step(line_bytes);
+        for (number, page) in (1..).zip(&pages) {
+            app.gets_page(415, number, page);
+        }
+        app.ends(415, NOW);
+
+        let end = pages.iter().map(|page| page.lines().count()).sum();
+        let missing = app.has_last_lines(415, end);
+
+        assert_eq!(end - missing, kept);
+        let text = app.archive.step_text(415, 0).unwrap();
+        assert!(text.starts_with(&format!("[The first {missing} lines are missing.")));
+        assert!(
+            !app.archive
+                .view(415, WantedLines::default())
+                .unwrap()
+                .is_incomplete
+        );
+    }
+}
+
+#[test]
+fn a_saved_log_counts_the_lines_that_the_script_left_out() {
+    let app = App::new();
+    app.begins(415, NOW);
+    let pages = pages_of_a_huge_step(1000);
+    let lines = |page: &str| page.lines().count();
+    let skipped = u32::try_from(lines(&pages[0])).unwrap();
+    app.live
+        .add(415, &Frame::PageSkipped("t_huge_1.log".into(), skipped));
+    app.live.add(415, &Frame::PageEnd("t_huge_1.log".into()));
+    app.gets_page(415, 2, &pages[1]);
+    app.gets_page(415, 3, &pages[2]);
+    app.ends(415, NOW);
+
+    let end = pages.iter().map(|page| lines(page)).sum();
+
+    let missing = app.has_last_lines(415, end);
+    assert!(missing >= lines(&pages[0]));
+    let hits = app.archive.search(415, &format!("{} .", end - 1)).unwrap();
+    assert_eq!(hits[0].lines, [end as u64 - 1]);
+    assert!(
+        !app.archive
+            .view(415, WantedLines::default())
+            .unwrap()
+            .is_incomplete
+    );
+}
+
+const GAP: &str = "[Lines are missing here. The numbers after this line are too low.]";
+
+/// The saved log of a step that these frames are about, and whether it says that it is incomplete.
+fn saved_after(frames: &[Frame]) -> (Vec<String>, bool) {
+    let app = App::new();
+    app.begins(415, NOW);
+    for frame in frames {
+        app.live.add(415, frame);
+    }
+    app.ends(415, NOW);
+    let text = app.archive.text(415).unwrap();
+    let view = app.archive.view(415, WantedLines::default()).unwrap();
+    let says_so = text.starts_with("Lines can be missing in this log");
+    assert_eq!(says_so, view.is_incomplete);
+    (app.lines(415), says_so)
+}
+
+fn page(number: usize, text: &str) -> Frame {
+    Frame::Page(format!("t_huge_{number}.log"), text.into())
+}
+
+fn page_end(number: usize) -> Frame {
+    Frame::PageEnd(format!("t_huge_{number}.log"))
+}
+
+#[test]
+fn a_saved_log_shows_where_the_last_lines_are_missing() {
+    let piece = "x\n".repeat(CHUNK_BYTES / 2);
+    let skipped = Frame::PageSkipped("t_huge_1.log".into(), 70_000);
+    let mut full_page = vec![page(1, &piece); PAGE_BYTES / CHUNK_BYTES];
+    full_page.push(page(1, "last of the page\n"));
+    let full_and_ended = [&full_page[..], &[page_end(1)]].concat();
+    let cut = [
+        // A full piece has more behind it.
+        vec![page(1, &piece)],
+        vec![skipped],
+        // The runner begins another page only for more lines.
+        vec![page(1, "one\n"), page_end(1), page(2, "")],
+        // And it does so once a page is full, even if that one was never seen.
+        full_page,
+        full_and_ended,
+    ];
+    for frames in cut {
+        let (lines, says_so) = saved_after(&frames);
+        assert_eq!(lines.last().unwrap(), GAP);
+        assert!(says_so);
+    }
+}
+
+#[test]
+fn a_page_that_was_missed_leaves_a_mark_between_the_others() {
+    let frames = [
+        page(1, "one\n"),
+        page_end(1),
+        page(3, "three\n"),
+        page_end(3),
+    ];
+
+    let (lines, says_so) = saved_after(&frames);
+
+    assert_eq!(lines, ["one", GAP, "three"]);
+    assert!(says_so);
+}
+
+#[test]
+fn half_a_line_is_left_out_where_the_rest_is_missing() {
+    let whole = "2026-12-24T09:47:37.5270989Z x\n";
+    let mut piece = whole.repeat(CHUNK_BYTES / whole.len());
+    piece.push_str(&whole[..CHUNK_BYTES - piece.len()]);
+
+    let (lines, _) = saved_after(&[page(1, &piece)]);
+
+    assert_eq!(lines[lines.len() - 2..], ["x", GAP]);
+}
+
+#[test]
+fn a_saved_log_says_so_if_only_the_trace_had_some_of_its_lines() {
+    let app = App::new();
+    app.begins(415, NOW);
+    app.prints(415, "one");
+    app.says(415, "JobServerQueue", "Enqueue web console line queue: two");
+    app.ends(415, NOW);
+
+    assert_eq!(app.lines(415), ["one", "two"]);
+    assert!(
+        app.archive
+            .view(415, WantedLines::default())
+            .unwrap()
+            .is_incomplete
+    );
+}
+
 const LONG_STEPS: usize = 10;
 const LINES_PER_STEP: usize = 20_000;
 
-/// Prints 200,000 lines of 100 characters in ten steps, which is about what the app keeps at most.
+/// Prints 200,000 lines of 80 characters in ten steps, which is about what the app keeps at most.
 fn runs_a_very_long_job(app: &App, job_id: u64) {
     app.begins(job_id, NOW);
     for step in 0..LONG_STEPS {
@@ -286,7 +478,7 @@ fn runs_a_very_long_job(app: &App, job_id: u64) {
         let first = step * LINES_PER_STEP;
         let line = |n: usize| {
             let text = format!("\u{1b}[32mok\u{1b}[0m {n:>7} notes/parse reads a heading");
-            format!("{text:.<100}\n")
+            format!("{text:.<80}\n")
         };
         let page: String = (first..first + LINES_PER_STEP).map(line).collect();
         let name = format!("t_record{step}_1.log");

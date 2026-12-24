@@ -41,7 +41,7 @@ pub fn plain_text(line: &str) -> Option<Cow<'_, str>> {
         .iter()
         .find_map(|(mark, word)| Some((*word, line.strip_prefix(mark)?)));
     let (word, rest) = marked.unwrap_or(("", line));
-    let text = without_controls(last_state(rest));
+    let text = without_colors(last_state(rest));
     Some(if word.is_empty() {
         text
     } else {
@@ -55,14 +55,21 @@ fn last_state(line: &str) -> &str {
     states.find(|state| !state.is_empty()).unwrap_or_default()
 }
 
-fn without_controls(text: &str) -> Cow<'_, str> {
-    let is_control = |byte: u8| byte.is_ascii_control() && byte != b'\t';
-    if !text.bytes().any(is_control) {
+fn without_colors(text: &str) -> Cow<'_, str> {
+    if !text.chars().any(is_hidden) {
         return Cow::Borrowed(text);
     }
-    let text = ESCAPES.replace_all(text, "");
-    let shown = text.chars().filter(|c| !c.is_ascii_control() || *c == '\t');
-    Cow::Owned(shown.collect())
+    Cow::Owned(without_controls(&ESCAPES.replace_all(text, "")))
+}
+
+/// Leaves out what doesn't show but changes how the text around it reads.
+pub fn without_controls(text: &str) -> String {
+    text.chars().filter(|c| !is_hidden(*c)).collect()
+}
+
+fn is_hidden(character: char) -> bool {
+    let turns_text_around = matches!(character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    (character.is_control() && character != '\t') || turns_text_around
 }
 
 #[cfg(test)]

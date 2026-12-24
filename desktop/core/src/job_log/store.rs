@@ -27,6 +27,10 @@ struct Kept {
 }
 
 impl Kept {
+    fn is_incomplete(&self) -> bool {
+        self.is_broken_off || (self.has_ended && self.log.may_lack_lines())
+    }
+
     fn state(&self) -> LogState {
         let has_steps = !self.log.steps().is_empty();
         let is_late = self.began.elapsed() > FIRST_STEP_TIMEOUT;
@@ -175,7 +179,7 @@ impl JobLogs {
         let mut kept = self.lock();
         let job = find(&mut kept, job_id)?;
         Some(Transcript {
-            is_complete: job.has_ended && !job.is_broken_off,
+            is_complete: job.has_ended && !job.is_incomplete(),
             steps: job.log.steps().iter().map(TranscriptStep::of).collect(),
         })
     }
@@ -204,7 +208,7 @@ impl JobLogs {
         let current = job.current_step();
         Some(JobLogView {
             state: job.state(),
-            is_incomplete: job.is_broken_off,
+            is_incomplete: job.is_incomplete(),
             steps: job.log.steps().iter().map(StepView::of).collect(),
             current,
             shown: wanted
