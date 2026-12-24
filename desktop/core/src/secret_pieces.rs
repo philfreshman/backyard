@@ -2,6 +2,7 @@
 //! another way: cut off, broken into lines, or with some characters escaped.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 /// Long enough that other text doesn't have it by chance.
 const LENGTH: usize = 12;
@@ -37,54 +38,61 @@ impl SecretPieces {
         }
     }
 
-    /// Writes `replacement` for each part of `text` that is a part of a secret.
-    pub fn hide(&self, text: &str, replacement: &str) -> String {
+    /// Writes what `replacement` makes of it for each part of `text` that is a part of a secret.
+    pub fn hide(&self, text: &str, replacement: impl Fn(&str) -> String) -> String {
         let mut shown = String::with_capacity(text.len());
-        let mut hidden_until = 0;
-        for window in letters_and_digits(text).windows(LENGTH) {
-            if !self.counts.contains_key(&piece(window)) {
-                continue;
-            }
-            let (start, last) = (window[0].0, window[LENGTH - 1].0);
-            // Otherwise it goes on with what was just hidden.
-            if start >= hidden_until {
-                shown.push_str(&text[hidden_until..start]);
-                shown.push_str(replacement);
-            }
-            hidden_until = last + 1;
+        let mut shown_until = 0;
+        for hidden in self.found_in(text) {
+            shown.push_str(&text[shown_until..hidden.start]);
+            shown.push_str(&replacement(&text[hidden.clone()]));
+            shown_until = hidden.end;
         }
-        shown.push_str(&text[hidden_until..]);
+        shown.push_str(&text[shown_until..]);
         shown
+    }
+
+    /// Where parts of secrets are. Those that touch or overlap are one.
+    fn found_in(&self, text: &str) -> Vec<Range<usize>> {
+        let mut found: Vec<Range<usize>> = Vec::new();
+        for_each_piece(text, |piece, place| {
+            if !self.counts.contains_key(piece) {
+                return;
+            }
+            match found.last_mut().filter(|last| place.start < last.end) {
+                Some(last) => last.end = place.end,
+                None => found.push(place),
+            }
+        });
+        found
     }
 }
 
 fn pieces_of(secret: &str) -> Vec<Piece> {
-    let characters = letters_and_digits(secret);
-    characters
-        .windows(LENGTH)
-        .step_by(STEP)
-        .map(piece)
-        .collect()
+    let mut pieces = Vec::new();
+    for_each_piece(secret, |piece, _| pieces.push(*piece));
+    pieces.into_iter().step_by(STEP).collect()
 }
 
-fn piece(window: &[(usize, u8)]) -> Piece {
-    std::array::from_fn(|index| window[index].1)
-}
-
-/// The ASCII letters and digits of `text` and where they are, without those of an escaped
-/// character such as `%2B` or `\n`.
-fn letters_and_digits(text: &str) -> Vec<(usize, u8)> {
+/// Goes through every piece of `text` and where it is: its ASCII letters and digits, without those of an
+/// escaped character such as `%2B` or `\n`. It holds only one piece at a time, since a log of a job can have 24 MB.
+fn for_each_piece(text: &str, mut on_piece: impl FnMut(&Piece, Range<usize>)) {
     let bytes = text.as_bytes();
-    let mut found = Vec::new();
+    let (mut piece, mut places) = ([0; LENGTH], [0; LENGTH]);
+    let mut count = 0;
     let mut at = 0;
     while at < bytes.len() {
         let escaped = length_of_escape(&bytes[at..]);
         if escaped == 0 && bytes[at].is_ascii_alphanumeric() {
-            found.push((at, bytes[at]));
+            piece.copy_within(1.., 0);
+            places.copy_within(1.., 0);
+            (piece[LENGTH - 1], places[LENGTH - 1]) = (bytes[at], at);
+            count += 1;
+            if count >= LENGTH {
+                on_piece(&piece, places[0]..at + 1);
+            }
         }
         at += escaped.max(1);
     }
-    found
 }
 
 /// Zero if `text` doesn't begin with an escaped character.
@@ -109,7 +117,7 @@ mod tests {
     const SECRET: &str = "correct-horse/batteries+pin";
 
     fn hide(pieces: &SecretPieces, text: &str) -> String {
-        pieces.hide(text, "[hidden]")
+        pieces.hide(text, |_| "[hidden]".into())
     }
 
     #[test]
