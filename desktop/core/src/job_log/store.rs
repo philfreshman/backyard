@@ -1,0 +1,360 @@
+//! The logs of the running jobs, and of the last few that ended, in memory. The window reads them
+//! from here.
+
+use super::frames::Frame;
+use super::job::JobLog;
+use super::{LogLine, StepState};
+use serde::{Deserialize, Serialize};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+use tokio::time::Instant;
+
+/// How many jobs that ended keep their log until the app quits.
+const MAX_ENDED: usize = 5;
+/// How many lines the window gets at once.
+pub const MAX_LINES_AT_ONCE: usize = 2000;
+/// The runner needs some seconds until its first step. After this time it isn't coming.
+const FIRST_STEP_TIMEOUT: Duration = Duration::from_secs(60);
+
+struct Kept {
+    job_id: u64,
+    began: Instant,
+    has_ended: bool,
+    log: JobLog,
+}
+
+impl Kept {
+    fn state(&self) -> LogState {
+        let has_steps = !self.log.steps().is_empty();
+        let is_late = self.began.elapsed() > FIRST_STEP_TIMEOUT;
+        match (has_steps, self.has_ended) {
+            (true, true) => LogState::Ended,
+            (true, false) => LogState::Following,
+            (false, false) if !is_late => LogState::Waiting,
+            (false, _) => LogState::Unavailable,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LogState {
+    /// The runner is starting.
+    Waiting,
+    Following,
+    Ended,
+    /// The files aren't there, or look different from what the app knows.
+    Unavailable,
+}
+
+/// Which lines the window wants next.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+pub struct WantedLines {
+    /// The position of the step, or `None` for the one that is running.
+    pub step: Option<usize>,
+    /// The number of the first line it doesn't have yet, or `None` if it has none.
+    pub from: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobLogView {
+    pub state: LogState,
+    pub steps: Vec<StepView>,
+    pub shown: Option<ShownLines>,
+}
+
+/// Times are in ms since 1970.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepView {
+    pub name: Option<String>,
+    pub state: StepState,
+    pub started_at: Option<u64>,
+    pub ended_at: Option<u64>,
+    pub has_lines: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShownLines {
+    pub step: usize,
+    /// The number of the first of `lines`, counted from 0. It is higher than what was asked for
+    /// if there were too many lines in between.
+    pub first: u64,
+    /// The number of the oldest line that [`JobLogs::earlier`] still has.
+    pub oldest: u64,
+    pub lines: Vec<LogLine>,
+    /// The lines after those. They may still change, so they come again each time.
+    pub newest: Vec<LogLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EarlierLines {
+    pub first: u64,
+    pub oldest: u64,
+    pub lines: Vec<LogLine>,
+}
+
+#[derive(Default)]
+pub struct JobLogs {
+    /// In the order in which the jobs began.
+    kept: Mutex<Vec<Kept>>,
+}
+
+impl JobLogs {
+    pub fn begin(&self, job_id: u64) {
+        let mut kept = self.lock();
+        kept.retain(|job| job.job_id != job_id);
+        kept.push(Kept {
+            job_id,
+            began: Instant::now(),
+            has_ended: false,
+            log: JobLog::default(),
+        });
+    }
+
+    pub fn add(&self, job_id: u64, frame: &Frame) {
+        if let Some(job) = find(&mut self.lock(), job_id) {
+            match frame {
+                Frame::Trace(bytes) => job.log.add_trace(bytes),
+                Frame::Page(name, bytes) => job.log.add_page(name, bytes),
+                Frame::PageEnd(name) => job.log.end_page(name),
+            }
+        }
+    }
+
+    /// Nothing more will come of this job.
+    pub fn end(&self, job_id: u64) {
+        let mut kept = self.lock();
+        if let Some(job) = find(&mut kept, job_id).filter(|job| !job.has_ended) {
+            job.has_ended = true;
+            job.log.end();
+        }
+        while kept.iter().filter(|job| job.has_ended).count() > MAX_ENDED {
+            let Some(oldest) = kept.iter().position(|job| job.has_ended) else {
+                return;
+            };
+            kept.remove(oldest);
+        }
+    }
+
+    /// The jobs whose log can be shown.
+    pub fn job_ids(&self) -> Vec<u64> {
+        self.lock().iter().map(|job| job.job_id).collect()
+    }
+
+    pub fn view(&self, job_id: u64, wanted: WantedLines) -> Option<JobLogView> {
+        let mut kept = self.lock();
+        let job = find(&mut kept, job_id)?;
+        let step = wanted.step.or_else(|| step_to_show(&job.log));
+        Some(JobLogView {
+            state: job.state(),
+            steps: job.log.steps().iter().map(StepView::of).collect(),
+            shown: step.and_then(|step| shown_lines(&job.log, step, wanted.from)),
+        })
+    }
+
+    /// The lines just before number `before`.
+    pub fn earlier(&self, job_id: u64, step: usize, before: u64) -> Option<EarlierLines> {
+        let mut kept = self.lock();
+        let lines = find(&mut kept, job_id)?.log.steps().get(step)?.lines();
+        let oldest = lines.first();
+        let end = position(before, oldest).min(lines.len());
+        let begin = end.saturating_sub(MAX_LINES_AT_ONCE);
+        Some(EarlierLines {
+            first: oldest + begin as u64,
+            oldest,
+            lines: lines.range(begin, end).cloned().collect(),
+        })
+    }
+
+    /// A log that couldn't be read must not keep the window from the others.
+    fn lock(&self) -> MutexGuard<'_, Vec<Kept>> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl StepView {
+    fn of(step: &super::StepLog) -> Self {
+        Self {
+            name: step.name.clone(),
+            state: step.state,
+            started_at: step.started_at,
+            ended_at: step.ended_at,
+            has_lines: !step.lines().is_empty() || !step.newest().is_empty(),
+        }
+    }
+}
+
+fn find(kept: &mut [Kept], job_id: u64) -> Option<&mut Kept> {
+    kept.iter_mut().find(|job| job.job_id == job_id)
+}
+
+/// Where a line with this number is.
+fn position(number: u64, oldest: u64) -> usize {
+    usize::try_from(number.saturating_sub(oldest)).unwrap_or(usize::MAX)
+}
+
+/// The step that runs, or else the one that failed first, or else the last one with a log.
+fn step_to_show(log: &JobLog) -> Option<usize> {
+    let steps = log.steps();
+    let is = |state: StepState| move |step: &super::StepLog| step.state == state;
+    steps
+        .iter()
+        .rposition(is(StepState::Running))
+        .or_else(|| steps.iter().position(is(StepState::Failed)))
+        .or_else(|| steps.iter().rposition(|step| !step.lines().is_empty()))
+}
+
+fn shown_lines(log: &JobLog, step: usize, from: Option<u64>) -> Option<ShownLines> {
+    let shown = log.steps().get(step)?;
+    let lines = shown.lines();
+    let oldest = lines.first();
+    let last_ones = lines.len().saturating_sub(MAX_LINES_AT_ONCE);
+    let wanted = from.map_or(0, |from| position(from, oldest));
+    let begin = wanted.max(last_ones).min(lines.len());
+    Some(ShownLines {
+        step,
+        first: oldest + begin as u64,
+        oldest,
+        lines: lines.range(begin, lines.len()).cloned().collect(),
+        newest: shown.newest().iter().cloned().collect(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const JOB_ID: u64 = 7;
+    const PAGE: &str = "t_a_1.log";
+
+    fn started(names: &[&str]) -> JobLogs {
+        let logs = JobLogs::default();
+        logs.begin(JOB_ID);
+        for name in names {
+            says(
+                &logs,
+                "StepsRunner",
+                &format!("Processing step: DisplayName='{name}'"),
+            );
+        }
+        logs
+    }
+
+    fn says(logs: &JobLogs, source: &str, message: &str) {
+        let entry = format!("[2026-12-24 09:47:37Z INFO {source}] {message}\n");
+        logs.add(JOB_ID, &Frame::Trace(entry.into_bytes()));
+    }
+
+    fn prints(logs: &JobLogs, count: usize) {
+        let lines: String = (0..count).map(|n| format!("{n}\n")).collect();
+        logs.add(JOB_ID, &Frame::Page(PAGE.into(), lines.into_bytes()));
+    }
+
+    fn state(logs: &JobLogs) -> LogState {
+        logs.view(JOB_ID, WantedLines::default()).unwrap().state
+    }
+
+    /// The step, the number of the first line, and how many there are.
+    fn shown(logs: &JobLogs, step: Option<usize>, from: Option<u64>) -> (usize, u64, usize) {
+        let view = logs.view(JOB_ID, WantedLines { step, from }).unwrap();
+        let shown = view.shown.unwrap();
+        (shown.step, shown.first, shown.lines.len())
+    }
+
+    #[test]
+    fn the_window_gets_only_the_lines_it_lacks() {
+        let logs = started(&["Build"]);
+        prints(&logs, 10);
+
+        assert_eq!(shown(&logs, None, None), (0, 0, 10));
+        assert_eq!(shown(&logs, Some(0), Some(7)), (0, 7, 3));
+        assert_eq!(shown(&logs, Some(0), Some(10)), (0, 10, 0));
+        assert_eq!(shown(&logs, Some(0), Some(99)), (0, 10, 0));
+    }
+
+    #[test]
+    fn a_long_log_starts_with_its_last_lines_and_goes_back_on_request() {
+        let logs = started(&["Build"]);
+        prints(&logs, 5000);
+
+        assert_eq!(shown(&logs, None, None), (0, 3000, 2000));
+        assert_eq!(
+            shown(&logs, None, Some(10)),
+            (0, 3000, 2000),
+            "too far behind"
+        );
+
+        let earlier = logs.earlier(JOB_ID, 0, 3000).unwrap();
+        assert_eq!((earlier.first, earlier.lines.len()), (1000, 2000));
+        assert_eq!(earlier.lines[0].text, "1000");
+        let earliest = logs.earlier(JOB_ID, 0, 1000).unwrap();
+        assert_eq!((earliest.first, earliest.lines.len()), (0, 1000));
+    }
+
+    #[test]
+    fn a_step_or_a_job_that_is_not_there_has_no_lines() {
+        let logs = started(&["Build"]);
+        let wanted = WantedLines {
+            step: Some(5),
+            from: None,
+        };
+
+        assert_eq!(logs.view(JOB_ID, wanted).unwrap().shown, None);
+        assert_eq!(logs.view(8, WantedLines::default()), None);
+        assert_eq!(logs.earlier(JOB_ID, 5, 0), None);
+    }
+
+    #[test]
+    fn shows_the_step_that_failed_once_the_job_is_over() {
+        let logs = started(&["Build"]);
+        says(
+            &logs,
+            "StepsRunner",
+            "Update job result with current step result 'Failed'.",
+        );
+        says(
+            &logs,
+            "StepsRunner",
+            "Processing step: DisplayName='Report'",
+        );
+        assert_eq!(shown(&logs, None, None).0, 1, "the one that runs");
+
+        says(
+            &logs,
+            "StepsRunner",
+            "No need for updating job result with current step result 'Succeeded'.",
+        );
+        logs.end(JOB_ID);
+
+        assert_eq!(shown(&logs, None, None).0, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn says_when_no_step_comes() {
+        let logs = started(&[]);
+        assert_eq!(state(&logs), LogState::Waiting);
+
+        tokio::time::advance(FIRST_STEP_TIMEOUT + Duration::from_secs(1)).await;
+        assert_eq!(state(&logs), LogState::Unavailable);
+
+        says(&logs, "StepsRunner", "Processing step: DisplayName='Late'");
+        assert_eq!(state(&logs), LogState::Following);
+    }
+
+    #[test]
+    fn keeps_the_last_jobs_that_ended_and_all_that_run() {
+        let logs = JobLogs::default();
+        for job_id in 1..=9 {
+            logs.begin(job_id);
+        }
+        for job_id in 2..=9 {
+            logs.end(job_id);
+        }
+
+        assert_eq!(logs.job_ids(), [1, 5, 6, 7, 8, 9]);
+    }
+}
