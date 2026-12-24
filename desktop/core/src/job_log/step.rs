@@ -9,6 +9,7 @@ use super::lines::LineSplitter;
 use super::trace::parse_time;
 use super::{LogLine, StepState};
 use std::collections::VecDeque;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// More than the runner ever holds back, unless the lines are nearly empty.
 const MAX_NEWEST_LINES: usize = 500;
@@ -30,8 +31,9 @@ pub struct StepLog {
     lines: KeptLines,
     /// Lines from the trace that no page has yet.
     newest: VecDeque<LogLine>,
-    /// The beginnings of the lines of a page that the trace hasn't shown yet.
-    awaited: VecDeque<Vec<u8>>,
+    /// The lines of a page that the trace hasn't shown yet, as hashes: made-up steps could take
+    /// hundreds of MB with the text.
+    awaited: VecDeque<u64>,
     source: Source,
     /// Whether everything of the pages so far has arrived.
     pages_ended: bool,
@@ -165,8 +167,8 @@ impl StepLog {
         if line.text.is_empty() {
             return;
         }
-        let begin = beginning(&line.text);
-        match self.awaited.iter().position(|awaited| awaited == begin) {
+        let awaited = hash_of(beginning(&line.text));
+        match self.awaited.iter().position(|hash| *hash == awaited) {
             Some(position) => {
                 self.awaited.drain(..=position);
                 // The pages have a later line, so they have these too.
@@ -203,13 +205,19 @@ impl StepLog {
         let is_same = |line: &LogLine| beginning(&line.text) == begin;
         match self.newest.iter().position(is_same) {
             Some(position) => drop(self.newest.drain(..=position)),
-            None => push_within(&mut self.awaited, begin.to_vec(), MAX_NEWEST_LINES),
+            None => push_within(&mut self.awaited, hash_of(begin), MAX_NEWEST_LINES),
         }
     }
 }
 
 fn beginning(text: &str) -> &[u8] {
     &text.as_bytes()[..text.len().min(COMPARED_BYTES)]
+}
+
+fn hash_of(text: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
 }
 
 fn push_within<T>(queue: &mut VecDeque<T>, item: T, limit: usize) {
