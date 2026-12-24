@@ -6,11 +6,13 @@ import type {
   GuideSnapshot,
   JobHistoryApi,
   LinkedInstallation,
+  NotificationApi,
   UpdateApi,
 } from "./api";
 import { element, required } from "./dom";
 import { type GuideStart, SetupGuide } from "./guide";
 import { JobHistoryPage } from "./job-history";
+import { NotificationSettingsCard } from "./notification-settings";
 import { PullRequestSettings } from "./pull-request-settings";
 import { mountEngineSettings } from "./settings";
 import { statusLabel } from "./status";
@@ -20,7 +22,7 @@ import { WorkflowChecks } from "./workflows";
 /** Renders the app (dashboard, runs, setup guide and settings) into `root` and keeps it up to date. */
 export async function mountDashboard(
   root: HTMLElement,
-  api: DesktopApi & EngineApi & GuideApi & UpdateApi & JobHistoryApi,
+  api: DesktopApi & EngineApi & GuideApi & UpdateApi & JobHistoryApi & NotificationApi,
 ): Promise<void> {
   const [initial, guideSnapshot] = await Promise.all([
     api.dashboard(),
@@ -86,8 +88,14 @@ export async function mountDashboard(
 
   const pullRequests = new PullRequestSettings(required(root, "[data-pull-requests]"), api);
   const history = new JobHistoryPage(required(root, '[data-page="runs"]'), api);
+  const notifications = new NotificationSettingsCard(
+    required(root, "[data-notifications]"),
+    api,
+    () => currentLinks.flatMap(({ repositories }) => repositories),
+  );
   const navigation = new Navigation(root, (page) => {
     history.setShown(page === "runs");
+    notifications.setShown(page === "settings");
     guide?.setShown(page === "guide");
     if (page === "settings") {
       loadSettings(root, api);
@@ -114,6 +122,13 @@ export async function mountDashboard(
     api.startLink().catch(showError);
   });
 
+  const openClickedJob = async () => {
+    const jobId = await api.takeJobToOpen();
+    if (jobId === null) return;
+    history.reveal(jobId);
+    navigation.open("runs");
+  };
+
   if (!guide) root.querySelector('[data-nav="guide"]')?.remove();
   required(root, "[data-continue-guide]").addEventListener("click", () => {
     navigation.openWithFocus("guide");
@@ -132,6 +147,12 @@ export async function mountDashboard(
     followUpdates(root, api, () => navigation.open("settings")).catch(() => {}),
   ]);
   navigation.open(guide?.view === "open" ? "guide" : "dashboard");
+  // Only now, so that the page above doesn't replace the job. A click on a notification may have
+  // started the app, or come while it was loading.
+  api
+    .onJobToOpen(() => void openClickedJob().catch(showError))
+    .then(openClickedJob)
+    .catch(showError);
   // The worker knows best: drop links that were uninstalled or moved, and fill in repositories.
   api.refreshLinks().then(showLinks, () => {});
 }
@@ -183,6 +204,7 @@ function layout(deviceId: string): DocumentFragment {
       <header><h1>Settings</h1></header>
       <section class="card" data-updates hidden></section>
       <div data-settings></div>
+      <section class="card" data-notifications></section>
       <section class="card" data-pull-requests hidden></section>
     </main>`;
   const fragment = template.content;

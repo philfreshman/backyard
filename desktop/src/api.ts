@@ -592,12 +592,38 @@ export interface JobHistoryApi {
   onJobHistoryChanged(listener: () => void): Promise<void>;
 }
 
+/** Which results of a repository's jobs send a notification. */
+export type NotifyWhen = "failures" | "always" | "never";
+
+export interface NotificationSettings {
+  /** By `owner/name`. The others notify about failures. */
+  repositories: Record<string, NotifyWhen>;
+  /** `unknown`: the system doesn't tell. */
+  permission: "allowed" | "notAsked" | "denied" | "unknown";
+}
+
+/** The notifications about results. The app shows them, whether or not the window is open. */
+export interface NotificationApi {
+  notificationSettings(): Promise<NotificationSettings>;
+  setNotifications(repository: string, when: NotifyWhen): Promise<void>;
+  /** Opens the page of the system's settings where the user can allow them. */
+  openNotificationSettings(): Promise<void>;
+  /** The ID of the job whose notification was clicked. Each click is handed out once. */
+  takeJobToOpen(): Promise<number | null>;
+  onJobToOpen(listener: () => void): Promise<void>;
+}
+
 async function on<T>(event: string, listener: (payload: T) => void): Promise<void> {
   await listen<T>(event, ({ payload }) => listener(payload));
 }
 
 /** The Tauri commands and events of src-tauri/src/main.rs. */
-export const tauriApi: DesktopApi & EngineApi & GuideApi & UpdateApi & JobHistoryApi = {
+export const tauriApi: DesktopApi &
+  EngineApi &
+  GuideApi &
+  UpdateApi &
+  JobHistoryApi &
+  NotificationApi = {
   dashboard: () => invoke("dashboard"),
   startLink: () => invoke("start_link"),
   unlink: (installationId) => invoke("unlink", { installationId }),
@@ -656,4 +682,9 @@ export const tauriApi: DesktopApi & EngineApi & GuideApi & UpdateApi & JobHistor
   openReleasesPage: () => invoke("open_releases_page"),
   jobHistory: () => invoke("job_history"),
   onJobHistoryChanged: (listener) => on("job-history-changed", listener),
+  notificationSettings: () => invoke("notification_settings"),
+  setNotifications: (repository, when) => invoke("set_notifications", { repository, when }),
+  openNotificationSettings: () => invoke("open_notification_settings"),
+  takeJobToOpen: () => invoke("take_job_to_open"),
+  onJobToOpen: (listener) => on("job-to-open", listener),
 };
