@@ -374,6 +374,21 @@ describe("a job that was opened from its notification", () => {
     expect(focused()).toBe("job-1");
   });
 
+  it("is found among the runs that went to GitHub", async () => {
+    // The run has the number of the job.
+    history.history.githubRuns = [githubRun(1)];
+    const page = await open(...jobs);
+    choose("Result", "github");
+    expect(rows()).toHaveLength(1);
+
+    page.reveal(1);
+    page.setShown(true);
+    await settle();
+
+    expect(rows()).toHaveLength(4);
+    expect(focused()).toBe("job-1");
+  });
+
   it("stands out until the page is left", async () => {
     const marked = () =>
       [...root.querySelectorAll<HTMLElement>('[aria-current="true"]')].map(
