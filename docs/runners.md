@@ -16,7 +16,7 @@ of its own run:
    `name: backyard-<run_id>-<job_id>`, `runner_group_id: 1` and exactly one label,
    `backyard-<run_id>`.
 5. The device gets
-   `{"type":"job","runId","jobId","repository","triggeringActor","labels":["backyard-<run_id>"],"image"?,"jitConfig"}`
+   `{"type":"job","runId","jobId","runAttempt","repository","name"?,"workflow"?,"branch"?,"commit"?,"triggeringActor","labels":["backyard-<run_id>"],"image"?,"jitConfig"}`
    and starts the runner with it in its own container (see [desktop app](desktop.md#running-jobs)).
    `triggeringActor` is the login of whoever triggered the run `pick` approved. Before any step
    runs, the device checks that the job's run ID, repository and triggering actor match. If the
@@ -30,9 +30,10 @@ The JIT config is a credential for that one runner. The worker passes it straigh
 and never stores or logs it.
 
 Every `workflow_job` event (queued, in progress, completed) is also forwarded to the device as
-`job_status`. For a completed job it carries GitHub's result as `conclusion`, such as `success` or
+`job_status`, with the job's name, workflow, branch and commit. For a completed job it carries GitHub's result as `conclusion`, such as `success` or
 `failure`. That is the job's real result: GitHub's runner exits with 0 even when the job failed, so
-`outcome` in `job_finished` only says whether the runner ran.
+`outcome` in `job_finished` only says whether the runner ran. A device that is offline gets the result once
+it is back ([kept messages](device-connection.md#kept-messages)).
 
 ## No job waits for a runner
 

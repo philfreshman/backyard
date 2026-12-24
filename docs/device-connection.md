@@ -21,8 +21,8 @@ All frames are JSON text.
 1. Worker → device: `{"type":"challenge","nonce":"…"}`
 2. Device → worker: `{"type":"auth","signature":"…"}`, the base64url Ed25519 signature over
    `backyard-ci:connect:<deviceId>:<nonce>` with the device key.
-3. Worker → device: `{"type":"ready","features":["run_refused","job_conclusion","pause"]}`. From now
-   on the device is online. `features` names what this worker can do that older ones couldn't. It is
+3. Worker → device: `{"type":"ready","features":["run_refused","job_conclusion","pause","deliveries"]}`.
+   From now on the device is online. `features` names what this worker can do that older ones couldn't. It is
    missing with an older worker, and an older app ignores it.
 
 Anything other than a valid `auth` as the first message closes the socket with `4001`. A socket
@@ -30,21 +30,43 @@ that doesn't authenticate within 10 seconds is closed with `4003`.
 
 After `ready`:
 
-| Direction       | Message                                                                                         |
-| --------------- | ----------------------------------------------------------------------------------------------- |
-| device → worker | `{"type":"ping"}` every 20 seconds; answered with `{"type":"pong"}`                             |
-| worker → device | `{"type":"job","runId","jobId","repository","triggeringActor"?,"labels","image"?,"jitConfig"?}` |
-| device → worker | `{"type":"job_finished","runId","jobId","outcome","detail"?}` when a job's runner exits         |
-| worker → device | `{"type":"prepare","runId","repository","image"?}` after `pick` approves a run                  |
-| worker → device | `{"type":"run_refused","runId","repository","reason"}` when `pick` sends a run to GitHub        |
-| worker → device | `{"type":"job_status","runId","jobId","repository","action","conclusion"?}` from webhooks       |
-| device → worker | `{"type":"pause","id","onlyIfIdle"?}` to take no new runs; answered with `pause_state`          |
-| worker → device | `{"type":"pause_state","id","paused","openRuns"}`                                               |
-| device → worker | `{"type":"resume"}` to take new runs again                                                      |
+| Direction       | Message                                                                                                                                                  |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| device → worker | `{"type":"ping"}` every 20 seconds; answered with `{"type":"pong"}`                                                                                      |
+| worker → device | `{"type":"job","runId","jobId","runAttempt","repository",…details,"triggeringActor"?,"labels","image"?,"jitConfig"?}`                                    |
+| device → worker | `{"type":"job_finished","runId","jobId","outcome","detail"?}` when a job's runner exits                                                                  |
+| worker → device | `{"type":"prepare","runId","repository","image"?}` after `pick` approves a run                                                                           |
+| worker → device | `{"type":"run_refused","runId","repository","reason"}` when `pick` sends a run to GitHub                                                                 |
+| worker → device | `{"type":"job_status","runId","jobId","runAttempt","repository"?,…details,"action","conclusion"?,"startedAt"?,"completedAt"?,"delivery"?}` from webhooks |
+| device → worker | `{"type":"received","delivery"}` once the device has saved a message with a `delivery` ([kept messages](#kept-messages))                                 |
+| device → worker | `{"type":"pause","id","onlyIfIdle"?}` to take no new runs; answered with `pause_state`                                                                   |
+| worker → device | `{"type":"pause_state","id","paused","openRuns"}`                                                                                                        |
+| device → worker | `{"type":"resume"}` to take new runs again                                                                                                               |
 
 A device ignores messages it doesn't know, so the worker can be newer than the app. The worker closes
 the connection over a message it doesn't know, so the app sends `pause` and `resume` only to a worker
-that names `pause` in `features`.
+that names `pause` in `features`, and `received` only to one that names `deliveries`.
+
+`…details` stands for `"name"?,"workflow"?,"branch"?,"commit"?`: what the job is about, for the app to
+show. `startedAt` and `completedAt` are GitHub's times in ms. An older worker sends none of these, and no
+`runAttempt`.
+
+## Kept messages
+
+A job can end while the device is offline. So the worker keeps the result of every job it gave to the
+device: the `job_status` with `"action":"completed"`, but only its IDs, attempt, conclusion and times. It
+leaves out the repository and all names, because the app has them.
+
+- The message carries a `delivery`, an ID such as `job:9001`. The device answers `received` with that ID
+  once it has saved the message, and the worker deletes it.
+- The worker sends everything it still keeps after each `ready`. So a message can come twice, and the
+  device has to cope with that.
+- It also keeps a result while the device is online, because a dead connection takes up to a minute to
+  notice.
+- It keeps at most 100 messages for 7 days. After that the app can't learn the result any more and shows it
+  as unknown.
+
+An older app ignores `delivery` and confirms nothing, so for it the messages stay until the 7 days are over.
 
 ## Pausing
 
