@@ -38,6 +38,12 @@ send() {
   [ "$size" -lt MAX_CHUNK_BYTES ] || has_more=1
 }
 
+# is_sent FILE: whether nothing of it is left to send.
+is_sent() {
+  sent_of "${1##*/}"
+  [ "$(wc -c <"$1")" -le "$sent" ]
+}
+
 # place_of NAME: sets `number` to the place of a page among those of its step, and `step` to what
 # the names of these have in common. A name that the runner doesn't give has no place.
 place_of() {
@@ -89,6 +95,8 @@ while :; do
       printf 'skip %s %s\n' "$name" "$lines" || exit 0
     else
       send page "$page" && continue
+      # On a full disk nothing can be sent, and the page would be lost if it ended here.
+      is_sent "$page" || continue
     fi
     [ -n "$is_over$has_next" ] || continue
     printf 'end %s 0\n' "$name" || exit 0
