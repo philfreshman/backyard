@@ -2,6 +2,7 @@
 
 use super::Permission;
 use backyard_core::notifications::JobNotification;
+use backyard_core::{app_log, log_events};
 use tauri::AppHandle;
 use tauri_plugin_notification::NotificationExt;
 
@@ -21,7 +22,9 @@ pub fn start(app: &AppHandle, on_click: impl Fn(u64) + Send + Sync + 'static) ->
         }
     });
     if let Err(error) = listening {
-        eprintln!("clicks on notifications won't open the job: {error}");
+        app_log::warn(format_args!(
+            "notifications: a click won't open the job, {error}"
+        ));
     }
     Ok(())
 }
@@ -35,7 +38,7 @@ pub fn send(app: &AppHandle, notification: JobNotification) {
         .extra(JOB_ID, notification.job_id)
         .show();
     if let Err(error) = shown {
-        eprintln!("could not show a notification: {error}");
+        log_events::notification_failed(notification.job_id, error);
     }
 }
 

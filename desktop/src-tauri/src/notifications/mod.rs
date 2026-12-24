@@ -9,6 +9,7 @@ mod system;
 mod system;
 
 use crate::{load_settings, now_ms, open_in_browser, show_dashboard, AppState};
+use backyard_core::log_events;
 use backyard_core::notifications;
 use backyard_core::settings::NotifyWhen;
 use serde::Serialize;
@@ -56,7 +57,7 @@ pub fn send_due(app: &AppHandle) {
     let settings = match load_settings(&state) {
         Ok(settings) => settings,
         Err(error) => {
-            eprintln!("no notifications without settings: {error}");
+            log_events::notifications_off(error);
             return;
         }
     };

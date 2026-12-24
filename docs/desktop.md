@@ -238,6 +238,7 @@ whose output isn't in it:
 - the container engine it uses, and why one doesn't answer;
 - when it went online, and why a connection ended;
 - each run that was approved or sent to GitHub, and each job, with the IDs that GitHub uses;
+- why a notification couldn't be shown;
 - downloads of images and updates that failed, and every error that the window showed.
 
 When the file reaches 512 KB, it becomes `backyard.old.log` and replaces the one before. So the log never

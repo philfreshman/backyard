@@ -10,6 +10,7 @@ use std::fmt::Display;
 
 const CONNECTION: &str = "connection";
 const ENGINE: &str = "engine";
+const NOTIFICATIONS: &str = "notifications";
 
 /// Logs what the worker said. The event of a job also holds its credential, so it is never logged
 /// as a whole.
@@ -63,6 +64,20 @@ pub fn job_ended(run_id: u64, job_id: u64, outcome: JobOutcome, detail: &str) {
         JobOutcome::Failed => app_log::warn(format_args!("{job}: failed, {detail}")),
         JobOutcome::NotStarted => app_log::error(format_args!("{job}: not started, {detail}")),
     }
+}
+
+/// Logs that the system didn't take the notification of a job.
+pub fn notification_failed(job_id: u64, error: impl Display) {
+    app_log::warn(format_args!("notification of job {job_id}: {error}"));
+}
+
+/// Logs why there are no notifications at all, which comes up again with every job.
+pub fn notifications_off(reason: impl Display) {
+    app_log::changed(
+        Level::Warn,
+        NOTIFICATIONS,
+        format_args!("notifications: {reason}"),
+    );
 }
 
 fn job_name(run_id: u64, job_id: u64) -> String {

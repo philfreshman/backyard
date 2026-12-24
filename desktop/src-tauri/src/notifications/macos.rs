@@ -1,6 +1,7 @@
 //! Notifications on macOS, through Apple's UserNotifications framework.
 
 use super::Permission;
+use backyard_core::log_events;
 use backyard_core::notifications::JobNotification;
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
@@ -86,7 +87,7 @@ pub fn start(
     on_click: impl Fn(u64) + Send + Sync + 'static,
 ) -> tauri::Result<()> {
     let Some(center) = center() else {
-        eprintln!("no notifications, because Backyard doesn't run as an installed app");
+        log_events::notifications_off("Backyard doesn't run as an installed app");
         return Ok(());
     };
     let delegate = Delegate::new(on_click);
@@ -104,7 +105,7 @@ pub fn send(_app: &AppHandle, notification: JobNotification) {
         if is_allowed.as_bool() {
             show(&notification);
         } else {
-            eprintln!("macOS doesn't let Backyard show notifications");
+            log_events::notifications_off("macOS doesn't let Backyard show them");
         }
     });
     center.requestAuthorizationWithOptions_completionHandler(
@@ -123,10 +124,11 @@ fn show(notification: &JobNotification) {
         &content,
         None,
     );
-    let on_added = RcBlock::new(|error: *mut NSError| {
+    let job_id = notification.job_id;
+    let on_added = RcBlock::new(move |error: *mut NSError| {
         // SAFETY: macOS passes a valid error, or null if there was none.
         if let Some(error) = unsafe { error.as_ref() } {
-            eprintln!("could not show a notification: {error}");
+            log_events::notification_failed(job_id, error);
         }
     });
     center.addNotificationRequest_withCompletionHandler(&request, Some(&on_added));
