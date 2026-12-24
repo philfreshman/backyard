@@ -601,6 +601,37 @@ fn forgets_runs_on_github_after_a_while_and_keeps_a_limited_number() {
 }
 
 #[test]
+fn other_peoples_runs_never_push_out_one_of_the_owner() {
+    let machine = Machine::new();
+    let at = |run_id, reason, refused_at| RunRefusal {
+        refused_at: Some(refused_at),
+        ..refusal(run_id, reason)
+    };
+    machine.went_to_github(at(1, "device_offline", NOW - DAY), NOW);
+    machine.went_to_github(at(2, "actor_not_owner", NOW), NOW);
+    let someone_elses = machine.github_runs().remove(0);
+    let own = machine.github_runs().remove(1);
+    let others = (100..100 + MAX_GITHUB_RUNS as u64 - 1).map(|run_id| GithubRun {
+        run_id,
+        ..someone_elses.clone()
+    });
+    let saved = SavedHistory {
+        github_runs: std::iter::once(own.clone()).chain(others).collect(),
+        ..SavedHistory::default()
+    };
+    json_file::write(&machine.file(), &saved).unwrap();
+
+    let machine = machine.restart(NOW);
+    machine.went_to_github(at(7000, "triggering_actor_not_owner", NOW), NOW);
+
+    let runs = machine.github_runs();
+    assert_eq!(runs.len(), MAX_GITHUB_RUNS);
+    assert_eq!(runs.first().unwrap().run_id, 7000);
+    assert_eq!(runs.last(), Some(&own));
+    assert!(!runs.iter().any(|run| run.run_id == 100));
+}
+
+#[test]
 fn a_reason_for_not_starting_never_has_a_secret_in_the_file() {
     let machine = Machine::new();
     machine.job_arrives(10, NOW);

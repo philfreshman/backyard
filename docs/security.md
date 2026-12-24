@@ -232,7 +232,8 @@ All state lives in Durable Objects of the worker.
 
 When a run of a linked repository goes to GitHub instead, the worker tells the linked device the run
 ID, the attempt, the repository, the reason and the time, and keeps that until the app confirms it. For the owner's
-own runs it adds the name of the workflow's file, such as `ci.yml`. It doesn't say who started the run, and a
+own runs it adds the name of the workflow's file, such as `ci.yml`, but not for a pull request from a fork, where a
+stranger may have chosen that name. It doesn't say who started the run, and a
 run that someone else started is only a number ([pick](pick.md#telling-the-device)). It doesn't use GitHub's own
 name for a run, because a workflow can put a person's name into it.
 

@@ -130,7 +130,7 @@ pub struct RunRefusal {
     /// One of the reasons in docs/pick.md, or one that a newer worker knows.
     pub reason: String,
     pub run_attempt: Option<u32>,
-    /// The name of the workflow's file. Missing for a run that someone else started.
+    /// The name of the workflow's file. Missing for a run that someone else started, or from a fork.
     pub workflow_file: Option<String>,
     /// In ms.
     pub refused_at: Option<u64>,

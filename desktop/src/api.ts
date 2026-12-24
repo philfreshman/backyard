@@ -615,7 +615,7 @@ export interface GithubRun {
   runAttempt: number | null;
   /** `owner/name` */
   repository: string;
-  /** Null if someone else started the run. */
+  /** Null if someone else started the run, or it is from a fork. */
   workflowFile: string | null;
   /** A reason of docs/pick.md, or one that a newer worker knows. */
   reason: string;

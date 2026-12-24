@@ -187,10 +187,13 @@ fn forget_old_jobs(jobs: &mut Vec<JobRecord>, now: u64) {
     }
 }
 
+/// Other people's runs make room first, because a busy repository has many of them.
 fn forget_old_runs(runs: &mut Vec<GithubRun>, now: u64) {
     runs.retain(|run| now.saturating_sub(run.refused_at) < KEPT_MS);
-    let surplus = runs.len().saturating_sub(MAX_GITHUB_RUNS);
-    runs.drain(..surplus);
+    while runs.len() > MAX_GITHUB_RUNS {
+        let oldest = runs.iter().position(GithubRun::is_someone_elses);
+        runs.remove(oldest.unwrap_or(0));
+    }
 }
 
 /// Moves a file that can't be read out of the way, so that the next save doesn't destroy it.

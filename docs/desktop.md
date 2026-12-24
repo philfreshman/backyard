@@ -165,7 +165,7 @@ A run that asked Backyard and went to GitHub is in the same list, with the reaso
 
 - **If this machine was off**, the runs appear once the app is back. The worker keeps the reasons for up to 7
   days ([kept messages](device-connection.md#kept-messages)).
-- **Of someone else's run** the list has only the number, the repository and the reason.
+- **Of someone else's run**, or one from a fork, the list has only the number, the repository and the reason.
 - **A workflow without `id-token: write`** can't ask Backyard, so its runs can't be in the list. The page names the
   workflows that the last [check](workflow-check.md) found on the default branch, with the lines they lack. It
   doesn't say that one of them ran, because the app can't know that.
@@ -173,7 +173,8 @@ A run that asked Backyard and went to GitHub is in the same list, with the reaso
   ([pick](pick.md#runs-that-cant-be-explained-this-way)).
 
 These runs stay for 90 days too, at most 500 of them. They have their own limit, so other people's runs can't
-push a job out of the list.
+push a job out of the list. If there are more, other people's runs leave first, so they can't push out yours
+either.
 
 ## Caches
 

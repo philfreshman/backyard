@@ -24,6 +24,8 @@ export interface PickDependencies {
   };
   /** Why the worker moved a run to GitHub, if it did. */
   moveOf: (runId: number) => Promise<Move | undefined>;
+  /** Lets work go on after the answer was sent. */
+  inBackground: (work: Promise<void>) => void;
 }
 
 interface PickAnswer {
@@ -61,11 +63,11 @@ async function pick(request: Request, deps: PickDependencies): Promise<PickAnswe
     ownerId: link?.ownerId,
     deviceOnline: (await device?.isOnline()) ?? false,
   });
-  const refuse = async (reason: PickReason) => {
+  const refuse = (reason: PickReason) => {
     if (device && belongsToDevice(reason)) {
-      await tellDevice(run.id, async () =>
-        device.runRefused(refusalOf(run, claims.repository, await realReason(run, reason, deps))),
-      );
+      const tell = async () =>
+        device.runRefused(refusalOf(run, claims.repository, await realReason(run, reason, deps)));
+      deps.inBackground(tellDevice(run.id, tell));
     }
     return onGitHub(reason);
   };
@@ -92,9 +94,13 @@ const refusalOf = (
   runId: id,
   runAttempt: attempt,
   repository,
-  ...(workflowFile && !isSomeoneElses(why.reason) ? { workflowFile } : {}),
+  ...(workflowFile && isFromOwner(why.reason) ? { workflowFile } : {}),
   ...why,
 });
+
+/** Whoever opened a pull request from a fork may have named the workflow's file. */
+const isFromOwner = (reason: RunRefusal["reason"]) =>
+  !isSomeoneElses(reason) && reason !== "fork_pull_request";
 
 /** Looks behind a re-run by the App, which only moves a run to GitHub. */
 async function realReason(
@@ -113,7 +119,7 @@ async function realReason(
 const belongsToDevice = (reason: PickReason) =>
   reason !== "not_linked" && reason !== "run_mismatch";
 
-/** Only informs the user, so a failure must not change where the run goes. */
+/** Only informs the user, so a failure must not change where the run goes, and nobody waits for it. */
 async function tellDevice(runId: number, tell: () => Promise<void>): Promise<void> {
   try {
     await tell();

@@ -26,20 +26,25 @@ function setup(overrides: Partial<PickDependencies> = {}) {
     getLink: vi.fn(async () => ({ installationId: 555, deviceId: "device-1", ownerId: 1001 })),
     device: vi.fn(() => device),
     moveOf: vi.fn(async () => undefined),
+    inBackground: vi.fn(),
     ...overrides,
   };
   return { deps, device };
 }
 
-const pick = (deps: PickDependencies, body: unknown = {}, token: string | null = "oidc-token") =>
-  handlePick(
-    new Request("https://worker.test/pick", {
-      method: "POST",
-      headers: token ? { authorization: `Bearer ${token}` } : {},
-      body: JSON.stringify(body),
-    }),
-    deps,
-  );
+const request = (body: unknown = {}, token: string | null = "oidc-token") =>
+  new Request("https://worker.test/pick", {
+    method: "POST",
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+    body: JSON.stringify(body),
+  });
+
+/** The answer, once the work behind it is done too. */
+async function pick(deps: PickDependencies, body?: unknown, token?: string | null) {
+  const response = await handlePick(request(body, token), deps);
+  await Promise.all(vi.mocked(deps.inBackground).mock.calls.map(([work]) => work));
+  return response;
+}
 
 describe("handlePick", () => {
   it("answers backyard-<run_id> for an approved run", async () => {
@@ -148,6 +153,22 @@ describe("handlePick", () => {
     });
   });
 
+  it("doesn't pass on the file name of a run from a fork, which a stranger may have chosen", async () => {
+    const forked = { ...run, event: "pull_request", headRepositoryId: 9999 };
+    const { deps, device } = setup({
+      fetchRun: vi.fn(async () => ({ installationId: 555, run: forked })),
+    });
+
+    await pick(deps);
+
+    expect(device.runRefused).toHaveBeenCalledWith({
+      runId: 42,
+      runAttempt: 1,
+      repository: "octo/repo",
+      reason: "fork_pull_request",
+    });
+  });
+
   describe("a run that the worker moved to GitHub", () => {
     const moved = (attempt: number) =>
       setup({
@@ -220,6 +241,17 @@ describe("handlePick", () => {
       runner: "ubuntu-latest",
       reason: "actor_not_owner",
     });
+  });
+
+  it("doesn't wait until the device was told", async () => {
+    const { deps, device } = setup();
+    device.isOnline.mockResolvedValue(false);
+    device.runRefused.mockReturnValue(new Promise(() => {}));
+
+    const response = await handlePick(request(), deps);
+
+    expect(await response.json()).toEqual({ runner: "ubuntu-latest", reason: "device_offline" });
+    expect(deps.inBackground).toHaveBeenCalledOnce();
   });
 
   it("falls back when the installation isn't linked", async () => {
