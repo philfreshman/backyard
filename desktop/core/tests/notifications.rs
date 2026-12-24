@@ -269,6 +269,18 @@ fn a_repository_that_is_switched_off_sends_none() {
 }
 
 #[test]
+fn a_repository_stays_switched_off_when_its_name_changes_case() {
+    let mut machine = Machine::running(&[10]);
+    machine
+        .settings
+        .set_notifications("Octo/Repo", NotifyWhen::Never);
+
+    machine.github_says(10, "failure");
+
+    assert_eq!(machine.due(), []);
+}
+
+#[test]
 fn tells_how_every_job_ended_if_the_user_wants_that() {
     for (conclusion, title) in [
         ("success", "test passed"),

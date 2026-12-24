@@ -18,7 +18,7 @@ export class FakeNotifications {
       structuredClone(this.settings),
     ),
     setNotifications: vi.fn<NotificationApi["setNotifications"]>(async (repository, when) => {
-      this.settings.repositories[repository] = when;
+      this.settings.repositories[repository.toLowerCase()] = when;
     }),
     openNotificationSettings: vi.fn<NotificationApi["openNotificationSettings"]>(async () => {}),
     takeJobToOpen: vi.fn<NotificationApi["takeJobToOpen"]>(async () => {

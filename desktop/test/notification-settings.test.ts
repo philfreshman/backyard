@@ -44,6 +44,17 @@ it("tells about failures of every linked repository unless the user chose someth
   expect(choice("octo/two").selectedOptions[0]?.textContent).toBe("Never");
 });
 
+it("finds the choice of a repository whose name has capitals", async () => {
+  repositories = ["Octo/One"];
+  await open();
+  await choose("Octo/One", "never");
+  settings.setShown(false);
+
+  await open();
+
+  expect(choice("Octo/One").value).toBe("never");
+});
+
 it("saves a choice", async () => {
   await open();
 

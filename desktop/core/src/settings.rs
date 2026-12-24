@@ -15,7 +15,8 @@ pub struct Settings {
     pub repository_images: BTreeMap<String, String>,
     /// Whether updates of the app install by themselves.
     pub automatic_updates: bool,
-    /// When a repository's jobs send a notification (`owner/name` → when).
+    /// When a repository's jobs send a notification (`owner/name`, lowercase → when). GitHub
+    /// names are case-insensitive, and a choice has to outlast a change of the case.
     pub notifications: BTreeMap<String, NotifyWhen>,
 }
 
@@ -62,13 +63,13 @@ impl Settings {
 
     pub fn notify_when(&self, repository: &str) -> NotifyWhen {
         self.notifications
-            .get(repository)
+            .get(&repository.to_lowercase())
             .copied()
             .unwrap_or_default()
     }
 
     pub fn set_notifications(&mut self, repository: &str, when: NotifyWhen) {
-        self.notifications.insert(repository.to_string(), when);
+        self.notifications.insert(repository.to_lowercase(), when);
     }
 }
 
