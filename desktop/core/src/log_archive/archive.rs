@@ -7,6 +7,7 @@ use super::transcript::{LogPart, Transcript};
 use crate::app_log;
 use crate::history::JobHistory;
 use crate::job_log::{EarlierLines, JobLogView, JobLogs, WantedLines};
+use crate::redact;
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::io;
@@ -96,13 +97,16 @@ impl LogArchive {
 
     /// The whole log as plain text.
     pub fn text(&self, job_id: u64) -> Result<String, LogError> {
-        Ok(self.transcript(job_id)?.text())
+        let text = self.transcript(job_id)?.text();
+        // The log of a running job may still have them.
+        Ok(redact::without_known_secrets(&text))
     }
 
     /// One step as plain text.
     pub fn step_text(&self, job_id: u64, step: usize) -> Result<String, LogError> {
         let text = self.transcript(job_id)?.step_text(step);
-        text.ok_or(LogError::NotKept)
+        let text = text.ok_or(LogError::NotKept)?;
+        Ok(redact::without_known_secrets(&text))
     }
 
     fn transcript(&self, job_id: u64) -> Result<Arc<Transcript>, LogError> {
