@@ -63,7 +63,7 @@ export class JobLogPage {
   private oldest = 0;
   /** Where the log ended when the user stopped following it. */
   private seenEnd = 0;
-  /** Counts the ways to a line, so that only the last one ends there. */
+  /** Counts where the user wants to go, so that a slow way to a line can't end there afterwards. */
   private jumps = 0;
   private isExporting = false;
 
@@ -194,6 +194,7 @@ export class JobLogPage {
 
   /** The current step is followed. Another one stays until the user goes on. */
   private choose(step: number): void {
+    this.jumps += 1;
     this.goesOn = step === this.log?.current;
     this.view.follow();
     if (step === this.shownStep && !this.view.hasLater) this.draw();
@@ -230,6 +231,7 @@ export class JobLogPage {
   }
 
   private followAgain(): void {
+    this.jumps += 1;
     this.goesOn = true;
     this.view.follow();
     // The button is gone now.
