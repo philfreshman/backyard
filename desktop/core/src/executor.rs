@@ -432,11 +432,24 @@ pub async fn run_job(containers: &impl Containers, spec: &ContainerSpec) -> JobR
 /// Job containers on a Docker-compatible engine.
 pub struct DockerContainers {
     docker: Docker,
+    runner_volume: String,
 }
 
 impl DockerContainers {
     pub fn new(docker: Docker) -> Self {
-        Self { docker }
+        Self {
+            docker,
+            runner_volume: RUNNER_CACHE_VOLUME.into(),
+        }
+    }
+
+    /// Takes another volume for the runner than [`RUNNER_CACHE_VOLUME`]. Tests with a real engine do,
+    /// because that one belongs to the app that may be installed on the same machine.
+    pub fn with_runner_volume(self, name: &str) -> Self {
+        Self {
+            runner_volume: name.into(),
+            ..self
+        }
     }
 
     async fn remove_by_name(&self, name: &str) -> Result<(), ContainerError> {
@@ -460,7 +473,7 @@ impl DockerContainers {
     }
 }
 
-fn mounts(spec: &ContainerSpec) -> Vec<Mount> {
+fn mounts(spec: &ContainerSpec, runner_volume: &str) -> Vec<Mount> {
     let volume = |source: &str, target: &str, read_only: bool| Mount {
         typ: Some(MountType::VOLUME),
         source: Some(source.into()),
@@ -469,7 +482,7 @@ fn mounts(spec: &ContainerSpec) -> Vec<Mount> {
         ..Default::default()
     };
     std::iter::once(volume(
-        RUNNER_CACHE_VOLUME,
+        runner_volume,
         RUNNER_CACHE_PATH,
         spec.runner_cache == CacheAccess::ReadOnly,
     ))
@@ -492,7 +505,7 @@ impl Containers for DockerContainers {
             env: Some(spec.env.clone()),
             labels: Some(spec.labels.clone()),
             host_config: Some(HostConfig {
-                mounts: Some(mounts(spec)),
+                mounts: Some(mounts(spec, &self.runner_volume)),
                 init: Some(true),
                 ..Default::default()
             }),
@@ -744,7 +757,7 @@ mod tests {
         let lease = leases.try_lease("octo/repo");
         let spec = container_spec(&job(), "img", "2.330.0", lease.as_ref()).unwrap();
 
-        let mounts: Vec<_> = mounts(&spec)
+        let mounts: Vec<_> = mounts(&spec, RUNNER_CACHE_VOLUME)
             .into_iter()
             .map(|m| (m.source.unwrap(), m.target.unwrap(), m.read_only.unwrap()))
             .collect();
@@ -1205,17 +1218,23 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs a running container engine"]
     async fn real_engine_job() {
-        use crate::images::{ensure, DockerImages};
+        use crate::images::DockerImages;
+        // Names that no installed app uses on this engine.
+        const REPOSITORY: &str = "backyard-ci-test/job";
+        const RUNNER_VOLUME: &str = "backyard-ci-test-job-runners";
         let socket = crate::real_engine::socket().await;
         let docker = crate::engine::connect(&socket).unwrap();
-        ensure(&DockerImages::new(docker.clone()), "busybox:1.36", &|_| {})
-            .await
-            .unwrap();
-        let containers = DockerContainers::new(docker.clone());
+        crate::real_engine::image(&DockerImages::new(docker.clone()), "busybox:1.36").await;
+        let containers = DockerContainers::new(docker.clone()).with_runner_volume(RUNNER_VOLUME);
 
         // The real entry script up to the runner, then the hook as the runner would call it
         // for a job of another run.
-        let mut spec = container_spec(&job(), "busybox:1.36", "2.330.0", None).unwrap();
+        let job = JobAssignment {
+            repository: REPOSITORY.into(),
+            ..job()
+        };
+        let mut spec = container_spec(&job, "busybox:1.36", "2.330.0", None).unwrap();
+        spec.name = "backyard-ci-test-job".into();
         spec.command[2] = format!(
             "set -eu\n{}\nGITHUB_RUN_ID=43 GITHUB_REPOSITORY=octo/repo GITHUB_TRIGGERING_ACTOR=octocat {HOOK_PATH}",
             install_hook(&expected())
@@ -1244,9 +1263,12 @@ mod tests {
                 .map(|m| (m.source, m.target, m.read_only == Some(true)))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(mounted(mounts.clone()), mounted(super::mounts(&spec)));
+        assert_eq!(
+            mounted(mounts.clone()),
+            mounted(super::mounts(&spec, RUNNER_VOLUME))
+        );
         assert_eq!(mounts.len(), 3);
-        assert_eq!(mounts[0].source.as_deref(), Some(RUNNER_CACHE_VOLUME));
+        assert_eq!(mounts[0].source.as_deref(), Some(RUNNER_VOLUME));
         assert_eq!(mounts[0].read_only, Some(true));
         containers.remove(&id).await.unwrap();
 
@@ -1282,5 +1304,6 @@ mod tests {
         for volume in &spec.caches {
             caches.remove(&volume.name).await.unwrap();
         }
+        caches.remove(RUNNER_VOLUME).await.unwrap();
     }
 }
