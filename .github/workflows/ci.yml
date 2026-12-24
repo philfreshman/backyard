@@ -13,43 +13,6 @@ concurrency:
     cancel-in-progress: true
 
 jobs:
-    # Says which parts a change can break. A path filter on the whole workflow can't do that: a required check
-    # that never starts blocks the merge, while a job that its `if` skips counts as passed.
-    changes:
-        runs-on: ubuntu-latest
-        outputs:
-            worker: ${{ steps.parts.outputs.worker }}
-            action: ${{ steps.parts.outputs.action }}
-            desktop: ${{ steps.parts.outputs.desktop }}
-            website: ${{ steps.parts.outputs.website }}
-        steps:
-            - uses: actions/checkout@v7
-              with: { fetch-depth: 0 }
-            - name: Find the changed parts
-              id: parts
-              env:
-                  BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-              run: |
-                  # Also true when git can't compare, for example after a force-push: better one check too many.
-                  changed() { if git diff --quiet "$BASE" HEAD -- "$@"; then echo false; else echo true; fi; }
-
-                  shared=(package.json bun.lock bunfig.toml tsconfig.base.json .github/workflows/ci.yml)
-                  # The desktop job uses these files of other parts.
-                  used_by_desktop=(
-                    worker/src/pick/reasons.ts
-                    worker/test/devices/example-messages.json
-                    .github/check-pinned-versions.mjs
-                    .github/install-actionlint.sh
-                  )
-                  # The website tests check its links to the docs and to the installers of a release.
-                  used_by_website=(docs .github/workflows/release.yml)
-                  {
-                    echo "worker=$(changed worker "${shared[@]}")"
-                    echo "action=$(changed action "${shared[@]}")"
-                    echo "desktop=$(changed desktop "${used_by_desktop[@]}" "${shared[@]}")"
-                    echo "website=$(changed website "${used_by_website[@]}" "${shared[@]}")"
-                  } | tee -a "$GITHUB_OUTPUT"
-
     lint:
         runs-on: ubuntu-latest
         steps:
@@ -67,9 +30,6 @@ jobs:
               run: actionlint
 
     worker:
-        needs: changes
-        # Runs too if `changes` failed, because a skipped job would count as passed.
-        if: ${{ !cancelled() && needs.changes.outputs.worker != 'false' }}
         runs-on: ubuntu-latest
         defaults: { run: { working-directory: worker } }
         steps:
@@ -83,8 +43,6 @@ jobs:
             - run: bun run build
 
     action:
-        needs: changes
-        if: ${{ !cancelled() && needs.changes.outputs.action != 'false' }}
         runs-on: ubuntu-latest
         defaults: { run: { working-directory: action } }
         steps:
@@ -100,8 +58,6 @@ jobs:
               run: git diff --exit-code -- dist || { echo "::error::Run 'bun run build:action' and commit action/dist"; exit 1; }
 
     desktop:
-        needs: changes
-        if: ${{ !cancelled() && needs.changes.outputs.desktop != 'false' }}
         runs-on: ubuntu-latest
         defaults: { run: { working-directory: desktop } }
         # Enough for the line numbers of a crash. All of the debug info makes the Rust cache slow to unpack.
@@ -148,8 +104,6 @@ jobs:
               run: bun run tauri build --no-bundle
 
     website:
-        needs: changes
-        if: ${{ !cancelled() && needs.changes.outputs.website != 'false' }}
         runs-on: ubuntu-latest
         defaults: { run: { working-directory: website } }
         steps:

@@ -71,6 +71,4 @@ if it is installed. CI always does.
 
 Rust code is checked with `cargo fmt` and `cargo clippy` from `desktop/`.
 CI also runs [shellcheck](https://www.shellcheck.net) on the shell scripts, and actionlint on this repository's workflows.
-It checks the worker, the action, the desktop app and the website only when a change touches them or something they
-share. If a part starts to read a file from elsewhere in the repository, add that file to the `changes` job in
-`.github/workflows/ci.yml`. The optimized build of the app only runs after a merge, not on the pull request.
+The optimized build of the app only runs after a merge, not on the pull request.
