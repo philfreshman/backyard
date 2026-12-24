@@ -1,8 +1,8 @@
 # Coding standards
 
-For reviewers. These are judgement calls that no linter, type or CI check makes. Each rule is here because the
-mistake came up in more than one pull request, or because only people keep two places in step. A review is done
-when every rule has been held against the diff.
+For reviewers. These are judgement calls that no linter, type or CI check makes. Each rule is here because a review
+found the mistake, or because only people keep two places in step. A review is done when every rule has been held
+against the diff.
 
 ## Behavior
 
@@ -18,25 +18,27 @@ when it was asked for.
 ### The only copy stays until the next one is safe
 
 Whatever deletes, confirms or replaces data does so after the new place has it on disk, also when the disk is full
-or many jobs end at once.
+or many jobs end at once. A file that the app replaces is written under another name, synced to disk and then
+renamed.
 
-- **Why:** results, log lines and whole logs were lost between two places.
+- **Why:** results, log lines and whole logs were lost between two places, and a power cut could leave an empty
+  file.
 - **Existing pattern:** `JobHistory::on_event` returns the `received` message only once the history is saved.
   `JobLogs` keeps a log until saving it was tried.
+- **Existing helpers:** `json_file::write` for small JSON files, and `SavedLogs::save` for logs.
 
-### Files survive a crash, and what jobs print is only for the user
+### What jobs print is only for the user
 
-A file that the app replaces is written under another name, synced to disk and then renamed. Files with output of
-jobs, and files that the user exports, are created readable by the user alone.
+Files with output of jobs, and files that the user exports, are created readable by the user alone.
 
-- **Why:** a power cut could leave an empty file, and other users of the machine could read an exported log.
-- **Existing helpers:** `json_file::write` for small JSON files (it doesn't restrict who can read them),
-  `private_file::create` and `private_file::save_text` for private ones, and `SavedLogs::save` for both together.
+- **Why:** other users of the machine could read an exported log.
+- **Existing helpers:** `private_file::create` for the app's own files and `private_file::save_text` for exports.
+  `json_file::write` doesn't restrict who can read a file.
 
-### Secrets go before text is split or shortened
+### Secrets are hidden while the text is still whole
 
-The filter sees the whole text first. Splitting into lines, shortening, saving and showing come after it. A new kind
-of secret is remembered at the moment the app gets it.
+Text that the app logs, saves, exports or sends goes through the filter before it is split or shortened. Lines that
+belong together are joined for it. A new kind of secret is remembered at the moment the app gets it.
 
 - **Why:** the filter can miss a piece of a secret, and pieces reached the log and the disk.
 - **Existing helpers:** in `desktop/core/src/redact.rs`, `remember` and `remembered` for new secrets,
@@ -47,9 +49,11 @@ of secret is remembered at the moment the app gets it.
 
 This holds in memory and on disk, and for input that somebody made up: empty lines, a thousand steps, huge numbers.
 The limit counts everything that is stored, including copies and data kept only for comparing. A limit on the number
-of entries is enough only if each entry has a largest size.
+of entries is enough only if each entry has a largest size. Entries that other people can cause make room before
+the owner's do.
 
-- **Why:** a job with made-up steps could take gigabytes, although its visible text had a limit.
+- **Why:** a job with made-up steps could take gigabytes, although its visible text had a limit. Other people's runs
+  could push the owner's out of the list.
 - **Existing helpers:** `KeptLines` and `MAX_JOB_BYTES` in `desktop/core/src/job_log/`, `SavedLogs::tidy` for files,
   and `ExpiringEntries` in the worker.
 
@@ -76,6 +80,7 @@ Hold each sentence in the window, the docs and the PR description against the co
   hide.
 - **New results:** `JobHistory::take_new_results` empties its list, so `notifications::due` stays its only caller. A
   second caller would take results away from the notifications.
-- **Messages between app and worker:** the lengths that `parseDeviceMessage` in `worker/src/devices/protocol.ts`
-  accepts also hold where the app builds the message. The worker closes the connection over a longer one.
+- **Messages between app and worker:** a limit that one side checks also holds where the other side builds the
+  message, and shortening never cuts a character in half. The worker closes the connection over a message it
+  refuses, and the app drops one it can't read, so a job may never start.
 - **Window and Rust:** the types in `desktop/src/api.ts` match what the Rust side serializes. No check compares them.
