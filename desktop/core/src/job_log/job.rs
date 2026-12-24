@@ -97,14 +97,18 @@ impl JobLog {
             self.spare.add(line);
         }
         self.fill_steps_without_page(written_until);
-        self.keep_within_limit();
     }
 
     /// Gives a step without a page the lines from its time. The job's pages must be written
     /// beyond that time, or some of its lines are still to come.
     fn fill_steps_without_page(&mut self, written_until: u64) {
-        let is_missing = |step: &&mut StepLog| step.may_lack_page();
-        for step in self.steps.iter_mut().filter(is_missing) {
+        for position in 0..self.steps.len() {
+            let Some(step) = self.steps.get_mut(position) else {
+                return;
+            };
+            if !step.may_lack_page() {
+                continue;
+            }
             let (Some(from), Some(until)) = (step.started_at, step.ended_at) else {
                 continue;
             };
@@ -117,6 +121,8 @@ impl JobLog {
             let lines = from_begin.take_while(|line| !is_past(line));
             if lines.clone().next().is_some() {
                 step.add_from_job_page(lines);
+                // Made-up steps can claim the same time, and each gets a copy of the lines.
+                self.keep_within_limit();
             }
         }
     }
@@ -626,6 +632,24 @@ mod tests {
                 .sum::<usize>()
         };
         let bytes: usize = runner.log.steps().iter().map(used).sum();
+        assert!(bytes <= MAX_JOB_BYTES, "{bytes}");
+    }
+
+    #[test]
+    fn steps_that_claim_the_same_time_cannot_fill_the_memory_from_the_page_of_the_job() {
+        let names: Vec<_> = (0..20).map(|n| n.to_string()).collect();
+        let steps: Vec<_> = names.iter().map(|n| (n.as_str(), n.as_str())).collect();
+        let mut runner = Runner::with_steps(&steps);
+        for name in &names {
+            runner.starts(name);
+            runner.ran(name, 100, 110);
+        }
+        let line = "x".repeat(7 * 1024);
+        runner.job_page(&vec![(105, line.as_str()); 1000]);
+
+        runner.job_page(&[(120, "next")]);
+
+        let bytes: usize = runner.log.steps().iter().map(StepLog::bytes).sum();
         assert!(bytes <= MAX_JOB_BYTES, "{bytes}");
     }
 
