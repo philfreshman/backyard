@@ -135,6 +135,25 @@ it("makes a new report each time", async () => {
   expect(shownTexts()).toHaveLength(2);
 });
 
+it("can't be changed while the window for saving is open", async () => {
+  let cancel = () => {};
+  api.saveProblemReport.mockReturnValue(
+    new Promise((resolve) => {
+      cancel = () => resolve(null);
+    }),
+  );
+  await click("Report a problem");
+  const names = checkbox("Hide repository names");
+
+  await click("Save report");
+  expect(names.closest("[inert]")).not.toBeNull();
+
+  cancel();
+  await flush();
+  expect(names.closest("[inert]")).toBeNull();
+  expect((document.activeElement as HTMLElement).textContent).toBe("Save report");
+});
+
 it("opens one window for saving, however often the button is pressed", async () => {
   api.saveProblemReport.mockReturnValue(new Promise(() => {}));
   await click("Report a problem");
