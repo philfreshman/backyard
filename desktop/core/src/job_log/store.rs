@@ -1,16 +1,16 @@
-//! The logs of the running jobs, and of the last few that ended, in memory. The window reads them
-//! from here.
+//! The logs of the running jobs in memory, and of those that ended until they are saved.
 
 use super::frames::Frame;
 use super::job::JobLog;
 use super::{LogLine, StepLog, StepState};
+use crate::log_archive::{LogPart, Transcript, TranscriptStep};
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::time::Instant;
 
-/// How many jobs that ended keep their log until the app quits.
-const MAX_ENDED: usize = 5;
+/// How many logs that can't be saved stay here. The oldest go first.
+const MAX_UNSAVED: usize = 5;
 /// How many lines the window gets at once.
 pub const MAX_LINES_AT_ONCE: usize = 2000;
 /// The runner needs some seconds until its first step. After this time it isn't coming.
@@ -20,10 +20,18 @@ struct Kept {
     job_id: u64,
     began: Instant,
     has_ended: bool,
+    /// The rest of the log will never come, although the job may go on.
+    is_broken_off: bool,
+    /// Saving it was tried. Until then it stays, however many other jobs end at the same time.
+    is_unsaved: bool,
     log: JobLog,
 }
 
 impl Kept {
+    fn is_incomplete(&self) -> bool {
+        self.is_broken_off || (self.has_ended && self.log.may_lack_lines())
+    }
+
     fn state(&self) -> LogState {
         let has_steps = !self.log.steps().is_empty();
         let is_late = self.began.elapsed() > FIRST_STEP_TIMEOUT;
@@ -73,6 +81,8 @@ pub struct WantedLines {
 #[serde(rename_all = "camelCase")]
 pub struct JobLogView {
     pub state: LogState,
+    /// The log ended before the job did, so its last lines are missing.
+    pub is_incomplete: bool,
     pub steps: Vec<StepView>,
     /// The position of the step that is worth looking at now.
     pub current: Option<usize>,
@@ -126,6 +136,8 @@ impl JobLogs {
             job_id,
             began: Instant::now(),
             has_ended: false,
+            is_broken_off: false,
+            is_unsaved: false,
             log: JobLog::default(),
         });
     }
@@ -148,12 +160,51 @@ impl JobLogs {
             job.has_ended = true;
             job.log.end();
         }
-        while kept.iter().filter(|job| job.has_ended).count() > MAX_ENDED {
-            let Some(oldest) = kept.iter().position(|job| job.has_ended) else {
+    }
+
+    /// The log of this job that ended can't be saved now, or has nothing to save.
+    pub fn stay_unsaved(&self, job_id: u64) {
+        let mut kept = self.lock();
+        if let Some(job) = find(&mut kept, job_id) {
+            job.is_unsaved = job.has_ended;
+        }
+        while kept.iter().filter(|job| job.is_unsaved).count() > MAX_UNSAVED {
+            let Some(oldest) = kept.iter().position(|job| job.is_unsaved) else {
                 return;
             };
             kept.remove(oldest);
         }
+    }
+
+    /// Nothing more will come, although there was more to say.
+    pub fn break_off(&self, job_id: u64) {
+        if let Some(job) = find(&mut self.lock(), job_id).filter(|job| !job.has_ended) {
+            job.is_broken_off = true;
+        }
+        self.end(job_id);
+    }
+
+    /// Everything there is of a job's log now. It is complete only once the job is over.
+    pub fn transcript(&self, job_id: u64) -> Option<Transcript> {
+        let mut kept = self.lock();
+        let job = find(&mut kept, job_id)?;
+        Some(Transcript {
+            is_complete: job.has_ended && !job.is_incomplete(),
+            steps: job.log.steps().iter().map(TranscriptStep::of).collect(),
+        })
+    }
+
+    /// Lets go of the log of a job that ended.
+    pub fn forget(&self, job_id: u64) {
+        self.lock()
+            .retain(|job| job.job_id != job_id || !job.has_ended);
+    }
+
+    /// The jobs that ended and whose log is still here.
+    pub fn ended(&self) -> Vec<u64> {
+        let kept = self.lock();
+        let ended = kept.iter().filter(|job| job.has_ended);
+        ended.map(|job| job.job_id).collect()
     }
 
     /// The jobs whose log can be shown.
@@ -167,6 +218,7 @@ impl JobLogs {
         let current = job.current_step();
         Some(JobLogView {
             state: job.state(),
+            is_incomplete: job.is_incomplete(),
             steps: job.log.steps().iter().map(StepView::of).collect(),
             current,
             shown: wanted
@@ -190,6 +242,23 @@ impl JobLogs {
         })
     }
 
+    /// The lines from number `from` on, without those that may still change.
+    pub fn lines_from(&self, job_id: u64, step: usize, from: u64) -> Option<LogPart> {
+        let mut kept = self.lock();
+        let lines = find(&mut kept, job_id)?.log.steps().get(step)?.lines();
+        let oldest = lines.first();
+        let begin = position(from, oldest).min(lines.len());
+        Some(LogPart {
+            first: oldest + begin as u64,
+            oldest,
+            end: oldest + lines.len() as u64,
+            lines: lines
+                .range(begin, begin + MAX_LINES_AT_ONCE)
+                .cloned()
+                .collect(),
+        })
+    }
+
     /// A log that couldn't be read must not keep the window from the others.
     fn lock(&self) -> MutexGuard<'_, Vec<Kept>> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
@@ -204,6 +273,24 @@ impl StepView {
             started_at: step.started_at,
             ended_at: step.ended_at,
             has_lines: !step.lines().is_empty() || !step.newest().is_empty(),
+        }
+    }
+}
+
+impl TranscriptStep {
+    /// A step that hasn't ended counts as one whose end nobody saw.
+    fn of(step: &StepLog) -> Self {
+        let lines = step.lines();
+        Self {
+            name: step.name.clone(),
+            state: match step.state {
+                state if state.is_over() => state,
+                _ => StepState::Unknown,
+            },
+            started_at: step.started_at,
+            ended_at: step.ended_at,
+            first: lines.first(),
+            lines: lines.iter().chain(step.newest()).cloned().collect(),
         }
     }
 }
@@ -353,7 +440,7 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_last_jobs_that_ended_and_all_that_run() {
+    fn keeps_the_last_logs_that_cannot_be_saved_and_all_others() {
         let logs = JobLogs::default();
         for job_id in 1..=9 {
             logs.begin(job_id);
@@ -361,7 +448,75 @@ mod tests {
         for job_id in 2..=9 {
             logs.end(job_id);
         }
+        assert_eq!(logs.job_ids().len(), 9, "nobody tried to save them yet");
 
-        assert_eq!(logs.job_ids(), [1, 5, 6, 7, 8, 9]);
+        for job_id in (1..=9).filter(|job_id| *job_id != 3) {
+            logs.stay_unsaved(job_id);
+        }
+
+        assert_eq!(logs.job_ids(), [1, 3, 5, 6, 7, 8, 9]);
+    }
+
+    #[test]
+    fn hands_out_lines_from_the_middle_of_a_log() {
+        let logs = started(&["Build"]);
+        prints(&logs, 5000);
+
+        let part = logs.lines_from(JOB_ID, 0, 100).unwrap();
+
+        assert_eq!((part.first, part.oldest, part.end), (100, 0, 5000));
+        assert_eq!((part.lines.len(), &*part.lines[0].text), (2000, "100"));
+        assert_eq!(logs.lines_from(JOB_ID, 0, 9999).unwrap().lines, []);
+        assert_eq!(logs.lines_from(JOB_ID, 5, 0), None);
+    }
+
+    #[test]
+    fn everything_of_a_log_includes_the_newest_lines() {
+        let logs = started(&["Build", "Test"]);
+        prints(&logs, 2);
+        says(
+            &logs,
+            "JobServerQueue",
+            "Enqueue web console line queue: newest",
+        );
+
+        let running = logs.transcript(JOB_ID).unwrap();
+        logs.end(JOB_ID);
+        let ended = logs.transcript(JOB_ID).unwrap();
+
+        assert!(!running.is_complete && ended.is_complete);
+        assert_eq!(running.steps, ended.steps);
+        let build = &running.steps[0];
+        assert_eq!(build.state, StepState::Unknown);
+        assert_eq!(logs.transcript(8), None);
+    }
+
+    #[test]
+    fn a_log_that_was_broken_off_says_so() {
+        let logs = started(&["Build"]);
+
+        logs.break_off(JOB_ID);
+        logs.end(JOB_ID);
+
+        let view = logs.view(JOB_ID, WantedLines::default()).unwrap();
+        assert!(view.is_incomplete);
+        assert_eq!(view.state, LogState::Ended);
+        assert!(!logs.transcript(JOB_ID).unwrap().is_complete);
+    }
+
+    #[test]
+    fn forgets_only_what_ended() {
+        let logs = JobLogs::default();
+        for job_id in 1..=3 {
+            logs.begin(job_id);
+        }
+        logs.end(1);
+        logs.end(2);
+        assert_eq!(logs.ended(), [1, 2]);
+
+        logs.forget(2);
+        logs.forget(3);
+
+        assert_eq!(logs.job_ids(), [1, 3]);
     }
 }

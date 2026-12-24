@@ -465,7 +465,9 @@ describe("the page", () => {
     history.history.wasUnreadable = true;
     await open(pastJob(1));
 
-    expect(text(root)).toMatch(/earlier list couldn't be read.*jobs\.unreadable\.json/);
+    expect(text(root)).toMatch(
+      /earlier list couldn't be read.*saved logs of its jobs were deleted.*jobs\.unreadable\.json/,
+    );
   });
 
   it("only asks for the jobs while it is open", async () => {

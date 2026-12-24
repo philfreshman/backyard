@@ -1,6 +1,7 @@
 //! The user's settings, kept in `settings.json` in the app's data folder.
 
 use crate::engine::EngineChoice;
+use crate::history::KEPT_DAYS;
 use crate::images::is_valid_reference;
 use crate::json_file::{self, JsonFileError};
 use serde::{Deserialize, Serialize};
@@ -18,7 +19,13 @@ pub struct Settings {
     /// When a repository's jobs send a notification (`owner/name`, lowercase → when). GitHub
     /// names are case-insensitive, and a choice has to outlast a change of the case.
     pub notifications: BTreeMap<String, NotifyWhen>,
+    /// For how many days the logs of jobs stay on this machine.
+    pub keep_logs_days: u32,
 }
+
+const DEFAULT_LOG_DAYS: u32 = 14;
+/// What the window offers. A log can't stay longer than its job stays in the history.
+pub const LOG_DAYS_CHOICES: [u32; 6] = [1, 3, 7, DEFAULT_LOG_DAYS, 30, KEPT_DAYS as u32];
 
 /// Which results of a repository's jobs send a notification.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +44,7 @@ impl Default for Settings {
             repository_images: BTreeMap::new(),
             automatic_updates: true,
             notifications: BTreeMap::new(),
+            keep_logs_days: DEFAULT_LOG_DAYS,
         }
     }
 }
@@ -68,6 +76,14 @@ impl Settings {
             .unwrap_or_default()
     }
 
+    pub fn set_log_days(&mut self, days: u32) -> Result<(), InvalidLogDays> {
+        if !LOG_DAYS_CHOICES.contains(&days) {
+            return Err(InvalidLogDays(days));
+        }
+        self.keep_logs_days = days;
+        Ok(())
+    }
+
     pub fn set_notifications(&mut self, repository: &str, when: NotifyWhen) {
         self.notifications.insert(repository.to_lowercase(), when);
     }
@@ -76,6 +92,10 @@ impl Settings {
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 #[error("\"{0}\" is not an image reference")]
 pub struct InvalidImage(pub String);
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("logs can't be kept for {0} days")]
+pub struct InvalidLogDays(pub u32);
 
 pub struct SettingsFile {
     path: PathBuf,
@@ -123,6 +143,7 @@ mod tests {
             repository_images: BTreeMap::from([("octo/repo".into(), "node:22".into())]),
             automatic_updates: false,
             notifications: BTreeMap::from([("octo/repo".into(), NotifyWhen::Never)]),
+            keep_logs_days: 30,
         };
 
         file.save(&settings).unwrap();
@@ -194,6 +215,25 @@ mod tests {
         assert_eq!(settings.notify_when("octo/repo"), NotifyWhen::Always);
         assert_eq!(settings.notify_when("octo/quiet"), NotifyWhen::Never);
         assert_eq!(settings.notify_when("octo/other"), NotifyWhen::Failures);
+    }
+
+    #[test]
+    fn logs_stay_two_weeks_unless_the_user_says_otherwise() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let file = SettingsFile::new(&path);
+        // Saved by a version that didn't know the setting.
+        std::fs::write(&path, r#"{"engine":{"mode":"auto"}}"#).unwrap();
+        let mut settings = file.load().unwrap();
+        assert_eq!(settings.keep_logs_days, 14);
+
+        settings.set_log_days(7).unwrap();
+        for days in [0, 5, 91] {
+            assert_eq!(settings.set_log_days(days), Err(InvalidLogDays(days)));
+        }
+        file.save(&settings).unwrap();
+
+        assert_eq!(file.load().unwrap().keep_logs_days, 7);
     }
 
     #[test]

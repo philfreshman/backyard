@@ -1,4 +1,4 @@
-# Live log
+# Live log and saved logs
 
 While a job runs on your machine, its row under **Runs** has a **Log** button. It shows the steps of the job
 with their states and times, and the lines of one step.
@@ -10,11 +10,55 @@ with their states and times, and the lines of one step.
 - **Very long logs** start with their last 2000 lines, and **Show earlier lines** gets the ones before.
 - **If the log can't be read**, the page says so. **Open on GitHub** is always there.
 
-The app keeps the logs of the running jobs and of the last five that ended in memory, and forgets them when it
-quits. It doesn't save them. It has no log of a job that ran before the app started.
+Once a job is over, the app saves its log on your machine, so the button stays and also works
+[without an internet connection](#saved-logs).
 
 There is no button to run a job again. Backyard only takes runs that the owner starts, and a run that the GitHub App
 starts doesn't count as that, so it would go to GitHub.
+
+## Search, copy and export
+
+- **The search goes through all steps of the job**, also through lines that the page hasn't loaded. It takes your text as
+  it is, and capital letters don't matter. It counts lines, not words: "2 of 12 lines". **Enter** or **Next** goes on,
+  **Shift+Enter** or **Previous** goes back, **Escape** ends the search, and **Cmd+F** (**Ctrl+F**) gets you to the field.
+- **First error** goes to the first line that the log marks as an error in the step that failed. If that step marks none,
+  it goes to the step's last line.
+- **Copy this step** copies all lines of the step you see. **Export all steps** saves the whole job as a text file where
+  you want it. Both give plain text without color codes, and say so where lines are missing.
+
+A log with 200,000 lines (22 MB) takes about 80 ms to search in the app, on a Mac with Apple Silicon. An ignored test
+measures it:
+
+```sh
+cd desktop
+cargo test --release -p backyard-core --test log_archive -- --ignored --nocapture
+```
+
+## Saved logs
+
+The app itself saves the log of each job when the job ends, whether it passed, failed or was cancelled, and whether
+or not the window is open. Nothing waits for it. The logs stay on your machine
+([what that means for secrets](security.md#what-the-app-stores-on-your-machine)).
+
+- **How long:** 14 days, or 1, 3, 7, 30 or 90 under Settings › **Saved logs**. The app deletes older logs when it starts,
+  after each job, once an hour, and right after you choose fewer days.
+- **How much:** 500 MB for all logs together. If they need more, the oldest go first.
+- **No log without its job:** when a job leaves the [job history](desktop.md#job-history), its log goes too. The row of a job
+  whose log is gone has no **Log** button. If the history can't be read, the logs of the jobs in it are deleted as well,
+  and **Runs** says so.
+- **Delete all saved logs** in the settings asks first. It doesn't touch the logs of running jobs.
+- **What is missing is said.** If a step printed more than the app keeps, the page says how many lines are missing at the
+  start. If the app quit during the job or lost touch with its container, or if a page of the log never came, it saves
+  what it has, and the page says that lines can be missing. Where the app knows the place, the log has a line
+  "Lines are missing here". The numbers after it are too low, since nobody knows how many are missing. If the step goes on
+  for very long, this line goes with the other old ones. Then only the note at the top of the page is left.
+- **After a crash** of the app or a power cut, the logs of the jobs that were running are lost.
+- **A damaged file** can't break anything: the page says that the log can't be read, and **Open on GitHub** is there.
+
+Each log is one file, `logs/<job ID>.json` in the app's data folder. It is written under another name first
+and renamed once it is complete, so a crash leaves no half log. The name has only the number, nothing else
+from GitHub. If a log can't be saved, for example because the disk is full, it stays in memory and the app tries again
+after the next job and once an hour. It keeps the last five of these logs until it quits.
 
 ## Where the lines come from
 
@@ -58,10 +102,14 @@ the lines out of it, and drops the rest at once.
 - The runner doesn't know about the script and never waits for it. If the script can't start or fails, the app
   writes that to its log, without any line of the job, and the job goes on.
 - A step can print faster than the script sends. Then the script leaves out whole pages and sends only how many lines
-  they have, since the app wouldn't keep them anyway. So the newest lines still come, with their right numbers. Only
-  if the container ends within the second in which such a step does, its very last lines can be missing.
+  they have, since the app wouldn't keep them anyway. So the newest lines still come, with their right numbers.
+- **The last lines of such a step can be missing** if the container ends while the script is still sending, up to about a
+  second after a step that printed 40 MB. The script looks for new pages after each piece it sends. If it still misses one,
+  because the runner deletes it at once, those lines are missing too. The app notices both by the number and the size of
+  the pages, and marks the place. Steps with up to 25,000 lines came whole in every try with the real runner, also at the
+  very end of a job.
 - Once the container has ended, the app waits at most two seconds for the last lines.
-- What is kept in memory is limited: 8 KB per line, 20,000 lines or 8 MB per step, and 24 MB per job. The oldest lines
+- What is kept of a log is limited: 8 KB per line, 20,000 lines or 8 MB per step, and 24 MB per job. The oldest lines
   go first. While the job runs, up to 8 MB of the job's own page can come on top, for steps whose page was missed.
 
 A step runs as the same user as the script, so a job can write nonsense into its own log. It doesn't even need
@@ -70,9 +118,16 @@ and can add a step or end one. It can't reach the log of another job, and the wi
 
 ## In the code
 
-`desktop/core/src/job_log`: `follow.rs` and `follow.sh` get the files, `frames.rs` is how they are sent, `trace.rs`
-and `lines.rs` read them, `job.rs` and `step.rs` put them together, and `store.rs` keeps the logs for the window. In the window,
-`log-view.ts` shows lines and knows nothing of jobs, and `job-log.ts` is the page.
+`desktop/core/src/job_log`: `follow.rs` and `follow.sh` get the files, `frames.rs` is how they are sent,
+`page_progress.rs` notices missing pages, `trace.rs` and `lines.rs` read them, `job.rs` and `step.rs` put them together,
+and `store.rs` keeps the logs of running jobs.
+
+`desktop/core/src/log_archive`: a `Transcript` (`transcript.rs`) is a whole log, wherever it comes from. `search.rs` and
+`text.rs` only know transcripts. `saved.rs` keeps them in files, and `archive.rs` is what the window asks: it takes
+the log from memory while the job runs and from its file afterwards.
+
+In the window, `log-view.ts` shows lines and knows nothing of jobs, `log-search.ts` is the search, and `job-log.ts` is
+the page.
 
 [`tests/job_log.rs`](../desktop/core/tests/job_log.rs) checks this against what the real runner wrote. When the runner has
 changed, run it with a container engine. It gives a job to the runner's worker, without GitHub, and can renew the

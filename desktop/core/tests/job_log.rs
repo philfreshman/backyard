@@ -8,6 +8,7 @@ use backyard_core::job_log::{
     DockerLogs, Followed, FrameReader, JobLogView, JobLogs, LogOutputStream, LogSource,
     LogSourceError, LogState, StepState, WantedLines,
 };
+use backyard_core::log_archive::LogArchive;
 use base64::prelude::{Engine, BASE64_STANDARD};
 use futures_util::StreamExt;
 use std::sync::{Arc, Mutex};
@@ -134,6 +135,7 @@ fn shows_the_log_that_a_real_runner_wrote() {
     logs.end(JOB_ID);
 
     check_finished_job(&logs);
+    assert!(!view(&logs, None).is_incomplete);
     check_secret_is_hidden(&logs, sent);
 }
 
@@ -168,7 +170,7 @@ fi
 
 /// The container of a job as the app makes it, up to the last command: instead of the listener,
 /// which needs GitHub, `job.mjs` starts the runner's worker.
-fn real_job() -> ContainerSpec {
+fn real_job(name: &str, steps: &serde_json::Value) -> ContainerSpec {
     let job = JobAssignment {
         run_id: 42,
         job_id: JOB_ID,
@@ -182,11 +184,11 @@ fn real_job() -> ContainerSpec {
     let mut spec = container_spec(&job, DEFAULT_IMAGE, RUNNER_VERSION, None).unwrap();
     // This test leaves no volumes behind.
     spec.caches.clear();
-    spec.name = "backyard-ci-live-log-test".into();
+    spec.name = name.into();
     spec.env = vec![
         format!(
             "JOB={}",
-            serde_json::json!({ "secret": SECRET, "steps": steps() })
+            serde_json::json!({ "secret": SECRET, "steps": steps })
         ),
         format!("JOB_SCRIPT={}", include_str!("real_runner/job.mjs")),
     ];
@@ -219,7 +221,13 @@ async fn the_real_runner() {
     let logs = Arc::new(JobLogs::default());
     let containers = Followed::new(DockerContainers::new(docker), source, logs.clone(), JOB_ID);
 
-    let job = tokio::spawn(async move { run_job(&containers, &real_job()).await });
+    let job = tokio::spawn(async move {
+        run_job(
+            &containers,
+            &real_job("backyard-ci-live-log-test", &steps()),
+        )
+        .await
+    });
     let delays = watch_slow_step(&logs).await;
     let report = job.await.unwrap();
 
@@ -229,6 +237,7 @@ async fn the_real_runner() {
     assert!(delays.iter().all(|delay| *delay < 3_000), "{delays:?}");
     let sent = sent.lock().unwrap();
     check_finished_job(&logs);
+    assert!(!view(&logs, None).is_incomplete);
     check_secret_is_hidden(&logs, &sent);
     if std::env::var_os("BACKYARD_CI_RECORD").is_some() {
         let file = concat!(
@@ -237,6 +246,68 @@ async fn the_real_runner() {
         );
         std::fs::write(file, without_checksums(&sent)).unwrap();
     }
+}
+
+/// How many lines the huge steps print: more than 40 MB each, far more than the app keeps.
+const HUGE_LINES: usize = 600_000;
+
+/// Runs like [`the_real_runner`]. A step that prints much faster than the script can send is saved up
+/// to its last line, with the right numbers. If the job was gone too early for that, the log says so.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a running container engine"]
+async fn a_huge_step_of_the_real_runner_is_saved() {
+    let socket = std::env::var("BACKYARD_CI_ENGINE_SOCKET").unwrap();
+    let docker = backyard_core::engine::connect(&socket).unwrap();
+    ensure(&DockerImages::new(docker.clone()), DEFAULT_IMAGE, &|_| {})
+        .await
+        .unwrap();
+    let logs = Arc::new(JobLogs::default());
+    let source = DockerLogs::new(docker.clone());
+    let containers = Followed::new(DockerContainers::new(docker), source, logs.clone(), JOB_ID);
+    let huge = format!("seq -f 'line %.0f of a step that prints a lot' 1 {HUGE_LINES}");
+    let steps = serde_json::json!([
+        { "name": "Huge", "run": huge },
+        { "name": "Pause", "run": "sleep 5" },
+        { "name": "Huge at the end", "run": huge },
+    ]);
+
+    let report = run_job(&containers, &real_job("backyard-ci-huge-log-test", &steps)).await;
+    let dir = tempfile::tempdir().unwrap();
+    let archive = LogArchive::new(logs.clone(), dir.path());
+    archive.keep(JOB_ID);
+
+    assert_eq!(report.outcome, JobOutcome::Succeeded);
+    assert!(logs.job_ids().is_empty(), "it is in the file now");
+    let view = archive.view(JOB_ID, WantedLines::default()).unwrap();
+    for name in ["Huge", "Huge at the end"] {
+        let last = check_huge_step(&archive, position(&view, name), view.is_incomplete);
+        println!("{name}: {last:?}, incomplete: {}", view.is_incomplete);
+        assert!(last.map_or(view.is_incomplete, |last| last == HUGE_LINES));
+    }
+}
+
+/// Checks that the lines of the step are in order, that nothing between them is missing without a
+/// mark, and that they have their right numbers in a log without gaps. Returns the last line if nothing is
+/// missing.
+fn check_huge_step(archive: &LogArchive, step: usize, is_incomplete: bool) -> Option<usize> {
+    let text = archive.step_text(JOB_ID, step).unwrap();
+    let oldest = archive.lines_from(JOB_ID, step, 0).unwrap().oldest;
+    let gap = text.split_once("[Lines are missing here.");
+    let whole = gap.map_or(text.as_str(), |(whole, _)| whole);
+    let printed = |line: &str| -> usize { line.split(' ').nth(1).unwrap().parse().unwrap() };
+    // The first line of the text says how many are missing before it.
+    let numbers: Vec<_> = whole.lines().skip(1).map(printed).collect();
+    assert!(numbers.is_sorted_by(|one, next| one + 1 == *next));
+    // The runner puts a few lines about the command before those of the program.
+    // Without a gap, which can be so early that its mark is among the missing lines.
+    if !is_incomplete {
+        let first_number = usize::try_from(oldest).unwrap() + 1;
+        assert!((0..20).contains(&(first_number - numbers[0])));
+    }
+    let after_gap = gap.map_or("", |(_, rest)| rest);
+    let later: Vec<_> = after_gap.lines().skip(1).map(printed).collect();
+    assert!(later.is_sorted());
+    numbers.last().copied().filter(|_| gap.is_none())
 }
 
 /// Scanners take the checksums in the runner's trace for secrets. The length stays the same,

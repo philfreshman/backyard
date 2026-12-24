@@ -208,6 +208,22 @@ before each run.
 7. On Windows and Linux, with the installed app: repeat 1, 2 and 4.
    - [ ] There is one notification and no question. A click opens the job while the notification is on the screen.
 
+## L. Saved logs (#58)
+
+Needs the jobs of scenario J, and one job that ended more than 24 hours before.
+
+1. Close the window, run scenario J again, and quit Backyard when the job is over. Switch off the network and start
+   Backyard.
+   - [ ] **Runs** has a **Log** button for this job and for the old one, and both logs open.
+   - [ ] The search finds a line that a step printed near its start, and **First error** goes to the failed step.
+   - [ ] **Copy this step** and **Export all steps** give plain text. The file is where you saved it.
+2. Switch the network on again and run the job once more. Quit Backyard while the job prints lines, and start it again.
+   - [ ] The log of this job opens and says that it is not complete.
+3. Settings › Saved logs: choose **1 day**.
+   - [ ] The number of saved logs goes down. The row of the old job has no **Log** button any more.
+4. Start a job, and choose **Delete all saved logs** while it runs.
+   - [ ] Backyard asks first. Then there are no saved logs, and the log of the running job goes on.
+
 ## Clean up
 
 - Unlink the installation in the app, or remove `backyard-test` from the App's installation.
