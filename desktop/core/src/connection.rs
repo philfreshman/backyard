@@ -3,7 +3,9 @@
 
 use crate::activity::{Activity, InProgress, Work};
 use crate::device_key::DeviceKey;
+use crate::log_events;
 use crate::messages;
+use crate::redact;
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -85,6 +87,7 @@ pub struct JobAssignment {
     pub labels: Vec<String>,
     pub image: Option<String>,
     /// The runner's credential: pass it to the runner, never log or store it.
+    #[serde(default, deserialize_with = "redact::remembered_if_any")]
     pub jit_config: Option<String>,
     #[serde(flatten)]
     pub details: JobDetails,
@@ -333,9 +336,9 @@ pub async fn run(
 ) {
     let mut retry = settings.first_retry;
     loop {
-        let was_online = connect_once(&url, &key, &settings, &status, &events, &mut outgoing)
-            .await
-            .unwrap_or(false);
+        let end = connect_once(&url, &key, &settings, &status, &events, &mut outgoing).await;
+        log_events::connection_ended(&end);
+        let was_online = end.unwrap_or(false);
         status.send_replace(ConnectionStatus::Offline);
         if was_online {
             retry = settings.first_retry;
@@ -520,6 +523,20 @@ mod tests {
                 image: None
             })
         );
+    }
+
+    #[test]
+    fn a_runner_credential_can_be_told_from_other_text_once_it_arrived() {
+        let job = r#"{"type":"job","runId":1,"jobId":2,"repository":"octo/repo","labels":[],"jitConfig":"for one job"}"#;
+
+        serde_json::from_str::<WorkerMessage>(job).unwrap();
+
+        assert_eq!(
+            crate::redact::without_secrets("bad value: for one job"),
+            "bad value: [hidden]"
+        );
+        let without = r#"{"type":"job","runId":1,"jobId":2,"repository":"octo/repo","labels":[]}"#;
+        assert!(serde_json::from_str::<WorkerMessage>(without).is_ok());
     }
 
     #[test]

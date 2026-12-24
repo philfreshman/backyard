@@ -1,6 +1,6 @@
-import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { invoke } from "./invoke";
 
 export type ConnectionStatus = "online" | "offline";
 
@@ -550,6 +550,35 @@ export interface UpdateApi {
   openReleasesPage(): Promise<void>;
 }
 
+export type ReportPartId = "versions" | "engine" | "settings" | "log";
+
+export interface ReportPart {
+  id: ReportPartId;
+  title: string;
+  text: string;
+  /** The same text without the names of repositories. */
+  textWithoutNames: string;
+}
+
+/** The report of desktop/core/src/problem_report.rs. */
+export interface ProblemReport {
+  id: number;
+  parts: ReportPart[];
+}
+
+export interface ReportChoice {
+  /** The report that was shown. */
+  id: number;
+  parts: ReportPartId[];
+  hideRepositories: boolean;
+}
+
+export interface ProblemReportApi {
+  prepareProblemReport(): Promise<ProblemReport>;
+  /** Asks where to save it. Returns the name of the file, or null if the user cancelled. */
+  saveProblemReport(choice: ReportChoice): Promise<string | null>;
+}
+
 /** How far a job got; the states of desktop/core/src/history/record.rs. */
 export type JobState =
   | { name: "preparing" }
@@ -597,7 +626,12 @@ async function on<T>(event: string, listener: (payload: T) => void): Promise<voi
 }
 
 /** The Tauri commands and events of src-tauri/src/main.rs. */
-export const tauriApi: DesktopApi & EngineApi & GuideApi & UpdateApi & JobHistoryApi = {
+export const tauriApi: DesktopApi &
+  EngineApi &
+  GuideApi &
+  UpdateApi &
+  JobHistoryApi &
+  ProblemReportApi = {
   dashboard: () => invoke("dashboard"),
   startLink: () => invoke("start_link"),
   unlink: (installationId) => invoke("unlink", { installationId }),
@@ -654,6 +688,8 @@ export const tauriApi: DesktopApi & EngineApi & GuideApi & UpdateApi & JobHistor
   keepTakingRuns: () => invoke("keep_taking_runs"),
   setAutomaticUpdates: (automatic) => invoke("set_automatic_updates", { automatic }),
   openReleasesPage: () => invoke("open_releases_page"),
+  prepareProblemReport: () => invoke("prepare_problem_report"),
+  saveProblemReport: (choice) => invoke("save_problem_report", { choice }),
   jobHistory: () => invoke("job_history"),
   onJobHistoryChanged: (listener) => on("job-history-changed", listener),
 };
