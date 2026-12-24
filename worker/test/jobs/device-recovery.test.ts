@@ -93,6 +93,28 @@ describe("DeviceSession recovering runs", () => {
     });
   });
 
+  it("takes the report of an older app that sends a whole error text", async () => {
+    const device = await registeredDevice();
+    const connection = await connectAuthenticated(device);
+    await deviceSession(device.id).trackJob(tracked(106));
+
+    connection.send({
+      type: "job_finished",
+      runId: 106,
+      jobId: 1060,
+      outcome: "not_started",
+      detail: "no space left on device; ".repeat(100),
+    });
+    connection.send({ type: "ping" });
+
+    // An answer means that the connection is still there.
+    expect(await Promise.race([connection.next(), connection.closed])).toEqual({ type: "pong" });
+    expect(await recoveryOf(106)).toMatchObject({
+      rerun: true,
+      move: { reason: "job_not_started" },
+    });
+  });
+
   it("stops tracking a job the device finished", async () => {
     const device = await registeredDevice();
     const connection = await connectAuthenticated(device);
