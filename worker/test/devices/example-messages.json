@@ -1,233 +1,233 @@
 {
-  "deviceToWorker": {
-    "auth": {
-      "a signed challenge": {
-        "type": "auth",
-        "signature": "the signature in base64url"
-      }
+    "deviceToWorker": {
+        "auth": {
+            "a signed challenge": {
+                "type": "auth",
+                "signature": "the signature in base64url"
+            }
+        },
+        "ping": {
+            "a heartbeat": {
+                "type": "ping"
+            }
+        },
+        "job_finished": {
+            "succeeded": {
+                "type": "job_finished",
+                "runId": 42,
+                "jobId": 9001,
+                "outcome": "succeeded",
+                "detail": "runner exited with 0"
+            },
+            "failed, with the largest IDs": {
+                "type": "job_finished",
+                "runId": 9007199254740991,
+                "jobId": 9007199254740991,
+                "outcome": "failed",
+                "detail": "runner exited with 1"
+            },
+            "not started, with an error as long as the worker allows, cut before an emoji": {
+                "type": "job_finished",
+                "runId": 42,
+                "jobId": 9001,
+                "outcome": "not_started",
+                "detail": "could not pull node: 🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀…"
+            },
+            "without a detail": {
+                "type": "job_finished",
+                "runId": 42,
+                "jobId": 9001,
+                "outcome": "failed"
+            }
+        },
+        "received": {
+            "the result of a job": {
+                "type": "received",
+                "delivery": "job:9001"
+            },
+            "a refused run": {
+                "type": "received",
+                "delivery": "run:42:1"
+            }
+        },
+        "pause": {
+            "at once": {
+                "type": "pause",
+                "id": 1,
+                "onlyIfIdle": false
+            },
+            "only without open runs": {
+                "type": "pause",
+                "id": 2,
+                "onlyIfIdle": true
+            }
+        },
+        "resume": {
+            "the end of a pause": {
+                "type": "resume"
+            }
+        }
     },
-    "ping": {
-      "a heartbeat": {
-        "type": "ping"
-      }
-    },
-    "job_finished": {
-      "succeeded": {
-        "type": "job_finished",
-        "runId": 42,
-        "jobId": 9001,
-        "outcome": "succeeded",
-        "detail": "runner exited with 0"
-      },
-      "failed, with the largest IDs": {
-        "type": "job_finished",
-        "runId": 9007199254740991,
-        "jobId": 9007199254740991,
-        "outcome": "failed",
-        "detail": "runner exited with 1"
-      },
-      "not started, with an error as long as the worker allows, cut before an emoji": {
-        "type": "job_finished",
-        "runId": 42,
-        "jobId": 9001,
-        "outcome": "not_started",
-        "detail": "could not pull node: 🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀…"
-      },
-      "without a detail": {
-        "type": "job_finished",
-        "runId": 42,
-        "jobId": 9001,
-        "outcome": "failed"
-      }
-    },
-    "received": {
-      "the result of a job": {
-        "type": "received",
-        "delivery": "job:9001"
-      },
-      "a refused run": {
-        "type": "received",
-        "delivery": "run:42:1"
-      }
-    },
-    "pause": {
-      "at once": {
-        "type": "pause",
-        "id": 1,
-        "onlyIfIdle": false
-      },
-      "only without open runs": {
-        "type": "pause",
-        "id": 2,
-        "onlyIfIdle": true
-      }
-    },
-    "resume": {
-      "the end of a pause": {
-        "type": "resume"
-      }
+    "workerToDevice": {
+        "challenge": {
+            "after connecting": {
+                "type": "challenge",
+                "nonce": "a random text"
+            }
+        },
+        "ready": {
+            "with what this worker can do": {
+                "type": "ready",
+                "features": ["run_refused", "job_conclusion", "pause", "deliveries"]
+            }
+        },
+        "pong": {
+            "the answer to a heartbeat": {
+                "type": "pong"
+            }
+        },
+        "prepare": {
+            "with an image": {
+                "type": "prepare",
+                "runId": 42,
+                "repository": "octo/repo",
+                "triggeringActor": "octocat",
+                "image": "node:22"
+            },
+            "without an image": {
+                "type": "prepare",
+                "runId": 42,
+                "repository": "octo/repo"
+            }
+        },
+        "run_refused": {
+            "the owner's run, moved from the device": {
+                "type": "run_refused",
+                "runId": 42,
+                "runAttempt": 2,
+                "repository": "octo/repo",
+                "workflowFile": "ci.yml",
+                "reason": "device_lost",
+                "movedFrom": 1,
+                "refusedAt": 1798106400000,
+                "delivery": "run:42:2"
+            },
+            "someone else's run": {
+                "type": "run_refused",
+                "runId": 43,
+                "runAttempt": 1,
+                "repository": "octo/repo",
+                "reason": "actor_not_owner",
+                "refusedAt": 1798106400000,
+                "delivery": "run:43:1"
+            }
+        },
+        "job": {
+            "with everything": {
+                "type": "job",
+                "runId": 42,
+                "jobId": 9001,
+                "runAttempt": 2,
+                "repository": "octo/repo",
+                "name": "test (22)",
+                "workflow": "CI",
+                "branch": "main",
+                "commit": "0123456789abcdef0123456789abcdef01234567",
+                "triggeringActor": "octocat",
+                "labels": ["backyard-42"],
+                "image": "node:22",
+                "jitConfig": "a credential for one job"
+            },
+            "with only what every job has": {
+                "type": "job",
+                "runId": 42,
+                "jobId": 9001,
+                "runAttempt": 1,
+                "repository": "octo/repo",
+                "labels": ["backyard-42"],
+                "jitConfig": "a credential for one job"
+            },
+            "with a name cut in the middle of an emoji": {
+                "type": "job",
+                "runId": 42,
+                "jobId": 9001,
+                "runAttempt": 1,
+                "repository": "octo/repo",
+                "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx�",
+                "labels": ["backyard-42"],
+                "jitConfig": "a credential for one job"
+            }
+        },
+        "job_status": {
+            "queued": {
+                "type": "job_status",
+                "runId": 42,
+                "jobId": 9001,
+                "runAttempt": 1,
+                "repository": "octo/repo",
+                "action": "queued"
+            },
+            "in progress": {
+                "type": "job_status",
+                "runId": 42,
+                "jobId": 9001,
+                "runAttempt": 1,
+                "repository": "octo/repo",
+                "name": "test (22)",
+                "action": "in_progress",
+                "startedAt": 1798106400000
+            },
+            "completed, with everything": {
+                "type": "job_status",
+                "runId": 42,
+                "jobId": 9001,
+                "runAttempt": 2,
+                "repository": "octo/repo",
+                "name": "test (22)",
+                "workflow": "CI",
+                "branch": "main",
+                "commit": "0123456789abcdef0123456789abcdef01234567",
+                "action": "completed",
+                "conclusion": "failure",
+                "startedAt": 1798106400000,
+                "completedAt": 1798106490000,
+                "delivery": "job:9001"
+            },
+            "completed, with a date before 1970 from GitHub": {
+                "type": "job_status",
+                "runId": 42,
+                "jobId": 9001,
+                "runAttempt": 1,
+                "repository": "octo/repo",
+                "action": "completed",
+                "conclusion": "cancelled",
+                "completedAt": 1798106490000
+            },
+            "a result that waited for the device": {
+                "type": "job_status",
+                "runId": 42,
+                "jobId": 9001,
+                "runAttempt": 1,
+                "action": "completed",
+                "conclusion": "success",
+                "startedAt": 1798106400000,
+                "completedAt": 1798106490000,
+                "delivery": "job:9001"
+            }
+        },
+        "pause_state": {
+            "paused": {
+                "type": "pause_state",
+                "id": 1,
+                "paused": true,
+                "openRuns": 0
+            },
+            "not paused": {
+                "type": "pause_state",
+                "id": 2,
+                "paused": false,
+                "openRuns": 2
+            }
+        }
     }
-  },
-  "workerToDevice": {
-    "challenge": {
-      "after connecting": {
-        "type": "challenge",
-        "nonce": "a random text"
-      }
-    },
-    "ready": {
-      "with what this worker can do": {
-        "type": "ready",
-        "features": ["run_refused", "job_conclusion", "pause", "deliveries"]
-      }
-    },
-    "pong": {
-      "the answer to a heartbeat": {
-        "type": "pong"
-      }
-    },
-    "prepare": {
-      "with an image": {
-        "type": "prepare",
-        "runId": 42,
-        "repository": "octo/repo",
-        "triggeringActor": "octocat",
-        "image": "node:22"
-      },
-      "without an image": {
-        "type": "prepare",
-        "runId": 42,
-        "repository": "octo/repo"
-      }
-    },
-    "run_refused": {
-      "the owner's run, moved from the device": {
-        "type": "run_refused",
-        "runId": 42,
-        "runAttempt": 2,
-        "repository": "octo/repo",
-        "workflowFile": "ci.yml",
-        "reason": "device_lost",
-        "movedFrom": 1,
-        "refusedAt": 1798106400000,
-        "delivery": "run:42:2"
-      },
-      "someone else's run": {
-        "type": "run_refused",
-        "runId": 43,
-        "runAttempt": 1,
-        "repository": "octo/repo",
-        "reason": "actor_not_owner",
-        "refusedAt": 1798106400000,
-        "delivery": "run:43:1"
-      }
-    },
-    "job": {
-      "with everything": {
-        "type": "job",
-        "runId": 42,
-        "jobId": 9001,
-        "runAttempt": 2,
-        "repository": "octo/repo",
-        "name": "test (22)",
-        "workflow": "CI",
-        "branch": "main",
-        "commit": "0123456789abcdef0123456789abcdef01234567",
-        "triggeringActor": "octocat",
-        "labels": ["backyard-42"],
-        "image": "node:22",
-        "jitConfig": "a credential for one job"
-      },
-      "with only what every job has": {
-        "type": "job",
-        "runId": 42,
-        "jobId": 9001,
-        "runAttempt": 1,
-        "repository": "octo/repo",
-        "labels": ["backyard-42"],
-        "jitConfig": "a credential for one job"
-      },
-      "with a name cut in the middle of an emoji": {
-        "type": "job",
-        "runId": 42,
-        "jobId": 9001,
-        "runAttempt": 1,
-        "repository": "octo/repo",
-        "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx�",
-        "labels": ["backyard-42"],
-        "jitConfig": "a credential for one job"
-      }
-    },
-    "job_status": {
-      "queued": {
-        "type": "job_status",
-        "runId": 42,
-        "jobId": 9001,
-        "runAttempt": 1,
-        "repository": "octo/repo",
-        "action": "queued"
-      },
-      "in progress": {
-        "type": "job_status",
-        "runId": 42,
-        "jobId": 9001,
-        "runAttempt": 1,
-        "repository": "octo/repo",
-        "name": "test (22)",
-        "action": "in_progress",
-        "startedAt": 1798106400000
-      },
-      "completed, with everything": {
-        "type": "job_status",
-        "runId": 42,
-        "jobId": 9001,
-        "runAttempt": 2,
-        "repository": "octo/repo",
-        "name": "test (22)",
-        "workflow": "CI",
-        "branch": "main",
-        "commit": "0123456789abcdef0123456789abcdef01234567",
-        "action": "completed",
-        "conclusion": "failure",
-        "startedAt": 1798106400000,
-        "completedAt": 1798106490000,
-        "delivery": "job:9001"
-      },
-      "completed, with a date before 1970 from GitHub": {
-        "type": "job_status",
-        "runId": 42,
-        "jobId": 9001,
-        "runAttempt": 1,
-        "repository": "octo/repo",
-        "action": "completed",
-        "conclusion": "cancelled",
-        "completedAt": 1798106490000
-      },
-      "a result that waited for the device": {
-        "type": "job_status",
-        "runId": 42,
-        "jobId": 9001,
-        "runAttempt": 1,
-        "action": "completed",
-        "conclusion": "success",
-        "startedAt": 1798106400000,
-        "completedAt": 1798106490000,
-        "delivery": "job:9001"
-      }
-    },
-    "pause_state": {
-      "paused": {
-        "type": "pause_state",
-        "id": 1,
-        "paused": true,
-        "openRuns": 0
-      },
-      "not paused": {
-        "type": "pause_state",
-        "id": 2,
-        "paused": false,
-        "openRuns": 2
-      }
-    }
-  }
 }

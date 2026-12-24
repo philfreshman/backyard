@@ -302,9 +302,9 @@ all of them first:
 | `BACKYARD_CI_PULL_REQUEST_CLIENT_ID` | Empty, so the app offers no pull requests ([GitHub App](github-app.md#the-app-for-pull-requests)) |
 | `BACKYARD_CI_PULL_REQUEST_APP_SLUG`  | `backyard-ci-pull-requests`                                                                       |
 
-`pnpm --filter @backyard-ci/desktop tauri dev` runs the app against them. On Linux and Windows
+`bun run --cwd desktop tauri dev` runs the app against them. On Linux and Windows
 the `backyard-ci://` scheme is registered when the app starts, and by the installers; on macOS it is registered by the
-bundled app (`pnpm build:desktop`). [Releasing the app](releasing-app.md) covers the downloads.
+bundled app (`bun run build:desktop`). [Releasing the app](releasing-app.md) covers the downloads.
 
 ## App icons
 
@@ -315,7 +315,7 @@ and let Tauri make the rest. From `desktop/src-tauri/icons`:
 ```sh
 chromium --headless --window-size=1024,1024 --default-background-color=00000000 \
   --screenshot=/tmp/icon.png icon.svg
-pnpm tauri icon /tmp/icon.png --output /tmp/icons
+bun run tauri icon /tmp/icon.png --output /tmp/icons
 cp /tmp/icons/{32x32.png,128x128.png,128x128@2x.png,icon.png,icon.icns,icon.ico} .
 ```
 

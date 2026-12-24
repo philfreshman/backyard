@@ -12,6 +12,7 @@ your machine.
    - [Mac with Intel](https://github.com/philfreshman/backyard/releases/latest/download/Backyard-mac-intel.dmg)
 
    There is no download for Windows and Linux for now. [Installing the app](installing.md) has the steps.
+
 2. Start the [desktop app](desktop.md). It lives in the tray. On the first start it opens the
    [setup guide](setup-guide.md), which leads you through everything up to your first job: a
    container engine, GitHub, a repository and its workflow file. The rest of this page says the same

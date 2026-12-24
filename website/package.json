@@ -1,18 +1,18 @@
 {
-  "name": "@backyard-ci/website",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview",
-    "test": "vitest run",
-    "typecheck": "tsc -p ."
-  },
-  "devDependencies": {
-    "@types/node": "^22.0.0",
-    "happy-dom": "^21.0.4",
-    "vite": "^8.4.4",
-    "vitest": "^5.1.2"
-  }
+    "name": "@backyard-ci/website",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev": "vite",
+        "build": "vite build",
+        "preview": "vite preview",
+        "test": "vitest run",
+        "typecheck": "bun check -p ."
+    },
+    "devDependencies": {
+        "@types/node": "^22.0.0",
+        "happy-dom": "^21.0.4",
+        "vite": "^8.4.4",
+        "vitest": "^5.1.2"
+    }
 }

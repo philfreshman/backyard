@@ -5,7 +5,7 @@ name: Forced label
 on: workflow_dispatch
 
 jobs:
-  sneaky:
-    runs-on: backyard-${{ github.run_id }}
-    steps:
-      - run: echo "This must never run"
+    sneaky:
+        runs-on: backyard-${{ github.run_id }}
+        steps:
+            - run: echo "This must never run"

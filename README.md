@@ -45,29 +45,32 @@ backyard-ci checks who triggered a run, not who wrote the code.
 
 ## Development
 
-Requirements: Node 22+, pnpm 10, Rust stable, and the
+Requirements: Node 22+, Bun 1.5, Rust stable, and the
 [Tauri system dependencies](https://v2.tauri.app/start/prerequisites/) for the desktop app.
 
 ```sh
-pnpm install
+bun install
 
-pnpm lint            # lint + format check: oxlint and oxfmt for desktop/, Biome for the rest
-pnpm typecheck
-pnpm test            # all packages, including `cargo test` for the desktop crates
+bun run lint            # lint + format check, set up in bunfig.toml
+bun run format          # fixes what it can of both
+bun run typecheck
+bun run test            # all packages, including `cargo test` for the desktop crates
 
-pnpm build:worker    # wrangler dry-run bundle into worker/dist
-pnpm build:action    # bundle into action/dist (committed, CI checks it is up to date)
-pnpm build:desktop   # tauri build
-pnpm build:website   # the page into website/dist
+bun run build:worker    # wrangler dry-run bundle into worker/dist
+bun run build:action    # bundle into action/dist (committed, CI checks it is up to date)
+bun run build:desktop   # tauri build
+bun run build:website   # the page into website/dist
 
-pnpm test:mac-installers   # builds and checks both Mac installers; only on a Mac, not in CI
+bun run test:mac-installers   # builds and checks both Mac installers; only on a Mac, not in CI
 ```
+
+Don't leave out `run`: `bun test` and `bun build` are commands of Bun's own, and don't start these scripts.
 
 The desktop tests also check changed workflows with [actionlint](https://github.com/rhysd/actionlint)
 if it is installed. CI always does.
 
 Rust code is checked with `cargo fmt` and `cargo clippy` from `desktop/`.
 
-`pnpm install` also puts a `pre-push` hook into `.git/hooks`: GitGuardian looks for secrets in new commits before a
+`bun install` also puts a `pre-push` hook into `.git/hooks`: GitGuardian looks for secrets in new commits before a
 push. To use it, once per machine: `brew install ggshield`, `ggshield auth login`, then `ggshield api-status` to
 check. Without that you can push as before. To switch the hook off, empty the file; a deleted one comes back.

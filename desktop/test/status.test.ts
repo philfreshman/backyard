@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import { statusLabel } from "../src/status";
 
 describe("statusLabel", () => {
-  it("shows Online when the device is connected", () => {
-    expect(statusLabel("online")).toBe("Online");
-  });
+    it("shows Online when the device is connected", () => {
+        expect(statusLabel("online")).toBe("Online");
+    });
 
-  it("shows Offline when the device is disconnected", () => {
-    expect(statusLabel("offline")).toBe("Offline");
-  });
+    it("shows Offline when the device is disconnected", () => {
+        expect(statusLabel("offline")).toBe("Offline");
+    });
 });

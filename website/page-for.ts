@@ -3,6 +3,6 @@
  * `<!-- before-release -->` or `<!-- after-release -->` and the same with a slash.
  */
 export function pageFor(html: string, { firstReleaseIsOut }: { firstReleaseIsOut: boolean }) {
-  const unfitting = firstReleaseIsOut ? "before-release" : "after-release";
-  return html.replaceAll(new RegExp(`<!-- ${unfitting} -->.*?<!-- /${unfitting} -->`, "gs"), "");
+    const unfitting = firstReleaseIsOut ? "before-release" : "after-release";
+    return html.replaceAll(new RegExp(`<!-- ${unfitting} -->.*?<!-- /${unfitting} -->`, "gs"), "");
 }

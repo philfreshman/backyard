@@ -78,9 +78,9 @@ push:
 ## For developers
 
 ```sh
-pnpm --filter @backyard-ci/website dev       # shows the page; reload it after a change
-pnpm build:website                           # writes website/dist
-pnpm --filter @backyard-ci/website preview   # shows what was built
+bun run --cwd website dev       # shows the page; reload it after a change
+bun run build:website           # writes website/dist
+bun run --cwd website preview   # shows what was built
 ```
 
 - [`index.html`](../website/index.html) has all the text. Parts between `<!-- before-release -->` or

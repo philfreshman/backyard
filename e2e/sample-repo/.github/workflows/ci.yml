@@ -1,38 +1,38 @@
 name: CI
 
 on:
-  push:
-  pull_request:
-  workflow_dispatch:
-    inputs:
-      busy-seconds:
-        description: Keep the test job busy this long (to go offline mid-job)
-        default: "0"
+    push:
+    pull_request:
+    workflow_dispatch:
+        inputs:
+            busy-seconds:
+                description: Keep the test job busy this long (to go offline mid-job)
+                default: "0"
 
 jobs:
-  pick:
-    runs-on: ubuntu-latest
-    permissions:
-      id-token: write
-    outputs:
-      runner: ${{ steps.pick.outputs.runner }}
-    steps:
-      - id: pick
-        uses: philfreshman/backyard-ci@v1
+    pick:
+        runs-on: ubuntu-latest
+        permissions:
+            id-token: write
+        outputs:
+            runner: ${{ steps.pick.outputs.runner }}
+        steps:
+            - id: pick
+              uses: philfreshman/backyard-ci@v1
 
-  test:
-    needs: pick
-    runs-on: ${{ needs.pick.outputs.runner }}
-    steps:
-      - name: Where this job runs
-        run: echo "runner ${RUNNER_NAME} (${{ needs.pick.outputs.runner }})"
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - run: npm install --no-audit --no-fund
-      - run: npm test
-      - name: Stay busy
-        env:
-          BUSY_SECONDS: ${{ inputs.busy-seconds }}
-        run: sleep "${BUSY_SECONDS:-0}"
+    test:
+        needs: pick
+        runs-on: ${{ needs.pick.outputs.runner }}
+        steps:
+            - name: Where this job runs
+              run: echo "runner ${RUNNER_NAME} (${{ needs.pick.outputs.runner }})"
+            - uses: actions/checkout@v7
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 22
+            - run: npm install --no-audit --no-fund
+            - run: npm test
+            - name: Stay busy
+              env:
+                  BUSY_SECONDS: ${{ inputs.busy-seconds }}
+              run: sleep "${BUSY_SECONDS:-0}"

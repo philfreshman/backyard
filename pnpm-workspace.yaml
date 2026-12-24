@@ -1,9 +1,0 @@
-packages:
-  - worker
-  - action
-  - desktop
-  - website
-
-onlyBuiltDependencies:
-  - esbuild
-  - workerd
