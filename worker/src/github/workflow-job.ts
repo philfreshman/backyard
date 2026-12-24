@@ -109,13 +109,19 @@ function timesOf(
   });
 }
 
-/** These fields only inform the user, so an odd value is left out instead of refused. */
+/**
+ * These fields only inform the user, so an odd value is left out instead of refused. The cut can
+ * go through the middle of an emoji, and the app drops a whole message with half a character in it.
+ */
 const detail = (value: unknown): string | undefined =>
-  typeof value === "string" && value !== "" ? value.slice(0, MAX_DETAIL_LENGTH) : undefined;
+  typeof value === "string" && value !== ""
+    ? value.slice(0, MAX_DETAIL_LENGTH).toWellFormed()
+    : undefined;
 
+/** The time in ms. A year such as 0001 means "none", and the app can't read a negative number. */
 function timestamp(value: unknown): number | undefined {
   const ms = typeof value === "string" ? Date.parse(value) : Number.NaN;
-  return Number.isNaN(ms) ? undefined : ms;
+  return ms > 0 ? ms : undefined;
 }
 
 function withoutMissing<T extends object>(
