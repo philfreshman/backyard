@@ -107,23 +107,55 @@ describe("handlePick", () => {
     });
     expect(device.runRefused).toHaveBeenCalledWith({
       runId: 42,
+      runAttempt: 1,
       repository: "octo/repo",
+      workflowFile: "ci.yml",
       reason: "device_paused",
     });
   });
 
-  it("tells the linked device why its run goes to GitHub", async () => {
+  it("tells a device that is offline too, so that the user finds out later", async () => {
+    const { deps, device } = setup();
+    device.isOnline.mockResolvedValue(false);
+
+    await pick(deps);
+
+    expect(device.runRefused).toHaveBeenCalledWith({
+      runId: 42,
+      runAttempt: 1,
+      repository: "octo/repo",
+      workflowFile: "ci.yml",
+      reason: "device_offline",
+    });
+  });
+
+  it.each([
+    ["actor_not_owner", { actorId: 2002 }],
+    ["triggering_actor_not_owner", { triggeringActorId: 2002 }],
+  ])("says of someone else's run only which one it is: %s", async (reason, change) => {
     const { deps, device } = setup({
-      fetchRun: vi.fn(async () => ({ installationId: 555, run: { ...run, actorId: 2002 } })),
+      fetchRun: vi.fn(async () => ({ installationId: 555, run: { ...run, ...change } })),
     });
 
     await pick(deps);
 
     expect(device.runRefused).toHaveBeenCalledWith({
       runId: 42,
+      runAttempt: 1,
       repository: "octo/repo",
-      reason: "actor_not_owner",
+      reason,
     });
+  });
+
+  it("tells the device about an image name that can't be used", async () => {
+    const { deps, device } = setup();
+
+    await pick(deps, { image: "ubuntu; rm -rf /" });
+
+    expect(device.approveRun).not.toHaveBeenCalled();
+    expect(device.runRefused).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: "invalid_request" }),
+    );
   });
 
   it("doesn't tell the device about a run that isn't the one its token names", async () => {
