@@ -105,3 +105,13 @@ pub fn engine_status(status: &EngineStatus) {
     };
     app_log::changed(level, ENGINE, format_args!("engine: {message}"));
 }
+
+/// Logs an error that the window shows. Some of what the window asks for fails again and again,
+/// for example while no engine runs.
+pub fn command_failed(command: &str, error: &str) {
+    app_log::changed(
+        Level::Warn,
+        command,
+        format_args!("{command} failed: {error}"),
+    );
+}

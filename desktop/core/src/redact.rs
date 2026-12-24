@@ -133,7 +133,7 @@ impl Shape {
     }
 }
 
-static SHAPES: LazyLock<[Shape; 9]> = LazyLock::new(|| {
+static SHAPES: LazyLock<[Shape; 10]> = LazyLock::new(|| {
     [
         // A private key in a file.
         Shape::new(
@@ -154,6 +154,8 @@ static SHAPES: LazyLock<[Shape; 9]> = LazyLock::new(|| {
         ),
         // JSON in base64, which is what sign-in tokens and a runner's credential are, also cut off.
         Shape::new(r"\b(?:eyI|eyJ|ewog|ewoJ|ew0K)[\w+/=.-]{8,}", HIDDEN),
+        // A key as a list of its bytes.
+        Shape::new(r"\[?(?:\d{1,3}\s*,\s*){15,}\d{1,3}\]?", HIDDEN),
         // A value that is called a secret.
         Shape::new(
             r#"(?i)(authorization[\\"']*\s*[=:]\s*[\\"']*)(?:(?:bearer|basic)\s+)?[^\s"'\\,;&}]+"#,
@@ -385,6 +387,10 @@ mod tests {
             (
                 "-----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY----- end",
                 "[hidden] end",
+            ),
+            (
+                "bytes [1,22,\n 133, 4,5,6,7,8,9,10,11,12,13,14,15,16,17] and [1, 2, 3]",
+                "bytes [hidden] and [1, 2, 3]",
             ),
             (
                 "stray Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZmdoaWprbG1ub3A= here",
