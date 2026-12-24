@@ -19,18 +19,18 @@ STOPPED_BY_ALARM=142
 SETUP="README.md says how to set it up, under Development."
 
 let_through() {
-  echo "Secret scan skipped: $1" >&2
-  exit 0
+    echo "Secret scan skipped: $1" >&2
+    exit 0
 }
 
 # macOS has no `timeout`, but perl.
 with_time_limit() {
-  perl -e 'alarm shift; exec @ARGV; exit 127' "$LONGEST_SCAN_SECONDS" "$@"
+    perl -e 'alarm shift; exec @ARGV; exit 127' "$LONGEST_SCAN_SECONDS" "$@"
 }
 
 # Python ends with 1 when a program crashes, just like ggshield after a finding.
 is_crash() {
-  grep -q '^Traceback (most recent call last)' "$report"
+    grep -q '^Traceback (most recent call last)' "$report"
 }
 
 # ggshield also ends with 1 after Ctrl-C.
@@ -38,8 +38,8 @@ trap 'exit 130' INT
 
 set --
 while read -r _ local_commit _; do
-  # Only zeros: the push deletes a branch.
-  case $local_commit in *[!0]*) set -- "$@" "$local_commit" ;; esac
+    # Only zeros: the push deletes a branch.
+    case $local_commit in *[!0]*) set -- "$@" "$local_commit" ;; esac
 done
 [ $# -gt 0 ] || exit 0
 
@@ -63,15 +63,15 @@ trap 'rm -f "$report"' EXIT
 exit_code=$?
 
 case $exit_code in
-  "$NOT_SIGNED_IN") let_through "ggshield isn't signed in. $SETUP" ;;
-  "$SERVER_UNAVAILABLE") let_through "GitGuardian can't be reached." ;;
-  "$STOPPED_BY_ALARM") let_through "GitGuardian took too long." ;;
+    "$NOT_SIGNED_IN") let_through "ggshield isn't signed in. $SETUP" ;;
+    "$SERVER_UNAVAILABLE") let_through "GitGuardian can't be reached." ;;
+    "$STOPPED_BY_ALARM") let_through "GitGuardian took too long." ;;
 esac
 
 cat "$report" >&2
 [ "$exit_code" -eq "$NOTHING_FOUND" ] && exit 0
 if [ "$exit_code" -ne "$SECRET_FOUND" ] || is_crash; then
-  let_through "ggshield failed with exit code $exit_code."
+    let_through "ggshield failed with exit code $exit_code."
 fi
 echo "Push stopped: take the secret out of the commit it is in. A new commit on top isn't enough." >&2
 exit 1
