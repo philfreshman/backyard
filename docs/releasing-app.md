@@ -10,8 +10,8 @@ is done by [`release.yml`](../.github/workflows/release.yml).
 
 1. Set the new version in `desktop/src-tauri/tauri.conf.json` and merge that to `main`.
 2. On a Mac, run `pnpm test:mac-installers` on that commit. CI doesn't build the Mac app, so this is
-   what shows that both installers still build. CI does build the ones for Windows and Linux: the
-   **Windows and Linux** run of that commit must be green.
+   what shows that both installers still build. A release also builds the ones for Windows and Linux, so
+   start the **Windows and Linux** workflow for that commit in the Actions tab. Its run must be green.
 3. Before the first release in which the app can [ask Claude](claude-proposals.md): ask Anthropic whether an
    app may start the user's own Claude Code in the background.
    [Its rules](https://code.claude.com/docs/en/legal-and-compliance) allow running the unmodified program
@@ -76,10 +76,12 @@ them. It isn't part of CI, because GitHub often has no Mac free. Run it before a
 change to the app's Rust code, the Tauri settings or `release.yml`. If Rust can't build for one of the
 processors yet, it tells you what to run. The files stay in `desktop/target`; nothing is installed.
 
-For Windows and Linux, [`windows-linux.yml`](../.github/workflows/windows-linux.yml) does that on every
-pull request that changes the app. It runs the tests on Windows, builds all installers, installs the
-Windows one, and starts the Linux ones on several systems. It is skipped when the app didn't change, so
-don't make its jobs required checks: a pull request without them would wait forever.
+For Windows and Linux, [`windows-linux.yml`](../.github/workflows/windows-linux.yml) does that. It runs
+the tests on Windows, builds all installers, installs the Windows one, and starts the Linux ones on
+several systems. Work on both systems is on hold until the app is released to the public, so it only runs
+when somebody starts it in the Actions tab. To check every pull request again, give it back its `push`
+and `pull_request` triggers. Don't make its jobs required checks then: a pull request that doesn't change
+the app skips them and would wait forever.
 
 The AppImage is packed with programs that `desktop/scripts/fetch-appimage-tools.sh` downloads and
 compares with known checksums. It says what to do after an update of Tauri. Tauri itself does the same
