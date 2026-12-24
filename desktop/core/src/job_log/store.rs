@@ -1,5 +1,4 @@
-//! The logs of the running jobs, and of the last few that ended, in memory. The window reads them
-//! from here.
+//! The logs of the running jobs in memory, and of those that ended until they are saved.
 
 use super::frames::Frame;
 use super::job::JobLog;
@@ -10,8 +9,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::time::Instant;
 
-/// How many jobs that ended keep their log until the app quits.
-const MAX_ENDED: usize = 5;
+/// How many logs that can't be saved stay here. The oldest go first.
+const MAX_UNSAVED: usize = 5;
 /// How many lines the window gets at once.
 pub const MAX_LINES_AT_ONCE: usize = 2000;
 /// The runner needs some seconds until its first step. After this time it isn't coming.
@@ -23,6 +22,8 @@ struct Kept {
     has_ended: bool,
     /// The rest of the log will never come, although the job may go on.
     is_broken_off: bool,
+    /// Saving it was tried. Until then it stays, however many other jobs end at the same time.
+    is_unsaved: bool,
     log: JobLog,
 }
 
@@ -136,6 +137,7 @@ impl JobLogs {
             began: Instant::now(),
             has_ended: false,
             is_broken_off: false,
+            is_unsaved: false,
             log: JobLog::default(),
         });
     }
@@ -158,8 +160,16 @@ impl JobLogs {
             job.has_ended = true;
             job.log.end();
         }
-        while kept.iter().filter(|job| job.has_ended).count() > MAX_ENDED {
-            let Some(oldest) = kept.iter().position(|job| job.has_ended) else {
+    }
+
+    /// The log of this job that ended can't be saved now, or has nothing to save.
+    pub fn stay_unsaved(&self, job_id: u64) {
+        let mut kept = self.lock();
+        if let Some(job) = find(&mut kept, job_id) {
+            job.is_unsaved = job.has_ended;
+        }
+        while kept.iter().filter(|job| job.is_unsaved).count() > MAX_UNSAVED {
+            let Some(oldest) = kept.iter().position(|job| job.is_unsaved) else {
                 return;
             };
             kept.remove(oldest);
@@ -430,7 +440,7 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_last_jobs_that_ended_and_all_that_run() {
+    fn keeps_the_last_logs_that_cannot_be_saved_and_all_others() {
         let logs = JobLogs::default();
         for job_id in 1..=9 {
             logs.begin(job_id);
@@ -438,8 +448,13 @@ mod tests {
         for job_id in 2..=9 {
             logs.end(job_id);
         }
+        assert_eq!(logs.job_ids().len(), 9, "nobody tried to save them yet");
 
-        assert_eq!(logs.job_ids(), [1, 5, 6, 7, 8, 9]);
+        for job_id in (1..=9).filter(|job_id| *job_id != 3) {
+            logs.stay_unsaved(job_id);
+        }
+
+        assert_eq!(logs.job_ids(), [1, 3, 5, 6, 7, 8, 9]);
     }
 
     #[test]
