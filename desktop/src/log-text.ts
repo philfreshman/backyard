@@ -44,7 +44,7 @@ export function readLine(line: string): ReadLine {
   return { kind, pieces: label ? [{ text: label, style: "bold" }, ...pieces] : pieces };
 }
 
-const [BELL, ESCAPE, DELETE] = [7, 27, 127].map((code) => String.fromCharCode(code));
+const [BELL, ESCAPE] = [7, 27].map((code) => String.fromCharCode(code));
 
 /** What a terminal does something with: colors, or else one of the commands that are left out. */
 const ESCAPES = new RegExp(
@@ -63,9 +63,11 @@ const isTurn = (character: string): boolean =>
   (character >= "\u202a" && character <= "\u202e") ||
   (character >= "\u2066" && character <= "\u2069");
 
+const [DELETE, LAST_CONTROL] = ["\u007f", "\u009f"];
+
 /** All but the tab. */
 const isControl = (character: string): boolean =>
-  (character < " " && character !== "\t") || (character >= DELETE && character <= "\u009f");
+  (character < " " && character !== "\t") || (character >= DELETE && character <= LAST_CONTROL);
 
 export const withoutControls = (text: string): string =>
   [...text].filter((character) => !isControl(character) && !isTurn(character)).join("");
