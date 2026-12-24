@@ -1029,3 +1029,209 @@ progress:indeterminate {
   word-break: normal;
   overflow-wrap: anywhere;
 }
+
+.history-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 20px;
+}
+
+/* These set `display`; keep `hidden` working. */
+.history-filters[hidden],
+.history-no-match[hidden] {
+  display: none;
+}
+
+.history-filters label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #a6aab2;
+}
+
+.history-filters [role="status"] {
+  margin-left: auto;
+}
+
+select {
+  min-height: 36px;
+  max-width: 260px;
+  padding: 0 10px;
+  border: 1px solid #45484f;
+  border-radius: 8px;
+  background: #131416;
+  color: #ecedef;
+  font: inherit;
+  font-size: 14px;
+}
+
+.history {
+  container-type: inline-size;
+}
+
+.history table {
+  width: 100%;
+  border: 1px solid #2c2e33;
+  border-radius: 12px;
+  background: #1c1d20;
+  border-spacing: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: left;
+}
+
+.history th,
+.history td {
+  padding: 10px 8px;
+  vertical-align: top;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+@container (width >= 560px) {
+  .history [data-cell="job"],
+  .history [data-cell="result"] {
+    width: 24%;
+  }
+
+  .history [data-cell="branch"] {
+    width: 17%;
+  }
+}
+
+.history thead th,
+.history [data-cell="started"],
+.history [data-cell="time"],
+.history [data-cell="github"] {
+  white-space: nowrap;
+}
+
+.history thead th {
+  font-size: 12px;
+  color: #a6aab2;
+}
+
+.history tbody tr > * {
+  border-top: 1px solid #2c2e33;
+}
+
+.history .hint {
+  display: block;
+  line-height: 1.5;
+}
+
+.history .hint:empty {
+  display: none;
+}
+
+.history-name,
+.history-result {
+  font-weight: 600;
+}
+
+.history-branch {
+  font-size: 13px;
+}
+
+.history-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.history-result[data-result="running"] {
+  color: #6cc7ff;
+}
+
+.history-result[data-result="passed"] {
+  color: #8ccb9c;
+}
+
+.history-result[data-result="failed"] {
+  color: #f0b4b4;
+}
+
+.history-result[data-result="cancelled"],
+.history-result[data-result="other"] {
+  color: #f0c98a;
+}
+
+.history-no-match {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.history-no-match p {
+  margin: 0;
+}
+
+/* Too narrow for six columns: each job becomes a block of its own. */
+@container (width < 560px) {
+  .history table,
+  .history tbody {
+    display: block;
+  }
+
+  .history thead {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
+  .history tbody tr {
+    display: grid;
+    grid-template:
+      "job github"
+      "result result"
+      "branch branch"
+      "started time" / 1fr auto;
+    gap: 6px 12px;
+    padding: 14px;
+  }
+
+  .history tbody tr + tr {
+    border-top: 1px solid #2c2e33;
+  }
+
+  .history tbody tr > * {
+    padding: 0;
+    border: none;
+  }
+
+  .history [data-cell="job"] {
+    grid-area: job;
+  }
+
+  .history [data-cell="branch"] {
+    grid-area: branch;
+  }
+
+  .history [data-cell="result"] {
+    grid-area: result;
+  }
+
+  .history [data-cell="started"] {
+    grid-area: started;
+  }
+
+  .history [data-cell="time"] {
+    grid-area: time;
+    justify-self: end;
+  }
+
+  .history [data-cell="github"] {
+    grid-area: github;
+    justify-self: end;
+  }
+
+  .history [data-cell="started"]::before {
+    content: "Started ";
+    color: #a6aab2;
+  }
+
+  .history [data-cell="time"]::before {
+    content: "Time ";
+    color: #a6aab2;
+  }
+}

@@ -12,6 +12,7 @@ pub mod engine_start;
 pub mod executor;
 pub mod github_page;
 pub mod guide;
+pub mod history;
 pub mod image_download;
 pub mod images;
 pub mod install;

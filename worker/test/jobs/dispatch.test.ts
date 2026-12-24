@@ -8,6 +8,7 @@ const event = (overrides: Partial<WorkflowJobEvent> = {}): WorkflowJobEvent => (
   runId: 42,
   runAttempt: 1,
   runnerLabel: "backyard-42",
+  details: {},
   repository: { id: 7, fullName: "octo/repo" },
   installationId: 555,
   ...overrides,
@@ -53,6 +54,7 @@ describe("dispatchJobEvent", () => {
     expect(device.pushJob).toHaveBeenCalledWith({
       runId: 42,
       jobId: 9001,
+      runAttempt: 1,
       repository: "octo/repo",
       triggeringActor: "octocat",
       labels: ["backyard-42"],
@@ -143,11 +145,32 @@ describe("dispatchJobEvent", () => {
         action,
         runId: 42,
         jobId: 9001,
+        runAttempt: 1,
         repository: "octo/repo",
       });
       expect(deps.createJitConfig).not.toHaveBeenCalled();
     },
   );
+
+  it("tells the device what the job is about, with the job and with its progress", async () => {
+    const { deps, device } = setup();
+    const details = { name: "test (22)", workflow: "CI", branch: "main", commit: "0123abc" };
+
+    await dispatchJobEvent(event({ details, runAttempt: 2 }), deps);
+
+    const expected = expect.objectContaining({ ...details, runAttempt: 2 });
+    expect(device.pushJob).toHaveBeenCalledWith(expected);
+    expect(device.jobStatusChanged).toHaveBeenCalledWith(expected);
+  });
+
+  it("passes on how and when a job ended", async () => {
+    const { deps, device } = setup();
+    const ended = { conclusion: "failure", startedAt: 1_000, completedAt: 61_000 };
+
+    await dispatchJobEvent(event({ action: "completed", ...ended }), deps);
+
+    expect(device.jobStatusChanged).toHaveBeenCalledWith(expect.objectContaining(ended));
+  });
 
   it("also forwards the queued status", async () => {
     const { deps, device } = setup();

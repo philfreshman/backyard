@@ -160,7 +160,8 @@ describe("pausing", () => {
     const { connection, session } = await onlineDevice();
     connection.send({ type: "pause", id: 1 });
     await connection.next();
-    const job = { runId: 42, jobId: 9001, repository: REPOSITORY, labels: ["backyard-42"] };
+    const run = { runId: 42, runAttempt: 1, repository: REPOSITORY };
+    const job = { ...run, jobId: 9001, labels: ["backyard-42"] };
 
     expect(await session.pushJob(job)).toBe(true);
 

@@ -132,6 +132,30 @@ runner exits:
    worker. If the runner never started (no engine, image pull failed, …) the worker re-runs the
    run on GitHub right away.
 
+## Job history
+
+**Runs** lists the jobs that came to this machine, newest first, running ones included: what each job was
+about, how it ended, when it started and how long it took. The list can be filtered by repository and result,
+and **Open** shows the job on GitHub.
+
+The app itself records the jobs (`desktop/core/src/history`), not the window, so jobs count that run while
+the window is closed. They are in `jobs.json` in the app's data folder.
+
+- **The result is GitHub's.** The runner exits with 0 even when the job failed, so the app never concludes a
+  result from it. Until GitHub's word arrives, the job waits for its result, and after a minute it says
+  "Unknown". That is also what stays if the worker is too old to pass results on.
+- **If this machine was offline** when the job ended, the worker sends the result later
+  ([kept messages](device-connection.md#kept-messages)).
+- **If the app quit during a job**, the job no longer counts as running at the next start. It takes its result
+  from the worker. If there is none, or the job was cancelled, the row says that Backyard was closed.
+- **If a job didn't start here**, the row says why. The worker moves its run to GitHub. That new attempt
+  isn't in the list, because its jobs never come here.
+- **A re-run** gets rows of its own, with the number of the attempt.
+
+Jobs leave the list 90 days after they arrived, and the oldest ones earlier if there are more than 1000. If
+the file can't be read, the app starts a new list, says so on the page, and keeps the old file as
+`jobs.unreadable.json`.
+
 ## Caches
 
 Jobs keep what they download in volumes, so the next job of the same repository starts faster.

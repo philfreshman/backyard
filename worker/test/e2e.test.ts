@@ -17,6 +17,7 @@ const REPOSITORY = "octo/backyard-test";
 const REPOSITORY_ID = 7001;
 const INSTALLATION_ID = 555;
 const OWNER = { id: 1001, login: "octo" };
+const ABOUT_THE_JOB = { name: "test", workflow: "CI", branch: "main", commit: "0123abc" };
 const STRANGER = { id: 2002, login: "mallory" };
 
 interface FakeRun {
@@ -149,6 +150,10 @@ async function jobEvent(
       run_attempt: 1,
       labels: job.labels,
       conclusion: job.conclusion ?? null,
+      name: "test",
+      workflow_name: "CI",
+      head_branch: "main",
+      head_sha: "0123abc",
     },
     repository: { id: REPOSITORY_ID, full_name: REPOSITORY },
     installation: { id: INSTALLATION_ID },
@@ -202,6 +207,8 @@ describe("end to end", () => {
       type: "job",
       runId: 101,
       jobId: 1011,
+      runAttempt: 1,
+      ...ABOUT_THE_JOB,
       repository: REPOSITORY,
       triggeringActor: OWNER.login,
       labels: ["backyard-101"],
@@ -224,8 +231,11 @@ describe("end to end", () => {
       action: "completed",
       runId: 101,
       jobId: 1011,
+      runAttempt: 1,
+      ...ABOUT_THE_JOB,
       repository: REPOSITORY,
       conclusion: "failure",
+      delivery: "job:1011",
     });
 
     expect(github.writes).toContain(`POST /repos/${REPOSITORY}/actions/runners/generate-jitconfig`);

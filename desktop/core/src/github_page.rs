@@ -6,7 +6,7 @@ use url::Url;
 
 const GITHUB: &str = "https://github.com";
 
-/// A page the setup guide links to.
+/// A page the window links to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(
     tag = "name",
@@ -18,6 +18,11 @@ pub enum RepositoryPage {
     Runs,
     Run {
         run_id: u64,
+    },
+    /// One job of a run, with its log.
+    Job {
+        run_id: u64,
+        job_id: u64,
     },
     /// GitHub's own starter workflows.
     NewWorkflow,
@@ -32,6 +37,10 @@ impl RepositoryPage {
             Self::Runs => page_url(repository, ["actions"]),
             Self::Run { run_id } => {
                 page_url(repository, ["actions", "runs", run_id.to_string().as_str()])
+            }
+            Self::Job { run_id, job_id } => {
+                let (run, job) = (run_id.to_string(), job_id.to_string());
+                page_url(repository, ["actions", "runs", &run, "job", &job])
             }
             Self::NewWorkflow => page_url(repository, ["actions", "new"]),
             Self::PullRequest { number } => {
@@ -95,6 +104,13 @@ mod tests {
         assert_eq!(
             url(RepositoryPage::Run { run_id: 42 }),
             "https://github.com/octo/one/actions/runs/42"
+        );
+        assert_eq!(
+            url(RepositoryPage::Job {
+                run_id: 42,
+                job_id: 9001
+            }),
+            "https://github.com/octo/one/actions/runs/42/job/9001"
         );
         assert_eq!(
             url(RepositoryPage::NewWorkflow),

@@ -2,6 +2,8 @@
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use std::fs::File;
+use std::io::Write;
 use std::path::Path;
 
 #[derive(Debug, thiserror::Error)]
@@ -34,15 +36,22 @@ pub fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, JsonFileError
     }
 }
 
-/// Writes then renames, so a crash never leaves half a file.
+/// Writes then renames, so a crash never leaves half a file. The content must be on disk before the
+/// rename, or a power cut could leave an empty file in place of the old one.
 pub fn write<T: Serialize>(path: &Path, value: &T) -> Result<(), JsonFileError> {
     let bytes = serde_json::to_vec_pretty(value).expect("app data serializes");
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|source| io_error(path, source))?;
     }
     let temporary = path.with_extension("json.tmp");
-    std::fs::write(&temporary, bytes).map_err(|source| io_error(path, source))?;
+    write_to_disk(&temporary, &bytes).map_err(|source| io_error(path, source))?;
     std::fs::rename(&temporary, path).map_err(|source| io_error(path, source))
+}
+
+fn write_to_disk(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = File::create(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 fn io_error(path: &Path, source: std::io::Error) -> JsonFileError {
