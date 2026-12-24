@@ -1,6 +1,8 @@
 //! The system's window that asks where to save a file.
 
+use backyard_core::private_file;
 use rfd::{AsyncFileDialog, FileHandle};
+use tauri::async_runtime::spawn_blocking;
 use tauri::WebviewWindow;
 use tokio::sync::oneshot;
 
@@ -14,8 +16,13 @@ pub async fn save_text(
     let Some(file) = ask_where_to_save(window, suggested_name).await? else {
         return Ok(None);
     };
-    std::fs::write(file.path(), text).map_err(|e| e.to_string())?;
-    Ok(Some(file.file_name()))
+    let name = file.file_name();
+    // The disk can be slow, and the jobs need the threads that wait for nothing.
+    spawn_blocking(move || private_file::save_text(file.path(), &text))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    Ok(Some(name))
 }
 
 async fn ask_where_to_save(
