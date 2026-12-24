@@ -55,6 +55,16 @@ impl JobLog {
         }
     }
 
+    /// This many lines of a page file are left out.
+    pub fn skip_page(&mut self, name: &str, lines: u32) {
+        if self.job.is_some() && record_of_page(name) == self.job.as_deref() {
+            self.job_page = LineSplitter::default();
+            self.spare.skip(lines);
+        } else if let Some(step) = self.step_of_page(name) {
+            step.skip_page(lines);
+        }
+    }
+
     /// The runner has deleted this page, and everything in it has arrived.
     pub fn end_page(&mut self, name: &str) {
         if let Some(step) = self.step_of_page(name) {

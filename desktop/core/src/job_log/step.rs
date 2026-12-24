@@ -98,16 +98,30 @@ impl StepLog {
     }
 
     pub(super) fn add_page(&mut self, bytes: &[u8]) {
-        if self.source == Source::JobPage {
-            // The page turned up after all.
-            self.lines.clear();
-        }
-        self.source = Source::Pages;
+        self.use_pages();
         for line in self.page.push(bytes) {
             let line = page_line(line);
             self.match_with_trace(&line.text);
             self.lines.add(line);
         }
+    }
+
+    /// The next lines of its pages won't come, since many more follow.
+    pub(super) fn skip_page(&mut self, lines: u32) {
+        self.use_pages();
+        self.page = LineSplitter::default();
+        self.lines.skip(lines);
+        // They may be among the skipped ones.
+        self.newest.clear();
+        self.awaited.clear();
+    }
+
+    fn use_pages(&mut self) {
+        if self.source == Source::JobPage {
+            // The page turned up after all.
+            self.lines.clear();
+        }
+        self.source = Source::Pages;
     }
 
     /// Everything of a page has arrived. The lines of the trace aren't needed once the step is over.

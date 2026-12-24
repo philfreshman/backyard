@@ -54,6 +54,14 @@ impl KeptLines {
         *self = Self::default();
     }
 
+    /// Leaves out the next `count` lines. The lines before them go as well, so that there is no gap.
+    pub(super) fn skip(&mut self, count: u32) {
+        *self = Self {
+            first: self.first + self.lines.len() as u64 + u64::from(count),
+            ..Self::default()
+        };
+    }
+
     pub(super) fn drop_oldest(&mut self) {
         if let Some(line) = self.lines.pop_front() {
             self.bytes -= line.text.len();
