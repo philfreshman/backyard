@@ -18,6 +18,10 @@ describe("the sentence on why a run went to GitHub", () => {
     expect(sentences.size).toBe(REASONS.length);
   });
 
+  it("doesn't blame only the network, as the app may have been closed too", () => {
+    expect(refusalText("device_lost").fix).toContain("Backyard running");
+  });
+
   it("admits that this version doesn't know the reason of a newer server", () => {
     expect(refusalText("moon_phase")).toEqual({
       why: "Backyard's server gave the reason \"moon_phase\", which this version of the app doesn't know.",
