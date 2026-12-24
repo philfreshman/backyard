@@ -40,6 +40,7 @@ use backyard_core::problem_report::ProblemReports;
 use backyard_core::pull_request::{
     Endpoints, PullRequestAccess, PullRequestAnswer, PullRequests, SignInEnd,
 };
+use backyard_core::report_detail::ReportDetail;
 use backyard_core::runner_version::{RunnerVersions, LATEST_RELEASE_URL};
 use backyard_core::settings::{Settings, SettingsFile};
 use backyard_core::system;
@@ -770,7 +771,7 @@ async fn run_job(app: &AppHandle, job: JobAssignment, work: InProgress) {
         run_id: job.run_id,
         job_id: job.job_id,
         outcome: report.outcome,
-        detail: Some(report.detail),
+        detail: Some(ReportDetail::new(&report.detail, &Platform::current().home)),
     };
     let _ = state
         .to_worker
