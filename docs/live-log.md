@@ -64,8 +64,9 @@ the lines out of it, and drops the rest at once.
 - What is kept in memory is limited: 8 KB per line, 20,000 lines or 8 MB per step, and 24 MB per job. The oldest lines
   go first. While the job runs, up to 8 MB of the job's own page can come on top, for steps whose page was missed.
 
-A step runs as the same user as the script, so a job can write nonsense into its own log. It can't reach the log of
-another job, and the window shows every line as plain text.
+A step runs as the same user as the script, so a job can write nonsense into its own log. It doesn't even need
+the files: a later line of a message such as `::error::a%0Ab` looks like an entry of the runner if it is written like one,
+and can add a step or end one. It can't reach the log of another job, and the window shows every line as plain text.
 
 ## In the code
 
