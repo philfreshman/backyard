@@ -249,10 +249,10 @@ ran, and GitHub's result, such as `failure`. It doesn't store the names: a resul
 offline has only IDs, the conclusion and times ([kept messages](device-connection.md#kept-messages)).
 
 When a job ends on your machine, the app tells the worker the run ID, the job ID, whether the job started and
-succeeded, and in a sentence how it ended. For a job that didn't start this is the error, for example of the container
-engine, after [the same filter](#the-apps-log-and-problem-reports) for secrets as the app's log. It can still name an
-image or a folder on your machine, and so your user name. The worker uses only the IDs and whether the job started. It neither stores nor logs the
-sentence.
+succeeded, and in a sentence how it ended. If something went wrong, this has the error, for example of the container
+engine, after [the same filter](#the-apps-log-and-problem-reports) as the app's log: without what is or looks like a
+secret, and with `~` for your home folder. It may still name an image, or a folder outside your home folder. The worker
+uses only the IDs and whether the job started. It neither stores nor logs the sentence.
 
 The worker **never stores**: OIDC tokens or installation tokens (used for one request), JIT
 runner configs, your email, repository contents, workflow logs, or secrets. The only login it

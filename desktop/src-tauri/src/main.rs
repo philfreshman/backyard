@@ -771,7 +771,7 @@ async fn run_job(app: &AppHandle, job: JobAssignment, work: InProgress) {
         run_id: job.run_id,
         job_id: job.job_id,
         outcome: report.outcome,
-        detail: Some(ReportDetail::new(&report.detail)),
+        detail: Some(ReportDetail::new(&report.detail, &Platform::current().home)),
     };
     let _ = state
         .to_worker

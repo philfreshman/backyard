@@ -3,20 +3,22 @@
 
 use crate::redact;
 use serde::Serialize;
+use std::path::Path;
 
 /// What the worker accepts, in the UTF-16 units that JavaScript counts: an emoji is two.
 const MAX_LENGTH: usize = 1000;
 /// Stands where the rest of a text was.
 const CUT: char = '…';
 
-/// How a job ended, in words. It has no secrets in it, and every worker accepts it.
+/// How a job ended, in words, without secrets and the home folder. Every worker accepts it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ReportDetail(String);
 
 impl ReportDetail {
-    pub fn new(text: &str) -> Self {
-        // The secrets first: half of one would no longer be recognised.
-        Self(shortened(redact::without_secrets(text)))
+    pub fn new(text: &str, home: &Path) -> Self {
+        // Shortened last: half of a secret would no longer be recognised.
+        let text = redact::without_home(&redact::without_secrets(text), home);
+        Self(shortened(text))
     }
 }
 
@@ -38,7 +40,8 @@ mod tests {
     use super::*;
 
     fn written(text: &str) -> String {
-        let detail = serde_json::to_value(ReportDetail::new(text)).unwrap();
+        let detail = ReportDetail::new(text, Path::new("/srv/mira"));
+        let detail = serde_json::to_value(detail).unwrap();
         detail.as_str().unwrap().to_string()
     }
 
@@ -50,6 +53,7 @@ mod tests {
     #[test]
     fn leaves_a_text_that_fits_as_it_is() {
         for text in [
+            String::new(),
             "runner exited with 1".to_string(),
             "x".repeat(1000),
             "🚀".repeat(500),
@@ -73,6 +77,14 @@ mod tests {
 
         assert_eq!(text, format!("{}…", "🚀".repeat(499)));
         assert_eq!(length(&text), 999);
+    }
+
+    #[test]
+    fn hides_the_home_folder() {
+        assert_eq!(
+            written("no socket at /srv/mira/.docker/run/docker.sock or /Users/mira/docker.sock"),
+            "no socket at ~/.docker/run/docker.sock or ~/docker.sock"
+        );
     }
 
     #[test]

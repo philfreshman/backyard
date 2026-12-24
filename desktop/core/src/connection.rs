@@ -424,6 +424,7 @@ mod tests {
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use base64::Engine;
     use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+    use std::path::Path;
     use tokio::net::TcpListener;
 
     fn key() -> Arc<DeviceKey> {
@@ -786,7 +787,7 @@ mod tests {
             run_id: 7,
             job_id,
             outcome: JobOutcome::NotStarted,
-            detail: Some(ReportDetail::new("pull failed")),
+            detail: Some(ReportDetail::new("pull failed", Path::new("/Users/mira"))),
         }
     }
 
