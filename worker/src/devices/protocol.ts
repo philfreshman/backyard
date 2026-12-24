@@ -125,6 +125,12 @@ export interface RunRefusal {
   reason: PickReason;
 }
 
+/** A refusal can wait for the device for days, so it says when it was. */
+export type RefusalNews = RunRefusal & {
+  /** In ms. */
+  refusedAt: number;
+};
+
 /** The answer to a `pause`. */
 export interface PauseState {
   id: number;
@@ -144,7 +150,8 @@ export const FEATURES = ["run_refused", "job_conclusion", "pause", "deliveries"]
  * News for the device that is kept until the device says that it has it. Another kind of news
  * joins by adding its message here.
  */
-export type KeptMessage = { type: "job_status" } & JobResult;
+export type KeptMessage =
+  ({ type: "job_status" } & JobResult) | ({ type: "run_refused" } & RefusalNews);
 
 /** Names a kept message, so that the device can confirm it with `received`. */
 interface Delivery {
@@ -159,7 +166,6 @@ export type WorkerMessage =
   | ({ type: "job_status" } & JobStatusMessage & Delivery)
   | (KeptMessage & Delivery)
   | ({ type: "prepare" } & RunApproval)
-  | ({ type: "run_refused" } & RunRefusal)
   | ({ type: "pause_state" } & PauseState);
 
 /** What the device signs to answer a challenge. */

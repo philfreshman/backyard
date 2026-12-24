@@ -5,6 +5,7 @@ import { GitHubAppClient } from "../github/app-client";
 import type { Env } from "../index";
 import { ActiveJobs, type TrackedJob } from "../jobs/active-jobs";
 import { verifyDeviceSignature } from "../links/device-key";
+import { isSomeoneElses } from "../pick/reasons";
 import { RunApprovals } from "./approvals";
 import { type EntryLimits, ExpiringEntries } from "./expiring-entries";
 import {
@@ -30,6 +31,8 @@ import {
 export const DELIVERY_TTL_MS = 7 * 24 * 60 * 60_000;
 export const MAX_DELIVERIES = 100;
 const DELIVERY_LIMITS: EntryLimits = { ttlMs: DELIVERY_TTL_MS, max: MAX_DELIVERIES };
+/** Fewer, because a busy repository has many of them and they matter least to the user. */
+export const MAX_SOMEONE_ELSES_REFUSALS = 50;
 
 /** Per-socket state, kept as the WebSocket attachment so it survives hibernation. */
 interface Connection {
@@ -61,12 +64,14 @@ export class DeviceSession extends DurableObject<Env> {
     "awaited-result:",
     DELIVERY_LIMITS,
   );
-  /** News the device hasn't confirmed yet. */
-  private readonly deliveries = new ExpiringEntries<KeptMessage>(
-    this.ctx.storage,
-    "delivery:",
-    DELIVERY_LIMITS,
+  /** News the device hasn't confirmed yet. Each kind has its own limit, so none pushes out another. */
+  private readonly results = this.newsStore("delivery:", MAX_DELIVERIES);
+  private readonly refusals = this.newsStore("refusal:", MAX_DELIVERIES);
+  private readonly someoneElsesRefusals = this.newsStore(
+    "other-refusal:",
+    MAX_SOMEONE_ELSES_REFUSALS,
   );
+  private readonly news = [this.results, this.refusals, this.someoneElsesRefusals];
 
   override async fetch(request: Request): Promise<Response> {
     const deviceId = new URL(request.url).searchParams.get("device") ?? "";
@@ -155,9 +160,15 @@ export class DeviceSession extends DurableObject<Env> {
     return true;
   }
 
-  /** Tells the device why a run went to GitHub. Nothing is stored: an offline device misses it. */
+  /** Tells the device why a run went to GitHub, and keeps that until the device confirms it. */
   async runRefused(refusal: RunRefusal): Promise<void> {
-    this.sendToDevice({ type: "run_refused", ...refusal });
+    const message = { type: "run_refused", ...refusal, refusedAt: Date.now() } as const;
+    // With the attempt, so that confirming one can't delete the news about a later one.
+    const delivery = `run:${refusal.runId}:${refusal.runAttempt}`;
+    const store = isSomeoneElses(refusal.reason) ? this.someoneElsesRefusals : this.refusals;
+    await store.put(delivery, message);
+    await this.scheduleCheck();
+    this.sendToDevice({ ...message, delivery });
   }
 
   /** The approval for a run, if `pick` approved it for this device and it hasn't expired. */
@@ -204,18 +215,22 @@ export class DeviceSession extends DurableObject<Env> {
     if (status.action !== "completed") return undefined;
     if (!(await this.awaitedResults.delete(String(status.jobId)))) return undefined;
     const delivery = `job:${status.jobId}`;
-    await this.deliveries.put(delivery, { type: "job_status", ...resultOf(status) });
+    await this.results.put(delivery, { type: "job_status", ...resultOf(status) });
     return delivery;
   }
 
+  private newsStore(prefix: string, max: number): ExpiringEntries<KeptMessage> {
+    return new ExpiringEntries(this.ctx.storage, prefix, { ttlMs: DELIVERY_TTL_MS, max });
+  }
+
   private async sendDeliveries(socket: WebSocket): Promise<void> {
-    for (const [delivery, message] of await this.deliveries.list()) {
-      send(socket, { ...message, delivery });
+    for (const store of this.news) {
+      for (const [delivery, message] of await store.list()) send(socket, { ...message, delivery });
     }
   }
 
   private async forgetDelivery(delivery: string): Promise<void> {
-    await this.deliveries.delete(delivery);
+    for (const store of this.news) await store.delete(delivery);
     await this.scheduleCheck();
   }
 
@@ -306,10 +321,10 @@ export class DeviceSession extends DurableObject<Env> {
   private async scheduleCheck(): Promise<void> {
     const nextApprovalExpiry = await this.approvals.sweep();
     const nextResultExpiry = await this.awaitedResults.sweep();
-    const nextDeliveryExpiry = await this.deliveries.sweep();
+    const nextNewsExpiries = await Promise.all(this.news.map((store) => store.sweep()));
     const nextJobCheck = await this.jobs.nextCheck();
     const deadlines = this.ctx.getWebSockets().map((socket) => deadline(attachment(socket)));
-    for (const at of [nextApprovalExpiry, nextResultExpiry, nextDeliveryExpiry, nextJobCheck]) {
+    for (const at of [nextApprovalExpiry, nextResultExpiry, ...nextNewsExpiries, nextJobCheck]) {
       if (at !== undefined) deadlines.push(at);
     }
     if (deadlines.length === 0) await this.ctx.storage.deleteAlarm();
