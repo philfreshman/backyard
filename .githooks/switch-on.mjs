@@ -24,6 +24,7 @@ function switchOnHooks() {
     return;
   }
   git("config", "--local", "core.hooksPath", HOOKS_FOLDER);
+  console.log(`Switched on the git hooks in ${HOOKS_FOLDER} (git config core.hooksPath).`);
 }
 
 try {
