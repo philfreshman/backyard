@@ -13,6 +13,13 @@ use std::collections::VecDeque;
 /// More than the runner ever holds back, unless the lines are nearly empty.
 const MAX_NEWEST_LINES: usize = 500;
 
+/// How much of a line is compared. The end of a long one may be cut at another place in the trace,
+/// where more comes before it.
+const COMPARED_BYTES: usize = 1024;
+
+/// What a line takes besides its text. It counts, or empty lines would cost nothing.
+const LINE_BYTES: usize = std::mem::size_of::<LogLine>();
+
 pub struct StepLog {
     pub(super) record: Option<String>,
     pub name: Option<String>,
@@ -23,9 +30,11 @@ pub struct StepLog {
     lines: KeptLines,
     /// Lines from the trace that no page has yet.
     newest: VecDeque<LogLine>,
-    /// Lines of a page that the trace hasn't shown yet.
-    awaited: VecDeque<String>,
+    /// The beginnings of the lines of a page that the trace hasn't shown yet.
+    awaited: VecDeque<Vec<u8>>,
     source: Source,
+    /// Whether everything of the pages so far has arrived.
+    pages_ended: bool,
 }
 
 /// Where the lines come from.
@@ -51,6 +60,7 @@ impl StepLog {
             newest: VecDeque::new(),
             awaited: VecDeque::new(),
             source: Source::Trace,
+            pages_ended: false,
         }
     }
 
@@ -62,6 +72,7 @@ impl StepLog {
     pub(super) fn end(&mut self, state: StepState, at: Option<u64>) {
         self.state = state;
         self.ended_at = at.or(self.ended_at);
+        self.drop_trace_if_complete();
     }
 
     pub fn lines(&self) -> &KeptLines {
@@ -73,11 +84,20 @@ impl StepLog {
         &self.newest
     }
 
+    /// How much memory its lines take.
+    pub(super) fn bytes(&self) -> usize {
+        let newest: usize = self.newest.iter().map(|line| line.text.len()).sum();
+        let count = self.lines.len() + self.newest.len();
+        self.lines.bytes() + newest + count * LINE_BYTES
+    }
+
     /// Frees `bytes` or a little more, unless the step has less.
     pub(super) fn drop_oldest_bytes(&mut self, bytes: usize) {
-        let target = self.lines.bytes().saturating_sub(bytes);
-        while self.lines.bytes() > target {
-            self.lines.drop_oldest();
+        let mut freed = 0;
+        while freed < bytes {
+            let oldest = self.lines.drop_oldest().or_else(|| self.newest.pop_front());
+            let Some(line) = oldest else { return };
+            freed += line.text.len() + LINE_BYTES;
         }
     }
 
@@ -122,12 +142,20 @@ impl StepLog {
             self.lines.clear();
         }
         self.source = Source::Pages;
+        self.pages_ended = false;
     }
 
-    /// Everything of a page has arrived. The lines of the trace aren't needed once the step is over.
+    /// Everything of a page has arrived.
     pub(super) fn end_page(&mut self) {
         self.finish_line();
-        if self.state.is_over() {
+        self.pages_ended = true;
+        self.drop_trace_if_complete();
+    }
+
+    /// The lines of the trace aren't needed once the step is over and its pages are here. Either can
+    /// be known first.
+    fn drop_trace_if_complete(&mut self) {
+        if self.state.is_over() && self.pages_ended {
             self.newest.clear();
             self.awaited.clear();
         }
@@ -137,8 +165,13 @@ impl StepLog {
         if line.text.is_empty() {
             return;
         }
-        match self.awaited.iter().position(|text| *text == line.text) {
-            Some(position) => drop(self.awaited.drain(..=position)),
+        let begin = beginning(&line.text);
+        match self.awaited.iter().position(|awaited| awaited == begin) {
+            Some(position) => {
+                self.awaited.drain(..=position);
+                // The pages have a later line, so they have these too.
+                self.newest.clear();
+            }
             None => push_within(&mut self.newest, line, MAX_NEWEST_LINES),
         }
     }
@@ -146,6 +179,7 @@ impl StepLog {
     /// Nothing more will come, so what no page had is part of the log.
     pub(super) fn settle(&mut self) {
         self.finish_line();
+        self.awaited = VecDeque::new();
         for line in std::mem::take(&mut self.newest) {
             self.lines.add(line);
         }
@@ -162,11 +196,17 @@ impl StepLog {
         if text.is_empty() {
             return;
         }
-        match self.newest.iter().position(|line| line.text == text) {
+        let begin = beginning(text);
+        let is_same = |line: &LogLine| beginning(&line.text) == begin;
+        match self.newest.iter().position(is_same) {
             Some(position) => drop(self.newest.drain(..=position)),
-            None => push_within(&mut self.awaited, text.to_string(), MAX_NEWEST_LINES),
+            None => push_within(&mut self.awaited, begin.to_vec(), MAX_NEWEST_LINES),
         }
     }
+}
+
+fn beginning(text: &str) -> &[u8] {
+    &text.as_bytes()[..text.len().min(COMPARED_BYTES)]
 }
 
 fn push_within<T>(queue: &mut VecDeque<T>, item: T, limit: usize) {
@@ -192,6 +232,7 @@ pub(super) fn page_line(line: String) -> LogLine {
 
 #[cfg(test)]
 mod tests {
+    use super::super::lines::MAX_LINE_BYTES;
     use super::*;
 
     const TIME: &str = "2026-12-24T09:47:37.5270989Z";
@@ -289,6 +330,47 @@ mod tests {
         trace(&mut step, &["1", "4", "5"]);
 
         assert_eq!(shown(&step), (vec!["1", "2", "3", "4", "5"], 1));
+    }
+
+    #[test]
+    fn lines_of_the_trace_that_come_far_too_late_do_not_stay_below_the_page() {
+        let mut step = running();
+        let lines: Vec<String> = (0..2000).map(|n| n.to_string()).collect();
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        step.add_page(&page(&lines));
+
+        trace(&mut step, &lines[1000..]);
+
+        assert_eq!(shown(&step), (lines, 0));
+    }
+
+    #[test]
+    fn a_line_that_is_cut_is_still_the_same_line() {
+        let mut step = running();
+        let text = "x".repeat(3 * MAX_LINE_BYTES);
+        let mut in_trace = LineSplitter::default();
+        let cut = in_trace.push(format!("{text}\n").as_bytes());
+
+        trace(&mut step, &[&cut[0]]);
+        step.add_page(&page(&[&text]));
+        assert_eq!(shown(&step).1, 0);
+
+        trace(&mut step, &[&cut[0]]);
+        step.add_page(&page(&[&text]));
+        assert_eq!(shown(&step).1, 0);
+    }
+
+    #[test]
+    fn a_page_may_end_before_the_trace_says_that_the_step_is_over() {
+        let mut step = running();
+        step.add_page(&page(&["one"]));
+        trace(&mut step, &["one", "odd"]);
+
+        step.end_page();
+        step.end(StepState::Succeeded, None);
+        step.settle();
+
+        assert_eq!(shown(&step), (vec!["one"], 0));
     }
 
     #[test]

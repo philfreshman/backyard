@@ -62,11 +62,11 @@ impl KeptLines {
         };
     }
 
-    pub(super) fn drop_oldest(&mut self) {
-        if let Some(line) = self.lines.pop_front() {
-            self.bytes -= line.text.len();
-            self.first += 1;
-        }
+    pub(super) fn drop_oldest(&mut self) -> Option<LogLine> {
+        let line = self.lines.pop_front()?;
+        self.bytes -= line.text.len();
+        self.first += 1;
+        Some(line)
     }
 }
 
