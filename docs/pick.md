@@ -76,7 +76,8 @@ If the run's repository is linked, the device gets
 
 so the app can say why the run went to GitHub ([runs page](desktop.md#runs-that-went-to-github),
 [setup guide](setup-guide.md)). It never names who started the run. For a run that someone else started or
-started again, it leaves out `workflowFile` too. The worker keeps the message until the device confirms it, 7
+started again, it leaves out `workflowFile` too, and for one from a fork, where a stranger may have chosen that
+name. The worker keeps the message until the device confirms it, 7
 days at most, so a machine that was off hears of it later ([kept messages](device-connection.md#kept-messages)).
 
 ### Runs that the worker moved

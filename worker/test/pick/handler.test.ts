@@ -153,6 +153,22 @@ describe("handlePick", () => {
     });
   });
 
+  it("doesn't pass on the file name of a run from a fork, which a stranger may have chosen", async () => {
+    const forked = { ...run, event: "pull_request", headRepositoryId: 9999 };
+    const { deps, device } = setup({
+      fetchRun: vi.fn(async () => ({ installationId: 555, run: forked })),
+    });
+
+    await pick(deps);
+
+    expect(device.runRefused).toHaveBeenCalledWith({
+      runId: 42,
+      runAttempt: 1,
+      repository: "octo/repo",
+      reason: "fork_pull_request",
+    });
+  });
+
   describe("a run that the worker moved to GitHub", () => {
     const moved = (attempt: number) =>
       setup({
