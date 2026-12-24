@@ -1,6 +1,7 @@
 //! What the window gets: what would be sent, and later the answer.
 
 use super::{Accepted, AcceptedProposals, Claude, Computer, Failure, Processor, Request};
+use crate::log_events;
 use crate::workflow::{claude_can_try, Reviewed};
 use crate::workflow_edit::{version_of, SetupAnswer, WorkflowChoice};
 use serde::Serialize;
@@ -90,6 +91,9 @@ pub async fn ask(
             reviewed,
             processor: request.computer.processor,
         }),
-        Err(failure) => AskOutcome::Failed(failure),
+        Err(failure) => {
+            log_events::claude_failed(&failure);
+            AskOutcome::Failed(failure)
+        }
     }
 }
