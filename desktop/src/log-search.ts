@@ -101,6 +101,8 @@ export class LogSearch {
 
   private onType(): void {
     clearTimeout(this.timer);
+    // Those of the text before lead nowhere any more.
+    this.hits = [];
     this.current = undefined;
     if (this.field.value === "") return this.clear();
     this.timer = setTimeout(() => void this.searchAnew(), TYPING_PAUSE_MS);
@@ -137,20 +139,28 @@ export class LogSearch {
       this.draw();
       return true;
     } catch (failure) {
-      if (request === this.requests) this.page.showError(failure);
+      if (request === this.requests) this.fail(failure);
       return false;
     } finally {
       if (request === this.requests) this.isSearching = false;
     }
   }
 
+  /** Nobody knows whether there are hits, so it says nothing about them. */
+  private fail(failure: unknown): void {
+    this.hits = [];
+    this.steps.hidden = true;
+    this.say("");
+    this.page.showError(failure);
+  }
+
   private async move(by: 1 | -1): Promise<void> {
     if (this.field.value === "") return;
     // The user didn't wait for the search.
     if (this.timer !== undefined) return this.searchAnew();
-    if (!this.current) return this.goTo(this.firstInShownStep());
     const { total } = this;
     if (total === 0) return;
+    if (!this.current) return this.goTo(this.firstInShownStep());
     await this.goTo(this.place((this.indexOf(this.current) + by + total) % total));
   }
 

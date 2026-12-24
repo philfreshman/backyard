@@ -156,6 +156,60 @@ describe("searching a log", () => {
     expect([count(), log.currentLine]).toEqual(["1 of 1 line", "failed: sum"]);
   });
 
+  it("doesn't lead to a hit of the text before while it searches", async () => {
+    await log.open();
+    await type("failed");
+    let arrive = () => {};
+    const slow = new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    log.logs.api.searchLog.mockImplementationOnce(async () => {
+      await slow;
+      return [{ step: 0, lines: [0] }];
+    });
+    await type("compile");
+
+    await press("Enter");
+    expect(log.currentLine).toBeUndefined();
+    arrive();
+    await settle();
+
+    expect([count(), log.currentLine]).toEqual(["1 of 1 line", "compile"]);
+  });
+
+  it("doesn't count the hits of the text before if it fails", async () => {
+    await log.open();
+    await type("failed");
+    log.logs.api.searchLog.mockRejectedValue("The saved log of this job can't be read.");
+
+    await type("compile");
+
+    expect(count()).toBe("");
+    expect(log.button("Next")).toBeUndefined();
+  });
+
+  it("gives way if the user chooses a step in the meantime", async () => {
+    await log.open();
+    let arrive = () => {};
+    const slow = new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    const answer = log.logs.api.jobLog.getMockImplementation()!;
+    log.logs.api.jobLog.mockImplementationOnce(async (...args) => {
+      await slow;
+      return answer(...args);
+    });
+    await type("cache");
+    expect(log.chosenStep).toMatch(/^Build/);
+
+    log.root.querySelectorAll<HTMLElement>(".job-log-steps button")[1]?.click();
+    arrive();
+    await settle();
+
+    expect(log.chosenStep).toMatch(/^Test/);
+    expect(log.currentLine).toBeUndefined();
+  });
+
   it("says why it doesn't work", async () => {
     await log.open();
     log.logs.api.searchLog.mockRejectedValue("The log of this job isn't on this machine any more.");
