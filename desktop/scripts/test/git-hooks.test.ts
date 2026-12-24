@@ -216,8 +216,8 @@ describe("switching the hooks on with pnpm install", () => {
   const switchOn = (cwd = repository) => run(process.execPath, [join(HOOKS, "switch-on.mjs")], cwd);
   const hooksPath = () => git(repository, "config", "--default", "", "core.hooksPath");
 
-  it("makes git use the hooks folder, however often it runs", () => {
-    expect(switchOn()).toEqual({ ok: true, output: "" });
+  it("makes git use the hooks folder, and says so once", () => {
+    expect(switchOn().output).toContain("Switched on the git hooks");
     expect(switchOn()).toEqual({ ok: true, output: "" });
 
     expect(hooksPath()).toBe(".githooks");
