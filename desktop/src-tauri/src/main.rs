@@ -6,6 +6,7 @@ mod browser;
 mod job_history;
 mod job_log;
 mod keychain;
+mod notifications;
 mod problem_report;
 mod tray;
 mod updater;
@@ -886,6 +887,7 @@ fn main() {
                 outgoing,
                 connect_now,
             ));
+            notifications::start(handle)?;
             handle_worker_events(handle.clone(), events);
             log_engine(handle.clone());
             let tray = Arc::new(tray::Tray::build(handle)?);
@@ -958,6 +960,10 @@ fn main() {
             job_log::job_logs,
             job_log::job_log,
             job_log::earlier_log_lines,
+            notifications::notification_settings,
+            notifications::set_notifications,
+            notifications::open_notification_settings,
+            notifications::take_job_to_open,
             guide,
             show_guide,
             choose_guide_repository,

@@ -1,6 +1,9 @@
 # Installing the app
 
-The downloads are in [getting started](getting-started.md#1-install-the-desktop-app-and-link-a-repository).
+> **There is no download for Windows and Linux for now.** Both are on hold until Backyard is officially
+> released. What this page says about them is for the time after that.
+
+The downloads for Mac are in [getting started](getting-started.md#1-install-the-desktop-app-and-link-a-repository).
 Every system also needs a [container engine](setup-guide.md#container-engine).
 
 ## Mac
