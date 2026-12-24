@@ -1,6 +1,6 @@
 //! Keeps the history of jobs and runs up to date and shows it to the window.
 
-use crate::{now_ms, AppState};
+use crate::{notifications, now_ms, AppState};
 use backyard_core::connection::{JobAssignment, WorkerEvent};
 use backyard_core::executor::JobReport;
 use backyard_core::history::HistoryView;
@@ -37,4 +37,5 @@ pub fn job_ended(app: &AppHandle, job: &JobAssignment, report: &JobReport) {
 /// The window asks for the history itself, and only while it shows it.
 fn announce(app: &AppHandle) {
     let _ = app.emit("job-history-changed", ());
+    notifications::send_due(app);
 }

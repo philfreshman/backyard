@@ -178,6 +178,44 @@ These runs stay for 90 days too, at most 500 of them. They have their own limit,
 push a job out of the list. If there are more, other people's runs leave first, so they can't push out yours
 either.
 
+## Notifications
+
+The app tells you when a job of this machine has failed, also while the window is closed. **Settings →
+Notifications** sets it for each linked repository:
+
+| Choice                      | What sends a notification                                                                         |
+| --------------------------- | ------------------------------------------------------------------------------------------------- |
+| **Failures only** (default) | A job that **Runs** shows as failed or timed out                                                  |
+| **Always**                  | Every job that ends: passed, failed, cancelled, or one that didn't start here and moved to GitHub |
+| **Never**                   | Nothing                                                                                           |
+
+- **One per result.** It comes when the [job history](#job-history) first learns how a job ended, so a result
+  that arrives twice, or again after a restart, doesn't repeat it.
+- **Results older than an hour send none.** After days offline many can arrive at once. They are all under
+  **Runs**.
+- **[Runs that went to GitHub](#runs-that-went-to-github) send none**, because none of their jobs came here.
+- **A job that the worker moved to GitHub** hasn't failed. With **Always**, its notification says that it moved, or
+  only that it was cancelled if the reason arrives after that.
+- **A job without a known result sends none**, for example with a worker too old to pass results on.
+- **The text** is the job's name, how it ended, and the repository. Nothing from the log.
+
+A click opens the window on **Runs**, with that job marked. How far that works depends on the system:
+
+| System  | A click opens the job                                                                                                      |
+| ------- | -------------------------------------------------------------------------------------------------------------------------- |
+| macOS   | Always, also later from Notification Center, and after Backyard was quit                                                   |
+| Windows | While the notification is on the screen. Once it has moved to the notification center, a click there doesn't reach the app |
+| Linux   | While Backyard runs and the desktop still shows the notification, if the desktop reports clicks at all                     |
+
+macOS asks for permission when the first notification comes, not at the first start. If you said no, Settings
+says so and opens the page of the system settings where you can change it. Windows and Linux don't ask, and
+don't tell the app when you have switched its notifications off.
+
+The decision and the words are in `desktop/core/src/notifications.rs`; `desktop/src-tauri/src/notifications`
+shows them, on macOS through Apple's UserNotifications framework and elsewhere through Tauri's notification
+plugin. On macOS that needs the bundled app: under `tauri dev` there are no notifications. On Windows they
+only show properly in the installed app.
+
 ## Caches
 
 Jobs keep what they download in volumes, so the next job of the same repository starts faster.
@@ -225,6 +263,7 @@ whose output isn't in it:
 - the container engine it uses, and why one doesn't answer;
 - when it went online, and why a connection ended;
 - each run that was approved or sent to GitHub, and each job, with the IDs that GitHub uses;
+- why a notification couldn't be shown;
 - downloads of images and updates that failed, and every error that the window showed.
 
 When the file reaches 512 KB, it becomes `backyard.old.log` and replaces the one before. So the log never

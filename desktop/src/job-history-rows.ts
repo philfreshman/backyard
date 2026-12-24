@@ -42,8 +42,10 @@ export function historyRows({ jobs, githubRuns }: JobHistory): HistoryRow[] {
   return rows;
 }
 
+export const jobKey = (jobId: number): string => `job-${jobId}`;
+
 const jobRow = (job: HistoryJob): HistoryRow => ({
-  key: `job-${job.jobId}`,
+  key: jobKey(job.jobId),
   jobId: job.jobId,
   repository: job.repository,
   name: jobName(job),
