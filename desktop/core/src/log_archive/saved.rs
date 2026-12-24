@@ -12,8 +12,6 @@ use std::path::{Path, PathBuf};
 /// What all saved logs together may take. The oldest go first.
 pub const MAX_TOTAL_BYTES: u64 = 500 * 1000 * 1000;
 
-const LINES_CHECKED_AT_ONCE: usize = 1000;
-
 const EXTENSION: &str = "json";
 /// A log that isn't whole yet has this one.
 const UNFINISHED_EXTENSION: &str = "tmp";
@@ -172,25 +170,24 @@ fn job_of(path: &Path, extension: &str) -> Option<u64> {
 fn without_known_secrets(mut log: Transcript) -> Transcript {
     for step in &mut log.steps {
         if let Some(name) = &mut step.name {
-            *name = redact::without_known_secrets(name);
+            *name = redact::lines_without_known_secrets(name);
         }
-        for lines in step.lines.chunks_mut(LINES_CHECKED_AT_ONCE) {
-            hide_known_secrets(lines);
-        }
+        hide_known_secrets(&mut step.lines);
     }
     log
 }
 
-/// Nearly always there is nothing to hide, and one look at all lines is much quicker than one at
-/// each.
+/// Looks at all lines as one text, because a secret can be broken into lines.
 fn hide_known_secrets(lines: &mut [LogLine]) {
     let texts: Vec<_> = lines.iter().map(|line| line.text.as_str()).collect();
     let text = texts.join("\n");
-    if redact::without_known_secrets(&text) == text {
+    let shown = redact::lines_without_known_secrets(&text);
+    // Nearly always there is nothing to hide.
+    if shown == text {
         return;
     }
-    for line in lines {
-        line.text = redact::without_known_secrets(&line.text);
+    for (line, shown) in lines.iter_mut().zip(shown.split('\n')) {
+        line.text = shown.into();
     }
 }
 
@@ -346,6 +343,34 @@ mod tests {
             saved.steps[0].lines[1],
             line("see https://example.test/page?of=the-user")
         );
+    }
+
+    #[test]
+    fn hides_a_secret_of_the_app_that_is_broken_into_short_lines() {
+        let (_dir, logs) = saved_logs(NO_LIMIT);
+        redact::remember("a-quiet-river/runs+below/the-old-mill");
+        // Far enough into the log to show that every line keeps its number.
+        let mut lines = vec!["fine"; 995];
+        lines.extend([
+            "a-quiet-r",
+            "iver/runs",
+            "+below/th",
+            "e-old-mil",
+            "l",
+            "after",
+        ]);
+
+        logs.save(415, transcript(vec![step("Print", Succeeded, &lines)]))
+            .unwrap();
+
+        let saved = logs.read(415).unwrap().unwrap();
+        let saved: Vec<_> = saved.steps[0].lines.iter().map(|l| &*l.text).collect();
+        assert_eq!(saved.len(), lines.len());
+        assert_eq!(saved[994], "fine");
+        assert_eq!(saved[995..998], ["[hidden]"; 3]);
+        // The last characters of a secret can stay.
+        assert_eq!(saved[998..1000], ["[hidden]l", "l"]);
+        assert_eq!(saved[1000], "after");
     }
 
     #[test]
