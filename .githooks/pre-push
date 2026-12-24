@@ -1,0 +1,77 @@
+#!/bin/sh
+# Backyard's secret scan, put here by `pnpm install`.
+#
+# Looks for secrets in the commits of a push, while they can still be changed: GitGuardian's check on
+# a pull request stays red even after a later commit takes the secret out.
+#
+# Only a finding stops the push. Whoever has no ggshield, or no network, can push as before.
+
+# When GitGuardian doesn't answer, ggshield alone would try for minutes.
+LONGEST_SCAN_SECONDS=20
+
+# What `ggshield` ends with, see its `ExitCode`. The last one is the shell's, for the time limit.
+NOTHING_FOUND=0
+SECRET_FOUND=1
+NOT_SIGNED_IN=3
+SERVER_UNAVAILABLE=4
+STOPPED_BY_ALARM=142
+
+SETUP="README.md says how to set it up, under Development."
+
+let_through() {
+  echo "Secret scan skipped: $1" >&2
+  exit 0
+}
+
+# macOS has no `timeout`, but perl.
+with_time_limit() {
+  perl -e 'alarm shift; exec @ARGV; exit 127' "$LONGEST_SCAN_SECONDS" "$@"
+}
+
+# Python ends with 1 when a program crashes, just like ggshield after a finding.
+is_crash() {
+  grep -q '^Traceback (most recent call last)' "$report"
+}
+
+# ggshield also ends with 1 after Ctrl-C.
+trap 'exit 130' INT
+
+set --
+while read -r _ local_commit _; do
+  # Only zeros: the push deletes a branch.
+  case $local_commit in *[!0]*) set -- "$@" "$local_commit" ;; esac
+done
+[ $# -gt 0 ] || exit 0
+
+# Not `ggshield secret scan pre-push`: that reads only the first branch of a push, and scans merged
+# commits again that the remote has long had, so an old finding there would stop every push.
+[ -n "$(git rev-list --max-count=1 "$@" --not --remotes)" ] || exit 0
+command -v ggshield >/dev/null || let_through "ggshield isn't installed. $SETUP"
+
+# In the git folder, because ggshield loads `.env` and `.gitguardian.yaml` from where it runs, and the
+# checked-out branch may be a stranger's.
+cd "$(git rev-parse --git-common-dir)" || let_through "the git folder wasn't found."
+# In a worktree git sets variables like GIT_DIR for its hooks. They would lead ggshield back there.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+
+# Into a file, because `$(…)` would also wait for processes that ggshield leaves behind. The outer
+# redirection hides the shell's own message about the alarm.
+report=$(mktemp) || let_through "there is no place for its report."
+trap 'rm -f "$report"' EXIT
+{ with_time_limit ggshield secret scan commit-range "$* --not --remotes" >"$report" 2>&1; } 2>/dev/null
+exit_code=$?
+
+case $exit_code in
+  "$NOT_SIGNED_IN") let_through "ggshield isn't signed in. $SETUP" ;;
+  "$SERVER_UNAVAILABLE") let_through "GitGuardian can't be reached." ;;
+  "$STOPPED_BY_ALARM") let_through "GitGuardian took too long." ;;
+esac
+
+cat "$report" >&2
+[ "$exit_code" -eq "$NOTHING_FOUND" ] && exit 0
+if [ "$exit_code" -ne "$SECRET_FOUND" ] || is_crash; then
+  let_through "ggshield failed with exit code $exit_code."
+fi
+echo "Push stopped: take the secret out of the commit it is in. A new commit on top isn't enough." >&2
+exit 1

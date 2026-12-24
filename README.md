@@ -67,3 +67,7 @@ The desktop tests also check changed workflows with [actionlint](https://github.
 if it is installed. CI always does.
 
 Rust code is checked with `cargo fmt` and `cargo clippy` from `desktop/`.
+
+`pnpm install` also puts a `pre-push` hook into `.git/hooks`: GitGuardian looks for secrets in new commits before a
+push. To use it, once per machine: `brew install ggshield`, `ggshield auth login`, then `ggshield api-status` to
+check. Without that you can push as before. To switch the hook off, empty the file; a deleted one comes back.
