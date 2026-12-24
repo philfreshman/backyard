@@ -26,6 +26,7 @@ pub mod log_archive;
 pub mod log_events;
 pub mod messages;
 pub mod notifications;
+pub mod private_file;
 pub mod problem_report;
 pub mod pull_request;
 pub mod redact;

@@ -10,6 +10,7 @@ use backyard_core::settings::LOG_DAYS_CHOICES;
 use bollard::Docker;
 use serde::Serialize;
 use std::time::Duration;
+use tauri::async_runtime::spawn_blocking;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 /// How often logs that got too old are deleted while the app runs.
@@ -85,13 +86,16 @@ pub fn copy_log_step(
 /// Saves the whole log as a text file where the user wants it. Returns the name of the file, or
 /// nothing if the user cancelled.
 #[tauri::command]
-pub async fn export_log(
-    window: WebviewWindow,
-    state: State<'_, AppState>,
-    job_id: u64,
-) -> Result<Option<String>, String> {
-    let text = state.logs.text(job_id).map_err(to_text)?;
-    save_window::save_text(window, format!("backyard-log-{job_id}.txt"), text).await
+pub async fn export_log(window: WebviewWindow, job_id: u64) -> Result<Option<String>, String> {
+    let app = window.app_handle().clone();
+    // A long log takes about a second, and the jobs need the threads that wait for nothing.
+    let text = spawn_blocking(move || app.state::<AppState>().logs.text(job_id))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(to_text)?;
+    save_window::save_text(window, format!("backyard-log-{job_id}.txt"), text)
+        .await
+        .map_err(|error| format!("The log couldn't be exported: {error}"))
 }
 
 /// What the settings show about the saved logs.
@@ -158,7 +162,7 @@ pub fn keep(app: &AppHandle, job_id: u64) {
     // An update must not restart the app in between.
     let work = app.state::<AppState>().activity.begin(Work::Request);
     let app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    spawn_blocking(move || {
         let _work = work;
         app.state::<AppState>().logs.keep(job_id);
         tidy(&app);
@@ -172,7 +176,7 @@ pub fn tidy_regularly(app: AppHandle) {
         loop {
             hours.tick().await;
             let app = app.clone();
-            let _ = tauri::async_runtime::spawn_blocking(move || tidy(&app)).await;
+            let _ = spawn_blocking(move || tidy(&app)).await;
         }
     });
 }

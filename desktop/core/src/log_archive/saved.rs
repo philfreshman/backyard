@@ -3,9 +3,9 @@
 
 use super::transcript::Transcript;
 use crate::job_log::LogLine;
-use crate::redact;
+use crate::{private_file, redact};
 use std::collections::HashMap;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
@@ -192,7 +192,7 @@ fn hide_known_secrets(lines: &mut [LogLine]) {
 }
 
 fn write_private(path: &Path, log: &Transcript) -> io::Result<()> {
-    let mut file = BufWriter::new(create_private(path)?);
+    let mut file = BufWriter::new(private_file::create(path)?);
     serde_json::to_writer(&mut file, log)?;
     file.flush()?;
     // The content must be on disk before the file gets its name.
@@ -200,22 +200,6 @@ fn write_private(path: &Path, log: &Transcript) -> io::Result<()> {
 }
 
 /// Only the user may read what their jobs print. On Windows, the folder of the app already sees to that.
-#[cfg(unix)]
-fn create_private(path: &Path) -> io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    // A file that is already there would keep its permissions.
-    if path.exists() {
-        fs::remove_file(path)?;
-    }
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true).mode(0o600).open(path)
-}
-
-#[cfg(not(unix))]
-fn create_private(path: &Path) -> io::Result<File> {
-    File::create(path)
-}
-
 #[cfg(unix)]
 fn create_private_folder(path: &Path) -> io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
