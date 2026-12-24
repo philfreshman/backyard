@@ -68,6 +68,6 @@ if it is installed. CI always does.
 
 Rust code is checked with `cargo fmt` and `cargo clippy` from `desktop/`.
 
-`pnpm install` also switches on a git hook that lets GitGuardian look for secrets in new commits before a push.
-To use it, once per machine: `brew install ggshield`, `ggshield auth login`, then `ggshield api-status` to check.
-Without that you can push as before. `git config core.hooksPath .git/hooks` switches the hook off.
+`pnpm install` also puts a `pre-push` hook into `.git/hooks`: GitGuardian looks for secrets in new commits before a
+push. To use it, once per machine: `brew install ggshield`, `ggshield auth login`, then `ggshield api-status` to
+check. Without that you can push as before. To switch the hook off, empty the file; a deleted one comes back.
