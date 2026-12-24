@@ -58,7 +58,8 @@ the lines out of it, and drops the rest at once.
 - The runner doesn't know about the script and never waits for it. If the script can't start or fails, the app
   writes that to its log, without any line of the job, and the job goes on.
 - A step can print faster than the script sends. Then the script leaves out whole pages and sends only how many lines
-  they have, since the app wouldn't keep them anyway. So the newest lines still come, with their right numbers.
+  they have, since the app wouldn't keep them anyway. So the newest lines still come, with their right numbers. Only
+  if the container ends within the second in which such a step does, its very last lines can be missing.
 - Once the container has ended, the app waits at most two seconds for the last lines.
 - What is kept in memory is limited: 8 KB per line, 20,000 lines or 8 MB per step, and 24 MB per job. The oldest lines
   go first. While the job runs, up to 8 MB of the job's own page can come on top, for steps whose page was missed.
