@@ -59,6 +59,9 @@ export class JobHistoryPage {
   /** Counts the requests, so that a slow answer can't replace a newer one. */
   private requests = 0;
   private timer: ReturnType<typeof setInterval> | undefined;
+  /** The job to put the focus on once the list is there. */
+  private toReveal: number | undefined;
+  private revealed: JobRow | undefined;
 
   constructor(
     page: HTMLElement,
@@ -95,9 +98,19 @@ export class JobHistoryPage {
   setShown(isShown: boolean): void {
     this.isShown = isShown;
     clearInterval(this.timer);
-    if (!isShown) return;
+    if (!isShown) {
+      this.revealed?.setRevealed(false);
+      return;
+    }
     this.timer = setInterval(() => this.tick(), TICK_MS);
     void this.refresh();
+  }
+
+  /** Has the page show this job when it next opens, whatever it was filtered by. */
+  reveal(jobId: number): void {
+    this.repository.value = ALL;
+    this.result.value = ALL;
+    this.toReveal = jobId;
   }
 
   private async refresh(): Promise<void> {
@@ -118,6 +131,15 @@ export class JobHistoryPage {
     this.kept.textContent = `The jobs that came to this machine. Each stays in this list for ${keptDays} days.`;
     this.offerRepositories();
     this.draw();
+    if (this.toReveal !== undefined) this.showRevealed(this.rows.get(this.toReveal));
+  }
+
+  private showRevealed(row: JobRow | undefined): void {
+    this.toReveal = undefined;
+    this.revealed?.setRevealed(false);
+    this.revealed = row;
+    row?.setRevealed(true);
+    row?.focus();
   }
 
   private showError(failure: unknown): void {
@@ -272,6 +294,18 @@ class JobRow {
       cell("td", "time", this.time),
       cell("td", "github", this.open),
     );
+  }
+
+  /** Not only by its focus, which doesn't show while another window is in front. */
+  setRevealed(isRevealed: boolean): void {
+    if (isRevealed) this.element.setAttribute("aria-current", "true");
+    else this.element.removeAttribute("aria-current");
+  }
+
+  focus(): void {
+    this.element.tabIndex = -1;
+    this.element.focus({ preventScroll: true });
+    this.element.scrollIntoView({ block: "center" });
   }
 
   show(job: HistoryJob, now: number): void {

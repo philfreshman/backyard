@@ -232,6 +232,66 @@ describe("filters", () => {
   });
 });
 
+describe("a job that was opened from its notification", () => {
+  const jobs = [pastJob(3), pastJob(2, { repository: "octo/two" }), pastJob(1)];
+  const focused = () => Number((document.activeElement as HTMLElement).dataset.job);
+
+  it("has the focus, although the filters had left it out", async () => {
+    const page = await open(...jobs);
+    choose("Repository", "octo/two");
+
+    page.reveal(1);
+    page.setShown(true);
+    await settle();
+
+    expect(rows()).toHaveLength(3);
+    expect(focused()).toBe(1);
+  });
+
+  it("stands out until the page is left", async () => {
+    const marked = () =>
+      [...root.querySelectorAll<HTMLElement>('[aria-current="true"]')].map((row) =>
+        Number(row.dataset.job),
+      );
+    const page = await open(...jobs);
+    page.reveal(1);
+    page.setShown(true);
+    await settle();
+    expect(marked()).toEqual([1]);
+
+    page.reveal(2);
+    page.setShown(true);
+    await settle();
+    expect(marked()).toEqual([2]);
+
+    page.setShown(false);
+    expect(marked()).toEqual([]);
+  });
+
+  it("doesn't take the focus again when jobs change", async () => {
+    const page = await open(...jobs);
+    page.reveal(1);
+    page.setShown(true);
+    await settle();
+    button("Open test on GitHub")?.focus();
+
+    history.report([pastJob(4), ...jobs]);
+    await settle();
+
+    expect(document.activeElement?.textContent).toBe("Open");
+  });
+
+  it("may have left the list", async () => {
+    const page = await open(...jobs);
+
+    page.reveal(99);
+    page.setShown(true);
+    await settle();
+
+    expect(rows()).toHaveLength(3);
+  });
+});
+
 describe("the page", () => {
   it("says what will be there while there are no jobs", async () => {
     await open();
