@@ -168,6 +168,44 @@ Settings › Cache shows how much space the tool cache and the Git and package c
 all repositories, and clears either. A cache a running job uses stays. Sizes need an engine
 that reports them the way Docker Engine 29 does; others show "Size unknown".
 
+## The app's log
+
+The app writes down what it does in `backyard.log` in its data folder: `~/Library/Application
+Support/dev.backyard-ci.desktop` on a Mac, `%APPDATA%\dev.backyard-ci.desktop` on Windows and
+`~/.local/share/dev.backyard-ci.desktop` on Linux. It is about Backyard itself, not about your jobs,
+whose output isn't in it:
+
+- each start and end of the app, with its version and the system, and crashes;
+- the container engine it uses, and why one doesn't answer;
+- when it went online, and why a connection ended;
+- each run that was approved or sent to GitHub, and each job, with the IDs that GitHub uses;
+- downloads of images and updates that failed, and every error that the window showed.
+
+When the file reaches 512 KB, it becomes `backyard.old.log` and replaces the one before. So the log never
+takes more than 1 MB, and what happened before the last restart is still there. Times are in UTC. An error
+that comes again and again, such as while no engine runs, is written at most every ten minutes. If the
+file can't be written, the app goes on without it and later notes how many messages are missing.
+
+Secrets and your home folder are taken out before a message is written
+([what that covers](security.md#the-apps-log-and-problem-reports)).
+
+In the code, `app_log::info`, `warn` and `error` (`desktop/core/src/app_log.rs`) write a message from
+anywhere, and `app_log::changed` is for something that is checked again and again. The messages about
+jobs, the connection and the engine are together in `log_events.rs`. Write a repository as `repository
+owner/name`, because that is how a report finds the names to hide.
+
+## Problem report
+
+**Settings › Problem report › Report a problem** puts a text file together that you can attach to a bug
+report. It has four parts: the versions, the container engine, your settings and the app's log. The app shows
+all of them first:
+
+- Untick a part to leave it out.
+- **Hide repository names** is on to begin with. Each repository then has a number, the same one in every
+  part, wherever its name or its owner's stands. Everyday words such as `app` or `docker` stay, as they
+  give nothing away.
+- **Save report** asks where to save the file. It has exactly the text you saw. The app sends it nowhere.
+
 ## Development settings
 
 | Variable                             | Default                                                                                           |
