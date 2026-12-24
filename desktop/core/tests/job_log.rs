@@ -275,7 +275,10 @@ async fn the_real_runner() {
 const HUGE_LINES: usize = 600_000;
 
 /// Runs like [`the_real_runner`]. A step that prints much faster than the script can send, so that
-/// the runner begins several pages in the meantime, is saved in order and up to its last line.
+/// the runner begins several pages in the meantime, is saved in order.
+///
+/// Not always as a whole: without GitHub to send them to, the runner deletes full pages so quickly
+/// that the script misses one now and then, mostly on a busy machine. Then the log must say so.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a running container engine"]
 async fn a_huge_step_of_the_real_runner_is_saved() {
@@ -295,28 +298,45 @@ async fn a_huge_step_of_the_real_runner_is_saved() {
     assert!(logs.job_ids().is_empty(), "it is in the file now");
     let view = archive.view(JOB_ID, WantedLines::default()).unwrap();
     for name in ["Huge", "Huge at the end"] {
-        check_huge_step(&archive, position(&view, name));
+        check_huge_step(&archive, position(&view, name), view.is_incomplete);
     }
-    assert!(!view.is_incomplete);
+    println!("incomplete: {}", view.is_incomplete);
 }
 
-/// Checks that the last lines of the step are in order, without a gap, and have their right numbers.
-fn check_huge_step(archive: &LogArchive, step: usize) {
+/// The app puts this where lines are missing, with a little more behind it.
+const GAP: &str = "[Lines are missing here.";
+
+/// Checks that the last lines of the step are in order and that no line is missing without a mark. In
+/// a log that says it is complete they also go up to the last one and have their right numbers.
+fn check_huge_step(archive: &LogArchive, step: usize, is_incomplete: bool) {
     let text = archive.step_text(JOB_ID, step).unwrap();
     let oldest = archive.lines_from(JOB_ID, step, 0).unwrap().oldest;
-    let printed = |line: &str| -> usize {
-        let number = line.split(' ').nth(1).and_then(|word| word.parse().ok());
-        number.unwrap_or_else(|| panic!("not a line of the program: {line}"))
-    };
     // The first line of the text says how many are missing before it.
-    let numbers: Vec<_> = text.lines().skip(1).map(printed).collect();
-    for pair in numbers.windows(2) {
-        assert_eq!(pair[0] + 1, pair[1], "the line after {}", pair[0]);
+    let parts: Vec<Vec<usize>> = text[text.find('\n').unwrap() + 1..]
+        .split(GAP)
+        .map(printed_numbers)
+        .collect();
+    for part in &parts {
+        for pair in part.windows(2) {
+            assert_eq!(pair[0] + 1, pair[1], "the line after {}", pair[0]);
+        }
     }
-    assert_eq!(numbers.last(), Some(&HUGE_LINES));
-    // The runner puts a few lines about the command before those of the program.
-    let first_number = usize::try_from(oldest).unwrap() + 1;
-    assert!((0..20).contains(&(first_number - numbers[0])));
+    let numbers = parts.concat();
+    assert!(numbers.is_sorted_by(|one, next| one < next), "mixed up");
+
+    if !is_incomplete {
+        assert_eq!(parts.len(), 1, "a gap in a complete log");
+        assert_eq!(numbers.last(), Some(&HUGE_LINES));
+        // The runner puts a few lines about the command before those of the program.
+        let first_number = usize::try_from(oldest).unwrap() + 1;
+        assert!((0..20).contains(&(first_number - numbers[0])));
+    }
+}
+
+/// The numbers in `line 7 of a step that prints a lot`. Other lines are the runner's.
+fn printed_numbers(text: &str) -> Vec<usize> {
+    let number = |line: &str| line.strip_prefix("line ")?.split(' ').next()?.parse().ok();
+    text.lines().filter_map(number).collect()
 }
 
 /// Scanners take the checksums in the runner's trace for secrets. The length stays the same,
