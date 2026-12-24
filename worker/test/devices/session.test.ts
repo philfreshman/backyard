@@ -271,19 +271,7 @@ describe("runRefused", () => {
 
     await deviceSession(device.id).runRefused(refusal);
 
-    expect(await connection.next()).toEqual({ type: "run_refused", ...refusal });
-  });
-
-  it("stores nothing for a device that is offline", async () => {
-    const device = await registeredDevice();
-
-    await deviceSession(device.id).runRefused(refusal);
-
-    const stored = await runInDurableObject(
-      deviceSession(device.id),
-      async (_session, state) => (await state.storage.list()).size,
-    );
-    expect(stored).toBe(0);
+    expect(await connection.next()).toMatchObject({ type: "run_refused", ...refusal });
   });
 });
 

@@ -299,6 +299,8 @@ describe("end to end", () => {
       runAttempt: 1,
       repository: REPOSITORY,
       reason: "actor_not_owner",
+      refusedAt: expect.any(Number),
+      delivery: "run:111:1",
     });
   });
 
