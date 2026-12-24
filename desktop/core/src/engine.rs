@@ -721,6 +721,7 @@ mod tests {
     #[cfg(unix)]
     mod health {
         use super::super::*;
+        use crate::real_engine;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::UnixListener;
 
@@ -926,14 +927,59 @@ mod tests {
             );
         }
 
-        /// `BACKYARD_CI_ENGINE_SOCKET=/var/run/docker.sock cargo test -- --ignored real_engine`
+        #[tokio::test]
+        async fn tests_with_a_real_engine_find_it_like_the_app() {
+            let dir = tempfile::tempdir().unwrap();
+            let stopped = path_text(&dir.path().join("orbstack.sock"));
+            let running = path_text(&dir.path().join("docker.sock"));
+            fake_engine(
+                Path::new(&running),
+                r#"{"Version":"27.3.1","ApiVersion":"1.47"}"#,
+            );
+            let engines = vec![
+                detected(EngineKind::OrbStack, &stopped),
+                detected(EngineKind::DockerDesktop, &running),
+            ];
+
+            assert_eq!(real_engine::find(None, engines).await, Ok(running));
+        }
+
+        #[tokio::test]
+        async fn tests_with_a_real_engine_take_the_one_that_the_variable_names() {
+            let dir = tempfile::tempdir().unwrap();
+            let named = path_text(&dir.path().join("named.sock"));
+            let found = path_text(&dir.path().join("found.sock"));
+            for socket in [&named, &found] {
+                fake_engine(
+                    Path::new(socket),
+                    r#"{"Version":"27.3.1","ApiVersion":"1.47"}"#,
+                );
+            }
+            let engines = vec![detected(EngineKind::OrbStack, &found)];
+
+            let socket = real_engine::find(Some(named.clone()), engines).await;
+
+            assert_eq!(socket, Ok(named));
+        }
+
+        #[tokio::test]
+        async fn tests_with_a_real_engine_say_what_to_do_without_one() {
+            let none = real_engine::find(None, vec![]).await.unwrap_err();
+            let silent = real_engine::find(Some("/nowhere/docker.sock".into()), vec![])
+                .await
+                .unwrap_err();
+
+            assert!(none.contains("no container engine found"), "{none}");
+            assert!(silent.contains("/nowhere/docker.sock"), "{silent}");
+            for error in [none, silent] {
+                assert!(error.contains("BACKYARD_CI_ENGINE_SOCKET"), "{error}");
+            }
+        }
+
         #[tokio::test]
         #[ignore = "needs a running container engine"]
         async fn real_engine() {
-            let detected = detect(&Platform::current(), |path| Path::new(path).exists());
-            let socket = std::env::var("BACKYARD_CI_ENGINE_SOCKET")
-                .or_else(|_| resolve(&EngineChoice::Auto, &detected))
-                .unwrap();
+            let socket = real_engine::socket().await;
 
             let health = check_health(&socket).await;
 

@@ -723,12 +723,11 @@ mod tests {
         assert!(result.unwrap_err().to_string().contains("no space left"));
     }
 
-    /// Needs a running engine that can reach Docker Hub:
-    /// `BACKYARD_CI_ENGINE_SOCKET=/var/run/docker.sock cargo test -- --ignored real_engine_images`
+    /// Needs a running engine that can reach Docker Hub.
     #[tokio::test]
     #[ignore = "needs a running container engine"]
     async fn real_engine_images() {
-        let socket = std::env::var("BACKYARD_CI_ENGINE_SOCKET").unwrap();
+        let socket = crate::real_engine::socket().await;
         let images = DockerImages::new(crate::engine::connect(&socket).unwrap());
 
         let first = ensure(&images, "busybox:1.36", &|_| {}).await.unwrap();

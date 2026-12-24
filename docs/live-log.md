@@ -135,6 +135,7 @@ recording that CI uses:
 
 ```sh
 cd desktop
-BACKYARD_CI_RECORD=1 BACKYARD_CI_ENGINE_SOCKET=/var/run/docker.sock \
-  cargo test -p backyard-core --test job_log -- --ignored
+BACKYARD_CI_RECORD=1 cargo test -p backyard-core --test job_log -- --ignored
 ```
+
+It uses the same engine as the app. `BACKYARD_CI_ENGINE_SOCKET=<path of a socket>` names another one.

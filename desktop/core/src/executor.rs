@@ -1201,13 +1201,12 @@ mod tests {
         assert!(containers.calls().is_empty());
     }
 
-    /// Needs a running engine that can pull from Docker Hub:
-    /// `BACKYARD_CI_ENGINE_SOCKET=/var/run/docker.sock cargo test -- --ignored real_engine_job`
+    /// Needs a running engine that can pull from Docker Hub.
     #[tokio::test]
     #[ignore = "needs a running container engine"]
     async fn real_engine_job() {
         use crate::images::{ensure, DockerImages};
-        let socket = std::env::var("BACKYARD_CI_ENGINE_SOCKET").unwrap();
+        let socket = crate::real_engine::socket().await;
         let docker = crate::engine::connect(&socket).unwrap();
         ensure(&DockerImages::new(docker.clone()), "busybox:1.36", &|_| {})
             .await
