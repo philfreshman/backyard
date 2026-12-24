@@ -723,26 +723,33 @@ mod tests {
         assert!(result.unwrap_err().to_string().contains("no space left"));
     }
 
-    /// Needs a running engine that can reach Docker Hub.
+    /// Needs a running engine that can reach Docker Hub. It removes the image again, so it is one
+    /// that no other test uses, and that it doesn't touch if it was there before.
     #[tokio::test]
     #[ignore = "needs a running container engine"]
     async fn real_engine_images() {
+        const IMAGE: &str = "busybox:1.36.1-musl";
         let socket = crate::real_engine::socket().await;
         let images = DockerImages::new(crate::engine::connect(&socket).unwrap());
 
-        let first = ensure(&images, "busybox:1.36", &|_| {}).await.unwrap();
-        let second = ensure(&images, "busybox:1.36", &|_| {}).await.unwrap();
-        let cache = images.cache(&references(&["busybox:1.36"])).await.unwrap();
+        let first = ensure(&images, IMAGE, &|_| {}).await.unwrap();
+        assert_eq!(
+            first,
+            Ensured::Pulled,
+            "{IMAGE} was already there. If you don't need it, remove it and run this again"
+        );
+        let second = ensure(&images, IMAGE, &|_| {}).await.unwrap();
+        let cache = images.cache(&references(&[IMAGE])).await.unwrap();
 
-        println!("first: {first:?}, second: {second:?}, cache: {cache:?}");
+        println!("cache: {cache:?}");
         assert_eq!(second, Ensured::Cached);
         assert!(cache
             .images
             .iter()
-            .any(|image| image.tags.contains(&"busybox:1.36".to_string())));
-        let (pruned, forgotten) = prune(&images, &references(&["busybox:1.36"])).await;
-        assert_eq!(forgotten, references(&["busybox:1.36"]));
+            .any(|image| image.tags.contains(&IMAGE.to_string())));
+        let (pruned, forgotten) = prune(&images, &references(&[IMAGE])).await;
+        assert_eq!(forgotten, references(&[IMAGE]));
         println!("pruned: {pruned:?}");
-        assert!(!images.exists("busybox:1.36").await.unwrap());
+        assert!(!images.exists(IMAGE).await.unwrap());
     }
 }
