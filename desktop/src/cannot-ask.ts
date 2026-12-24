@@ -26,11 +26,11 @@ export class CannotAskNotice {
     lines.append(element("code", "", MISSING_LINES));
     this.element.append(
       paragraph(
-        "These workflows can't ask Backyard where to run. Their runs go to GitHub and can't show up here:",
+        "On the default branch, these workflows can't ask Backyard where to run. A run of such a file goes to GitHub and can't show up here:",
       ),
       this.workflows,
       paragraph(
-        'GitHub only lets a job ask if it has the permission "id-token: write". Add these lines to the pick job on the default branch:',
+        'GitHub only lets a job ask if it has the permission "id-token: write". Add these lines to the pick job. If it already has "permissions:", add only the second line below it:',
       ),
       lines,
       actionButton("Show the workflows", onShowWorkflows),

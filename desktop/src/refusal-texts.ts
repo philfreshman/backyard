@@ -37,7 +37,7 @@ const REFUSALS = new Map<string, RefusalText>(
     },
     device_lost: {
       why: "This machine lost its connection, so Backyard moved the run to GitHub.",
-      fix: "Keep this machine awake and online while it has jobs.",
+      fix: "Keep this machine awake and online, and Backyard running, while it has jobs.",
     },
     job_not_started: {
       why: "Its job didn't start on this machine in time, so Backyard moved the run to GitHub.",

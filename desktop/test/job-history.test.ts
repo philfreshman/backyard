@@ -289,6 +289,10 @@ describe("workflows that can't ask Backyard", () => {
 
     expect(notice()?.hidden).toBe(false);
     expect(text(notice())).toMatch(/can't show up here/);
+    // A branch may have a version that can ask.
+    expect(text(notice())).toMatch(/^On the default branch/);
+    // A second "permissions:" in one job would break the file.
+    expect(text(notice())).toMatch(/already has "permissions:", add only the second line/);
     expect(text(notice()?.querySelector("li"))).toBe('deploy.yml in octo/one, job "pick"');
     expect(text(notice()?.querySelector("pre"))).toBe("permissions: id-token: write");
     button("Show the workflows")?.click();
