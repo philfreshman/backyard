@@ -2,11 +2,13 @@
 
 mod support;
 
+use backyard_core::app_log;
 use backyard_core::pull_request::{PullRequestAnswer, PullRequestRefusal, RefusalReason};
 use backyard_core::workflow_edit::{SetupAnswer, SetupOutcome, WorkflowChoice};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde_json::{json, Value};
+use std::path::Path;
 use support::{Github, NOW};
 use wiremock::matchers::{method, path, path_regex, query_param};
 use wiremock::{Mock, ResponseTemplate};
@@ -462,6 +464,8 @@ async fn finds_the_pull_request_when_only_the_answer_was_lost() {
 
 #[tokio::test]
 async fn says_when_the_rules_of_the_repository_forbid_the_branch() {
+    let folder = tempfile::tempdir().unwrap();
+    app_log::start(folder.path(), Path::new("/Users/mira"));
     let github = Github::start().await;
     let error = json!({ "message": "Repository rule violations found" });
     github.now_answers("POST", REFS, 422, error).await;
@@ -476,6 +480,8 @@ async fn says_when_the_rules_of_the_repository_forbid_the_branch() {
     );
     assert_eq!(refusal.left_branch, None);
     assert!(github.sent_to(PULLS).await.is_empty());
+    let logged = "pull request: BranchRefused, Repository rule violations found\n";
+    assert!(app_log::read().contains(logged));
 }
 
 const NOT_FOR_THE_APP: &str = "Resource not accessible by integration";

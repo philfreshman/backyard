@@ -2,9 +2,12 @@
 //! test looks for messages that only it causes.
 
 use backyard_core::app_log;
+use backyard_core::claude::Failure;
 use backyard_core::connection::{JobOutcome, WorkerEvent, WorkerMessage};
 use backyard_core::engine::{EngineChoice, EngineHealth, EngineStatus};
 use backyard_core::log_events;
+use backyard_core::pull_request::{PullRequestRefusal, RefusalReason};
+use backyard_core::workflow_edit::{GithubPage, PreparedEdit};
 use std::path::Path;
 use std::sync::OnceLock;
 use tempfile::TempDir;
@@ -86,6 +89,36 @@ fn follows_the_connection() {
     assert_logged("warn  connection: closed");
     assert_logged("warn  connection: HTTP error: 403 Forbidden");
     assert_eq!(app_log::read().matches("403 Forbidden").count(), 1);
+}
+
+#[test]
+fn says_why_claude_or_github_did_not_help() {
+    start_log();
+
+    log_events::claude_failed(&Failure::Failed("Could not start.".into()));
+    log_events::claude_failed(&Failure::Cancelled);
+    log_events::pull_request_refused(&PullRequestRefusal {
+        reason: RefusalReason::BranchRefused,
+        detail: Some("Repository rule violations found".into()),
+        left_branch: Some("backyard/ci".into()),
+    });
+    let edit = PreparedEdit::Ready {
+        text: "new file".into(),
+        page: GithubPage {
+            url: "https://github.com/octo/one/edit/main/ci.yml".into(),
+            is_editor: true,
+        },
+    };
+    edit.hand_over(|_| Ok(()), |_| Err("no browser".into()))
+        .unwrap();
+
+    assert_logged(r#"warn  claude: no proposal, Failed("Could not start.")"#);
+    assert_logged(
+        "warn  pull request: BranchRefused, Repository rule violations found, left the branch backyard/ci",
+    );
+    assert_logged("warn  could not open GitHub: no browser");
+    // The user wanted that.
+    assert!(!app_log::read().contains("Cancelled"));
 }
 
 #[test]
