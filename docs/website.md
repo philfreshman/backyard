@@ -1,8 +1,8 @@
 # Website
 
 One page that says what Backyard does, who it is for and what runs where, with a download for the
-visitor's system. It is in [`website/`](../website). It isn't online yet: nothing is published until
-[you start it](#put-it-online).
+visitor's system. It is in [`website/`](../website) and online at
+<https://philfreshman.github.io/backyard/>. Changes go online only when [you start it](#put-it-online).
 
 ## What visitors get
 
