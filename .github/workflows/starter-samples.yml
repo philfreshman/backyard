@@ -28,7 +28,7 @@ jobs:
         outputs:
             samples: ${{ steps.list.outputs.samples }}
         steps:
-            - uses: actions/checkout@v7
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             - id: list
               working-directory: ${{ env.SAMPLES }}
               run: echo "samples=$(jq -nc '$ARGS.positional | map(rtrimstr("/"))' --args -- */)" >> "$GITHUB_OUTPUT"
@@ -45,7 +45,7 @@ jobs:
         # The default image for jobs on the user's machine has far fewer tools than GitHub's runners.
         container: ${{ startsWith(matrix.where, 'in the job image') && 'ghcr.io/catthehacker/ubuntu:act-24.04' || '' }}
         steps:
-            - uses: actions/checkout@v7
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with: { persist-credentials: false }
             - name: Remove the tools that GitHub's runner shares with the container
               # The user's machine doesn't have them, so the actions have to download their own.
