@@ -7,15 +7,21 @@
 //!
 //! Nothing here is written to disk, sent anywhere, or put into the app's log.
 
+mod follow;
+mod frames;
 mod job;
 mod kept_lines;
 mod lines;
 mod step;
+mod store;
 mod trace;
 
+pub use follow::{DockerLogs, Followed, LogOutputStream, LogSource, LogSourceError};
+pub use frames::{Frame, FrameError, FrameReader};
 pub use job::JobLog;
 pub use kept_lines::KeptLines;
 pub use step::StepLog;
+pub use store::{EarlierLines, JobLogView, JobLogs, LogState, ShownLines, StepView, WantedLines};
 
 use serde::{Deserialize, Serialize};
 
