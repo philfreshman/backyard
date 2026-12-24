@@ -208,6 +208,10 @@ static NAMED_REPOSITORY: LazyLock<Regex> = LazyLock::new(|| {
 /// Repositories that everybody's app has to do with. They say nothing about the user.
 const PUBLIC_REPOSITORIES: [&str; 2] = ["actions/runner", "philfreshman/backyard"];
 
+/// How the addresses of GitHub's own pages begin, where a repository's have its owner. Nobody can
+/// have one of these names.
+const GITHUB_PAGES: [&str; 5] = ["app", "apps", "login", "settings", "user"];
+
 /// Every repository the app knows or one of the `texts` names, once each. Their order gives them
 /// their numbers.
 fn all_repositories(facts: &Facts, texts: &[&str]) -> Vec<(String, String)> {
@@ -233,6 +237,9 @@ fn named_repositories(text: &str) -> Vec<String> {
         .captures_iter(text)
         .filter_map(|found| {
             let owner = found.get(1).or(found.get(3))?.as_str();
+            if GITHUB_PAGES.contains(&owner.to_lowercase().as_str()) {
+                return None;
+            }
             let name = found.get(2).or(found.get(4))?.as_str();
             // The end of a sentence, or of the address of a clone.
             let name = name.trim_end_matches('.').trim_end_matches(".git");
@@ -559,6 +566,24 @@ mod tests {
         // Shown as they are if the user doesn't mind.
         assert!(text(&report, PartId::Log).contains("repository octo/hush-plan\n"));
         assert!(text(&report, PartId::Settings).contains("acme-labs/ledger"));
+    }
+
+    #[test]
+    fn does_not_take_the_pages_of_github_itself_for_repositories() {
+        let mut facts = facts();
+        facts.log = [
+            "sending request for url (https://github.com/login/oauth/access_token)",
+            "could not open https://github.com/apps/backyard-ci/installations/new",
+            "could not open https://github.com/settings/apps/authorizations",
+            "GET https://api.github.com/user/installations",
+            "could not remove container backyard-ci-1-2-runner: oauth login",
+        ]
+        .join("\n");
+        let log = facts.log.clone();
+
+        let report = ProblemReports::default().prepare(facts);
+
+        assert_eq!(report.parts.last().unwrap().text_without_names, log);
     }
 
     #[test]
