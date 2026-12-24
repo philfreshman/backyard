@@ -24,10 +24,11 @@ jobs:
             - run: bun run lint
             - name: Check the shell scripts
               run: git ls-files -z '*.sh' | xargs -0 shellcheck
-            - run: .github/install-actionlint.sh
             # It also runs shellcheck on the commands in the workflows.
             - name: Check the workflows
-              run: actionlint
+              run: |
+                  go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+                  "$(go env GOPATH)/bin/actionlint"
 
     worker:
         runs-on: ubuntu-latest
@@ -79,7 +80,10 @@ jobs:
             - run: cargo fmt --all --check
             - run: cargo clippy --workspace --all-targets -- -D warnings
             # The tests check changed workflows with it, and fail on CI if it is missing.
-            - run: ../.github/install-actionlint.sh
+            - name: Install actionlint
+              run: |
+                  go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+                  echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
             - run: bun run test
             # A step here rather than a job of its own, so that it blocks a merge and uses what `bun run test`
             # built. It runs every ignored test except two, so a new one needs no change here. Left out are a
