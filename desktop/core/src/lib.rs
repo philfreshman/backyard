@@ -3,6 +3,7 @@
 pub mod activity;
 #[cfg(unix)]
 pub mod app_image;
+pub mod app_log;
 pub mod cache;
 pub mod claude;
 pub mod connection;
