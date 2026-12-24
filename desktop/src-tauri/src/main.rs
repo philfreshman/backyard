@@ -4,6 +4,7 @@
 #[cfg(target_os = "linux")]
 mod browser;
 mod job_history;
+mod job_log;
 mod keychain;
 mod notifications;
 mod problem_report;
@@ -21,7 +22,7 @@ use backyard_core::connection::{
 use backyard_core::device_key;
 use backyard_core::engine::{self, EngineChoice, EngineId, EngineKind, EngineStatus, Platform};
 use backyard_core::engine_start::{self, EngineOption};
-use backyard_core::executor::{self, DockerContainers, Engine};
+use backyard_core::executor::{self, Engine};
 use backyard_core::github_page::{AccessPage, RepositoryPage};
 use backyard_core::guide::{ChosenRepository, Guide, GuideSnapshot, GuideView};
 use backyard_core::history::JobHistory;
@@ -29,6 +30,7 @@ use backyard_core::images::{
     self, DockerImages, Ensured, ImageCache, Prefetcher, Pruned, PulledImagesFile,
 };
 use backyard_core::install::InstallFlow;
+use backyard_core::job_log::JobLogs;
 use backyard_core::linking::Linker;
 use backyard_core::links::{LinkedInstallation, LinksFile};
 use backyard_core::log_events;
@@ -83,6 +85,7 @@ struct AppState {
     pulled_images: Mutex<PulledImagesFile>,
     guide: Guide,
     history: JobHistory,
+    job_logs: Arc<JobLogs>,
     runner_versions: RunnerVersions,
     /// Which repositories' work folder volumes a running job uses.
     workspaces: WorkspaceLeases,
@@ -734,7 +737,7 @@ async fn run_job(app: &AppHandle, job: JobAssignment, work: InProgress) {
                 &state.workspaces,
                 Engine {
                     images: &DockerImages::new(docker.clone()),
-                    containers: &DockerContainers::new(docker.clone()),
+                    containers: &job_log::followed(&state, &docker, job.job_id),
                     caches: &DockerCaches::new(docker),
                 },
             )
@@ -865,6 +868,7 @@ fn main() {
                 pulled_images: Mutex::new(PulledImagesFile::new(data_dir.join("images.json"))),
                 guide,
                 history: JobHistory::load(data_dir.join("jobs.json"), now_ms()),
+                job_logs: Arc::default(),
                 runner_versions: RunnerVersions::new(Url::parse(LATEST_RELEASE_URL)?),
                 workspaces: WorkspaceLeases::default(),
                 to_worker,
@@ -953,6 +957,9 @@ fn main() {
             cache_sizes,
             clear_cache,
             job_history::job_history,
+            job_log::job_logs,
+            job_log::job_log,
+            job_log::earlier_log_lines,
             notifications::notification_settings,
             notifications::set_notifications,
             notifications::open_notification_settings,

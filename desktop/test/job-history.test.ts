@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GithubRun, HistoryJob, JobState } from "../src/api";
 import { JobHistoryPage } from "../src/job-history";
 import { FakeJobHistory, githubRun, MINUTE, pastJob } from "./support/job-history";
+import { FakeJobLogs } from "./support/job-log";
 
 const NOW = new Date("2026-12-24T12:00:00");
 
@@ -29,7 +30,11 @@ const settle = () => vi.advanceTimersByTimeAsync(0);
 /** Opens the page with these jobs, newest first. */
 async function open(...jobs: HistoryJob[]): Promise<JobHistoryPage> {
   history.history.jobs = jobs;
-  const page = new JobHistoryPage(root, { ...history.api, openOnGithub }, showWorkflows);
+  const page = new JobHistoryPage(
+    root,
+    { ...history.api, ...new FakeJobLogs().api, openOnGithub },
+    showWorkflows,
+  );
   await page.listen();
   page.setShown(true);
   await settle();

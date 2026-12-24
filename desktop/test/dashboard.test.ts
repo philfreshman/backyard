@@ -13,11 +13,13 @@ import type {
   ProblemReportApi,
   RepositoryCheck,
   JobHistoryApi,
+  JobLogApi,
   NotificationApi,
   UpdateApi,
 } from "../src/api";
 import { mountDashboard } from "../src/dashboard";
 import { FakeJobHistory, pastJob } from "./support/job-history";
+import { FakeJobLogs } from "./support/job-log";
 import { FakeNotifications } from "./support/notifications";
 import { problemReportApi } from "./support/problem-report";
 import { FakePullRequests } from "./support/pull-requests";
@@ -121,7 +123,7 @@ class FakeApi extends FakePullRequests implements DesktopApi, EngineApi, GuideAp
   }
 }
 
-let api: FakeApi & UpdateApi & JobHistoryApi & NotificationApi & ProblemReportApi;
+let api: FakeApi & UpdateApi & JobHistoryApi & JobLogApi & NotificationApi & ProblemReportApi;
 let history: FakeJobHistory;
 let notifications: FakeNotifications;
 let updates: FakeUpdates;
@@ -135,6 +137,7 @@ beforeEach(() => {
     new FakeApi(),
     updates.api,
     history.api,
+    new FakeJobLogs().api,
     notifications.api,
     problemReportApi(),
   );

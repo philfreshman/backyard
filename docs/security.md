@@ -81,6 +81,11 @@ on macOS and Windows run containers inside a Linux VM.
   something behind.
 - **Secrets** reach the job the way they reach any self-hosted runner: GitHub sends the job the
   secrets its workflow uses. backyard-ci doesn't see them.
+- **The log of a job** can be seen in the app while it runs ([live log](live-log.md)). The app reads it from the
+  runner's files in the container, after the runner has replaced the secrets with `***`. As on GitHub, a secret
+  that a step changes before it prints it can stay readable. The app keeps the log in memory, for the running
+  jobs and the last five, and never writes it to a file, to the app's log or to a problem report, or sends it
+  anywhere. [A test](../desktop/core/tests/job_log.rs) checks with a real runner's files that a secret shows as `***`.
 - **The runner credential** (the JIT config) goes from the worker to the device over the
   authenticated WebSocket. The device passes it to the container in an environment variable that
   is unset before the runner starts, so it isn't in the steps' environment. A step could still
@@ -263,7 +268,7 @@ Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
 - In the same folder, `jobs.json`: the [jobs that came to this machine](desktop.md#job-history) in the last 90
   days, at most 1000. For each job its repository, workflow, name, branch, commit, IDs, times and result, and
   why it didn't start or was moved to GitHub if so. Also the runs that went to GitHub in that time, at most 500, with
-  what the worker says about them. No logs, no secrets (the reason why a job didn't start goes through
+  what the worker says about them. No logs of jobs, no secrets (the reason why a job didn't start goes through
   [the same filter](#the-apps-log-and-problem-reports) as the app's log) and not who started it. A file that couldn't be read
   stays there as `jobs.unreadable.json` until you delete it.
 - [Notifications](desktop.md#notifications) are handed to your operating system, which can show them on a locked
