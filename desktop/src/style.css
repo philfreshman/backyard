@@ -1117,6 +1117,13 @@ select {
   border-top: 1px solid #2c2e33;
 }
 
+/* The job whose notification was clicked. */
+.history tbody tr[aria-current="true"] {
+  background: #26282d;
+  outline: 2px solid #6cc7ff;
+  outline-offset: -2px;
+}
+
 .history .hint {
   display: block;
   line-height: 1.5;
