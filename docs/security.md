@@ -186,20 +186,24 @@ The app [updates itself](updates.md), so whoever can sign an update can run code
 
 All state lives in Durable Objects of the worker.
 
-| Where                        | What                                                                                  | How long                             |
-| ---------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------ |
-| `LinkRegistry`               | Per installation: installation ID, device ID, owner's numeric user ID                 | Until unlinked or the App is removed |
-|                              | Per device: its public key                                                            | Kept                                 |
-|                              | Pending links: installation ID, owner's user ID, expiry                               | 10 minutes, or until confirmed       |
-| `DeviceSession` (per device) | Approved runs: run ID, repository, login of who triggered it, image                   | 24 hours (the image is used 10 min)  |
-|                              | Jobs handed to the device: installation ID, repository, run ID, job ID, start time    | Until the job finishes               |
-|                              | When the device went offline                                                          | Until it is back                     |
-|                              | That the device takes no new runs because it is about to update                       | 5 minutes, or until it disconnects   |
-| `RunRecovery` (per run)      | Installation ID, repository, run ID, whether to re-run, progress of cancel and re-run | 24 hours after it finished           |
+| Where                        | What                                                                                  | How long                                    |
+| ---------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `LinkRegistry`               | Per installation: installation ID, device ID, owner's numeric user ID                 | Until unlinked or the App is removed        |
+|                              | Per device: its public key                                                            | Kept                                        |
+|                              | Pending links: installation ID, owner's user ID, expiry                               | 10 minutes, or until confirmed              |
+| `DeviceSession` (per device) | Approved runs: run ID, repository, login of who triggered it, image                   | 24 hours (the image is used 10 min)         |
+|                              | Jobs handed to the device: installation ID, repository, run ID, job ID, start time    | Until the job finishes                      |
+|                              | Jobs handed to the device whose result is still to come: job ID                       | Until the result arrives, 7 days at most    |
+|                              | Results of those jobs: run ID, job ID, attempt, conclusion, start and end time        | Until the app confirms them, 7 days at most |
+|                              | When the device went offline                                                          | Until it is back                            |
+|                              | That the device takes no new runs because it is about to update                       | 5 minutes, or until it disconnects          |
+| `RunRecovery` (per run)      | Installation ID, repository, run ID, whether to re-run, progress of cancel and re-run | 24 hours after it finished                  |
 
 When a run of a linked repository goes to GitHub instead, the worker tells the linked device the run
 ID, the repository and the reason, and stores none of it. It doesn't say who started the run. For a
-job labelled `backyard-<run_id>` it also passes on GitHub's result, such as `failure`.
+job labelled `backyard-<run_id>` it also passes on the job's name, workflow, branch and commit, when it ran,
+and GitHub's result, such as `failure`. It stores no names: a result that waits for a device that is offline
+has only IDs, the conclusion and times ([kept messages](device-connection.md#kept-messages)).
 
 The worker **never stores**: OIDC tokens or installation tokens (used for one request), JIT
 runner configs, your email, repository contents, workflow logs, or secrets. The only login it
@@ -219,4 +223,8 @@ Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
   `update.json` (the update that is being installed, or that failed), `images.json` (images the app pulled
   and on which engine, so it only ever prunes those) and `guide.json` (the [setup guide](setup-guide.md)'s repository,
   and whether a first job ran).
+- In the same folder, `jobs.json`: the [jobs that came to this machine](desktop.md#job-history) in the last 90
+  days, at most 1000. For each job its repository, workflow, name, branch, commit, IDs, times and result, and
+  why it didn't start if it didn't. No logs, no secrets and not who started it. A file that couldn't be read
+  stays there as `jobs.unreadable.json` until you delete it.
 - Images and volumes on your container engine, which Settings shows and clears.

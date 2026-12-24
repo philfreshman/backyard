@@ -5,7 +5,7 @@ use crate::connection::{JobAction, JobAssignment, JobOutcome, JobStatus, RunAppr
 use serde::Serialize;
 use std::collections::{BTreeMap, VecDeque};
 
-/// Enough to find the runs one push starts; the job history (#55) is a different thing.
+/// Enough to find the runs one push starts; the job history is a different thing (`crate::history`).
 const MAX_RUNS: usize = 20;
 
 /// The conclusion of a job that did what it should.
