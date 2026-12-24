@@ -258,7 +258,7 @@ fn abilities(features: &[String]) -> WorkerAbilities {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::connection::{JobAction, JobAssignment, JobStatus, RunRefusal};
+    use crate::connection::{JobAction, JobAssignment, JobDetails, JobStatus, RunRefusal};
     use std::path::Path;
 
     const REPOSITORY: &str = "octo/one";
@@ -302,6 +302,7 @@ mod tests {
             labels: vec![],
             image: None,
             jit_config: None,
+            details: JobDetails::default(),
         }));
     }
 
@@ -312,6 +313,10 @@ mod tests {
             job_id: 10,
             action: JobAction::InProgress,
             conclusion: None,
+            started_at: None,
+            completed_at: None,
+            delivery: None,
+            details: JobDetails::default(),
         }));
     }
 

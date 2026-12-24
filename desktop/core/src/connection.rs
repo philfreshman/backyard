@@ -15,6 +15,8 @@ use url::Url;
 /// What a worker names in `ready` if the device can ask it to send no new runs. An older worker
 /// closes the connection over a message it doesn't know.
 const PAUSE_FEATURE: &str = "pause";
+/// The same for a worker that keeps news for this device until the device confirms it.
+const DELIVERIES_FEATURE: &str = "deliveries";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -57,6 +59,20 @@ pub enum WorkerMessage {
     Other,
 }
 
+/// What a job is about, for the user to read. An older worker says none of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobDetails {
+    /// 1 for the first attempt of the run, higher for re-runs.
+    pub run_attempt: Option<u32>,
+    pub name: Option<String>,
+    pub workflow: Option<String>,
+    /// The branch or tag the run is for.
+    pub branch: Option<String>,
+    /// The full SHA of the commit.
+    pub commit: Option<String>,
+}
+
 /// A job the worker made a just-in-time runner for (docs/runners.md).
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,6 +86,8 @@ pub struct JobAssignment {
     pub image: Option<String>,
     /// The runner's credential: pass it to the runner, never log or store it.
     pub jit_config: Option<String>,
+    #[serde(flatten)]
+    pub details: JobDetails,
 }
 
 impl std::fmt::Debug for JobAssignment {
@@ -85,6 +103,7 @@ impl std::fmt::Debug for JobAssignment {
                 "jit_config",
                 &self.jit_config.as_ref().map(|_| "<redacted>"),
             )
+            .field("details", &self.details)
             .finish()
     }
 }
@@ -118,6 +137,14 @@ pub struct JobStatus {
     pub action: JobAction,
     /// How a completed job ended, e.g. `success`. Missing with an older worker.
     pub conclusion: Option<String>,
+    /// When a runner took the job, in ms.
+    pub started_at: Option<u64>,
+    /// When the job ended, in ms.
+    pub completed_at: Option<u64>,
+    /// The worker keeps this message under that ID until it gets a `DeviceMessage::Received`.
+    pub delivery: Option<String>,
+    #[serde(flatten)]
+    pub details: JobDetails,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -186,6 +213,10 @@ pub enum DeviceMessage {
         #[serde(skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
     },
+    /// What the message with this `delivery` said is saved, so the worker needn't keep it.
+    Received {
+        delivery: String,
+    },
     /// Asks for no new runs, for a while. `only_if_idle` changes nothing while a run is open.
     #[serde(rename_all = "camelCase")]
     Pause {
@@ -196,8 +227,18 @@ pub enum DeviceMessage {
 }
 
 impl DeviceMessage {
-    fn needs_pause_feature(&self) -> bool {
-        matches!(self, Self::Pause { .. } | Self::Resume)
+    /// What the worker must name in `ready` to get this message.
+    fn needed_feature(&self) -> Option<&'static str> {
+        match self {
+            Self::Pause { .. } | Self::Resume => Some(PAUSE_FEATURE),
+            Self::Received { .. } => Some(DELIVERIES_FEATURE),
+            Self::Auth { .. } | Self::Ping | Self::JobFinished { .. } => None,
+        }
+    }
+
+    fn is_known_to(&self, features: &[String]) -> bool {
+        self.needed_feature()
+            .is_none_or(|needed| features.iter().any(|feature| feature == needed))
     }
 }
 
@@ -318,7 +359,7 @@ async fn connect_once(
     let (socket, _) = tokio_tungstenite::connect_async(url.as_str()).await?;
     let (mut sink, mut stream) = socket.split();
     let mut online = false;
-    let mut may_pause = false;
+    let mut worker_features = Vec::new();
     let mut heartbeat = tokio::time::interval(settings.ping_interval);
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -334,7 +375,7 @@ async fn connect_once(
                 let Ok(message) = serde_json::from_str::<WorkerMessage>(&text) else { continue };
                 if let (WorkerMessage::Ready { features }, false) = (&message, online) {
                     online = true;
-                    may_pause = can_pause(features);
+                    worker_features.clone_from(features);
                     status.send_replace(ConnectionStatus::Online);
                     heartbeat.reset();
                 }
@@ -352,7 +393,7 @@ async fn connect_once(
             // Reports wait while offline. One lost to a broken socket is covered by the worker's
             // start timeout.
             Some(outgoing) = outgoing.recv(), if online => {
-                if may_pause || !outgoing.message.needs_pause_feature() {
+                if outgoing.message.is_known_to(&worker_features) {
                     sink.send(text_frame(&outgoing.message)).await?;
                 }
             }
@@ -435,6 +476,10 @@ mod tests {
                 job_id: 2,
                 action: JobAction::Completed,
                 conclusion: conclusion.map(Into::into),
+                started_at: None,
+                completed_at: None,
+                delivery: None,
+                details: JobDetails::default(),
             })
         };
         assert_eq!(
@@ -473,6 +518,42 @@ mod tests {
                 run_id: 42,
                 repository: "octo/repo".into(),
                 image: None
+            })
+        );
+    }
+
+    #[test]
+    fn parses_what_a_job_is_about_and_when_it_ran() {
+        let details = JobDetails {
+            run_attempt: Some(2),
+            name: Some("test (22)".into()),
+            workflow: Some("CI".into()),
+            branch: Some("main".into()),
+            commit: Some("0123abc".into()),
+        };
+
+        let job = r#"{"type":"job","runId":1,"jobId":2,"runAttempt":2,"repository":"octo/repo","name":"test (22)","workflow":"CI","branch":"main","commit":"0123abc","labels":[]}"#;
+        let WorkerMessage::Job(job) = serde_json::from_str(job).unwrap() else {
+            panic!("not a job: {job}")
+        };
+        assert_eq!(job.details, details);
+
+        let status = r#"{"type":"job_status","runId":1,"jobId":2,"runAttempt":2,"action":"completed","conclusion":"failure","startedAt":1000,"completedAt":61000,"delivery":"job:2"}"#;
+        assert_eq!(
+            serde_json::from_str::<WorkerMessage>(status).unwrap(),
+            WorkerMessage::JobStatus(JobStatus {
+                run_id: 1,
+                job_id: 2,
+                action: JobAction::Completed,
+                conclusion: Some("failure".into()),
+                started_at: Some(1_000),
+                completed_at: Some(61_000),
+                delivery: Some("job:2".into()),
+                // A result that waited on the worker comes without names.
+                details: JobDetails {
+                    run_attempt: Some(2),
+                    ..JobDetails::default()
+                },
             })
         );
     }
@@ -741,6 +822,29 @@ mod tests {
                 open_runs: 0
             }))
         );
+        device.client.abort();
+    }
+
+    #[tokio::test]
+    async fn confirms_a_delivery_only_to_a_worker_that_keeps_it() {
+        let received = || DeviceMessage::Received {
+            delivery: "job:70".into(),
+        };
+        let device = connecting().await;
+        let ready = r#"{"type":"ready","features":["deliveries"]}"#;
+        let mut socket = accept_device_as(&device.listener, &device.key, ready).await;
+        device.outgoing.send(received().into()).unwrap();
+        assert_eq!(
+            next_message(&mut socket).await,
+            r#"{"type":"received","delivery":"job:70"}"#
+        );
+        drop(socket);
+
+        // The worker went back to an older version meanwhile.
+        let mut socket = accept_device(&device.listener, &device.key).await;
+        device.outgoing.send(received().into()).unwrap();
+        device.outgoing.send(finished(70).into()).unwrap();
+        assert!(next_message(&mut socket).await.contains("job_finished"));
         device.client.abort();
     }
 
