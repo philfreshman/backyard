@@ -69,6 +69,19 @@ describe("parseWorkflowJobEvent", () => {
     expect(event({ name: "x".repeat(1000) })?.details.name).toHaveLength(255);
   });
 
+  it("cuts a long name without leaving half a character, which the app can't read", () => {
+    const { workflow_job, ...rest } = payload();
+    const name = `${"x".repeat(254)}🚀 and more`;
+
+    const event = parseWorkflowJobEvent("workflow_job", {
+      ...rest,
+      workflow_job: { ...workflow_job, name },
+    });
+
+    // As JSON, because the test runner can't print half a character either.
+    expect(JSON.stringify(event?.details.name)).toBe(`"${"x".repeat(254)}\uFFFD"`);
+  });
+
   it("reads when a job ran, but only if a runner had it", () => {
     const { workflow_job, ...rest } = payload({ action: "completed" });
     const event = (runnerName: string | null, startedAt = "2026-12-24T10:00:00Z") =>
@@ -89,6 +102,8 @@ describe("parseWorkflowJobEvent", () => {
     // GitHub names a start for a job that was cancelled in the queue, too.
     expect(event(null)).not.toHaveProperty("startedAt");
     expect(event("backyard-42-9001", "soon")).not.toHaveProperty("startedAt");
+    // How some of GitHub's services write "no time". The app reads no time before 1970.
+    expect(event("backyard-42-9001", "0001-01-01T00:00:00Z")).not.toHaveProperty("startedAt");
   });
 
   it("reads the run attempt of a re-run", () => {
