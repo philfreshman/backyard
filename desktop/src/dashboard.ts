@@ -5,6 +5,7 @@ import type {
   GuideApi,
   GuideSnapshot,
   JobHistoryApi,
+  JobLogApi,
   LinkedInstallation,
   NotificationApi,
   ProblemReportApi,
@@ -29,6 +30,7 @@ export async function mountDashboard(
     GuideApi &
     UpdateApi &
     JobHistoryApi &
+    JobLogApi &
     NotificationApi &
     ProblemReportApi,
 ): Promise<void> {
