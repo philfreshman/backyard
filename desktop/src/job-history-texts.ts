@@ -129,7 +129,10 @@ export const shortCommit = (commit: string | null): string =>
 /** How long the job has been running, or ran. */
 export function durationText({ startedAt, endedAt, state }: HistoryJob, now: number): string {
   const end = endedAt ?? (state.name === "running" ? now : null);
-  if (startedAt === null || end === null) return NOTHING;
+  return startedAt === null || end === null ? NOTHING : timeBetween(startedAt, end);
+}
+
+export function timeBetween(startedAt: number, end: number): string {
   // GitHub's clock and the one here may differ a little.
   const seconds = Math.max(0, Math.floor((end - startedAt) / 1000));
   const minutes = Math.floor(seconds / 60);

@@ -1,0 +1,66 @@
+import { vi } from "vitest";
+import type { JobLog, JobLogApi, LogLine, LogStep } from "../../src/api";
+
+const MAX_LINES_AT_ONCE = 2000;
+
+interface FakeStep extends LogStep {
+  lines: string[];
+  newest: string[];
+  /** The number of the first line that is still there. */
+  oldest: number;
+}
+
+const toLines = (lines: string[]): LogLine[] => lines.map((text) => ({ at: null, text }));
+
+/** The part of the app shell that keeps the logs of jobs; it answers as desktop/core/src/job_log/store.rs. */
+export class FakeJobLogs {
+  jobIds: number[] = [];
+  state: JobLog["state"] = "following";
+  steps: FakeStep[] = [];
+  current: number | null = null;
+
+  /** A step begins, and becomes the current one. */
+  start(name: string | null, lines: string[] = []): FakeStep {
+    const step: FakeStep = {
+      name,
+      state: "running",
+      startedAt: Date.now(),
+      endedAt: null,
+      hasLines: false,
+      lines,
+      newest: [],
+      oldest: 0,
+    };
+    this.steps.push(step);
+    this.current = this.steps.length - 1;
+    return step;
+  }
+
+  readonly api = {
+    jobLogs: vi.fn<JobLogApi["jobLogs"]>(async () => this.jobIds),
+    jobLog: vi.fn<JobLogApi["jobLog"]>(async (_jobId, { step, from }) => {
+      const index = step ?? this.current;
+      const steps = this.steps.map(({ name, state, startedAt, endedAt, hasLines }) => ({
+        name,
+        state,
+        startedAt,
+        endedAt,
+        hasLines,
+      }));
+      const chosen = index === null ? undefined : this.steps[index];
+      const view = { state: this.state, steps, current: this.current };
+      if (index === null || !chosen) return { ...view, shown: null };
+      const { lines, newest, oldest } = chosen;
+      const end = oldest + lines.length;
+      const first = Math.min(end, Math.max(from ?? 0, oldest, end - MAX_LINES_AT_ONCE));
+      const missing = toLines(lines.slice(first - oldest));
+      const shown = { step: index, first, oldest, lines: missing, newest: toLines(newest) };
+      return { ...view, shown };
+    }),
+    earlierLogLines: vi.fn<JobLogApi["earlierLogLines"]>(async (_jobId, step, before) => {
+      const { lines = [], oldest = 0 } = this.steps[step] ?? {};
+      const first = Math.max(oldest, before - MAX_LINES_AT_ONCE);
+      return { first, oldest, lines: toLines(lines.slice(first - oldest, before - oldest)) };
+    }),
+  };
+}
