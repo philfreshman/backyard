@@ -17,6 +17,8 @@ import {
 export interface HistoryRow {
   /** Stays the same while the entry changes. */
   key: string;
+  /** Null for a run that went to GitHub. */
+  jobId: number | null;
   repository: string;
   name: string;
   origin: string;
@@ -42,6 +44,7 @@ export function historyRows({ jobs, githubRuns }: JobHistory): HistoryRow[] {
 
 const jobRow = (job: HistoryJob): HistoryRow => ({
   key: `job-${job.jobId}`,
+  jobId: job.jobId,
   repository: job.repository,
   name: jobName(job),
   origin: originText(job.repository, job.workflow, job.runAttempt),
@@ -57,6 +60,7 @@ const jobRow = (job: HistoryJob): HistoryRow => ({
 
 const githubRunRow = (run: GithubRun): HistoryRow => ({
   key: `run-${run.runId}-${run.runAttempt ?? "unknown"}`,
+  jobId: null,
   repository: run.repository,
   name: runName(run),
   origin: originText(run.repository, null, run.runAttempt),
