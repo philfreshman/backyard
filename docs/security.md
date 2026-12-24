@@ -209,7 +209,8 @@ checks that no piece of them is in the log or in a report.
 The filter can't know a secret that looks like an ordinary word and that Backyard has nothing to do with. Read a
 report before you publish it.
 
-The log itself has the names of your repositories. A report only has them if you want that.
+The log itself has the names of your repositories, but not those of branches, workflows and jobs. A report
+only has the repositories if you want that, and nothing from the [job history](desktop.md#job-history).
 
 ## What the worker stores
 
@@ -254,8 +255,9 @@ Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
   and whether a first job ran).
 - In the same folder, `jobs.json`: the [jobs that came to this machine](desktop.md#job-history) in the last 90
   days, at most 1000. For each job its repository, workflow, name, branch, commit, IDs, times and result, and
-  why it didn't start if it didn't. No logs, no secrets and not who started it. A file that couldn't be read
+  why it didn't start if it didn't. No logs, no secrets (that reason goes through
+  [the same filter](#the-apps-log-and-problem-reports) as the app's log) and not who started it. A file that couldn't be read
   stays there as `jobs.unreadable.json` until you delete it.
-- Also there: `backyard.log` and `backyard.old.log`, the [app's log](#the-apps-log-and-problem-reports), of
+- Also there, `backyard.log` and `backyard.old.log`: the [app's log](#the-apps-log-and-problem-reports), of
   at most 512 KB each.
 - Images and volumes on your container engine, which Settings shows and clears.
