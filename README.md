@@ -51,7 +51,7 @@ Requirements: Node 22+, Bun 1.5, Rust stable, and the
 ```sh
 bun install
 
-bun run lint            # lint + format check, set up in bunfig.toml
+bun run lint            # lint + format check, set up in bunfig.toml, and no unpinned versions
 bun run format          # fixes what it can of both
 bun run typecheck
 bun run test            # all packages, including `cargo test` for the desktop crates
