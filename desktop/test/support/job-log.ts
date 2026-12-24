@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { JobLog, JobLogApi, LogLine, LogStep } from "../../src/api";
+import type { JobLog, JobLogApi, LogLine, LogPlace, LogStep } from "../../src/api";
 
 const MAX_LINES_AT_ONCE = 2000;
 
@@ -16,8 +16,10 @@ const toLines = (lines: string[]): LogLine[] => lines.map((text) => ({ at: null,
 export class FakeJobLogs {
   jobIds: number[] = [];
   state: JobLog["state"] = "following";
+  isIncomplete = false;
   steps: FakeStep[] = [];
   current: number | null = null;
+  firstError: LogPlace | null = null;
 
   /** A step begins, and becomes the current one. */
   start(name: string | null, lines: string[] = []): FakeStep {
@@ -48,7 +50,8 @@ export class FakeJobLogs {
         hasLines,
       }));
       const chosen = index === null ? undefined : this.steps[index];
-      const view = { state: this.state, steps, current: this.current };
+      const { state, isIncomplete, current } = this;
+      const view = { state, isIncomplete, steps, current };
       if (index === null || !chosen) return { ...view, shown: null };
       const { lines, newest, oldest } = chosen;
       const end = oldest + lines.length;
@@ -62,5 +65,24 @@ export class FakeJobLogs {
       const first = Math.max(oldest, before - MAX_LINES_AT_ONCE);
       return { first, oldest, lines: toLines(lines.slice(first - oldest, before - oldest)) };
     }),
+    logLinesFrom: vi.fn<JobLogApi["logLinesFrom"]>(async (_jobId, step, from) => {
+      const { lines = [], oldest = 0 } = this.steps[step] ?? {};
+      const first = Math.max(oldest, from);
+      const part = lines.slice(first - oldest, first - oldest + MAX_LINES_AT_ONCE);
+      return { first, oldest, end: oldest + lines.length, lines: toLines(part) };
+    }),
+    searchLog: vi.fn<JobLogApi["searchLog"]>(async (_jobId, text) =>
+      this.steps
+        .map(({ lines, newest, oldest }, step) => ({
+          step,
+          lines: [...lines, ...newest].flatMap((line, index) =>
+            line.toLowerCase().includes(text.toLowerCase()) ? [oldest + index] : [],
+          ),
+        }))
+        .filter((hits) => hits.lines.length > 0),
+    ),
+    firstLogError: vi.fn<JobLogApi["firstLogError"]>(async () => this.firstError),
+    copyLogStep: vi.fn<JobLogApi["copyLogStep"]>(async () => {}),
+    exportLog: vi.fn<JobLogApi["exportLog"]>(async () => "backyard-log-9001.txt"),
   };
 }

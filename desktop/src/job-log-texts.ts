@@ -31,11 +31,14 @@ export function stepTime({ state, startedAt, endedAt }: LogStep, now: number): s
   return timeBetween(startedAt, end);
 }
 
-/** Why there are no lines to see, whatever step is chosen. */
-export function logNote({ state }: JobLog): string {
+/** What is wrong with the whole log, whatever step is chosen. */
+export function logNote({ state, isIncomplete }: JobLog): string {
   if (state === "waiting") return "The runner is starting. Its first step shows up here soon.";
   if (state === "unavailable") {
     return "Backyard can't read the log of this job. You can see it on GitHub.";
+  }
+  if (isIncomplete) {
+    return "This log is not complete, because Backyard stopped following the job before it ended. GitHub has the rest.";
   }
   return "";
 }
@@ -51,4 +54,11 @@ export function noLinesText({ state }: LogStep): string {
 export function newLinesText(count: number): string {
   if (count <= 0) return "";
   return count === 1 ? "1 new line" : `${count} new lines`;
+}
+
+/** `count` is how many lines the app had to let go of at the start of a step. */
+export function missingLinesText(count: number): string {
+  if (count === 0) return "";
+  const lines = count === 1 ? "line of this step is" : `${count} lines of this step are`;
+  return `The first ${lines} missing, because it printed more than Backyard keeps. GitHub has them.`;
 }

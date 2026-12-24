@@ -684,6 +684,8 @@ export interface ShownLogLines extends LogLines {
 export interface JobLog {
   /** `unavailable`: the runner's files aren't there, or look different from what the app knows. */
   state: "waiting" | "following" | "ended" | "unavailable";
+  /** The log ended before the job did, so its last lines are missing. */
+  isIncomplete: boolean;
   steps: LogStep[];
   /** The step that is worth looking at now. */
   current: number | null;
@@ -697,12 +699,58 @@ export interface WantedLogLines {
   from: number | null;
 }
 
-/** The logs of the running jobs and of the last few that ended. */
+/** Lines from somewhere in a step. */
+export interface LogPart extends LogLines {
+  /** The number after the last line of the step. */
+  end: number;
+}
+
+/** Where a line is. */
+export interface LogPlace {
+  /** The position of the step. */
+  step: number;
+  /** Its number, counted from 0. */
+  line: number;
+}
+
+/** The lines of a step that have the text of a search. */
+export interface StepHits {
+  step: number;
+  lines: number[];
+}
+
+/** The logs of the running jobs and the saved ones of jobs that are over. */
 export interface JobLogApi {
   /** The jobs that have a log. */
   jobLogs(): Promise<number[]>;
   jobLog(jobId: number, wanted: WantedLogLines): Promise<JobLog>;
   earlierLogLines(jobId: number, step: number, before: number): Promise<LogLines>;
+  logLinesFrom(jobId: number, step: number, from: number): Promise<LogPart>;
+  /** Searches all steps for plain text. Capital letters don't matter. */
+  searchLog(jobId: number, text: string): Promise<StepHits[]>;
+  /** Null if the log marks no error. */
+  firstLogError(jobId: number): Promise<LogPlace | null>;
+  /** Copies all lines of a step, also those that the window doesn't have. */
+  copyLogStep(jobId: number, step: number): Promise<void>;
+  /** Asks where to save all steps as a text file. Null if the user cancelled. */
+  exportLog(jobId: number): Promise<string | null>;
+}
+
+export interface SavedLogs {
+  /** For how many days logs stay. */
+  days: number;
+  choices: number[];
+  /** What all of them together may take. */
+  maxBytes: number;
+  size: { logs: number; bytes: number };
+}
+
+/** The logs that the app keeps in files. */
+export interface SavedLogsApi {
+  savedLogs(): Promise<SavedLogs>;
+  /** Also deletes the logs that are older than that. */
+  setLogDays(days: number): Promise<void>;
+  deleteSavedLogs(): Promise<void>;
 }
 
 /** Which results of a repository's jobs send a notification. */
@@ -737,6 +785,7 @@ export const tauriApi: DesktopApi &
   UpdateApi &
   JobHistoryApi &
   JobLogApi &
+  SavedLogsApi &
   NotificationApi &
   ProblemReportApi = {
   dashboard: () => invoke("dashboard"),
@@ -800,6 +849,14 @@ export const tauriApi: DesktopApi &
   jobLogs: () => invoke("job_logs"),
   jobLog: (jobId, wanted) => invoke("job_log", { jobId, wanted }),
   earlierLogLines: (jobId, step, before) => invoke("earlier_log_lines", { jobId, step, before }),
+  logLinesFrom: (jobId, step, from) => invoke("log_lines_from", { jobId, step, from }),
+  searchLog: (jobId, text) => invoke("search_log", { jobId, text }),
+  firstLogError: (jobId) => invoke("first_log_error", { jobId }),
+  copyLogStep: (jobId, step) => invoke("copy_log_step", { jobId, step }),
+  exportLog: (jobId) => invoke("export_log", { jobId }),
+  savedLogs: () => invoke("saved_logs"),
+  setLogDays: (days) => invoke("set_log_days", { days }),
+  deleteSavedLogs: () => invoke("delete_saved_logs"),
   jobHistory: () => invoke("job_history"),
   onJobHistoryChanged: (listener) => on("job-history-changed", listener),
   notificationSettings: () => invoke("notification_settings"),
