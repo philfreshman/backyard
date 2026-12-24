@@ -6,7 +6,7 @@ Marketplace only lists an action whose `action.yml` is at the root of its reposi
 
 That repository holds only copies. Change the files here, never there.
 
-1. Build and test here, and merge to `main`:
+1. Merge the change to `development`, then build and test there:
 
    ```sh
    pnpm build:action

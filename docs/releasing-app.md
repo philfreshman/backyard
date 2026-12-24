@@ -12,22 +12,31 @@ Until the app is released to the public, a release has no files for Windows and 
 stays, and so do the sections about them on this page. To bring both back, revert the pull request "ci:
 release only the Mac app". That restores the jobs, the published files, their updates in
 `desktop/scripts/update-manifest.ts`, and these docs. Then start the **Windows and Linux** workflow on
-`main` in the Actions tab before the next release. Its run must be green.
+`development` in the Actions tab before the next release. Its run must be green.
 
 ## Make a release
 
-1. Set the new version in `desktop/src-tauri/tauri.conf.json` and merge that to `main`.
-2. On a Mac, run `pnpm test:mac-installers` on that commit. CI doesn't build the Mac app, so this is
-   what shows that both installers still build.
+1. Set the new version in `desktop/src-tauri/tauri.conf.json` and merge that to `development`. Then open a
+   pull request from `development` to `main` and merge it with a merge commit. After a squash or a rebase, the
+   next release would conflict with this one.
+2. On a Mac, check that both installers still build from the new `main`, because CI doesn't build the Mac
+   app. If they don't, the fix goes the same way as step 1.
+
+   ```sh
+   git switch main && git pull
+   pnpm install
+   pnpm test:mac-installers
+   ```
+
 3. Before the first release in which the app can [ask Claude](claude-proposals.md): ask Anthropic whether an
    app may start the user's own Claude Code in the background.
    [Its rules](https://code.claude.com/docs/en/legal-and-compliance) allow running the unmodified program
    with the user's own login, but don't mention this case. Then try one real proposal with a Claude
    plan, as no test does that.
-4. Tag the merged commit with the same version and push the tag:
+4. Tag the commit you tested with the same version and push the tag:
 
    ```sh
-   git switch main && git pull
+   git switch main
    git tag v0.1.0
    git push origin v0.1.0
    ```
@@ -43,6 +52,15 @@ installed apps don't get it.
 Once there is a .deb again: Linux sorts `0.1.0-beta.1` after `0.1.0`. So whoever tested a .deb is asked to
 confirm a downgrade when they install the normal release with `sudo apt install ./Backyard-linux-x64.deb`.
 That is fine.
+
+## Change `main` between releases
+
+For an urgent fix, or a change to the [website](website.md), that can't wait for the rest of `development`:
+
+1. Branch off `main` and open the pull request against `main`. For a fix of the app, also set the new version.
+2. For a fix of the app, go on with step 2 [above](#make-a-release).
+3. Bring the change to `development` too: branch off `development`, run `git merge origin/main`, and merge
+   that pull request with a merge commit.
 
 ## What the workflow does
 
@@ -64,8 +82,8 @@ all of this is left out.
 Nothing is published before `publish`, and that job uploads the files to a draft that becomes
 public once all of them are there. When a run fails, fix the cause and choose **Re-run failed
 jobs**. That is also the answer when a `mac` job is cancelled after 15 minutes without having
-started: GitHub had no Mac free. If the fix needs a new commit, delete the tag, then tag that
-commit and push again:
+started: GitHub had no Mac free. If the fix needs a new commit, delete the tag, bring the fix to
+`main` as for [any release](#make-a-release), then tag that commit and push again:
 
 ```sh
 git push --delete origin v0.1.0
@@ -219,7 +237,7 @@ app doesn't look for updates and releases work without them.
    ```
 
 4. Copy the one line in `~/backyard-update.key.pub` into `plugins.updater.pubkey` in
-   `desktop/src-tauri/tauri.conf.json`, and merge that to `main`. The public key is no secret.
+   `desktop/src-tauri/tauri.conf.json`, and merge that to `development`. The public key is no secret.
 5. Delete the private key from the disk: `rm ~/backyard-update.key`.
 6. Deploy the worker from the current `main`, so that it can hold back new runs while an app updates:
    `pnpm --filter @backyard-ci/worker exec wrangler deploy`. With an older worker, updates work too, but

@@ -29,6 +29,8 @@ The app and the worker are released separately, so each meets older and newer ve
 
 ## Commits and PRs
 
+- Branch off `development`, the default branch, and open PRs against it. `main` changes only for
+  [a release](docs/releasing-app.md#make-a-release) or what can't wait for one.
 - The owner merges, deploys the worker and the website, releases, and pushes version tags. Do one of these, or a
   force-push, only when told to.
 - Open PRs as drafts. The reviewer marks them ready once the review is done and CI is green. A stacked PR stays a
