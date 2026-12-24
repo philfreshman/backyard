@@ -43,7 +43,8 @@ belong together are joined for it. A new kind of secret is remembered at the mom
 - **Why:** the filter can miss a piece of a secret, and pieces reached the log and the disk.
 - **Existing helpers:** in `desktop/core/src/redact.rs`, `remember` and `remembered` for new secrets,
   `without_secrets` for messages, and `lines_without_known_secrets` for text whose lines must stay. `app_log` filters
-  by itself. `desktop/core/tests/problem_report.rs` is the place to add a new secret to the tests.
+  by itself, and so does `ReportDetail` for the text that goes to the worker.
+  `desktop/core/tests/problem_report.rs` is the place to add a new secret to the tests.
 
 ### Everything kept has a limit in bytes
 
@@ -80,7 +81,8 @@ Hold each sentence in the window, the docs and the PR description against the co
   hide.
 - **New results:** `JobHistory::take_new_results` empties its list, so `notifications::due` stays its only caller. A
   second caller would take results away from the notifications.
-- **Messages between app and worker:** a limit that one side checks also holds where the other side builds the
-  message, and shortening never cuts a character in half. The worker closes the connection over a message it
-  refuses, and the app drops one it can't read, so a job may never start.
+- **Messages between app and worker:** both are tested with the same
+  [examples](worker/test/devices/example-messages.json). The tests don't notice a new field, limit or odd value that
+  no example has, so the change adds one. They also don't know the versions that are already installed or deployed. The
+  worker closes the connection over a message it refuses, and the app drops one it can't read, so a job may never start.
 - **Window and Rust:** the types in `desktop/src/api.ts` match what the Rust side serializes. No check compares them.
