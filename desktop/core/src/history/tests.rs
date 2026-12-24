@@ -623,3 +623,20 @@ fn names_the_repositories_of_its_jobs() {
 
     assert_eq!(machine.history.repositories(), ["octo/repo"]);
 }
+
+#[test]
+fn names_a_repository_that_only_has_runs_on_github() {
+    let machine = Machine::new();
+    machine.job_arrives(10, NOW);
+    let elsewhere = RunRefusal {
+        repository: "octo/private-plans".into(),
+        ..refusal(7, "device_offline")
+    };
+    machine.went_to_github(elsewhere, NOW);
+
+    // A problem report hides the names that this list has.
+    assert_eq!(
+        machine.history.repositories(),
+        ["octo/private-plans", "octo/repo"]
+    );
+}
