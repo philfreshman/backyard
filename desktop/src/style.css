@@ -239,7 +239,8 @@ button {
   grid-column: 1 / -1;
 }
 
-input[type="text"] {
+input[type="text"],
+input[type="search"] {
   min-height: 36px;
   padding: 0 10px;
   border: 1px solid #45484f;
@@ -1312,6 +1313,21 @@ select {
   gap: 14px;
 }
 
+.saved-logs-days {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+}
+
+.saved-logs-question p {
+  margin: 0 0 12px;
+}
+
+[data-saved-logs] h2:focus {
+  outline: none;
+}
+
 /* These set `display`; keep `hidden` working. */
 .report[hidden] {
   display: none;
@@ -1353,7 +1369,8 @@ select {
 /* These set `display`; keep `hidden` working. */
 .history-list[hidden],
 .job-log[hidden],
-.job-log-panes[hidden] {
+.job-log-panes[hidden],
+.log-search-steps[hidden] {
   display: none;
 }
 
@@ -1383,6 +1400,16 @@ select {
   overflow-wrap: anywhere;
 }
 
+/* Says what became of copying or exporting. It stays in the page, so that it is read out, but
+   takes no room. */
+.job-log > [role="status"] {
+  margin: 0;
+}
+
+.job-log > [role="status"]:empty {
+  margin-top: -16px;
+}
+
 .job-log-state {
   font-size: 14px;
 }
@@ -1393,8 +1420,26 @@ select {
   gap: 20px;
 }
 
+.log-search {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.log-search input {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.log-search-steps {
+  display: flex;
+  gap: 8px;
+}
+
 .job-log-steps {
-  max-height: calc(100vh - 230px);
+  max-height: calc(100vh - 286px);
   margin: 0;
   padding: 0;
   overflow-y: auto;
@@ -1473,7 +1518,7 @@ select {
 
 .log {
   box-sizing: border-box;
-  height: max(260px, calc(100vh - 310px));
+  height: max(260px, calc(100vh - 366px));
   padding: 12px 0;
   border: 1px solid #2c2e33;
   border-radius: 12px;
@@ -1511,6 +1556,22 @@ select {
   width: 54px;
   color: #8f939b;
   text-align: right;
+}
+
+.log-line[aria-current] {
+  outline: 1px solid #f0c98a;
+  outline-offset: -1px;
+}
+
+.log mark {
+  border-radius: 2px;
+  background: #5c4a1a;
+  color: #fff;
+}
+
+.log-line[aria-current] mark {
+  background: #f0c98a;
+  color: #131416;
 }
 
 .log-line[data-kind="error"] {

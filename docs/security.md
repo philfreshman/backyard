@@ -84,10 +84,10 @@ on macOS and Windows run containers inside a Linux VM.
 - **The log of a job** can be seen in the app while it runs ([live log](live-log.md)). The app reads it from the
   runner's files in the container, after the runner has replaced the secrets with `***`. One of these
   files is the runner's trace, which also describes the job. The app takes only the steps and their lines out of it.
-  As on GitHub, a secret
-  that a step changes before it prints it can stay readable. The app keeps the log in memory, for the running
-  jobs and the last five, and never writes it to a file, to the app's log or to a problem report, or sends it
-  anywhere. [A test](../desktop/core/tests/job_log.rs) checks with a real runner's files that a secret shows as `***`.
+  As on GitHub, a secret that a step changes before it prints it can stay readable. When the job is over, the app
+  [saves the log on your machine](#what-the-app-stores-on-your-machine). It never sends it to the Backyard server or anywhere
+  else, and never writes any of it to the app's log or to a problem report. [A test](../desktop/core/tests/job_log.rs)
+  checks with a real runner's files that a secret shows as `***`.
 - **The runner credential** (the JIT config) goes from the worker to the device over the
   authenticated WebSocket. The device passes it to the container in an environment variable that
   is unset before the runner starts, so it isn't in the steps' environment. A step could still
@@ -263,16 +263,25 @@ Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
   in the OS keychain too, until you sign out.
 - In the app's data folder: `links.json` (linked installations and their repositories),
   `settings.json` (engine, default image per repository, whether updates install by themselves,
-  which repositories send notifications),
+  which repositories send notifications, for how long logs stay),
   `update.json` (the update that is being installed, or that failed), `images.json` (images the app pulled
   and on which engine, so it only ever prunes those) and `guide.json` (the [setup guide](setup-guide.md)'s repository,
   and whether a first job ran).
 - In the same folder, `jobs.json`: the [jobs that came to this machine](desktop.md#job-history) in the last 90
   days, at most 1000. For each job its repository, workflow, name, branch, commit, IDs, times and result, and
   why it didn't start or was moved to GitHub if so. Also the runs that went to GitHub in that time, at most 500, with
-  what the worker says about them. No logs of jobs, no secrets (the reason why a job didn't start goes through
+  what the worker says about them. No secrets (the reason why a job didn't start goes through
   [the same filter](#the-apps-log-and-problem-reports) as the app's log) and not who started it. A file that couldn't be read
   stays there as `jobs.unreadable.json` until you delete it.
+- In the folder `logs` there, the [logs of the jobs](live-log.md#saved-logs), one file per job, for 14 days or as long as
+  you choose, and at most 500 MB. **Settings › Saved logs** deletes all of them at once. They have what the steps
+  printed, with secrets as `***` where the runner has replaced them. Backyard also takes out the secrets that only the app
+  knows, such as its own tokens and the runner credential, also if a step prints them in several lines. A few characters at
+  the ends of one can stay. Nothing else is taken out, not even what looks like a secret, because that would
+  damage logs. Only your user can read the files, and they aren't encrypted. Backups of your home folder
+  contain them, also after the app has deleted them.
+- A log that you **export** goes through the same filter. The file is where you save it, only your user can read it, and
+  the app never deletes it.
 - [Notifications](desktop.md#notifications) are handed to your operating system, which can show them on a locked
   screen and keeps them in its notification center. They have the job's name, how it ended and the repository,
   never anything from a log. Nothing is sent over the network for them.

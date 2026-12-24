@@ -1,41 +1,146 @@
-//! Follows the logs of the jobs and shows them to the window. The errors here have no log text in
-//! them, because the window reports them to the app's log.
+//! Follows and keeps the logs of the jobs and shows them to the window. The errors here have no log
+//! text in them, because the window reports them to the app's log.
 
-use crate::AppState;
+use crate::{copy_text, load_settings, now_ms, save_window, AppState};
+use backyard_core::activity::Work;
 use backyard_core::executor::DockerContainers;
 use backyard_core::job_log::{DockerLogs, EarlierLines, Followed, JobLogView, WantedLines};
+use backyard_core::log_archive::{LogError, LogPart, Place, SavedSize, StepHits, MAX_TOTAL_BYTES};
+use backyard_core::settings::LOG_DAYS_CHOICES;
 use bollard::Docker;
-use tauri::State;
+use serde::Serialize;
+use std::time::Duration;
+use tauri::async_runtime::spawn_blocking;
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
-const NO_LOG: &str = "The log of this job isn't kept any more.";
+/// How often logs that got too old are deleted while the app runs.
+const TIDY_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 /// The jobs whose log the window can show.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn job_logs(state: State<'_, AppState>) -> Vec<u64> {
-    state.job_logs.job_ids()
+    state.logs.job_ids()
 }
 
 /// The steps of a job, and the lines of one of them.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn job_log(
     state: State<'_, AppState>,
     job_id: u64,
     wanted: WantedLines,
 ) -> Result<JobLogView, String> {
-    let view = state.job_logs.view(job_id, wanted);
-    view.ok_or_else(|| NO_LOG.to_string())
+    state.logs.view(job_id, wanted).map_err(to_text)
 }
 
 /// The lines just before number `before`.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn earlier_log_lines(
     state: State<'_, AppState>,
     job_id: u64,
     step: usize,
     before: u64,
 ) -> Result<EarlierLines, String> {
-    let lines = state.job_logs.earlier(job_id, step, before);
-    lines.ok_or_else(|| NO_LOG.to_string())
+    let lines = state.logs.earlier(job_id, step, before);
+    lines.map_err(to_text)
+}
+
+/// The lines from number `from` on.
+#[tauri::command(async)]
+pub fn log_lines_from(
+    state: State<'_, AppState>,
+    job_id: u64,
+    step: usize,
+    from: u64,
+) -> Result<LogPart, String> {
+    let part = state.logs.lines_from(job_id, step, from);
+    part.map_err(to_text)
+}
+
+/// The lines of all steps that have this text.
+#[tauri::command(async)]
+pub fn search_log(
+    state: State<'_, AppState>,
+    job_id: u64,
+    text: String,
+) -> Result<Vec<StepHits>, String> {
+    state.logs.search(job_id, &text).map_err(to_text)
+}
+
+#[tauri::command(async)]
+pub fn first_log_error(state: State<'_, AppState>, job_id: u64) -> Result<Option<Place>, String> {
+    state.logs.first_error(job_id).map_err(to_text)
+}
+
+/// Copies all lines of one step as plain text.
+#[tauri::command(async)]
+pub fn copy_log_step(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: u64,
+    step: usize,
+) -> Result<(), String> {
+    let text = state.logs.step_text(job_id, step).map_err(to_text)?;
+    copy_text(&app, text).map_err(|error| format!("The step couldn't be copied: {error}"))
+}
+
+/// Saves the whole log as a text file where the user wants it. Returns the name of the file, or
+/// nothing if the user cancelled.
+#[tauri::command]
+pub async fn export_log(window: WebviewWindow, job_id: u64) -> Result<Option<String>, String> {
+    let app = window.app_handle().clone();
+    // A long log takes about a second, and the jobs need the threads that wait for nothing.
+    let text = spawn_blocking(move || app.state::<AppState>().logs.text(job_id))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(to_text)?;
+    save_window::save_text(window, format!("backyard-log-{job_id}.txt"), text)
+        .await
+        .map_err(|error| format!("The log couldn't be exported: {error}"))
+}
+
+/// What the settings show about the saved logs.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedLogsView {
+    days: u32,
+    choices: [u32; LOG_DAYS_CHOICES.len()],
+    max_bytes: u64,
+    size: SavedSize,
+}
+
+#[tauri::command(async)]
+pub fn saved_logs(state: State<'_, AppState>) -> Result<SavedLogsView, String> {
+    Ok(SavedLogsView {
+        days: load_settings(&state)?.keep_logs_days,
+        choices: LOG_DAYS_CHOICES,
+        max_bytes: MAX_TOTAL_BYTES,
+        size: state.logs.saved_size().map_err(|e| e.to_string())?,
+    })
+}
+
+/// Sets for how many days logs stay, and deletes those that are older right away.
+#[tauri::command(async)]
+pub fn set_log_days(app: AppHandle, state: State<'_, AppState>, days: u32) -> Result<(), String> {
+    {
+        let file = state.settings.lock().unwrap();
+        let mut settings = file.load().map_err(|e| e.to_string())?;
+        settings.set_log_days(days).map_err(|e| e.to_string())?;
+        file.save(&settings).map_err(|e| e.to_string())?;
+    }
+    tidy(&app);
+    Ok(())
+}
+
+/// Deletes the logs of all jobs that are over.
+#[tauri::command(async)]
+pub fn delete_saved_logs(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let deleted = state.logs.delete_saved();
+    announce(&app);
+    deleted.map_err(|e| e.to_string())
+}
+
+fn to_text(error: LogError) -> String {
+    error.to_string()
 }
 
 /// The engine's containers, with the log of this job followed.
@@ -50,4 +155,42 @@ pub fn followed(
         state.job_logs.clone(),
         job_id,
     )
+}
+
+/// Saves the log of a job that is over, without anybody waiting for it.
+pub fn keep(app: &AppHandle, job_id: u64) {
+    // An update must not restart the app in between.
+    let work = app.state::<AppState>().activity.begin(Work::Request);
+    let app = app.clone();
+    spawn_blocking(move || {
+        let _work = work;
+        app.state::<AppState>().logs.keep(job_id);
+        tidy(&app);
+    });
+}
+
+/// Deletes logs that got too old, now and again and again while the app runs.
+pub fn tidy_regularly(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut hours = tokio::time::interval(TIDY_INTERVAL);
+        loop {
+            hours.tick().await;
+            let app = app.clone();
+            let _ = spawn_blocking(move || tidy(&app)).await;
+        }
+    });
+}
+
+fn tidy(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    // Without readable settings nobody knows how long the user wants to keep them.
+    let settings = load_settings(&state).ok();
+    let days = settings.map(|settings| settings.keep_logs_days);
+    state.logs.tidy(&state.history, days, now_ms());
+    announce(app);
+}
+
+/// The list of the jobs shows which of them have a log.
+fn announce(app: &AppHandle) {
+    let _ = app.emit("job-history-changed", ());
 }

@@ -15,6 +15,7 @@ import type {
   JobHistoryApi,
   JobLogApi,
   NotificationApi,
+  SavedLogsApi,
   UpdateApi,
 } from "../src/api";
 import { mountDashboard } from "../src/dashboard";
@@ -23,6 +24,7 @@ import { FakeJobLogs } from "./support/job-log";
 import { FakeNotifications } from "./support/notifications";
 import { problemReportApi } from "./support/problem-report";
 import { FakePullRequests } from "./support/pull-requests";
+import { FakeSavedLogs } from "./support/saved-logs";
 import { FakeUpdates, offer } from "./support/updates";
 
 const engineStatus: EngineStatus = {
@@ -123,7 +125,13 @@ class FakeApi extends FakePullRequests implements DesktopApi, EngineApi, GuideAp
   }
 }
 
-let api: FakeApi & UpdateApi & JobHistoryApi & JobLogApi & NotificationApi & ProblemReportApi;
+let api: FakeApi &
+  UpdateApi &
+  JobHistoryApi &
+  JobLogApi &
+  NotificationApi &
+  ProblemReportApi &
+  SavedLogsApi;
 let history: FakeJobHistory;
 let notifications: FakeNotifications;
 let updates: FakeUpdates;
@@ -139,6 +147,7 @@ beforeEach(() => {
     history.api,
     new FakeJobLogs().api,
     notifications.api,
+    new FakeSavedLogs().api,
     problemReportApi(),
   );
   document.body.innerHTML = "";

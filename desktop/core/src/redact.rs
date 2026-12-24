@@ -116,15 +116,29 @@ pub fn without_secrets(text: &str) -> String {
     without_long_codes(&text)
 }
 
+/// Hides only the secrets the app knows. Everything else stays as it is.
 fn without_known_secrets(text: &str) -> String {
+    replace_known_secrets(text, |_| HIDDEN.to_string())
+}
+
+/// The same for a text whose lines matter: there are as many as before, also where a secret goes
+/// over several of them.
+pub fn lines_without_known_secrets(text: &str) -> String {
+    replace_known_secrets(text, |secret| {
+        let hidden: Vec<_> = secret.split('\n').map(|_| HIDDEN).collect();
+        hidden.join("\n")
+    })
+}
+
+fn replace_known_secrets(text: &str, replacement: impl Fn(&str) -> String) -> String {
     let secrets = SECRETS.read().unwrap_or_else(PoisonError::into_inner);
     let mut text = text.to_string();
     for secret in secrets.key.iter().chain(&secrets.recent) {
         if text.contains(secret.as_str()) {
-            text = text.replace(secret.as_str(), HIDDEN);
+            text = text.replace(secret.as_str(), &replacement(secret));
         }
     }
-    secrets.pieces.hide(&text, HIDDEN)
+    secrets.pieces.hide(&text, replacement)
 }
 
 /// How a kind of secret looks, and what to write for it.
