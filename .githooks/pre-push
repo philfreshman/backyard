@@ -1,5 +1,5 @@
 #!/bin/sh
-# Backyard's secret scan, put here by `pnpm install`.
+# Backyard's secret scan, put here by `bun install`.
 #
 # Looks for secrets in the commits of a push, while they can still be changed: GitGuardian's check on
 # a pull request stays red even after a later commit takes the secret out.

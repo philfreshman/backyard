@@ -272,7 +272,7 @@ describe.skipIf(process.platform === "win32")("the hook before a push", () => {
   });
 });
 
-describe("switching the hook on with pnpm install", () => {
+describe("switching the hook on with bun install", () => {
   const installed = () => join(repository, ".git/hooks/pre-push");
 
   it("puts the hook into the git folder, and says so once", () => {
@@ -299,6 +299,16 @@ describe("switching the hook on with pnpm install", () => {
       installed(),
       current.replace("LONGEST_SCAN_SECONDS=20", "LONGEST_SCAN_SECONDS=99"),
     );
+
+    expect(switchOn().ok).toBe(true);
+
+    expect(readFileSync(installed(), "utf8")).toBe(current);
+  });
+
+  it("updates a copy from the time of pnpm", () => {
+    switchOn();
+    const current = readFileSync(installed(), "utf8");
+    writeFileSync(installed(), current.replace("`bun install`", "`pnpm install`"));
 
     expect(switchOn().ok).toBe(true);
 

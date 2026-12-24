@@ -35,8 +35,8 @@ test_installer() {
 
   # An installer left from an earlier version would be checked along with the new one.
   rm -rf "$bundles"
-  pnpm tauri build --target "$target" --no-bundle
-  pnpm tauri bundle --target "$target" --bundles app,dmg --no-sign --config "$WITH_UPDATE"
+  bun run tauri build --target "$target" --no-bundle
+  bun run tauri bundle --target "$target" --bundles app,dmg --no-sign --config "$WITH_UPDATE"
   scripts/check-mac-installer.sh "$bundles"/dmg/*.dmg "$processor"
   scripts/check-mac-installer.sh "$bundles/macos/Backyard.app.tar.gz" "$processor"
 }

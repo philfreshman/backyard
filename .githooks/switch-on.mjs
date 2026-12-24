@@ -1,4 +1,4 @@
-// Copies the hook next to this file into the git folder. It runs with every `pnpm install`, so it must
+// Copies the hook next to this file into the git folder. It runs with every `bun install`, so it must
 // never fail one.
 //
 // Not with `core.hooksPath`: git would then run whatever hooks the checked-out branch has, and a pull
@@ -9,8 +9,8 @@ import { join } from "node:path";
 
 const HOOK = "pre-push";
 const EXECUTABLE = 0o755;
-/** The line of the hook that tells our copy from somebody's own hook. */
-const MARKER = "# Backyard's secret scan, put here by `pnpm install`.";
+/** Tells our copy from somebody's own hook. Older copies go on with `pnpm install`. */
+const MARKER = "# Backyard's secret scan, put here by ";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", stdio: "pipe" }).trim();
 

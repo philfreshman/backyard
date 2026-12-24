@@ -1,25 +1,35 @@
 {
   "name": "backyard-ci",
   "private": true,
-  "packageManager": "pnpm@10.28.0",
+  "packageManager": "bun@1.5.0",
+  "workspaces": [
+    "worker",
+    "action",
+    "desktop",
+    "website"
+  ],
   "engines": {
     "node": ">=22"
   },
   "scripts": {
     "prepare": "node .githooks/switch-on.mjs",
-    "build": "pnpm -r run build",
-    "build:worker": "pnpm --filter @backyard-ci/worker build",
-    "build:action": "pnpm --filter @backyard-ci/pick-runner build",
-    "build:desktop": "pnpm --filter @backyard-ci/desktop build:app",
-    "build:website": "pnpm --filter @backyard-ci/website build",
-    "test": "pnpm -r run test",
-    "test:mac-installers": "pnpm --filter @backyard-ci/desktop test:mac-installers",
-    "typecheck": "pnpm -r run typecheck",
-    "lint": "biome check . && pnpm --filter @backyard-ci/desktop lint",
-    "format": "biome check --write . && pnpm --filter @backyard-ci/desktop format"
+    "build": "bun run --workspaces build",
+    "build:worker": "bun run --filter @backyard-ci/worker build",
+    "build:action": "bun run --filter @backyard-ci/pick-runner build",
+    "build:desktop": "bun run --filter @backyard-ci/desktop build:app",
+    "build:website": "bun run --filter @backyard-ci/website build",
+    "test": "bun run --workspaces test",
+    "test:mac-installers": "bun run --filter @backyard-ci/desktop test:mac-installers",
+    "typecheck": "bun run --workspaces typecheck",
+    "lint": "biome check . && bun run --filter @backyard-ci/desktop lint",
+    "format": "biome check --write . && bun run --filter @backyard-ci/desktop format"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
     "typescript": "^5.9.0"
-  }
+  },
+  "trustedDependencies": [
+    "esbuild",
+    "workerd"
+  ]
 }
