@@ -116,7 +116,8 @@ pub fn without_secrets(text: &str) -> String {
     without_long_codes(&text)
 }
 
-fn without_known_secrets(text: &str) -> String {
+/// Hides only the secrets the app knows. Everything else stays as it is.
+pub fn without_known_secrets(text: &str) -> String {
     let secrets = SECRETS.read().unwrap_or_else(PoisonError::into_inner);
     let mut text = text.to_string();
     for secret in secrets.key.iter().chain(&secrets.recent) {
