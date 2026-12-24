@@ -12,6 +12,7 @@ const TAKEN_OUT =
 /** The card in Settings that shows a report and saves it as a file. */
 export class ProblemReportCard {
   private readonly openButton = actionButton("Report a problem", () => void this.open());
+  private readonly saveButton = actionButton("Save report", () => void this.save(), "primary");
   private readonly editor = element("div", "report");
   private readonly title = element("h3", "", "What goes into the report");
   private readonly hidesNames = checkbox("Hide repository names", () => this.showTexts());
@@ -31,7 +32,7 @@ export class ProblemReportCard {
     this.editor.hidden = true;
     const actions = element("div", "actions");
     actions.append(
-      actionButton("Save report", () => void this.save(), "primary"),
+      this.saveButton,
       actionButton("Cancel", () => this.close("")),
     );
     this.editor.append(
@@ -86,6 +87,9 @@ export class ProblemReportCard {
       return;
     }
     const choice = { id: this.report.id, parts, hideRepositories: this.hidesNames.input.checked };
+    // The window for saving doesn't block this one on every system, and the file has what was
+    // chosen before it opened.
+    this.editor.inert = true;
     await this.whileBusy("", async () => {
       try {
         const file = await this.api.saveProblemReport(choice);
@@ -97,6 +101,9 @@ export class ProblemReportCard {
         this.status.textContent = `The report was not saved: ${String(error)}`;
       }
     });
+    this.editor.inert = false;
+    // Being inert took the focus away from the button.
+    if (this.report) this.saveButton.focus();
   }
 
   private close(status: string): void {
