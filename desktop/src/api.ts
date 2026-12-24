@@ -575,20 +575,38 @@ export interface HistoryJob {
   state: JobState;
   /** Backyard was closed before the job ended. */
   interrupted: boolean;
+  /** Why the server started the job's run again on GitHub (docs/pick.md), if it did. */
+  movedBecause: string | null;
+}
+
+/** A run that went to GitHub, although its workflow asks for this machine. */
+export interface GithubRun {
+  runId: number;
+  /** Null if an older worker told of it. */
+  runAttempt: number | null;
+  /** `owner/name` */
+  repository: string;
+  /** Null if someone else started the run. */
+  workflowFile: string | null;
+  /** A reason of docs/pick.md, or one that a newer worker knows. */
+  reason: string;
+  refusedAt: number;
 }
 
 export interface JobHistory {
   /** Newest first. */
   jobs: HistoryJob[];
+  /** Newest first. */
+  githubRuns: GithubRun[];
   keptDays: number;
   /** The saved history couldn't be read when the app started, so it began a new one. */
   wasUnreadable: boolean;
 }
 
-/** The jobs that this machine ran. The app records them, whether or not the window is open. */
+/** The jobs that this machine ran, and the runs that went to GitHub. The app records them, whether or not the window is open. */
 export interface JobHistoryApi {
   jobHistory(): Promise<JobHistory>;
-  /** A job arrived, or something about one changed. */
+  /** A job arrived, a run went to GitHub, or something about one changed. */
   onJobHistoryChanged(listener: () => void): Promise<void>;
 }
 

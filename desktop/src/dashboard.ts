@@ -37,7 +37,7 @@ export async function mountDashboard(
     error.textContent = String(message);
     error.hidden = false;
   };
-  const workflows = new WorkflowChecks(api);
+  const workflows = new WorkflowChecks(api, () => history.showCannotAsk(workflows.cannotAsk()));
   let currentLinks = initial.links;
   // Drawing the list checks its workflows. That waits until someone looks, since the guide
   // checks the one it is about itself.
@@ -85,7 +85,9 @@ export async function mountDashboard(
   };
 
   const pullRequests = new PullRequestSettings(required(root, "[data-pull-requests]"), api);
-  const history = new JobHistoryPage(required(root, '[data-page="runs"]'), api);
+  const history = new JobHistoryPage(required(root, '[data-page="runs"]'), api, () =>
+    navigation.openWithFocus("dashboard"),
+  );
   const navigation = new Navigation(root, (page) => {
     history.setShown(page === "runs");
     guide?.setShown(page === "guide");
@@ -94,9 +96,9 @@ export async function mountDashboard(
       void pullRequests.refresh();
     }
     if (page === "guide") guide?.resume().catch(() => {});
-    if (page !== "dashboard") return;
-    drawBanner(root, guide);
-    if (isDashboardSeen) return;
+    if (page === "dashboard") drawBanner(root, guide);
+    // The runs page explains with these checks why a workflow's runs are missing there.
+    if ((page !== "dashboard" && page !== "runs") || isDashboardSeen) return;
     isDashboardSeen = true;
     drawLinks(currentLinks);
   });

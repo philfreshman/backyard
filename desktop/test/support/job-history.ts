@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { HistoryJob, JobHistory, JobHistoryApi } from "../../src/api";
+import type { GithubRun, HistoryJob, JobHistory, JobHistoryApi } from "../../src/api";
 
 export const MINUTE = 60_000;
 
@@ -20,13 +20,27 @@ export function pastJob(jobId: number, change: Partial<HistoryJob> = {}): Histor
     endedAt: arrivedAt + 2 * MINUTE + 5_000,
     state: { name: "finished", conclusion: "success" },
     interrupted: false,
+    movedBecause: null,
+    ...change,
+  };
+}
+
+/** A run that went to GitHub yesterday, because this machine was offline. */
+export function githubRun(runId: number, change: Partial<GithubRun> = {}): GithubRun {
+  return {
+    runId,
+    runAttempt: 1,
+    repository: "octo/one",
+    workflowFile: "ci.yml",
+    reason: "device_offline",
+    refusedAt: Date.parse("2026-12-23T22:41:00"),
     ...change,
   };
 }
 
 /** The part of the app shell that remembers jobs. */
 export class FakeJobHistory {
-  history: JobHistory = { jobs: [], keptDays: 90, wasUnreadable: false };
+  history: JobHistory = { jobs: [], githubRuns: [], keptDays: 90, wasUnreadable: false };
   private listener?: () => void;
 
   /** What the app shell reports when a job changes. */
