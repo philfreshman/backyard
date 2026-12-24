@@ -178,7 +178,10 @@ impl StepLog {
 
     /// Nothing more will come, so what no page had is part of the log.
     pub(super) fn settle(&mut self) {
-        self.finish_line();
+        if self.newest.is_empty() {
+            self.finish_line();
+        }
+        // Otherwise the page broke off in a line that the trace has as a whole.
         self.awaited = VecDeque::new();
         for line in std::mem::take(&mut self.newest) {
             self.lines.add(line);
@@ -383,6 +386,20 @@ mod tests {
         step.end_page();
 
         assert_eq!(shown(&step), (vec!["same", "same", "last"], 0));
+    }
+
+    #[test]
+    fn a_line_that_a_page_breaks_off_in_is_not_there_twice() {
+        for broken_off in ["2026-12-24T09:4", "2026-12-24T09:47:37.5270989Z tw"] {
+            let mut step = running();
+            trace(&mut step, &["one", "two", "three"]);
+            step.add_page(&page(&["one"]));
+            step.add_page(broken_off.as_bytes());
+
+            step.settle();
+
+            assert_eq!(shown(&step), (vec!["one", "two", "three"], 0));
+        }
     }
 
     #[test]
