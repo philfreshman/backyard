@@ -23,7 +23,7 @@ impl PageProgress {
         if number == self.number {
             return false;
         }
-        let is_next = number == self.number + 1;
+        let is_next = number.checked_sub(1) == Some(self.number);
         *self = Self {
             number,
             // The runner begins another page only when it has something to write there.

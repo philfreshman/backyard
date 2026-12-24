@@ -186,7 +186,7 @@ mod tests {
     use futures_util::stream;
     use std::io::Read;
     use std::path::Path;
-    use std::process::{Child, Command, Stdio};
+    use std::process::{Child, ChildStdout, Command, Stdio};
 
     const JOB_ID: u64 = 7;
     const STEP: &[u8] =
@@ -323,17 +323,96 @@ mod tests {
             .unwrap()
     }
 
+    /// What the script sends. It waits whenever nobody reads on.
+    struct Sent {
+        output: ChildStdout,
+        reader: FrameReader,
+        frames: Vec<Frame>,
+    }
+
+    impl Sent {
+        fn by(script: &mut Child) -> Self {
+            Self {
+                output: script.stdout.take().unwrap(),
+                reader: FrameReader::default(),
+                frames: Vec::new(),
+            }
+        }
+
+        fn read_until(&mut self, is_enough: impl Fn(&[Frame]) -> bool) {
+            let mut bytes = vec![0; MAX_CHUNK_BYTES];
+            while !is_enough(&self.frames) {
+                let size = self.output.read(&mut bytes).unwrap();
+                assert_ne!(size, 0, "the script ended");
+                self.frames
+                    .extend(self.reader.push(&bytes[..size]).unwrap());
+            }
+        }
+    }
+
     /// Everything that the script sends up to the end of the page `last`.
     fn frames_until_end(script: &mut Child, last: &str) -> Vec<Frame> {
-        let mut output = script.stdout.take().unwrap();
-        let (mut reader, mut frames) = (FrameReader::default(), Vec::new());
-        let mut bytes = vec![0; MAX_CHUNK_BYTES];
-        while !frames.contains(&Frame::PageEnd(last.into())) {
-            let size = output.read(&mut bytes).unwrap();
-            assert_ne!(size, 0, "the script ended");
-            frames.extend(reader.push(&bytes[..size]).unwrap());
+        let mut sent = Sent::by(script);
+        sent.read_until(|frames| frames.contains(&Frame::PageEnd(last.into())));
+        sent.frames
+    }
+
+    #[test]
+    fn a_page_that_comes_and_goes_while_the_script_is_busy_is_not_missed() {
+        const PIECES: usize = 20;
+        let tmp = tempfile::tempdir().unwrap();
+        let diag = tmp.path().join("backyard-ci-runner.x/_diag");
+        std::fs::create_dir_all(diag.join("pages")).unwrap();
+        std::fs::write(
+            diag.join("Worker_1.log"),
+            "x".repeat(PIECES * MAX_CHUNK_BYTES),
+        )
+        .unwrap();
+        let has_pieces = |frames: &[Frame], count: usize| {
+            let is_piece = |frame: &&Frame| matches!(frame, Frame::Trace(_));
+            frames.iter().filter(is_piece).count() >= count
+        };
+        let mut script = run_script(tmp.path());
+        let mut sent = Sent::by(&mut script);
+
+        sent.read_until(|frames| has_pieces(frames, 1));
+        let quick = diag.join("pages/t_a_1.log");
+        std::fs::write(&quick, "short life\n").unwrap();
+        sent.read_until(|frames| has_pieces(frames, 5));
+        std::fs::remove_file(&quick).unwrap();
+        // The script looks for pages once more before it comes to this one.
+        std::fs::write(diag.join("pages/t_b_1.log"), "").unwrap();
+        std::fs::write(diag.join("pages/t_b_2.log"), "").unwrap();
+        sent.read_until(|frames| frames.contains(&Frame::PageEnd("t_b_1.log".into())));
+        script.kill().unwrap();
+        script.wait().unwrap();
+
+        let page = Frame::Page("t_a_1.log".into(), b"short life\n".to_vec());
+        assert!(sent.frames.contains(&page));
+    }
+
+    #[test]
+    fn pages_come_in_order_also_if_one_between_them_was_missed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pages = tmp.path().join("backyard-ci-runner.x/_diag/pages");
+        std::fs::create_dir_all(&pages).unwrap();
+        let long = "x".repeat(3 * MAX_CHUNK_BYTES);
+        for (page, text) in [(1, &*long), (2, "two\n"), (4, "four\n"), (5, "")] {
+            std::fs::write(pages.join(format!("t_a_{page}.log")), text).unwrap();
         }
-        frames
+
+        let mut script = run_script(tmp.path());
+        let frames = frames_until_end(&mut script, "t_a_4.log");
+        script.kill().unwrap();
+        script.wait().unwrap();
+
+        let names = frames.iter().filter_map(|frame| match frame {
+            Frame::Page(name, _) => Some(name.as_str()),
+            _ => None,
+        });
+        let mut names: Vec<_> = names.collect();
+        names.dedup();
+        assert_eq!(names, ["t_a_1.log", "t_a_2.log", "t_a_4.log"]);
     }
 
     #[test]

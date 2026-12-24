@@ -280,16 +280,16 @@ async fn a_huge_step_of_the_real_runner_is_saved() {
     assert!(logs.job_ids().is_empty(), "it is in the file now");
     let view = archive.view(JOB_ID, WantedLines::default()).unwrap();
     for name in ["Huge", "Huge at the end"] {
-        let last = check_huge_step(&archive, position(&view, name));
+        let last = check_huge_step(&archive, position(&view, name), view.is_incomplete);
         println!("{name}: {last:?}, incomplete: {}", view.is_incomplete);
         assert!(last.map_or(view.is_incomplete, |last| last == HUGE_LINES));
     }
 }
 
 /// Checks that the lines of the step are in order, that nothing between them is missing without a
-/// mark, and that they have their right numbers up to there. Returns the last line if nothing is
+/// mark, and that they have their right numbers in a log without gaps. Returns the last line if nothing is
 /// missing.
-fn check_huge_step(archive: &LogArchive, step: usize) -> Option<usize> {
+fn check_huge_step(archive: &LogArchive, step: usize, is_incomplete: bool) -> Option<usize> {
     let text = archive.step_text(JOB_ID, step).unwrap();
     let oldest = archive.lines_from(JOB_ID, step, 0).unwrap().oldest;
     let gap = text.split_once("[Lines are missing here.");
@@ -299,12 +299,15 @@ fn check_huge_step(archive: &LogArchive, step: usize) -> Option<usize> {
     let numbers: Vec<_> = whole.lines().skip(1).map(printed).collect();
     assert!(numbers.is_sorted_by(|one, next| one + 1 == *next));
     // The runner puts a few lines about the command before those of the program.
-    let first_number = usize::try_from(oldest).unwrap() + 1;
-    assert!((0..20).contains(&(first_number - numbers[0])));
+    // Without a gap, which can be so early that its mark is among the missing lines.
+    if !is_incomplete {
+        let first_number = usize::try_from(oldest).unwrap() + 1;
+        assert!((0..20).contains(&(first_number - numbers[0])));
+    }
     let after_gap = gap.map_or("", |(_, rest)| rest);
     let later: Vec<_> = after_gap.lines().skip(1).map(printed).collect();
     assert!(later.is_sorted());
-    gap.is_none().then(|| numbers[numbers.len() - 1])
+    numbers.last().copied().filter(|_| gap.is_none())
 }
 
 /// Scanners take the checksums in the runner's trace for secrets. The length stays the same,
