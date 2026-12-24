@@ -28,6 +28,7 @@ pub mod redact;
 pub mod runner;
 pub mod runner_version;
 pub mod runs;
+mod secret_pieces;
 pub mod settings;
 pub mod system;
 pub mod tray_icon;

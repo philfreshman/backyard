@@ -2,6 +2,7 @@
 //! home folder and names. Error texts come from the container engine, the system and servers, so
 //! nobody can know in advance what is in them.
 
+use crate::secret_pieces::SecretPieces;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use regex::{Captures, Regex};
@@ -31,12 +32,34 @@ struct Secrets {
     /// The spellings of the device key, which counts for as long as the app runs.
     key: Vec<String>,
     recent: VecDeque<String>,
+    pieces: SecretPieces,
 }
 
-static SECRETS: RwLock<Secrets> = RwLock::new(Secrets {
-    key: Vec::new(),
-    recent: VecDeque::new(),
-});
+impl Secrets {
+    fn add_recent(&mut self, secret: &str) {
+        if let Some(known) = self.recent.iter().position(|known| known == secret) {
+            // A token that is still in use must not be forgotten as an old one.
+            self.recent.remove(known);
+        } else {
+            self.pieces.add(secret);
+        }
+        self.recent.push_back(secret.to_string());
+        if self.recent.len() > REMEMBERED {
+            if let Some(oldest) = self.recent.pop_front() {
+                self.pieces.forget(&oldest);
+            }
+        }
+    }
+
+    fn add_key(&mut self, spelling: String) {
+        if !self.key.contains(&spelling) {
+            self.pieces.add(&spelling);
+            self.key.push(spelling);
+        }
+    }
+}
+
+static SECRETS: LazyLock<RwLock<Secrets>> = LazyLock::new(RwLock::default);
 
 /// Makes sure that `secret` is never logged or reported. Call it as soon as the app has one.
 pub fn remember(secret: &str) {
@@ -44,13 +67,7 @@ pub fn remember(secret: &str) {
         return;
     }
     let mut secrets = SECRETS.write().unwrap_or_else(PoisonError::into_inner);
-    if secrets.recent.iter().any(|known| known == secret) {
-        return;
-    }
-    if secrets.recent.len() == REMEMBERED {
-        secrets.recent.pop_front();
-    }
-    secrets.recent.push_back(secret.to_string());
+    secrets.add_recent(secret);
 }
 
 /// Like [`remember`], for a key made of bytes, however it is written.
@@ -70,9 +87,7 @@ pub fn remember_key(key: &[u8]) {
     ];
     let mut secrets = SECRETS.write().unwrap_or_else(PoisonError::into_inner);
     for spelling in spellings {
-        if !secrets.key.contains(&spelling) {
-            secrets.key.push(spelling);
-        }
+        secrets.add_key(spelling);
     }
 }
 
@@ -109,7 +124,7 @@ fn without_known_secrets(text: &str) -> String {
             text = text.replace(secret.as_str(), HIDDEN);
         }
     }
-    text
+    secrets.pieces.hide(&text, HIDDEN)
 }
 
 /// How a kind of secret looks, and what to write for it.
@@ -355,6 +370,71 @@ mod tests {
     }
 
     #[test]
+    fn a_secret_that_is_used_again_is_not_forgotten_as_an_old_one() {
+        let mut secrets = Secrets::default();
+        secrets.add_recent("used once");
+        secrets.add_recent("used again");
+        for job in 1..REMEMBERED {
+            secrets.add_recent(&format!("credential of job {job}"));
+            secrets.add_recent("used again");
+        }
+
+        assert_eq!(secrets.recent.len(), REMEMBERED);
+        assert!(secrets.recent.iter().any(|secret| secret == "used again"));
+        assert!(!secrets.recent.iter().any(|secret| secret == "used once"));
+    }
+
+    /// Bytes without a pattern, so that no piece of them can be in the text by chance.
+    fn noise(name: &str, length: usize) -> Vec<u8> {
+        use sha2::{Digest, Sha256};
+        (0u32..)
+            .flat_map(|block| Sha256::digest(format!("{name} {block}")))
+            .take(length)
+            .collect()
+    }
+
+    fn wrapped(text: &str, width: usize, separator: &str) -> String {
+        let lines = text.as_bytes().chunks(width);
+        let lines: Vec<_> = lines
+            .map(|line| std::str::from_utf8(line).unwrap())
+            .collect();
+        lines.join(separator)
+    }
+
+    #[test]
+    fn hides_a_known_secret_that_is_cut_wrapped_or_escaped() {
+        let key = noise("a key", 32);
+        remember_key(&key);
+        let credential = STANDARD.encode(noise("a credential", 300));
+        remember(&credential);
+        let in_address = credential
+            .replace('+', "%2B")
+            .replace('/', "%2f")
+            .replace('=', "%3D");
+        let hex: Vec<_> = key.iter().map(|byte| format!("{byte:02x}")).collect();
+        let written = STANDARD.encode(&key);
+
+        for text in [
+            written[..24].to_string(),
+            written[15..].to_string(),
+            wrapped(&written, 10, "\n"),
+            hex.join(":"),
+            credential[credential.len() - 28..].to_string(),
+            wrapped(&credential, 20, "\n"),
+            // As a line break and a slash look in JSON.
+            wrapped(&credential, 20, "\\n"),
+            credential.replace('/', "\\/"),
+            in_address,
+        ] {
+            let hidden = without_secrets(&format!("denied: {text}, try again"));
+
+            let left = hidden.replace(HIDDEN, "");
+            assert!(left.len() < "denied: , try again".len() + 12, "{hidden}");
+            assert!(hidden.starts_with("denied: ") && hidden.ends_with(", try again"));
+        }
+    }
+
+    #[test]
     fn hides_what_looks_like_a_secret_although_nobody_named_it() {
         for (text, expected) in [
             (
@@ -400,7 +480,7 @@ mod tests {
                 "[hidden] end",
             ),
             (
-                "bytes [1,22,\n 133, 4,5,6,7,8,9,10,11,12,13,14,15,16,17] and [1, 2, 3]",
+                "bytes [1,22,\n 133, 4,5,61,7,80,9,41,30,52,33,94,35,76,17] and [1, 2, 3]",
                 "bytes [hidden] and [1, 2, 3]",
             ),
             (
