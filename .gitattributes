@@ -1,2 +1,4 @@
 # Windows would otherwise check files out with other line endings than the tests and formatters expect.
 * text=auto eol=lf
+# A recording with the sizes of its parts in it.
+*.frames -text -diff
