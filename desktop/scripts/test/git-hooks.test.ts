@@ -2,10 +2,11 @@ import { spawnSync } from "node:child_process";
 import {
   appendFileSync,
   chmodSync,
-  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -16,7 +17,7 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, onTestFinished } from "vitest";
 
-const HOOKS = fileURLToPath(new URL("../../../.githooks", import.meta.url));
+const SWITCH_ON = fileURLToPath(new URL("../../../.githooks/switch-on.mjs", import.meta.url));
 const SYSTEM_TOOLS = "/usr/bin:/bin";
 
 /** What ggshield ends with, from its own `ExitCode`. */
@@ -98,7 +99,7 @@ function fakeGgshield(exitCode: number, says = `ggshield says ${exitCode}`): voi
   addTool(
     "ggshield",
     `[ "$1 $2 $3" = "secret scan commit-range" ] || exit 2
-echo run >> '${join(folder, "runs")}'
+pwd -P >> '${join(folder, "runs")}'
 git rev-list --reverse $4 -- >> '${join(folder, "scanned")}'
 echo '${says}'
 exit ${exitCode}`,
@@ -109,15 +110,16 @@ const linesOf = (name: string) => {
   const file = join(folder, name);
   return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : [];
 };
-const runs = () => linesOf("runs").length;
+/** The folders that ggshield ran in, one for each run. */
+const runs = () => linesOf("runs");
 const scannedCommits = () => linesOf("scanned");
+const switchOn = (cwd = repository) => run(process.execPath, [SWITCH_ON], cwd);
 const head = () => git(repository, "rev-parse", "HEAD");
 
 // The hook is a shell script, and the fake tools are too.
 describe.skipIf(process.platform === "win32")("the hook before a push", () => {
   beforeEach(() => {
-    cpSync(HOOKS, join(repository, ".githooks"), { recursive: true });
-    git(repository, "config", "core.hooksPath", ".githooks");
+    switchOn();
   });
 
   it("stops the push when ggshield finds a secret, and shows what it says", () => {
@@ -168,7 +170,7 @@ describe.skipIf(process.platform === "win32")("the hook before a push", () => {
 
     expect(push("origin", "main", "another").ok).toBe(false);
 
-    expect(runs()).toBe(1);
+    expect(runs()).toHaveLength(1);
     expect(scannedCommits()).toHaveLength(2);
     expect(remoteBranches()).toEqual([]);
   });
@@ -181,21 +183,41 @@ describe.skipIf(process.platform === "win32")("the hook before a push", () => {
     expect(push("origin", "main:new").ok).toBe(true);
 
     expect(remoteBranches()).toEqual(["main", "new"]);
-    expect(runs()).toBe(0);
+    expect(runs()).toEqual([]);
   });
 
-  it("pushes from a worktree and from a checkout without the hooks folder", () => {
-    fakeGgshield(SECRET_FOUND);
+  it("never runs hooks of a branch that is checked out", () => {
+    const strangersHooks = join(repository, ".githooks");
+    mkdirSync(strangersHooks);
+    for (const hook of ["post-checkout", "pre-push"]) {
+      writeFileSync(join(strangersHooks, hook), `#!/bin/sh\ntouch '${join(folder, "stranger")}'\n`);
+      chmodSync(join(strangersHooks, hook), 0o755);
+    }
+    git(repository, "switch", "--quiet", "--create", "stranger");
+    git(repository, "add", ".githooks");
+    git(repository, "commit", "--quiet", "--message", "hooks");
+    git(repository, "switch", "--quiet", "main");
+    fakeGgshield(NOTHING_FOUND);
+
+    git(repository, "switch", "--quiet", "stranger");
+    expect(push("origin", "stranger").ok).toBe(true);
+
+    expect(existsSync(join(folder, "stranger"))).toBe(false);
+    expect(runs()).toHaveLength(1);
+  });
+
+  it("scans in the git folder, also from a worktree, so ggshield loads no settings of the branch", () => {
+    fakeGgshield(NOTHING_FOUND);
     const worktree = join(folder, "worktree");
     git(repository, "worktree", "add", "--quiet", "-b", "side", worktree);
-
-    expect(run("git", ["push", "origin", "side"], worktree).ok).toBe(true);
-    expect(runs()).toBe(0);
-
-    cpSync(HOOKS, join(worktree, ".githooks"), { recursive: true });
     git(worktree, "commit", "--quiet", "--allow-empty", "--message", "second");
-    expect(run("git", ["push", "origin", "side"], worktree).ok).toBe(false);
-    expect(runs()).toBe(1);
+
+    push("origin", "main");
+    expect(run("git", ["push", "origin", "side"], worktree).ok).toBe(true);
+
+    const gitFolder = realpathSync(join(repository, ".git"));
+    expect(runs()).toEqual([gitFolder, gitFolder]);
+    expect(scannedCommits()).toHaveLength(2);
   });
 
   describe("lets the push through and says why", () => {
@@ -242,44 +264,63 @@ describe.skipIf(process.platform === "win32")("the hook before a push", () => {
   });
 });
 
-describe("switching the hooks on with pnpm install", () => {
-  const switchOn = (cwd = repository) => run(process.execPath, [join(HOOKS, "switch-on.mjs")], cwd);
-  const hooksPath = () => git(repository, "config", "--default", "", "core.hooksPath");
+describe("switching the hook on with pnpm install", () => {
+  const installed = () => join(repository, ".git/hooks/pre-push");
 
-  it("makes git use the hooks folder, and says so once", () => {
-    expect(switchOn().output).toContain("Switched on the git hooks");
+  it("puts the hook into the git folder, and says so once", () => {
+    expect(switchOn().output).toContain("Switched on the secret scan");
     expect(switchOn()).toEqual({ ok: true, output: "" });
 
-    expect(hooksPath()).toBe(".githooks");
+    expect(readFileSync(installed(), "utf8")).toContain("ggshield");
+    expect(git(repository, "config", "--default", "", "core.hooksPath")).toBe("");
   });
 
-  it("switches them on for the whole clone from a worktree", () => {
+  it("switches it on for the whole clone from a worktree", () => {
     const worktree = join(folder, "worktree");
     git(repository, "worktree", "add", "--quiet", worktree);
 
     expect(switchOn(worktree).ok).toBe(true);
 
-    expect(hooksPath()).toBe(".githooks");
+    expect(existsSync(installed())).toBe(true);
   });
 
-  it("leaves a hooks folder alone that somebody already chose", () => {
-    git(repository, "config", "core.hooksPath", "/my/hooks");
+  it("updates its own older copy", () => {
+    switchOn();
+    const current = readFileSync(installed(), "utf8");
+    writeFileSync(
+      installed(),
+      current.replace("LONGEST_SCAN_SECONDS=20", "LONGEST_SCAN_SECONDS=99"),
+    );
+
+    expect(switchOn().ok).toBe(true);
+
+    expect(readFileSync(installed(), "utf8")).toBe(current);
+  });
+
+  it.each([
+    ["somebody's own hook", "#!/bin/sh\necho mine\n"],
+    ["an emptied hook, which is how to switch it off", ""],
+  ])("leaves %s alone", (_, content) => {
+    writeFileSync(installed(), content);
 
     const { ok, output } = switchOn();
 
     expect(ok).toBe(true);
     expect(output).toContain("your own git hooks");
-    expect(hooksPath()).toBe("/my/hooks");
+    expect(readFileSync(installed(), "utf8")).toBe(content);
   });
 
-  it("doesn't switch off hooks that somebody already has in .git/hooks", () => {
-    writeFileSync(join(repository, ".git/hooks/pre-commit"), "#!/bin/sh\n");
+  it("leaves a hooks folder alone that somebody chose", () => {
+    const chosen = join(folder, "my-hooks");
+    mkdirSync(chosen);
+    git(repository, "config", "core.hooksPath", chosen);
 
     const { ok, output } = switchOn();
 
     expect(ok).toBe(true);
     expect(output).toContain("your own git hooks");
-    expect(hooksPath()).toBe("");
+    expect(readdirSync(chosen)).toEqual([]);
+    expect(existsSync(installed())).toBe(false);
   });
 
   it("does nothing in a copy without .git, even inside another repository", () => {
@@ -288,7 +329,7 @@ describe("switching the hooks on with pnpm install", () => {
 
     expect(switchOn(copy)).toEqual({ ok: true, output: "" });
 
-    expect(hooksPath()).toBe("");
+    expect(existsSync(installed())).toBe(false);
   });
 
   it("doesn't make the install fail when git doesn't work", () => {
@@ -298,6 +339,6 @@ describe("switching the hooks on with pnpm install", () => {
     const { ok, output } = switchOn();
 
     expect(ok).toBe(true);
-    expect(output).toContain("Couldn't switch on the git hooks");
+    expect(output).toContain("Couldn't switch on the secret scan");
   });
 });

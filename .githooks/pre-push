@@ -1,4 +1,6 @@
 #!/bin/sh
+# Backyard's secret scan, put here by `pnpm install`.
+#
 # Looks for secrets in the commits of a push, while they can still be changed: GitGuardian's check on
 # a pull request stays red even after a later commit takes the secret out.
 #
@@ -45,6 +47,14 @@ done
 # commits again that the remote has long had, so an old finding there would stop every push.
 [ -n "$(git rev-list --max-count=1 "$@" --not --remotes)" ] || exit 0
 command -v ggshield >/dev/null || let_through "ggshield isn't installed. $SETUP"
+
+# In the git folder, because ggshield loads `.env` and `.gitguardian.yaml` from where it runs, and the
+# checked-out branch may be a stranger's.
+cd "$(git rev-parse --git-common-dir)" || let_through "the git folder wasn't found."
+# In a worktree git sets variables like GIT_DIR for its hooks. They would lead ggshield back there.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+
 report=$(with_time_limit ggshield secret scan commit-range "$* --not --remotes" 2>&1)
 exit_code=$?
 
