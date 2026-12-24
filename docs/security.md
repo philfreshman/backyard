@@ -82,10 +82,12 @@ on macOS and Windows run containers inside a Linux VM.
 - **Secrets** reach the job the way they reach any self-hosted runner: GitHub sends the job the
   secrets its workflow uses. backyard-ci doesn't see them.
 - **The log of a job** can be seen in the app while it runs ([live log](live-log.md)). The app reads it from the
-  runner's files in the container, after the runner has replaced the secrets with `***`. As on GitHub, a secret
-  that a step changes before it prints it can stay readable. When the job is over, the app
+  runner's files in the container, after the runner has replaced the secrets with `***`. One of these
+  files is the runner's trace, which also describes the job. The app takes only the steps and their lines out of it.
+  As on GitHub, a secret that a step changes before it prints it can stay readable. When the job is over, the app
   [saves the log on your machine](#what-the-app-stores-on-your-machine). It never sends it to the Backyard server or anywhere
-  else, and never writes any of it to the app's log or to a problem report. [A test](../desktop/core/tests/job_log.rs) checks with a real runner's files that a secret shows as `***`.
+  else, and never writes any of it to the app's log or to a problem report. [A test](../desktop/core/tests/job_log.rs)
+  checks with a real runner's files that a secret shows as `***`.
 - **The runner credential** (the JIT config) goes from the worker to the device over the
   authenticated WebSocket. The device passes it to the container in an environment variable that
   is unset before the runner starts, so it isn't in the steps' environment. A step could still

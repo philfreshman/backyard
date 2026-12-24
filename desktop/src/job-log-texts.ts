@@ -1,5 +1,6 @@
 import type { JobLog, LogStep, LogStepState } from "./api";
 import { NOTHING, type ResultGroup, timeBetween } from "./job-history-texts";
+import { withoutControls } from "./log-text";
 
 export const STATE_LABELS: Record<LogStepState, string> = {
   pending: "Waiting",
@@ -22,7 +23,8 @@ export const STATE_GROUPS: Record<LogStepState, ResultGroup> = {
   unknown: "other",
 };
 
-export const stepName = ({ name }: LogStep): string => name ?? "Step without a name";
+export const stepName = ({ name }: LogStep): string =>
+  name === null ? "Step without a name" : withoutControls(name);
 
 /** How long the step has been running, or ran. */
 export function stepTime({ state, startedAt, endedAt }: LogStep, now: number): string {

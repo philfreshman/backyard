@@ -94,6 +94,8 @@ export class JobLogPage {
   /** Opens the log of the job in this row. */
   open(row: HistoryRow, jobId: number): void {
     this.jobId = jobId;
+    // An answer about the job before may still be on its way.
+    this.requests += 1;
     this.log = undefined;
     this.shownStep = null;
     this.stepViews = [];
