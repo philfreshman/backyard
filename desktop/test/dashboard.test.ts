@@ -10,6 +10,7 @@ import type {
   GuideSnapshot,
   GuideView,
   LinkedInstallation,
+  ProblemReportApi,
   RepositoryCheck,
   JobHistoryApi,
   NotificationApi,
@@ -18,6 +19,7 @@ import type {
 import { mountDashboard } from "../src/dashboard";
 import { FakeJobHistory, pastJob } from "./support/job-history";
 import { FakeNotifications } from "./support/notifications";
+import { problemReportApi } from "./support/problem-report";
 import { FakePullRequests } from "./support/pull-requests";
 import { FakeUpdates, offer } from "./support/updates";
 
@@ -119,7 +121,7 @@ class FakeApi extends FakePullRequests implements DesktopApi, EngineApi, GuideAp
   }
 }
 
-let api: FakeApi & UpdateApi & JobHistoryApi & NotificationApi;
+let api: FakeApi & UpdateApi & JobHistoryApi & NotificationApi & ProblemReportApi;
 let history: FakeJobHistory;
 let notifications: FakeNotifications;
 let updates: FakeUpdates;
@@ -129,7 +131,13 @@ beforeEach(() => {
   updates = new FakeUpdates();
   history = new FakeJobHistory();
   notifications = new FakeNotifications();
-  api = Object.assign(new FakeApi(), updates.api, history.api, notifications.api);
+  api = Object.assign(
+    new FakeApi(),
+    updates.api,
+    history.api,
+    notifications.api,
+    problemReportApi(),
+  );
   document.body.innerHTML = "";
   root = document.createElement("div");
   document.body.append(root);

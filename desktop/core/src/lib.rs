@@ -3,6 +3,7 @@
 pub mod activity;
 #[cfg(unix)]
 pub mod app_image;
+pub mod app_log;
 pub mod cache;
 pub mod claude;
 pub mod connection;
@@ -20,13 +21,18 @@ pub mod json_file;
 pub mod link_handler;
 pub mod linking;
 pub mod links;
+pub mod log_events;
 pub mod messages;
 pub mod notifications;
+pub mod problem_report;
 pub mod pull_request;
+pub mod redact;
 pub mod runner;
 pub mod runner_version;
 pub mod runs;
+mod secret_pieces;
 pub mod settings;
+pub mod system;
 pub mod tray_icon;
 pub mod updates;
 pub mod worker_client;

@@ -4,6 +4,7 @@
 use super::github::{http_client, join, Endpoints};
 use super::token::{GrantedTokens, StoredTokens, Token, TokenStore};
 use crate::device_key::KeyError;
+use crate::redact;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -132,10 +133,11 @@ impl SignIn {
     /// still waits is cancelled.
     pub async fn start(&self) -> Result<String, SignInError> {
         let form = [("client_id", self.client_id.as_str()), ("scope", EXPIRING)];
-        let code = match self.ask("login/device/code", &form).await? {
+        let code: DeviceCode = match self.ask("login/device/code", &form).await? {
             OauthAnswer::Granted(code) => code,
             OauthAnswer::Refused { error, .. } => return Err(SignInError::Refused(error)),
         };
+        redact::remember(&code.user_code);
         self.wait_for(&code);
         Ok(code.user_code)
     }

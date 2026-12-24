@@ -1,6 +1,7 @@
 //! From the change the user saw to an open pull request: one branch, one commit, one file.
 
 use super::github::{ApiError, ApiResult, Commit, PullRequest, Repository, RepositoryApi};
+use crate::log_events;
 use crate::workflow_edit::{SetupAnswer, SetupOutcome, WorkflowChoice, WORKFLOW_FOLDER};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -88,6 +89,18 @@ impl From<PullRequestRefusal> for Stop {
 
 /// Opens the pull request, unless the file is no longer the `version` that the user saw.
 pub async fn open(
+    github: &RepositoryApi<'_>,
+    choice: &WorkflowChoice,
+    version: &str,
+) -> PullRequestAnswer {
+    let answer = try_to_open(github, choice, version).await;
+    if let PullRequestAnswer::Refused(refusal) = &answer {
+        log_events::pull_request_refused(refusal);
+    }
+    answer
+}
+
+async fn try_to_open(
     github: &RepositoryApi<'_>,
     choice: &WorkflowChoice,
     version: &str,

@@ -1,6 +1,7 @@
 //! The device's Ed25519 identity. The private key never leaves the device; the worker knows the
 //! device by the SHA-256 of its public key.
 
+use crate::redact;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use ed25519_dalek::{Signer, SigningKey};
@@ -65,10 +66,12 @@ pub trait SecretStore {
 /// Loads the device key, creating and saving one on first start.
 pub fn load_or_create(store: &dyn SecretStore) -> Result<DeviceKey, KeyError> {
     if let Some(secret) = store.load()? {
+        redact::remember_key(&secret);
         let secret: [u8; SECRET_LEN] = secret.try_into().map_err(|_| KeyError::Corrupt)?;
         return Ok(DeviceKey::from_secret(secret));
     }
     let key = DeviceKey::generate();
+    redact::remember_key(&key.secret());
     store.save(&key.secret())?;
     Ok(key)
 }
@@ -130,6 +133,20 @@ mod tests {
         let second = load_or_create(&store).unwrap();
 
         assert_eq!(first.device_id(), second.device_id());
+    }
+
+    #[test]
+    fn a_key_can_be_told_from_other_text_once_the_app_has_it() {
+        let written = |secret: &[u8]| format!("no room for {secret:?}");
+        let (new, saved) = (MemoryStore::default(), MemoryStore::default());
+        *saved.0.borrow_mut() = Some(vec![9; SECRET_LEN]);
+
+        for store in [new, saved] {
+            let key = load_or_create(&store).unwrap();
+
+            let text = crate::redact::without_secrets(&written(&key.secret()));
+            assert_eq!(text, "no room for [hidden]");
+        }
     }
 
     #[test]
