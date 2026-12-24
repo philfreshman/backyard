@@ -3,18 +3,9 @@ name: Windows and Linux
 # Builds the installers for Windows and Linux like release.yml does, but signs and publishes
 # nothing, and tries them out. The Mac ones are built on a Mac of ours (docs/releasing-app.md).
 
+# Only when somebody starts it: both systems are on hold until the app is released to the public.
 on:
-  push:
-    branches: [main]
-    paths: &paths
-      - desktop/**
-      - package.json
-      - pnpm-lock.yaml
-      - pnpm-workspace.yaml
-      - .gitattributes
-      - .github/workflows/windows-linux.yml
-  pull_request:
-    paths: *paths
+  workflow_dispatch:
 
 permissions:
   contents: read
