@@ -1279,5 +1279,8 @@ mod tests {
             run_job(&containers, &spec).await.outcome,
             JobOutcome::Succeeded
         );
+        for volume in &spec.caches {
+            caches.remove(&volume.name).await.unwrap();
+        }
     }
 }
