@@ -135,6 +135,13 @@ recording that CI uses:
 
 ```sh
 cd desktop
-BACKYARD_CI_RECORD=1 BACKYARD_CI_ENGINE_SOCKET=/var/run/docker.sock \
-  cargo test -p backyard-core --test job_log -- --ignored
+BACKYARD_CI_RECORD=1 cargo test -p backyard-core --test job_log -- --ignored --exact the_real_runner
 ```
+
+It uses the same engine as the app, but containers and volumes of its own. `BACKYARD_CI_ENGINE_SOCKET=<path of a socket>`
+names another engine. CI runs this test too, without renewing the recording, and
+`a_huge_step_of_the_real_runner_is_saved`, where a step prints faster than the script can send. That one checks the order
+of the lines. A page can be missed in it, and then it only checks that the log says so.
+
+In both the container stays five seconds longer than the job, so that the script can catch up also on a busy machine. So
+they don't show how much of the last lines is missing when a container ends at once.

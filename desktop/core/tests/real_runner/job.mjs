@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 
 const NEW_JOB = 1;
 const [runner, job] = process.argv.slice(2);
-const { secret, steps } = JSON.parse(job);
+const { secret, steps, staysForMs } = JSON.parse(job);
 
 const github = createServer((request, response) => {
   request.resume();
@@ -74,4 +74,5 @@ const worker = spawn(`${runner}/bin/Runner.Worker`, ["spawnclient", "3", "4"], {
   stdio: ["ignore", "inherit", "inherit", "pipe", "pipe"],
 });
 worker.stdio[3].write(Buffer.concat([number(NEW_JOB), number(body.length), body]));
-worker.on("exit", () => process.exit(0));
+// The container ends with this process.
+worker.on("exit", () => setTimeout(() => process.exit(0), staysForMs));

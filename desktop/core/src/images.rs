@@ -434,6 +434,8 @@ mod tests {
         cached: Mutex<HashSet<String>>,
         pulls: AtomicUsize,
         pull_gate: Option<Arc<tokio::sync::Notify>>,
+        /// So many pulls fail before one works.
+        failing_pulls: usize,
         in_use: HashSet<String>,
     }
 
@@ -443,12 +445,15 @@ mod tests {
         }
 
         async fn pull(&self, reference: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {
-            self.pulls.fetch_add(1, Ordering::SeqCst);
+            let earlier_pulls = self.pulls.fetch_add(1, Ordering::SeqCst);
             if let Some(gate) = &self.pull_gate {
                 gate.notified().await;
             }
             if reference.starts_with("missing") {
                 return Err(ImageError("manifest unknown".into()));
+            }
+            if earlier_pulls < self.failing_pulls {
+                return Err(ImageError("registry unavailable".into()));
             }
             self.cached.lock().unwrap().insert(reference.to_string());
             Ok(())
@@ -723,27 +728,51 @@ mod tests {
         assert!(result.unwrap_err().to_string().contains("no space left"));
     }
 
-    /// Needs a running engine that can reach Docker Hub:
-    /// `BACKYARD_CI_ENGINE_SOCKET=/var/run/docker.sock cargo test -- --ignored real_engine_images`
+    #[tokio::test(start_paused = true)]
+    async fn tests_with_a_real_engine_get_over_a_short_outage_of_a_registry() {
+        let store = FakeStore {
+            failing_pulls: 2,
+            ..Default::default()
+        };
+
+        let ensured = crate::real_engine::image(&store, "node:22").await;
+
+        assert_eq!(ensured, Ensured::Pulled);
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[should_panic(expected = "could not get missing:1: manifest unknown")]
+    async fn tests_with_a_real_engine_fail_without_their_image() {
+        crate::real_engine::image(&FakeStore::default(), "missing:1").await;
+    }
+
+    /// Needs a running engine that can reach Docker Hub. It removes the image again, so it is one
+    /// that no other test uses, and that it doesn't touch if it was there before.
     #[tokio::test]
     #[ignore = "needs a running container engine"]
     async fn real_engine_images() {
-        let socket = std::env::var("BACKYARD_CI_ENGINE_SOCKET").unwrap();
+        const IMAGE: &str = "busybox:1.36.1-musl";
+        let socket = crate::real_engine::socket().await;
         let images = DockerImages::new(crate::engine::connect(&socket).unwrap());
 
-        let first = ensure(&images, "busybox:1.36", &|_| {}).await.unwrap();
-        let second = ensure(&images, "busybox:1.36", &|_| {}).await.unwrap();
-        let cache = images.cache(&references(&["busybox:1.36"])).await.unwrap();
+        let first = crate::real_engine::image(&images, IMAGE).await;
+        assert_eq!(
+            first,
+            Ensured::Pulled,
+            "{IMAGE} was already there. If you don't need it, remove it and run this again"
+        );
+        let second = ensure(&images, IMAGE, &|_| {}).await.unwrap();
+        let cache = images.cache(&references(&[IMAGE])).await.unwrap();
 
-        println!("first: {first:?}, second: {second:?}, cache: {cache:?}");
+        println!("cache: {cache:?}");
         assert_eq!(second, Ensured::Cached);
         assert!(cache
             .images
             .iter()
-            .any(|image| image.tags.contains(&"busybox:1.36".to_string())));
-        let (pruned, forgotten) = prune(&images, &references(&["busybox:1.36"])).await;
-        assert_eq!(forgotten, references(&["busybox:1.36"]));
+            .any(|image| image.tags.contains(&IMAGE.to_string())));
+        let (pruned, forgotten) = prune(&images, &references(&[IMAGE])).await;
+        assert_eq!(forgotten, references(&[IMAGE]));
         println!("pruned: {pruned:?}");
-        assert!(!images.exists("busybox:1.36").await.unwrap());
+        assert!(!images.exists(IMAGE).await.unwrap());
     }
 }
