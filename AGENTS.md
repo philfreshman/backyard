@@ -1,0 +1,39 @@
+# Working on Backyard
+
+## What to read when
+
+- **Before you change a part:** [docs/README.md](docs/README.md) lists the page about it. The pages say what
+  the code does now, so correct the ones that your change makes wrong in the same PR.
+- **Something new is stored or sent:** add it to [docs/security.md](docs/security.md).
+- **Only real GitHub or the real app can prove your change:** add the manual steps to
+  [docs/e2e.md](docs/e2e.md), and list them in the PR as not verified.
+- **You review a PR or a diff:** hold it against every rule in [CODING_STANDARDS.md](CODING_STANDARDS.md).
+
+## Old versions meet new ones
+
+The app and the worker are released separately, so each meets older and newer versions of the other.
+
+- The worker closes the connection over a device message it doesn't know. Give a new one a feature name in
+  `FEATURES` (`worker/src/devices/protocol.ts`) and in `needed_feature` (`desktop/core/src/connection.rs`). The
+  app then sends it only to a worker that lists the feature in `ready`.
+- The app silently drops a worker message it can't read. A new field is optional on the side that reads it.
+- Files from older app versions must still load: a new field is an `Option` or has a `#[serde(default)]`.
+
+## Platforms and the real app
+
+- Build and check for macOS. Windows and Linux are on hold until the first public release: keep their code, and
+  keep it compiling on Ubuntu, where CI builds the app. Jobs still run in Linux containers.
+- An app you start shares the data folder and the keychain entry with an installed Backyard. Test the core with
+  temporary folders and fakes, and look at the window through Vite (`pnpm dev` in `desktop/`) with faked Tauri
+  calls.
+
+## Commits and PRs
+
+- The owner merges, deploys the worker and the website, releases, and pushes version tags. Do one of these, or a
+  force-push, only when told to.
+- Open PRs as drafts. The reviewer marks them ready once the review is done and CI is green. A stacked PR stays a
+  draft until its base is in the default branch.
+- Commit IDs have 64 characters (SHA-256). Read them with `git rev-parse`.
+- Write each paragraph of a commit body as one line.
+- Made-up secrets in tests are plain words, such as `correct-horse/batteries`, without anything like `password=`
+  in front, from the first commit on. GitGuardian scans every commit, so a later fix leaves its check red.
