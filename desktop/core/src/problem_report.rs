@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
+use time::OffsetDateTime;
 
 /// What a report is made of.
 pub struct Facts {
@@ -105,6 +106,11 @@ impl ProblemReports {
         }
         Ok(sections.join("\n"))
     }
+}
+
+/// The name that the file gets unless the user chooses another one.
+pub fn file_name() -> String {
+    format!("backyard-report-{}.txt", OffsetDateTime::now_utc().date())
 }
 
 fn section(part: &Part, hide_repositories: bool) -> String {
@@ -471,6 +477,14 @@ mod tests {
             file,
             "==== App log ====\n\njob of repository repository-1\n"
         );
+    }
+
+    #[test]
+    fn suggests_a_file_name_with_the_date() {
+        // Such as backyard-report-2026-12-24.txt.
+        let expected = Regex::new(r"^backyard-report-\d{4}-\d\d-\d\d\.txt$").unwrap();
+
+        assert!(expected.is_match(&file_name()), "{}", file_name());
     }
 
     #[test]

@@ -4,6 +4,7 @@
 #[cfg(target_os = "linux")]
 mod browser;
 mod keychain;
+mod problem_report;
 mod tray;
 mod updater;
 
@@ -28,6 +29,7 @@ use backyard_core::install::InstallFlow;
 use backyard_core::linking::Linker;
 use backyard_core::links::{LinkedInstallation, LinksFile};
 use backyard_core::log_events;
+use backyard_core::problem_report::ProblemReports;
 use backyard_core::pull_request::{
     Endpoints, PullRequestAccess, PullRequestAnswer, PullRequests, SignInEnd,
 };
@@ -840,6 +842,7 @@ fn main() {
             };
             let (updates, updater) = start_updates(handle, setup);
             let update_view = updates.watch();
+            app.manage(ProblemReports::default());
             app.manage(AppState {
                 linker: Linker::new(key.clone(), worker, InstallFlow::new(app_slug), links),
                 pull_requests,
@@ -954,7 +957,10 @@ fn main() {
             install_update,
             keep_taking_runs,
             set_automatic_updates,
-            open_releases_page
+            open_releases_page,
+            problem_report::prepare_problem_report,
+            problem_report::save_problem_report,
+            problem_report::log_failure
         ])
         .build(tauri::generate_context!())
         .expect("error while running backyard-ci")
