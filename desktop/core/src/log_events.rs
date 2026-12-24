@@ -2,8 +2,10 @@
 //! the same things are always called the same.
 
 use crate::app_log::{self, Level};
+use crate::claude::Failure;
 use crate::connection::{JobAction, JobOutcome, WorkerEvent};
 use crate::engine::{EngineHealth, EngineStatus};
+use crate::pull_request::PullRequestRefusal;
 use std::fmt::Display;
 
 const CONNECTION: &str = "connection";
@@ -104,6 +106,22 @@ pub fn engine_status(status: &EngineStatus) {
         }
     };
     app_log::changed(level, ENGINE, format_args!("engine: {message}"));
+}
+
+/// Logs why Claude Code gave no proposal. The window shows this, but the command didn't fail.
+pub fn claude_failed(failure: &Failure) {
+    if *failure != Failure::Cancelled {
+        app_log::warn(format_args!("claude: no proposal, {failure:?}"));
+    }
+}
+
+/// Logs why there is no pull request, which is an answer to the window as well.
+pub fn pull_request_refused(refusal: &PullRequestRefusal) {
+    let detail = refusal.detail.iter().map(|detail| format!(", {detail}"));
+    let branch = refusal.left_branch.iter();
+    let branch = branch.map(|branch| format!(", left the branch {branch}"));
+    let more: String = detail.chain(branch).collect();
+    app_log::warn(format_args!("pull request: {:?}{more}", refusal.reason));
 }
 
 /// Logs an error that the window shows. Some of what the window asks for fails again and again,
