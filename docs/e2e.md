@@ -10,15 +10,15 @@ Two parts prove the whole path:
    Only this part proves that GitHub, the deployed worker, the `actions/runner` download and your
    container engine work together. The steps are below.
 
-| Scenario                                  | Expected                                                           | Automated test                                                       |
-| ----------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------- |
-| A. Owner push, device online              | Job runs on the device                                             | runs the owner's push on the owner's device                          |
-| B. Device offline                         | `ubuntu-latest` (`device_offline`)                                 | sends runs to ubuntu-latest while the device is offline              |
-| C. Someone else starts or re-runs the run | `ubuntu-latest` (`actor_not_owner` / `triggering_actor_not_owner`) | sends runs to ubuntu-latest when someone else started or re-ran them |
-| D. Pull request from a fork               | `ubuntu-latest` (`no_oidc_token` / `fork_pull_request`)            | sends pull requests from forks to ubuntu-latest                      |
-| E. Workflow forces a `backyard-` label    | Run cancelled, never runs anywhere                                 | cancels a run whose workflow forces a backyard label without pick    |
-| F. Device goes offline mid-job            | Run cancelled and re-run; the re-run goes to `ubuntu-latest`       | re-runs a run on GitHub when the device goes offline mid-job         |
-| G. "Re-run failed jobs" by someone else   | The job fails on the device before its first step                  | `desktop/core` executor hook tests                                   |
+| Scenario                                  | Expected                                                           | Automated test                                                              |
+| ----------------------------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| A. Owner push, device online              | Job runs on the device                                             | runs the owner's push on the owner's device                                 |
+| B. Device offline                         | `ubuntu-latest` (`device_offline`)                                 | sends runs to ubuntu-latest while the device is offline, and tells it later |
+| C. Someone else starts or re-runs the run | `ubuntu-latest` (`actor_not_owner` / `triggering_actor_not_owner`) | sends runs to ubuntu-latest when someone else started or re-ran them        |
+| D. Pull request from a fork               | `ubuntu-latest` (`no_oidc_token` / `fork_pull_request`)            | sends pull requests from forks to ubuntu-latest                             |
+| E. Workflow forces a `backyard-` label    | Run cancelled, never runs anywhere                                 | cancels a run whose workflow forces a backyard label without pick           |
+| F. Device goes offline mid-job            | Run cancelled and re-run; the re-run goes to `ubuntu-latest`       | re-runs a run on GitHub when the device goes offline mid-job                |
+| G. "Re-run failed jobs" by someone else   | The job fails on the device before its first step                  | `desktop/core` executor hook tests                                          |
 
 ## Before you start
 

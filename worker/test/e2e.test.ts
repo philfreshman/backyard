@@ -247,11 +247,19 @@ describe("end to end", () => {
     expect(await recovery(101).pending()).toBeUndefined();
   });
 
-  it("sends runs to ubuntu-latest while the device is offline", async () => {
-    await linkedDevice();
+  it("sends runs to ubuntu-latest while the device is offline, and tells it later", async () => {
+    const device = await linkedDevice();
     github.run(102);
 
     expect(await pick(102)).toEqual({ runner: "ubuntu-latest", reason: "device_offline" });
+
+    const connection = await connectAuthenticated(device);
+    expect(await connection.next()).toMatchObject({
+      type: "run_refused",
+      runId: 102,
+      workflowFile: "ci.yml",
+      reason: "device_offline",
+    });
   });
 
   it("sends new runs to ubuntu-latest while the device waits for its runs to end", async () => {
