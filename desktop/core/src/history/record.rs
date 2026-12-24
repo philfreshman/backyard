@@ -71,6 +71,15 @@ impl JobRecord {
         matches!(self.state, JobState::Preparing | JobState::Running)
     }
 
+    /// Whether it is known how the job ended, which doesn't change any more.
+    pub(super) fn has_result(&self) -> bool {
+        match &self.state {
+            JobState::Finished { conclusion } => conclusion.is_some(),
+            JobState::NotStarted { .. } => true,
+            JobState::Preparing | JobState::Running => false,
+        }
+    }
+
     /// Takes over what GitHub says. Messages can overtake each other, or arrive twice.
     pub(super) fn follow(&mut self, status: &JobStatus, now: u64) {
         self.describe(&status.details);

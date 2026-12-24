@@ -15,6 +15,19 @@ pub struct Settings {
     pub repository_images: BTreeMap<String, String>,
     /// Whether updates of the app install by themselves.
     pub automatic_updates: bool,
+    /// When a repository's jobs send a notification (`owner/name`, lowercase → when). GitHub
+    /// names are case-insensitive, and a choice has to outlast a change of the case.
+    pub notifications: BTreeMap<String, NotifyWhen>,
+}
+
+/// Which results of a repository's jobs send a notification.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NotifyWhen {
+    #[default]
+    Failures,
+    Always,
+    Never,
 }
 
 impl Default for Settings {
@@ -23,6 +36,7 @@ impl Default for Settings {
             engine: EngineChoice::default(),
             repository_images: BTreeMap::new(),
             automatic_updates: true,
+            notifications: BTreeMap::new(),
         }
     }
 }
@@ -45,6 +59,17 @@ impl Settings {
             Some(image) => return Err(InvalidImage(image.to_string())),
         }
         Ok(())
+    }
+
+    pub fn notify_when(&self, repository: &str) -> NotifyWhen {
+        self.notifications
+            .get(&repository.to_lowercase())
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub fn set_notifications(&mut self, repository: &str, when: NotifyWhen) {
+        self.notifications.insert(repository.to_lowercase(), when);
     }
 }
 
@@ -97,6 +122,7 @@ mod tests {
             },
             repository_images: BTreeMap::from([("octo/repo".into(), "node:22".into())]),
             automatic_updates: false,
+            notifications: BTreeMap::from([("octo/repo".into(), NotifyWhen::Never)]),
         };
 
         file.save(&settings).unwrap();
@@ -148,6 +174,26 @@ mod tests {
         settings.automatic_updates = false;
         file.save(&settings).unwrap();
         assert!(!file.load().unwrap().automatic_updates);
+    }
+
+    #[test]
+    fn a_repository_tells_about_failures_unless_the_user_says_otherwise() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let file = SettingsFile::new(&path);
+        // Saved by a version that didn't know the setting.
+        std::fs::write(&path, r#"{"engine":{"mode":"auto"}}"#).unwrap();
+        let mut settings = file.load().unwrap();
+        assert_eq!(settings.notify_when("octo/repo"), NotifyWhen::Failures);
+
+        settings.set_notifications("octo/repo", NotifyWhen::Always);
+        settings.set_notifications("octo/quiet", NotifyWhen::Never);
+        file.save(&settings).unwrap();
+
+        let settings = file.load().unwrap();
+        assert_eq!(settings.notify_when("octo/repo"), NotifyWhen::Always);
+        assert_eq!(settings.notify_when("octo/quiet"), NotifyWhen::Never);
+        assert_eq!(settings.notify_when("octo/other"), NotifyWhen::Failures);
     }
 
     #[test]

@@ -260,7 +260,8 @@ Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
 - If you signed in to [open pull requests](pull-request.md): the tokens for that and your GitHub login,
   in the OS keychain too, until you sign out.
 - In the app's data folder: `links.json` (linked installations and their repositories),
-  `settings.json` (engine, default image per repository, whether updates install by themselves),
+  `settings.json` (engine, default image per repository, whether updates install by themselves,
+  which repositories send notifications),
   `update.json` (the update that is being installed, or that failed), `images.json` (images the app pulled
   and on which engine, so it only ever prunes those) and `guide.json` (the [setup guide](setup-guide.md)'s repository,
   and whether a first job ran).
@@ -270,6 +271,9 @@ Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
   what the worker says about them. No logs of jobs, no secrets (the reason why a job didn't start goes through
   [the same filter](#the-apps-log-and-problem-reports) as the app's log) and not who started it. A file that couldn't be read
   stays there as `jobs.unreadable.json` until you delete it.
+- [Notifications](desktop.md#notifications) are handed to your operating system, which can show them on a locked
+  screen and keeps them in its notification center. They have the job's name, how it ended and the repository,
+  never anything from a log. Nothing is sent over the network for them.
 - Also there, `backyard.log` and `backyard.old.log`: the [app's log](#the-apps-log-and-problem-reports), of
   at most 512 KB each.
 - Images and volumes on your container engine, which Settings shows and clears.

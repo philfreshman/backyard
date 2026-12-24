@@ -2,13 +2,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readPublicKey, readSignature, type UpdatePublicKey } from "./update-signature.ts";
 
-/** The update file of each system. Another system only needs its line here and a job that makes it. */
+/**
+ * The update file of each system. Another system only needs its line here and a job that makes it.
+ * Windows and Linux are on hold, see docs/releasing-app.md.
+ */
 const UPDATE_FILES = {
   "darwin-aarch64": "Backyard-mac-apple-silicon.app.tar.gz",
   "darwin-x86_64": "Backyard-mac-intel.app.tar.gz",
-  "windows-x86_64": "Backyard-windows-x64-setup.exe",
-  // Also what the .deb finds. It only shows the version and leaves installing to the user.
-  "linux-x86_64": "Backyard-linux-x64.AppImage",
 };
 
 export interface UpdateRelease {

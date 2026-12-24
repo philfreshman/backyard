@@ -215,10 +215,10 @@ const GITHUB_PAGES: [&str; 5] = ["app", "apps", "login", "settings", "user"];
 /// Every repository the app knows or one of the `texts` names, once each. Their order gives them
 /// their numbers.
 fn all_repositories(facts: &Facts, texts: &[&str]) -> Vec<(String, String)> {
-    let configured = facts
-        .settings
-        .iter()
-        .flat_map(|settings| settings.repository_images.keys());
+    let configured = facts.settings.iter().flat_map(|settings| {
+        let with_image = settings.repository_images.keys();
+        with_image.chain(settings.notifications.keys())
+    });
     let known = facts.repositories.iter().chain(configured).cloned();
     let named = texts.iter().flat_map(|text| named_repositories(text));
     let mut seen = BTreeSet::new();
@@ -361,6 +361,7 @@ fn says_something(name: &str) -> bool {
 mod tests {
     use super::*;
     use crate::engine::{DetectedEngine, EngineChoice, EngineKind};
+    use crate::settings::NotifyWhen;
     use std::collections::BTreeMap;
 
     const EVERY_PART: [PartId; 4] = [
@@ -566,6 +567,25 @@ mod tests {
         // Shown as they are if the user doesn't mind.
         assert!(text(&report, PartId::Log).contains("repository octo/hush-plan\n"));
         assert!(text(&report, PartId::Settings).contains("acme-labs/ledger"));
+    }
+
+    #[test]
+    fn hides_a_repository_that_only_the_choice_of_notifications_names() {
+        // Unlinked long ago, and its jobs have left the history and the log.
+        let mut settings = Settings::default();
+        settings.set_notifications("octo/tidepool", NotifyWhen::Never);
+
+        let report = ProblemReports::default().prepare(Facts {
+            settings: Ok(settings),
+            ..facts()
+        });
+
+        assert!(text(&report, PartId::Settings).contains("octo/tidepool"));
+        let hidden = all_without_names(&report);
+        assert!(hidden.contains(r#""repository-1": "never""#), "{hidden}");
+        for name in ["octo", "tidepool"] {
+            assert!(!hidden.contains(name), "{name} in\n{hidden}");
+        }
     }
 
     #[test]

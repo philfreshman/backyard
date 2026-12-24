@@ -14,7 +14,7 @@ use crate::app_log;
 use crate::connection::{DeviceMessage, JobOutcome, WorkerEvent};
 use crate::json_file;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -54,6 +54,8 @@ struct State {
     /// The last change isn't in the file.
     is_unsaved: bool,
     was_unreadable: bool,
+    /// Jobs whose result came since `take_new_results` was last called.
+    new_results: Vec<JobRecord>,
 }
 
 pub struct JobHistory {
@@ -79,6 +81,7 @@ impl JobHistory {
                 saved,
                 is_unsaved: false,
                 was_unreadable,
+                new_results: Vec::new(),
             }),
         };
         history.change(now, |saved| {
@@ -123,6 +126,12 @@ impl JobHistory {
         });
     }
 
+    /// The jobs whose result came since the last call. Each result is in here once, however often
+    /// the worker sends it, also across restarts.
+    pub fn take_new_results(&self) -> Vec<JobRecord> {
+        std::mem::take(&mut self.state.lock().unwrap().new_results)
+    }
+
     /// Each repository once, also one that was unlinked since or that no job here is from. A
     /// problem report hides the names it finds here.
     pub fn repositories(&self) -> Vec<String> {
@@ -150,6 +159,8 @@ impl JobHistory {
         let mut state = self.state.lock().unwrap();
         let before = state.saved.clone();
         edit(&mut state.saved);
+        let new_results = new_results(&before.jobs, &state.saved.jobs);
+        state.new_results.extend(new_results);
         forget_old_jobs(&mut state.saved.jobs, now);
         forget_old_runs(&mut state.saved.github_runs, now);
         if state.saved != before || state.is_unsaved {
@@ -165,6 +176,19 @@ impl JobHistory {
 
 fn find(jobs: &mut [JobRecord], job_id: u64) -> Option<&mut JobRecord> {
     jobs.iter_mut().find(|job| job.job_id == job_id)
+}
+
+fn new_results(before: &[JobRecord], after: &[JobRecord]) -> Vec<JobRecord> {
+    let open: HashSet<u64> = before
+        .iter()
+        .filter(|job| !job.has_result())
+        .map(|job| job.job_id)
+        .collect();
+    after
+        .iter()
+        .filter(|job| job.has_result() && open.contains(&job.job_id))
+        .cloned()
+        .collect()
 }
 
 fn receipt(event: &WorkerEvent) -> Option<DeviceMessage> {

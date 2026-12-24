@@ -488,10 +488,34 @@ input[type="text"] {
 }
 
 /* Not `display: none`: screen readers may not announce the first text in a region that was hidden. */
-[data-updates] [role="status"]:empty {
+[data-updates] [role="status"]:empty,
+[data-notifications] [role="status"]:empty {
   margin-top: -14px;
   padding: 0;
   border: none;
+}
+
+.notify-choices {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.notify-choices li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.notify-choices label {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .update-automatic {
@@ -844,7 +868,8 @@ input[type="text"] {
 .guide-body[hidden],
 .guide-image[hidden],
 .guide-end[hidden],
-.card[hidden] {
+.card[hidden],
+.actions[hidden] {
   display: none;
 }
 
@@ -1118,6 +1143,13 @@ select {
 
 .history tbody tr > * {
   border-top: 1px solid #2c2e33;
+}
+
+/* The job whose notification was clicked. */
+.history tbody tr[aria-current="true"] {
+  background: #26282d;
+  outline: 2px solid #6cc7ff;
+  outline-offset: -2px;
 }
 
 .history .hint {

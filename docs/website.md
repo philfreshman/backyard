@@ -34,9 +34,13 @@ Once the first normal release, such as `v0.1.0`, is on
 
 1. Make sure that the worker was deployed from the current `main`. The page says that the app works out the
    change to a workflow file and suggests a first one, and with an older worker the app can do less.
-2. Set `FIRST_RELEASE_IS_OUT` to `true` in [`website/first-release.ts`](../website/first-release.ts) and
+2. Take the Windows and Linux downloads off the page, unless
+   [releases have them again](releasing-app.md#windows-and-linux-are-on-hold). Otherwise
+   step 4 stops at the first link without a file. The website's test expects all five files and reads
+   their names from `release.yml`, so change it and the comment with the names there as well.
+3. Set `FIRST_RELEASE_IS_OUT` to `true` in [`website/first-release.ts`](../website/first-release.ts) and
    merge that to `main`.
-3. [Publish the page](#put-it-online) again. That stops if one of the download links doesn't work.
+4. [Publish the page](#put-it-online) again. That stops if one of the download links doesn't work.
 
 This is needed only once. The links have no version in them, so later releases need no change here.
 
@@ -81,8 +85,8 @@ pnpm --filter @backyard-ci/website preview   # shows what was built
   `<!-- after-release -->` and the same with a slash are only there at that time.
 - [`visitor-system.ts`](../website/src/visitor-system.ts) works out the visitor's system, and
   [`fitting-download.ts`](../website/src/fitting-download.ts) copies the downloads for it to the top.
-- The tests compare the download links with the files that `release.yml` publishes, and check that the
-  linked docs and headings exist.
+- The tests compare the download links with the files that `release.yml` names, also those that are
+  on hold and not published, and check that the linked docs and headings exist.
 
 When the systems, the file names or the warning from Windows change, change the page together with
 [getting started](getting-started.md) and [installing the app](installing.md).
