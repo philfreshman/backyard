@@ -295,6 +295,7 @@ impl RunTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::connection::JobDetails;
 
     const REPOSITORY: &str = "octo/repo";
 
@@ -323,6 +324,7 @@ mod tests {
             labels: vec![],
             image: None,
             jit_config: None,
+            details: JobDetails::default(),
         }
     }
 
@@ -332,6 +334,10 @@ mod tests {
             job_id,
             action,
             conclusion: conclusion.map(Into::into),
+            started_at: None,
+            completed_at: None,
+            delivery: None,
+            details: JobDetails::default(),
         }
     }
 
