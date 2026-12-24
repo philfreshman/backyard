@@ -3,7 +3,7 @@
 
 use super::frames::Frame;
 use super::job::JobLog;
-use super::{LogLine, StepState};
+use super::{LogLine, StepLog, StepState};
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -34,6 +34,19 @@ impl Kept {
             (false, _) => LogState::Unavailable,
         }
     }
+
+    /// The step that runs. Between two steps it is the last one, and in the end the one that failed
+    /// first.
+    fn current_step(&self) -> Option<usize> {
+        let steps = self.log.steps();
+        let is = |state: StepState| move |step: &StepLog| step.state == state;
+        let running = steps.iter().rposition(is(StepState::Running));
+        let failed = || steps.iter().position(is(StepState::Failed));
+        running
+            .or_else(|| failed().filter(|_| self.has_ended))
+            .or_else(|| steps.iter().rposition(|step| step.started_at.is_some()))
+            .or_else(|| steps.iter().rposition(|step| !step.lines().is_empty()))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -50,9 +63,9 @@ pub enum LogState {
 /// Which lines the window wants next.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 pub struct WantedLines {
-    /// The position of the step, or `None` for the one that is running.
+    /// The position of the step, or `None` for the current one.
     pub step: Option<usize>,
-    /// The number of the first line it doesn't have yet, or `None` if it has none.
+    /// The number of the first line of this step that it doesn't have yet, or `None` if it has none.
     pub from: Option<u64>,
 }
 
@@ -61,6 +74,8 @@ pub struct WantedLines {
 pub struct JobLogView {
     pub state: LogState,
     pub steps: Vec<StepView>,
+    /// The position of the step that is worth looking at now.
+    pub current: Option<usize>,
     pub shown: Option<ShownLines>,
 }
 
@@ -148,11 +163,15 @@ impl JobLogs {
     pub fn view(&self, job_id: u64, wanted: WantedLines) -> Option<JobLogView> {
         let mut kept = self.lock();
         let job = find(&mut kept, job_id)?;
-        let step = wanted.step.or_else(|| step_to_show(&job.log));
+        let current = job.current_step();
         Some(JobLogView {
             state: job.state(),
             steps: job.log.steps().iter().map(StepView::of).collect(),
-            shown: step.and_then(|step| shown_lines(&job.log, step, wanted.from)),
+            current,
+            shown: wanted
+                .step
+                .or(current)
+                .and_then(|step| shown_lines(&job.log, step, wanted.from)),
         })
     }
 
@@ -177,7 +196,7 @@ impl JobLogs {
 }
 
 impl StepView {
-    fn of(step: &super::StepLog) -> Self {
+    fn of(step: &StepLog) -> Self {
         Self {
             name: step.name.clone(),
             state: step.state,
@@ -195,17 +214,6 @@ fn find(kept: &mut [Kept], job_id: u64) -> Option<&mut Kept> {
 /// Where a line with this number is.
 fn position(number: u64, oldest: u64) -> usize {
     usize::try_from(number.saturating_sub(oldest)).unwrap_or(usize::MAX)
-}
-
-/// The step that runs, or else the one that failed first, or else the last one with a log.
-fn step_to_show(log: &JobLog) -> Option<usize> {
-    let steps = log.steps();
-    let is = |state: StepState| move |step: &super::StepLog| step.state == state;
-    steps
-        .iter()
-        .rposition(is(StepState::Running))
-        .or_else(|| steps.iter().position(is(StepState::Failed)))
-        .or_else(|| steps.iter().rposition(|step| !step.lines().is_empty()))
 }
 
 fn shown_lines(log: &JobLog, step: usize, from: Option<u64>) -> Option<ShownLines> {
@@ -309,28 +317,26 @@ mod tests {
     }
 
     #[test]
-    fn shows_the_step_that_failed_once_the_job_is_over() {
+    fn the_current_step_is_the_last_one_until_the_job_is_over() {
         let logs = started(&["Build"]);
-        says(
-            &logs,
-            "StepsRunner",
-            "Update job result with current step result 'Failed'.",
-        );
+        let ends = |result: &str| {
+            let message = format!("Update job result with current step result '{result}'.");
+            says(&logs, "StepsRunner", &message);
+        };
+        let current = || logs.view(JOB_ID, WantedLines::default()).unwrap().current;
+        ends("Failed");
         says(
             &logs,
             "StepsRunner",
             "Processing step: DisplayName='Report'",
         );
-        assert_eq!(shown(&logs, None, None).0, 1, "the one that runs");
+        assert_eq!(current(), Some(1));
+        ends("Succeeded");
+        assert_eq!(current(), Some(1), "between two steps");
 
-        says(
-            &logs,
-            "StepsRunner",
-            "No need for updating job result with current step result 'Succeeded'.",
-        );
         logs.end(JOB_ID);
 
-        assert_eq!(shown(&logs, None, None).0, 0);
+        assert_eq!(current(), Some(0), "the one that failed");
     }
 
     #[tokio::test(start_paused = true)]
