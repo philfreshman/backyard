@@ -1,7 +1,10 @@
 [
   { "line": "plain  text\twith a tab", "plain": "plain  text\twith a tab" },
   { "line": "", "plain": "" },
-  { "line": "\u001b[31mred\u001b[0m and \u001b[1;38;5;12mbright\u001b[m", "plain": "red and bright" },
+  {
+    "line": "\u001b[31mred\u001b[0m and \u001b[1;38;5;12mbright\u001b[m",
+    "plain": "red and bright"
+  },
   { "line": "sp\u001b[32mlit", "plain": "split" },
   { "line": "##[error]no such file", "plain": "Error: no such file" },
   { "line": "##[warning]\u001b[33mold\u001b[0m", "plain": "Warning: old" },
