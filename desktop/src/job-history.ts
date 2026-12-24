@@ -2,9 +2,9 @@ import type { GuideApi, HistoryJob, JobHistory, JobHistoryApi } from "./api";
 import { element } from "./dom";
 import { actionButton, paragraph } from "./guide-parts";
 import {
-  changesWithTime,
   countText,
   durationText,
+  isOutdated,
   jobName,
   jobOrigin,
   jobResult,
@@ -54,6 +54,7 @@ export class JobHistoryPage {
   /** By job ID. They are kept, so that a change doesn't take the focus from a button. */
   private rows = new Map<number, JobRow>();
   private jobs: HistoryJob[] = [];
+  private drawnAt = 0;
   private isShown = false;
   /** Counts the requests, so that a slow answer can't replace a newer one. */
   private requests = 0;
@@ -126,6 +127,7 @@ export class JobHistoryPage {
 
   private draw(): void {
     const now = Date.now();
+    this.drawnAt = now;
     const shown = this.jobs.filter((job) => this.matches(job, now));
     this.drawRows(shown, now);
     const count = countText(shown.length, this.jobs.length);
@@ -167,10 +169,10 @@ export class JobHistoryPage {
     });
   }
 
-  /** Keeps the time of running jobs going. */
+  /** Keeps the time of running jobs going. Ticks can come late, as when the machine slept. */
   private tick(): void {
-    const lastTick = Date.now() - TICK_MS;
-    if (this.jobs.some((job) => changesWithTime(job, lastTick))) this.draw();
+    const now = Date.now();
+    if (this.jobs.some((job) => isOutdated(job, this.drawnAt, now))) this.draw();
   }
 
   private showAll(): void {
@@ -253,6 +255,7 @@ class JobRow {
   private readonly time = element("span", "history-time");
   private readonly open: HTMLButtonElement;
   private job: HistoryJob | undefined;
+  private shownAt = 0;
 
   constructor(openJob: (job: HistoryJob) => void) {
     this.open = actionButton("Open", () => {
@@ -272,8 +275,9 @@ class JobRow {
   }
 
   show(job: HistoryJob, now: number): void {
-    if (job === this.job && !changesWithTime(job, now - TICK_MS)) return;
+    if (job === this.job && !isOutdated(job, this.shownAt, now)) return;
     this.job = job;
+    this.shownAt = now;
     this.element.dataset.job = String(job.jobId);
     this.name.textContent = jobName(job);
     this.origin.textContent = jobOrigin(job);

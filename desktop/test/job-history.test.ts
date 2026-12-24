@@ -111,6 +111,25 @@ describe("the list of jobs", () => {
     expect(cell(0, "result")).toMatch(/^Unknown/);
   });
 
+  it("stops waiting for a result although the machine slept meanwhile", async () => {
+    await open(finished(null, { endedAt: NOW.getTime() - 1_000 }));
+
+    vi.setSystemTime(NOW.getTime() + 60 * MINUTE);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(cell(0, "result")).toMatch(/^Unknown/);
+  });
+
+  it("names the day of a job once it is no longer today", async () => {
+    await open(pastJob(1, { startedAt: NOW.getTime() }));
+    expect(cell(0, "started")).toBe("12:00");
+
+    vi.setSystemTime(NOW.getTime() + 24 * 60 * MINUTE);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(cell(0, "started")).toBe("24 Dec, 12:00");
+  });
+
   it("says why a job didn't start here", async () => {
     await open(inState({ name: "notStarted", detail: "could not pull node:22" }));
 
