@@ -12,28 +12,49 @@ done 2>/dev/null
 diag=$1
 keep=$(mktemp -d /tmp/backyard-ci-log.XXXXXX) || exit 1
 
+# sent_of NAME: sets `sent` to how much of a file was sent.
+sent_of() {
+  sent=0
+  [ ! -e "$keep/$1.sent" ] || read -r sent <"$keep/$1.sent"
+  # Empty if the disk was full.
+  sent=${sent:-0}
+}
+
 # send KIND FILE: sends the next piece of a file. Fails if there is nothing new.
 # The size must be right even if the file changes, so the piece is taken out first.
 send() {
   name=${2##*/}
-  sent=0
-  [ ! -e "$keep/$name.sent" ] || read -r sent <"$keep/$name.sent"
+  sent_of "$name"
   size=$(wc -c <"$2") && [ "$size" -gt "$sent" ] || return 1
   tail -c "+$((sent + 1))" "$2" | head -c MAX_CHUNK_BYTES >"$keep/piece"
   size=$(($(wc -c <"$keep/piece")))
   [ "$size" -gt 0 ] || return 1
+  # Written before the piece is sent: on a full disk this fails, and the piece waits instead of
+  # coming again and again.
+  echo "$((sent + size))" >"$keep/next" || return 1
   # Nobody listens any more when this fails.
   printf '%s %s %s\n' "$1" "$name" "$size" && cat "$keep/piece" || exit 0
-  echo "$((sent + size))" >"$keep/$name.sent"
+  mv -f "$keep/next" "$keep/$name.sent"
   [ "$size" -lt MAX_CHUNK_BYTES ] || has_more=1
+}
+
+# place_of NAME: sets `number` to the place of a page among those of its step, and `step` to what
+# the names of these have in common. A name that the runner doesn't give has no place.
+place_of() {
+  step=${1%_*}
+  number=${1##*_}
+  number=${number%.log}
+  case $number in '' | 0* | *[!0-9]*) number=0 ;; esac
 }
 
 while :; do
   has_more=
   # The runner deletes a page within a second after its step. A second name for the same file
-  # keeps its content until all of it is sent.
+  # keeps its content until all of it is sent. The note of what was sent stays behind, so that the
+  # page doesn't come again.
   for page in "$diag"/pages/*.log; do
-    [ -e "$keep/${page##*/}" ] || ln "$page" "$keep/${page##*/}"
+    name=${page##*/}
+    [ -e "$keep/$name.sent" ] || [ -e "$keep/$name" ] || ln "$page" "$keep/$name"
   done 2>/dev/null
   # All of it before the pages, because it says whose they are.
   for trace in "$diag"/Worker_*.log; do
@@ -47,6 +68,9 @@ while :; do
   for page in "$keep"/*.log; do
     [ -e "$page" ] || continue
     name=${page##*/}
+    place_of "$name"
+    # The pages of a step are one text, so the one before must be through.
+    [ ! -e "$keep/${step}_$((number - 1)).log" ] || continue
     # An empty piece says that this page wasn't missed, even if nothing is in it yet.
     if [ ! -e "$keep/$name.sent" ]; then
       printf 'page %s 0\n' "$name" || exit 0
@@ -54,11 +78,23 @@ while :; do
     fi
     # Asked before the last look at the content, since nothing is written after that.
     is_over=
+    has_next=
     [ -e "$diag/pages/$name" ] || is_over=1
-    send page "$page" && continue
-    [ -n "$is_over" ] || continue
+    [ ! -e "$keep/${step}_$((number + 1)).log" ] || has_next=1
+    if [ -e "$keep/${step}_$((number + 2)).log" ]; then
+      # A step prints faster than this can send. The app keeps no more than a page of it anyway, so
+      # only the last pages matter, and with the number of lines the rest can still be counted.
+      sent_of "$name"
+      lines=$(($(tail -c "+$((sent + 1))" "$page" | wc -l)))
+      printf 'skip %s %s\n' "$name" "$lines" || exit 0
+    else
+      send page "$page" && continue
+    fi
+    [ -n "$is_over$has_next" ] || continue
     printf 'end %s 0\n' "$name" || exit 0
-    rm -f "${keep:?}/${name:?}" "${keep:?}/${name:?}.sent"
+    rm -f "${keep:?}/${name:?}"
+    [ -z "$has_next" ] || has_more=1
   done
-  [ -n "$has_more" ] || sleep 0.25 2>/dev/null || sleep 1
+  # Without a pause this would take a whole processor.
+  [ -n "$has_more" ] || sleep 0.25 2>/dev/null || sleep 1 || exit 1
 done
