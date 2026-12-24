@@ -22,12 +22,13 @@ Two parts prove the whole path:
 
 ## Before you start
 
-- [ ] The worker is deployed from current `main` (`npx wrangler deploy` in `worker/`).
+- [ ] The worker is deployed from the code you want to test: the newest `development`, or `main` before you
+      tag a release (`npx wrangler deploy` in `worker/`).
       Changes since your last deploy need it: `/links/repositories` (#10), `jobId` and
       `triggeringActor` in job messages, `job_finished` (#13), and the names and kept results of jobs (#55).
 - [ ] The GitHub App exists with the permissions in [GitHub App](github-app.md), and its
       secrets are set.
-- [ ] The desktop app is built from current `main` (`pnpm build:desktop`) and running.
+- [ ] The desktop app is built from the same commit (`pnpm build:desktop`) and running.
 - [ ] A container engine is running (Docker Desktop or OrbStack; see check H).
 
 ## Set up the sample repository
