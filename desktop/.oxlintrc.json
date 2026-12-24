@@ -2,6 +2,30 @@
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "categories": { "correctness": "error", "suspicious": "error" },
   "env": { "browser": true },
-  "rules": { "unicorn/consistent-function-scoping": "off" },
+  "rules": {
+    "unicorn/consistent-function-scoping": "off",
+    "no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          {
+            "name": "@tauri-apps/api/core",
+            "importNames": ["invoke"],
+            "message": "Import `invoke` from `src/invoke.ts` instead: it also writes errors to the app's log."
+          },
+          {
+            "name": "@tauri-apps/api",
+            "message": "Import `invoke` from `src/invoke.ts`, and anything else from its own part, such as `@tauri-apps/api/event`."
+          }
+        ]
+      }
+    ]
+  },
+  "overrides": [
+    {
+      "files": ["src/invoke.ts", "test/invoke.test.ts"],
+      "rules": { "no-restricted-imports": "off" }
+    }
+  ],
   "ignorePatterns": ["dist", "target"]
 }
