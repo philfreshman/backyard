@@ -137,10 +137,17 @@ mod tests {
 
     #[test]
     fn ignores_the_case_of_letters_outside_ascii_too() {
-        let log = transcript(vec![step("Build", Succeeded, &["PRÜFUNG", "Straße"])]);
+        let log = transcript(vec![step(
+            "Build",
+            Succeeded,
+            &["PRÜFUNG", "Straße", "İ İ Ende"],
+        )]);
 
         assert_eq!(hits(&log, "prüf"), [(0, vec![0])]);
         assert_eq!(hits(&log, "strasse"), []);
+        // The first letter takes more bytes in lower case.
+        assert_eq!(hits(&log, "i ENDE"), []);
+        assert_eq!(hits(&log, "İ ENDE"), [(0, vec![2])]);
     }
 
     #[test]

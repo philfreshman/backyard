@@ -90,6 +90,15 @@ describe("searching a log", () => {
     expect(marks()).toEqual([]);
   });
 
+  it("marks the right place after a letter that is longer in lower case", async () => {
+    log.logs.start("Odd", ["İİİ Ende"]);
+    await log.open();
+
+    await type("ENDE");
+
+    expect(marks()).toEqual(["Ende"]);
+  });
+
   it("marks text across colors", async () => {
     log.logs.start("Colors", ["sp\u001b[31mlit\u001b[0m up"]);
     // The app looks at the text without colors.
