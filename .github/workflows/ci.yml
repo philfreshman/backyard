@@ -142,7 +142,10 @@ jobs:
                   done
               # GitHub's machines have a Docker that is new enough for this.
               env: { BACKYARD_CI_ENGINE_REPORTS_SIZES: 1 }
-            - run: bun run tauri build --no-bundle
+            # Not on pull requests, as it takes almost a minute and compiles the code that clippy and the tests
+            # have compiled already.
+            - if: github.event_name == 'push'
+              run: bun run tauri build --no-bundle
 
     website:
         needs: changes
