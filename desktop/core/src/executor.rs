@@ -531,6 +531,7 @@ impl Containers for DockerContainers {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::connection::JobDetails;
     use std::process::Command;
     use std::sync::Mutex;
 
@@ -543,6 +544,7 @@ mod tests {
             labels: vec!["backyard-42".into()],
             image: None,
             jit_config: Some("jit-secret".into()),
+            details: JobDetails::default(),
         }
     }
 

@@ -12,6 +12,7 @@ import {
 const job = {
   runId: 42,
   jobId: 9001,
+  runAttempt: 1,
   repository: "octo/repo",
   triggeringActor: "octocat",
   labels: ["backyard-42"],
@@ -251,7 +252,7 @@ describe("what the worker can tell", () => {
 
     expect(await connection.next()).toEqual({
       type: "ready",
-      features: ["run_refused", "job_conclusion", "pause"],
+      features: ["run_refused", "job_conclusion", "pause", "deliveries"],
     });
   });
 });

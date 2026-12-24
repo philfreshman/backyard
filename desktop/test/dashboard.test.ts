@@ -11,9 +11,11 @@ import type {
   GuideView,
   LinkedInstallation,
   RepositoryCheck,
+  JobHistoryApi,
   UpdateApi,
 } from "../src/api";
 import { mountDashboard } from "../src/dashboard";
+import { FakeJobHistory, pastJob } from "./support/job-history";
 import { FakePullRequests } from "./support/pull-requests";
 import { FakeUpdates, offer } from "./support/updates";
 
@@ -115,13 +117,15 @@ class FakeApi extends FakePullRequests implements DesktopApi, EngineApi, GuideAp
   }
 }
 
-let api: FakeApi & UpdateApi;
+let api: FakeApi & UpdateApi & JobHistoryApi;
+let history: FakeJobHistory;
 let updates: FakeUpdates;
 let root: HTMLElement;
 
 beforeEach(() => {
   updates = new FakeUpdates();
-  api = Object.assign(new FakeApi(), updates.api);
+  history = new FakeJobHistory();
+  api = Object.assign(new FakeApi(), updates.api, history.api);
   document.body.innerHTML = "";
   root = document.createElement("div");
   document.body.append(root);
@@ -153,6 +157,19 @@ describe("dashboard", () => {
     await flush();
 
     expect(text("[data-pull-requests]")).toMatch(/Signed in as octo/);
+  });
+
+  it("has a page with the jobs of this machine, which follows them", async () => {
+    await mountDashboard(root, api);
+    expect(api.jobHistory).not.toHaveBeenCalled();
+
+    root.querySelector<HTMLElement>('[data-nav="runs"]')?.click();
+    history.report([pastJob(1)]);
+    await flush();
+
+    const page = root.querySelector<HTMLElement>('[data-page="runs"]');
+    expect(page?.hidden).toBe(false);
+    expect(page?.querySelectorAll("tbody tr")).toHaveLength(1);
   });
 
   it("points to an update that needs the user, and to why no new runs come", async () => {

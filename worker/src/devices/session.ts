@@ -6,6 +6,7 @@ import type { Env } from "../index";
 import { ActiveJobs, type TrackedJob } from "../jobs/active-jobs";
 import { verifyDeviceSignature } from "../links/device-key";
 import { RunApprovals } from "./approvals";
+import { type EntryLimits, ExpiringEntries } from "./expiring-entries";
 import {
   AUTH_TIMEOUT_MS,
   CloseCode,
@@ -13,7 +14,9 @@ import {
   FEATURES,
   type JobFinishedMessage,
   type JobMessage,
+  type JobResult,
   type JobStatusMessage,
+  type KeptMessage,
   OFFLINE_AFTER_MS,
   PAUSE_LEASE_MS,
   type PauseMessage,
@@ -22,6 +25,11 @@ import {
   type RunRefusal,
   type WorkerMessage,
 } from "./protocol";
+
+/** How long news waits for a device that is offline. */
+export const DELIVERY_TTL_MS = 7 * 24 * 60 * 60_000;
+export const MAX_DELIVERIES = 100;
+const DELIVERY_LIMITS: EntryLimits = { ttlMs: DELIVERY_TTL_MS, max: MAX_DELIVERIES };
 
 /** Per-socket state, kept as the WebSocket attachment so it survives hibernation. */
 interface Connection {
@@ -47,6 +55,18 @@ interface Connection {
 export class DeviceSession extends DurableObject<Env> {
   private readonly approvals = new RunApprovals(this.ctx.storage);
   private readonly jobs = new ActiveJobs(this.ctx.storage);
+  /** Jobs the device was given and whose result GitHub hasn't sent yet, even if it is done. */
+  private readonly awaitedResults = new ExpiringEntries<true>(
+    this.ctx.storage,
+    "awaited-result:",
+    DELIVERY_LIMITS,
+  );
+  /** News the device hasn't confirmed yet. */
+  private readonly deliveries = new ExpiringEntries<KeptMessage>(
+    this.ctx.storage,
+    "delivery:",
+    DELIVERY_LIMITS,
+  );
 
   override async fetch(request: Request): Promise<Response> {
     const deviceId = new URL(request.url).searchParams.get("device") ?? "";
@@ -87,12 +107,15 @@ export class DeviceSession extends DurableObject<Env> {
       send(socket, { type: "ready", features: FEATURES });
       await this.checkJobs();
       await this.scheduleCheck();
+      // Last, because it fails if the socket closed meanwhile.
+      await this.sendDeliveries(socket);
       return;
     }
 
     socket.serializeAttachment({ ...connection, lastSeen: Date.now() });
     if (message.type === "ping") send(socket, { type: "pong" });
     if (message.type === "job_finished") await this.jobFinished(message);
+    if (message.type === "received") await this.forgetDelivery(message.delivery);
     if (message.type === "pause") await this.pause(socket, message);
     if (message.type === "resume") setPause(socket, {});
   }
@@ -150,6 +173,7 @@ export class DeviceSession extends DurableObject<Env> {
   /** Remembers a job the device was given, so it can be re-run on GitHub if the device fails. */
   async trackJob(job: TrackedJob): Promise<void> {
     await this.jobs.track(job);
+    await this.awaitedResults.put(String(job.jobId), true);
     await this.approvals.reopen(job.runId);
     await this.scheduleCheck();
   }
@@ -157,14 +181,42 @@ export class DeviceSession extends DurableObject<Env> {
   /** Stops tracking a job the device never received. */
   async untrackJob(jobId: number): Promise<void> {
     await this.jobs.forget(jobId);
+    await this.awaitedResults.delete(String(jobId));
     await this.scheduleCheck();
   }
 
-  /** Records a job's progress and forwards it to the device. Returns false if it is offline. */
+  /**
+   * Records a job's progress and forwards it to the device. Returns false if it is offline: then
+   * it gets the result of a job once it is back.
+   */
   async jobStatusChanged(status: JobStatusMessage): Promise<boolean> {
     await this.jobs.update(status);
+    const delivery = await this.keepResult(status);
     await this.scheduleCheck();
-    return this.sendToDevice({ type: "job_status", ...status });
+    return this.sendToDevice({ type: "job_status", ...status, ...(delivery ? { delivery } : {}) });
+  }
+
+  /**
+   * Keeps how a job of this device ended until the device confirms it. Also while it is online,
+   * because a connection can be dead for a minute before anyone notices. Returns the delivery's ID.
+   */
+  private async keepResult(status: JobStatusMessage): Promise<string | undefined> {
+    if (status.action !== "completed") return undefined;
+    if (!(await this.awaitedResults.delete(String(status.jobId)))) return undefined;
+    const delivery = `job:${status.jobId}`;
+    await this.deliveries.put(delivery, { type: "job_status", ...resultOf(status) });
+    return delivery;
+  }
+
+  private async sendDeliveries(socket: WebSocket): Promise<void> {
+    for (const [delivery, message] of await this.deliveries.list()) {
+      send(socket, { ...message, delivery });
+    }
+  }
+
+  private async forgetDelivery(delivery: string): Promise<void> {
+    await this.deliveries.delete(delivery);
+    await this.scheduleCheck();
   }
 
   /** Stops new runs for the device, and tells it how many approved ones may still send jobs. */
@@ -250,16 +302,39 @@ export class DeviceSession extends DurableObject<Env> {
     }
   }
 
-  /** Schedules the alarm for the next socket deadline, job check or approval expiry. */
+  /** Schedules the alarm for the next socket deadline, job check or expiry of what is stored. */
   private async scheduleCheck(): Promise<void> {
     const nextApprovalExpiry = await this.approvals.sweep();
+    const nextResultExpiry = await this.awaitedResults.sweep();
+    const nextDeliveryExpiry = await this.deliveries.sweep();
     const nextJobCheck = await this.jobs.nextCheck();
     const deadlines = this.ctx.getWebSockets().map((socket) => deadline(attachment(socket)));
-    for (const at of [nextApprovalExpiry, nextJobCheck]) if (at !== undefined) deadlines.push(at);
+    for (const at of [nextApprovalExpiry, nextResultExpiry, nextDeliveryExpiry, nextJobCheck]) {
+      if (at !== undefined) deadlines.push(at);
+    }
     if (deadlines.length === 0) await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(Math.min(...deadlines));
   }
 }
+
+/** The part of a completed job's status that is worth keeping. */
+const resultOf = ({
+  runId,
+  jobId,
+  runAttempt,
+  action,
+  conclusion,
+  startedAt,
+  completedAt,
+}: JobStatusMessage): JobResult => ({
+  runId,
+  jobId,
+  runAttempt,
+  action,
+  ...(conclusion === undefined ? {} : { conclusion }),
+  ...(startedAt === undefined ? {} : { startedAt }),
+  ...(completedAt === undefined ? {} : { completedAt }),
+});
 
 const attachment = (socket: WebSocket) => socket.deserializeAttachment() as Connection;
 
