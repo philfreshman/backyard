@@ -241,6 +241,10 @@ async fn run_real_job(name: &str, steps: &serde_json::Value, logs: &Arc<JobLogs>
     sent
 }
 
+/// If the lines only came when the step ends, the first one would be five seconds old by then. A busy
+/// machine can take more than three.
+const LONGEST_DELAY_MS: u64 = 4_000;
+
 /// Needs an engine and the internet. Run it when the runner changed, and set
 /// `BACKYARD_CI_RECORD=1` to renew `recorded.frames`:
 /// `cargo test -p backyard-core --test job_log -- --ignored --exact the_real_runner`
@@ -258,7 +262,7 @@ async fn the_real_runner() {
 
     println!("lines came after {delays:?} ms");
     assert_eq!(delays.len(), 5);
-    assert!(delays.iter().all(|delay| *delay < 3_000), "{delays:?}");
+    assert!(delays.iter().all(|delay| *delay < LONGEST_DELAY_MS), "{delays:?}");
     check_finished_job(&logs);
     assert!(!view(&logs, None).is_incomplete);
     check_secret_is_hidden(&logs, &sent);
