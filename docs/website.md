@@ -38,8 +38,8 @@ Once the first normal release, such as `v0.1.0`, is on
    [releases have them again](releasing-app.md#windows-and-linux-are-on-hold). Otherwise
    step 4 stops at the first link without a file. The website's test expects all five files and reads
    their names from `release.yml`, so change it and the comment with the names there as well.
-3. Set `FIRST_RELEASE_IS_OUT` to `true` in [`website/first-release.ts`](../website/first-release.ts) and
-   merge that to `main`.
+3. Set `FIRST_RELEASE_IS_OUT` to `true` in [`website/first-release.ts`](../website/first-release.ts), and
+   bring all this to `main` [without a release](releasing-app.md#change-main-between-releases).
 4. [Publish the page](#put-it-online) again. That stops if one of the download links doesn't work.
 
 This is needed only once. The links have no version in them, so later releases need no change here.
@@ -55,8 +55,10 @@ to deploy.
 
 Then, each time the page should change:
 
-1. Open **Actions › Website › Run workflow**, keep the branch `main` and start it. Or run
-   `gh workflow run website.yml`.
+1. The page is published from `main`, so a change is there after the next release, or
+   [sooner if it can't wait](releasing-app.md#change-main-between-releases). Open **Actions › Website › Run
+   workflow**, choose the branch `main` and start it. Or run `gh workflow run website.yml --ref main`. GitHub
+   suggests `development`, but a run there publishes nothing.
 2. When it is done, the run shows the address. Without a domain of your own it is
    `https://philfreshman.github.io/backyard/`.
 
