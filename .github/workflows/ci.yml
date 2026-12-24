@@ -83,15 +83,20 @@ jobs:
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - run: pnpm test
       # A step here rather than a job of its own, so that it blocks a merge and uses what `pnpm test`
-      # built. It runs every ignored test except those named here, so a new one needs no change here.
-      # Left out: one needs a password store, one only measures, and one can fail on a busy machine.
+      # built. It runs every ignored test except two, so a new one needs no change here. Left out are a
+      # test that needs a password store, and one that only measures.
       - name: Test with a real container engine
         timeout-minutes: 10
-        run: >
-          cargo test --workspace --tests -- --ignored
-          --skip keychain
-          --skip how_long_a_very_long_log_takes
-          --skip a_huge_step_of_the_real_runner_is_saved
+        # With `bash` named here, the step also fails when `cargo test` does and not only `tee`.
+        shell: bash
+        run: |
+          cargo test --workspace --tests -- --ignored \
+            --skip keychain::tests::keeps_replaces_and_forgets_a_secret \
+            --skip how_long_a_very_long_log_takes | tee "$RUNNER_TEMP/engine-tests.txt"
+          # `cargo test` is content with no tests at all.
+          for name in the_real_runner a_huge_step_of_the_real_runner_is_saved; do
+            grep -q "^test $name ... ok" "$RUNNER_TEMP/engine-tests.txt" || { echo "::error::$name didn't run"; exit 1; }
+          done
         # GitHub's machines have a Docker that is new enough for this.
         env: { BACKYARD_CI_ENGINE_REPORTS_SIZES: 1 }
       - run: pnpm tauri build --no-bundle
