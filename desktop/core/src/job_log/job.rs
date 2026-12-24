@@ -38,6 +38,11 @@ impl JobLog {
         &self.steps
     }
 
+    /// Whether the container was gone before all lines had arrived.
+    pub fn may_lack_lines(&self) -> bool {
+        self.steps.iter().any(StepLog::may_lack_lines)
+    }
+
     pub fn add_trace(&mut self, bytes: &[u8]) {
         for event in self.trace.push(bytes) {
             self.on_event(event);
@@ -51,6 +56,7 @@ impl JobLog {
             return self.add_job_page(bytes);
         }
         if let Some(step) = self.step_of_page(name) {
+            step.go_to_page(number_of_page(name));
             step.add_page(bytes);
             self.keep_within_limit();
         }
@@ -62,6 +68,7 @@ impl JobLog {
             self.job_page = LineSplitter::default();
             self.spare.skip(lines);
         } else if let Some(step) = self.step_of_page(name) {
+            step.go_to_page(number_of_page(name));
             step.skip_page(lines);
         }
     }
@@ -275,6 +282,14 @@ impl JobLog {
             step.drop_oldest_bytes(surplus);
         }
     }
+}
+
+/// A name that the runner doesn't give counts as the first page.
+fn number_of_page(name: &str) -> u32 {
+    let number = name
+        .strip_suffix(".log")
+        .and_then(|name| name.rsplit('_').next());
+    number.and_then(|number| number.parse().ok()).unwrap_or(1)
 }
 
 /// `<timeline>_<record>_<number>.log`

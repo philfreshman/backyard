@@ -26,7 +26,7 @@ starts doesn't count as that, so it would go to GitHub.
 - **Copy this step** copies all lines of the step you see. **Export all steps** saves the whole job as a text file where
   you want it. Both give plain text without color codes, and say so where lines are missing.
 
-A log with 200,000 lines (26 MB) takes about 90 ms to search in the app, on a Mac with Apple Silicon. An ignored test
+A log with 200,000 lines (22 MB) takes about 80 ms to search in the app, on a Mac with Apple Silicon. An ignored test
 measures it:
 
 ```sh
@@ -47,8 +47,9 @@ or not the window is open. Nothing waits for it. The logs stay on your machine
   whose log is gone has no **Log** button. If the history can't be read, the logs of the jobs in it are deleted as well.
 - **Delete all saved logs** in the settings asks first. It doesn't touch the logs of running jobs.
 - **What is missing is said.** If a step printed more than the app keeps, the page says how many lines are missing at the
-  start. If the app quit during the job or lost touch with its container, it saves what it has, and the page says
-  that the log isn't complete. If the app crashes or the power fails, the logs of the running jobs are lost.
+  start. If the app quit during the job or lost touch with its container, or if a page of the log never came, it saves
+  what it has, and the page says that lines can be missing. Where the app knows the place, the log has a line
+  "Lines are missing here". The numbers after it are too low, since nobody knows how many are missing. If the app crashes or the power fails, the logs of the running jobs are lost.
 - **A damaged file** can't break anything: the page says that the log can't be read, and **Open on GitHub** is there.
 
 Each log is one file, `logs/<job ID>.json` in the app's data folder. It is written under another name first
@@ -97,8 +98,10 @@ the lines out of it, and drops the rest at once.
 - The runner doesn't know about the script and never waits for it. If the script can't start or fails, the app
   writes that to its log, without any line of the job, and the job goes on.
 - A step can print faster than the script sends. Then the script leaves out whole pages and sends only how many lines
-  they have, since the app wouldn't keep them anyway. So the newest lines still come, with their right numbers. Only
-  if the container ends within the second in which such a step does, its very last lines can be missing.
+  they have, since the app wouldn't keep them anyway. So the newest lines still come, with their right numbers. Two
+  things can still go wrong with such a step: the container ends within the same second, or the script misses a page that
+  the runner has deleted again already. Then lines are missing, often the last ones. The app notices it by the number and the
+  size of the pages, and marks the place.
 - Once the container has ended, the app waits at most two seconds for the last lines.
 - What is kept of a log is limited: 8 KB per line, 20,000 lines or 8 MB per step, and 24 MB per job. The oldest lines
   go first. While the job runs, up to 8 MB of the job's own page can come on top, for steps whose page was missed.
@@ -109,7 +112,7 @@ and can add a step or end one. It can't reach the log of another job, and the wi
 
 ## In the code
 
-`desktop/core/src/job_log`: `follow.rs` and `follow.sh` get the files, `frames.rs` is how they are sent, `trace.rs`
+`desktop/core/src/job_log`: `follow.rs` and `follow.sh` get the files, `frames.rs` is how they are sent, `page_progress.rs` notices missing pages, `trace.rs`
 and `lines.rs` read them, `job.rs` and `step.rs` put them together, and `store.rs` keeps the logs of running jobs.
 
 `desktop/core/src/log_archive`: a `Transcript` (`transcript.rs`) is a whole log, wherever it comes from. `search.rs` and

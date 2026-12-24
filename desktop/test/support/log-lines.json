@@ -23,6 +23,8 @@
   { "line": "\u001b]0;title\u0007shown\u001b[2K", "plain": "shown" },
   { "line": "\u001b]8;;https://example.com\u001b\\link\u001b]8;;\u001b\\", "plain": "link" },
   { "line": "bell\u0007 back\bspace \u007fdelete", "plain": "bell backspace delete" },
+  { "line": "safe \u202etxt.exe\u202c \u2067a\u2069", "plain": "safe txt.exe a" },
+  { "line": "a \u009b31mcommand", "plain": "a 31mcommand" },
   { "line": "Prüfung ✓ 🎉", "plain": "Prüfung ✓ 🎉" },
   { "line": "cut off \u001b[3", "plain": "cut off " },
   { "line": "<b>&amp;</b>", "plain": "<b>&amp;</b>" }

@@ -6,6 +6,7 @@
 
 use super::kept_lines::KeptLines;
 use super::lines::LineSplitter;
+use super::page_progress::PageProgress;
 use super::trace::parse_time;
 use super::{LogLine, StepState};
 use std::collections::VecDeque;
@@ -20,6 +21,9 @@ const COMPARED_BYTES: usize = 1024;
 
 /// What a line takes besides its text. It counts, or empty lines would cost nothing.
 const LINE_BYTES: usize = std::mem::size_of::<LogLine>();
+
+/// Stands where lines are missing whose number nobody knows.
+const GAP: &str = "[Lines are missing here. The numbers after this line are too low.]";
 
 pub struct StepLog {
     pub(super) record: Option<String>,
@@ -37,6 +41,8 @@ pub struct StepLog {
     source: Source,
     /// Whether everything of the pages so far has arrived.
     pages_ended: bool,
+    progress: PageProgress,
+    may_lack_lines: bool,
 }
 
 /// Where the lines come from.
@@ -63,6 +69,8 @@ impl StepLog {
             awaited: VecDeque::new(),
             source: Source::Trace,
             pages_ended: false,
+            progress: PageProgress::default(),
+            may_lack_lines: false,
         }
     }
 
@@ -119,18 +127,47 @@ impl StepLog {
         }
     }
 
+    /// Whether lines may be missing that the app didn't let go of itself.
+    pub(super) fn may_lack_lines(&self) -> bool {
+        self.may_lack_lines
+    }
+
+    /// What comes next is from this page. The runner counts the pages of a step from 1.
+    pub(super) fn go_to_page(&mut self, number: u32) {
+        if self.progress.go_to(number) {
+            self.use_pages();
+            self.newest.clear();
+            self.awaited.clear();
+            self.mark_gap();
+        }
+    }
+
+    fn mark_gap(&mut self) {
+        self.may_lack_lines = true;
+        // Half a line may be left, and even its time can be cut.
+        self.page = LineSplitter::default();
+        self.lines.add(LogLine {
+            at: None,
+            text: GAP.into(),
+        });
+    }
+
     pub(super) fn add_page(&mut self, bytes: &[u8]) {
         self.use_pages();
+        let mut messages = 0;
         for line in self.page.push(bytes) {
             let line = page_line(line);
+            messages += usize::from(line.at.is_some());
             self.match_with_trace(&line.text);
             self.lines.add(line);
         }
+        self.progress.add(bytes.len(), messages);
     }
 
     /// The next lines of its pages won't come, since many more follow.
     pub(super) fn skip_page(&mut self, lines: u32) {
         self.use_pages();
+        self.progress.skip();
         self.page = LineSplitter::default();
         self.lines.skip(lines);
         // They may be among the skipped ones.
@@ -151,6 +188,7 @@ impl StepLog {
     pub(super) fn end_page(&mut self) {
         self.finish_line();
         self.pages_ended = true;
+        self.progress.end();
         self.drop_trace_if_complete();
     }
 
@@ -180,11 +218,15 @@ impl StepLog {
 
     /// Nothing more will come, so what no page had is part of the log.
     pub(super) fn settle(&mut self) {
-        if self.newest.is_empty() {
+        if self.progress.is_cut() {
+            self.mark_gap();
+        } else if self.newest.is_empty() {
             self.finish_line();
         }
         // Otherwise the page broke off in a line that the trace has as a whole.
         self.awaited = VecDeque::new();
+        // The trace has only the first line of a message, and leaves some out if there are many.
+        self.may_lack_lines |= !self.newest.is_empty();
         for line in std::mem::take(&mut self.newest) {
             self.lines.add(line);
         }
