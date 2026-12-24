@@ -119,7 +119,7 @@ export interface RunRefusal {
   runId: number;
   runAttempt: number;
   repository: string;
-  /** The name of the workflow's file. Missing for a run that someone else started. */
+  /** The name of the workflow's file. Missing for a run that someone else started, or from a fork. */
   workflowFile?: string;
   /** Says nothing about who started the run. */
   reason: PickReason | MoveReason;

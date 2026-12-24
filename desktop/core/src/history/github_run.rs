@@ -12,7 +12,7 @@ pub struct GithubRun {
     pub run_id: u64,
     pub run_attempt: Option<u32>,
     pub repository: String,
-    /// Missing if someone else started the run.
+    /// Missing if someone else started the run, or it is from a fork.
     pub workflow_file: Option<String>,
     /// One of the reasons in docs/pick.md, or one that a newer worker knows.
     pub reason: String,

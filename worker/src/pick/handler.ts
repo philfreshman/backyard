@@ -94,9 +94,13 @@ const refusalOf = (
   runId: id,
   runAttempt: attempt,
   repository,
-  ...(workflowFile && !isSomeoneElses(why.reason) ? { workflowFile } : {}),
+  ...(workflowFile && isFromOwner(why.reason) ? { workflowFile } : {}),
   ...why,
 });
+
+/** Whoever opened a pull request from a fork may have named the workflow's file. */
+const isFromOwner = (reason: RunRefusal["reason"]) =>
+  !isSomeoneElses(reason) && reason !== "fork_pull_request";
 
 /** Looks behind a re-run by the App, which only moves a run to GitHub. */
 async function realReason(
