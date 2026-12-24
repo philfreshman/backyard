@@ -9,8 +9,8 @@ That repository holds only copies. Change the files here, never there.
 1. Merge the change to `development`, then build and test there:
 
    ```sh
-   pnpm build:action
-   pnpm --filter @backyard-ci/pick-runner test
+   bun run build:action
+   bun run --cwd action test
    ```
 
 2. Copy `action.yml`, `README.md`, `LICENSE` and `dist/` from `action/` to the root of a

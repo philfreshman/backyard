@@ -24,8 +24,8 @@ release only the Mac app". That restores the jobs, the published files, their up
 
    ```sh
    git switch main && git pull
-   pnpm install
-   pnpm test:mac-installers
+   bun install
+   bun run test:mac-installers
    ```
 
 3. Before the first release in which the app can [ask Claude](claude-proposals.md): ask Anthropic whether an
@@ -93,7 +93,7 @@ git tag -d v0.1.0
 From then on, a run that built the old commit refuses to publish, even when it is still busy or you
 re-run it.
 
-`pnpm test:mac-installers` builds both installers and their updates on your own Mac without signing
+`bun run test:mac-installers` builds both installers and their updates on your own Mac without signing
 them. It isn't part of CI, because GitHub often has no Mac free. Run it before a release, and after a
 change to the app's Rust code, the Tauri settings or `release.yml`. If Rust can't build for one of the
 processors yet, it tells you what to run. The files stay in `desktop/target`; nothing is installed.
@@ -110,7 +110,7 @@ compares with known checksums. It says what to do after an update of Tauri. Taur
 with the program that packs the Windows installer. Two things have no fixed version: the libraries inside
 the AppImage come from Ubuntu when it is built, and WebView2 comes from Microsoft when it is installed.
 
-Both `pnpm test:mac-installers` and the release workflow run `desktop/scripts/check-mac-installer.sh`, which opens
+Both `bun run test:mac-installers` and the release workflow run `desktop/scripts/check-mac-installer.sh`, which opens
 the installer or the update and checks that the app is for the right processor and opens
 `backyard-ci://` links. For a release it also requires the signature and Apple's approval (called
 notarization), because Tauri only prints a warning when it skips them.
@@ -223,7 +223,7 @@ app doesn't look for updates and releases work without them.
    long random one from your password manager. Don't leave it empty: the release check wants both.
 
    ```sh
-   pnpm tauri signer generate -w ~/backyard-update.key
+   bun run tauri signer generate -w ~/backyard-update.key
    ```
 
 2. Store the **contents of `~/backyard-update.key` and the password** in your password manager now, and
@@ -240,7 +240,7 @@ app doesn't look for updates and releases work without them.
    `desktop/src-tauri/tauri.conf.json`, and merge that to `development`. The public key is no secret.
 5. Delete the private key from the disk: `rm ~/backyard-update.key`.
 6. Deploy the worker from the current `main`, so that it can hold back new runs while an app updates:
-   `pnpm --filter @backyard-ci/worker exec wrangler deploy`. With an older worker, updates work too, but
+   `bun run --cwd worker wrangler deploy`. With an older worker, updates work too, but
    the app [waits longer](updates.md#with-an-older-server).
 7. Release a version. It is the first one that can update itself. People who have an older one download
    it by hand once.

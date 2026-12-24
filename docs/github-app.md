@@ -44,11 +44,11 @@ the installer's numeric GitHub user ID, which becomes the owner of the linked re
 
 ## Register the App
 
-1. Deploy the worker once (`pnpm --filter @backyard-ci/worker exec wrangler deploy`) to get its
+1. Deploy the worker once (`bun run --cwd worker wrangler deploy`) to get its
    URL, then print the settings for it:
 
    ```sh
-   pnpm --filter @backyard-ci/worker app-manifest https://backyard-ci.<account>.workers.dev
+   bun run --cwd worker app-manifest https://backyard-ci.<account>.workers.dev
    ```
 
 2. On GitHub go to **Settings → Developer settings → GitHub Apps → New GitHub App** and fill in
@@ -121,7 +121,7 @@ Then:
 4. To try it before you change the code, start the app with the client ID in the environment:
 
    ```sh
-   BACKYARD_CI_PULL_REQUEST_CLIENT_ID=<client-id> pnpm --filter @backyard-ci/desktop tauri dev
+   BACKYARD_CI_PULL_REQUEST_CLIENT_ID=<client-id> bun run --cwd desktop tauri dev
    ```
 
 To switch the feature off again, make the client ID empty and release the app.

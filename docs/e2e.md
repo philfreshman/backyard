@@ -28,7 +28,7 @@ Two parts prove the whole path:
       `triggeringActor` in job messages, `job_finished` (#13), and the names and kept results of jobs (#55).
 - [ ] The GitHub App exists with the permissions in [GitHub App](github-app.md), and its
       secrets are set.
-- [ ] The desktop app is built from the same commit (`pnpm build:desktop`) and running.
+- [ ] The desktop app is built from the same commit (`bun run build:desktop`) and running.
 - [ ] A container engine is running (Docker Desktop or OrbStack; see check H).
 
 ## Set up the sample repository
@@ -187,7 +187,7 @@ The tests use the runner's worker without GitHub, so check once that a real job 
 
 ## K. Notifications (#60)
 
-Needs the bundled app (`pnpm build:desktop`), which macOS has never asked about notifications. Close the window
+Needs the bundled app (`bun run build:desktop`), which macOS has never asked about notifications. Close the window
 before each run.
 
 1. Push a commit that breaks `test/sum.test.js`.
