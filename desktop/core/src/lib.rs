@@ -21,6 +21,7 @@ pub mod linking;
 pub mod links;
 pub mod messages;
 pub mod pull_request;
+pub mod redact;
 pub mod runner;
 pub mod runner_version;
 pub mod runs;
