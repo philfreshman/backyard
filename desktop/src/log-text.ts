@@ -44,7 +44,7 @@ export function readLine(line: string): ReadLine {
   return { kind, pieces: label ? [{ text: label, style: "bold" }, ...pieces] : pieces };
 }
 
-const [BELL, ESCAPE, DELETE] = [7, 27, 127].map((code) => String.fromCharCode(code));
+const [BELL, ESCAPE] = [7, 27].map((code) => String.fromCharCode(code));
 
 /** What a terminal does something with: colors, or else one of the commands that are left out. */
 const ESCAPES = new RegExp(
@@ -57,12 +57,23 @@ const ESCAPES = new RegExp(
   "g",
 );
 
+/** Characters that don't show, but turn the text after them around. The letters could then read as
+ * something else than what was printed. */
+const isTurn = (character: string): boolean =>
+  (character >= "\u202a" && character <= "\u202e") ||
+  (character >= "\u2066" && character <= "\u2069");
+
+const [DELETE, LAST_CONTROL] = ["\u007f", "\u009f"];
+
 /** All but the tab. */
 const isControl = (character: string): boolean =>
-  (character < " " && character !== "\t") || character === DELETE;
+  (character < " " && character !== "\t") || (character >= DELETE && character <= LAST_CONTROL);
 
-const withoutControls = (text: string): string =>
-  [...text].filter((character) => !isControl(character)).join("");
+export const withoutControls = (text: string): string =>
+  [...text].filter((character) => !isControl(character) && !isTurn(character)).join("");
+
+/** Each piece is an element of the page, and a line can have a color for each letter. */
+const MAX_PIECES = 200;
 
 function readPieces(line: string): LinePiece[] {
   const text = lastState(line);
@@ -70,7 +81,11 @@ function readPieces(line: string): LinePiece[] {
   const style = new Style();
   const add = (raw: string) => {
     const shown = withoutControls(raw);
-    if (shown) pieces.push({ text: shown, style: style.toString() });
+    if (!shown) return;
+    const last = pieces.at(-1);
+    const name = style.toString();
+    if (last && (last.style === name || pieces.length === MAX_PIECES)) last.text += shown;
+    else pieces.push({ text: shown, style: name });
   };
   let read = 0;
   for (const escape of text.matchAll(ESCAPES)) {

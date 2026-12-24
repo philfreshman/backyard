@@ -6,7 +6,7 @@ use super::step::{page_line, StepLog};
 use super::trace::{StepReport, TraceEvent, TraceReader};
 use super::{LogLine, StepState, MAX_STEPS};
 
-/// How much text of a job stays in memory. The oldest lines of the longest step go first.
+/// How much of a job's log stays in memory. The oldest lines of the longest step go first.
 const MAX_JOB_BYTES: usize = 24 * 1024 * 1024;
 
 /// GitHub's names for the two steps that the runner adds. The trace doesn't have them.
@@ -42,6 +42,7 @@ impl JobLog {
         for event in self.trace.push(bytes) {
             self.on_event(event);
         }
+        self.keep_within_limit();
     }
 
     /// Takes in a piece of a page file. `name` is the name of the file.
@@ -52,6 +53,16 @@ impl JobLog {
         if let Some(step) = self.step_of_page(name) {
             step.add_page(bytes);
             self.keep_within_limit();
+        }
+    }
+
+    /// This many lines of a page file are left out.
+    pub fn skip_page(&mut self, name: &str, lines: u32) {
+        if self.job.is_some() && record_of_page(name) == self.job.as_deref() {
+            self.job_page = LineSplitter::default();
+            self.spare.skip(lines);
+        } else if let Some(step) = self.step_of_page(name) {
+            step.skip_page(lines);
         }
     }
 
@@ -86,14 +97,18 @@ impl JobLog {
             self.spare.add(line);
         }
         self.fill_steps_without_page(written_until);
-        self.keep_within_limit();
     }
 
     /// Gives a step without a page the lines from its time. The job's pages must be written
     /// beyond that time, or some of its lines are still to come.
     fn fill_steps_without_page(&mut self, written_until: u64) {
-        let is_missing = |step: &&mut StepLog| step.may_lack_page();
-        for step in self.steps.iter_mut().filter(is_missing) {
+        for position in 0..self.steps.len() {
+            let Some(step) = self.steps.get_mut(position) else {
+                return;
+            };
+            if !step.may_lack_page() {
+                continue;
+            }
             let (Some(from), Some(until)) = (step.started_at, step.ended_at) else {
                 continue;
             };
@@ -106,6 +121,8 @@ impl JobLog {
             let lines = from_begin.take_while(|line| !is_past(line));
             if lines.clone().next().is_some() {
                 step.add_from_job_page(lines);
+                // Made-up steps can claim the same time, and each gets a copy of the lines.
+                self.keep_within_limit();
             }
         }
     }
@@ -251,12 +268,9 @@ impl JobLog {
     }
 
     fn keep_within_limit(&mut self) {
-        let bytes: usize = self.steps.iter().map(|step| step.lines().bytes()).sum();
+        let bytes: usize = self.steps.iter().map(StepLog::bytes).sum();
         let surplus = bytes.saturating_sub(MAX_JOB_BYTES);
-        let longest = self
-            .steps
-            .iter_mut()
-            .max_by_key(|step| step.lines().bytes());
+        let longest = self.steps.iter_mut().max_by_key(|step| step.bytes());
         if let Some(step) = longest.filter(|_| surplus > 0) {
             step.drop_oldest_bytes(surplus);
         }
@@ -591,6 +605,52 @@ mod tests {
             let newest = step.lines().iter().last().unwrap();
             assert!(newest.text.starts_with("1199 "));
         }
+    }
+
+    #[test]
+    fn made_up_steps_cannot_fill_the_memory_through_the_trace_or_with_empty_lines() {
+        let names: Vec<_> = (0..200).map(|n| n.to_string()).collect();
+        let steps: Vec<_> = names.iter().map(|n| (n.as_str(), n.as_str())).collect();
+        let line = "x".repeat(7 * 1024);
+        let mut runner = Runner::with_steps(&steps);
+        for name in &names {
+            runner.starts(name);
+            for _ in 0..100 {
+                runner.prints(&line);
+            }
+            runner.ends("Succeeded");
+            let empty = "\n".repeat(20_000);
+            runner
+                .log
+                .add_page(&format!("t_{name}_1.log"), empty.as_bytes());
+        }
+
+        let used = |step: &StepLog| {
+            let lines = step.lines().iter().chain(step.newest());
+            lines
+                .map(|line| line.text.len() + size_of::<LogLine>())
+                .sum::<usize>()
+        };
+        let bytes: usize = runner.log.steps().iter().map(used).sum();
+        assert!(bytes <= MAX_JOB_BYTES, "{bytes}");
+    }
+
+    #[test]
+    fn steps_that_claim_the_same_time_cannot_fill_the_memory_from_the_page_of_the_job() {
+        let names: Vec<_> = (0..20).map(|n| n.to_string()).collect();
+        let steps: Vec<_> = names.iter().map(|n| (n.as_str(), n.as_str())).collect();
+        let mut runner = Runner::with_steps(&steps);
+        for name in &names {
+            runner.starts(name);
+            runner.ran(name, 100, 110);
+        }
+        let line = "x".repeat(7 * 1024);
+        runner.job_page(&vec![(105, line.as_str()); 1000]);
+
+        runner.job_page(&[(120, "next")]);
+
+        let bytes: usize = runner.log.steps().iter().map(StepLog::bytes).sum();
+        assert!(bytes <= MAX_JOB_BYTES, "{bytes}");
     }
 
     #[test]

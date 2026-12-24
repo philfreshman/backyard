@@ -183,6 +183,14 @@ describe("the way to a log", () => {
 });
 
 describe("the steps", () => {
+  it("can't turn the text around them with their names", async () => {
+    logs.start("Build \u202etset").state = "failed";
+    await openLog();
+
+    expect(steps()).toEqual([expect.stringMatching(/^Build tset Failed/)]);
+    expect(text(root.querySelector('.job-log-pane [role="status"]'))).toBe("Build tset · Failed");
+  });
+
   it("have their states and times", async () => {
     Object.assign(logs.start("Build"), { state: "failed", endedAt: Date.now() + 65_000 });
     Object.assign(logs.start("Skip"), { state: "skipped", endedAt: Date.now() });
@@ -263,6 +271,38 @@ describe("the lines", () => {
     await vi.advanceTimersByTimeAsync(0);
 
     expect(lines()).toEqual(["of build"]);
+  });
+
+  it("of another job don't come in late", async () => {
+    history.history.jobs = [pastJob(JOB), pastJob(7)];
+    logs.jobIds = [JOB, 7];
+    history.report(history.history.jobs);
+    await vi.advanceTimersByTimeAsync(0);
+    const offers = [...root.querySelectorAll<HTMLElement>("tbody button")].filter(
+      (b) => text(b) === "Log" && isVisible(b),
+    );
+    logs.start("Of the first", ["first"]);
+    let arrive = () => {};
+    const slow = new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    const answer = logs.api.jobLog.getMockImplementation() as typeof logs.api.jobLog;
+    logs.api.jobLog.mockImplementationOnce(async (...args) => {
+      const log = await answer(...args);
+      await slow;
+      return log;
+    });
+    offers[0]?.click();
+    await click("All runs");
+    offers[1]?.click();
+    logs.steps = [];
+    logs.start("Of the second", ["second"]);
+
+    arrive();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(lines()).not.toContain("first");
+    await poll();
+    expect(lines()).toEqual(["second"]);
   });
 
   it("of a step without any say why", async () => {

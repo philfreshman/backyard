@@ -135,6 +135,7 @@ impl JobLogs {
             match frame {
                 Frame::Trace(bytes) => job.log.add_trace(bytes),
                 Frame::Page(name, bytes) => job.log.add_page(name, bytes),
+                Frame::PageSkipped(name, lines) => job.log.skip_page(name, *lines),
                 Frame::PageEnd(name) => job.log.end_page(name),
             }
         }
