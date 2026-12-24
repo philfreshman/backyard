@@ -211,3 +211,63 @@ describe.skipIf(process.platform === "win32")("the hook before a push", () => {
     });
   });
 });
+
+describe("switching the hooks on with pnpm install", () => {
+  const switchOn = (cwd = repository) => run(process.execPath, [join(HOOKS, "switch-on.mjs")], cwd);
+  const hooksPath = () => git(repository, "config", "--default", "", "core.hooksPath");
+
+  it("makes git use the hooks folder, however often it runs", () => {
+    expect(switchOn()).toEqual({ ok: true, output: "" });
+    expect(switchOn()).toEqual({ ok: true, output: "" });
+
+    expect(hooksPath()).toBe(".githooks");
+  });
+
+  it("switches them on for the whole clone from a worktree", () => {
+    const worktree = join(folder, "worktree");
+    git(repository, "worktree", "add", "--quiet", worktree);
+
+    expect(switchOn(worktree).ok).toBe(true);
+
+    expect(hooksPath()).toBe(".githooks");
+  });
+
+  it("leaves a hooks folder alone that somebody already chose", () => {
+    git(repository, "config", "core.hooksPath", "/my/hooks");
+
+    const { ok, output } = switchOn();
+
+    expect(ok).toBe(true);
+    expect(output).toContain("your own git hooks");
+    expect(hooksPath()).toBe("/my/hooks");
+  });
+
+  it("doesn't switch off hooks that somebody already has in .git/hooks", () => {
+    writeFileSync(join(repository, ".git/hooks/pre-commit"), "#!/bin/sh\n");
+
+    const { ok, output } = switchOn();
+
+    expect(ok).toBe(true);
+    expect(output).toContain("your own git hooks");
+    expect(hooksPath()).toBe("");
+  });
+
+  it("does nothing in a copy without .git, even inside another repository", () => {
+    const copy = join(repository, "copy");
+    mkdirSync(copy);
+
+    expect(switchOn(copy)).toEqual({ ok: true, output: "" });
+
+    expect(hooksPath()).toBe("");
+  });
+
+  it("doesn't make the install fail when git doesn't work", () => {
+    rmSync(join(repository, ".git"), { recursive: true });
+    writeFileSync(join(repository, ".git"), "gitdir: /gone\n");
+
+    const { ok, output } = switchOn();
+
+    expect(ok).toBe(true);
+    expect(output).toContain("Couldn't switch on the git hooks");
+  });
+});
