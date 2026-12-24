@@ -191,6 +191,9 @@ Notifications** sets it for each linked repository:
   that arrives twice, or again after a restart, doesn't repeat it.
 - **Results older than an hour send none.** After days offline many can arrive at once. They are all under
   **Runs**.
+- **[Runs that went to GitHub](#runs-that-went-to-github) send none**, because none of their jobs came here.
+- **A job that the worker moved to GitHub** hasn't failed. With **Always**, its notification says that it moved, or
+  only that it was cancelled if the reason arrives after that.
 - **A job without a known result sends none**, for example with a worker too old to pass results on.
 - **The text** is the job's name, how it ended, and the repository. Nothing from the log.
 
