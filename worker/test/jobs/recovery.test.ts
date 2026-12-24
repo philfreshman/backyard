@@ -38,7 +38,8 @@ describe("Recovery", () => {
       const clock = { now: NOW };
       const recovery = new Recovery(storage, github, () => clock.now);
 
-      expect(await recovery.start({ ...run, rerun: true })).toBe(NOW);
+      const move = { fromAttempt: 1, reason: "device_lost" } as const;
+      expect(await recovery.start({ ...run, rerun: true, move })).toBe(NOW);
       await runToCompletion(recovery, clock);
 
       expect(github.cancelRun).toHaveBeenCalledWith(run);
@@ -125,6 +126,22 @@ describe("Recovery", () => {
       await recovery.start({ ...run, rerun: true });
 
       expect(await recovery.start({ ...run, rerun: true })).toBeUndefined();
+    });
+  });
+
+  it("remembers why it moved the run, for as long as it remembers the run", async () => {
+    await withStorage(async (storage) => {
+      const clock = { now: NOW };
+      const recovery = new Recovery(storage, fakeGitHub(), () => clock.now);
+      const move = { fromAttempt: 1, reason: "device_lost" } as const;
+      expect(await recovery.move()).toBeUndefined();
+
+      await recovery.start({ ...run, rerun: true, move });
+      clock.now = (await runToCompletion(recovery, clock)) ?? 0;
+
+      expect(await recovery.move()).toEqual(move);
+      await recovery.step();
+      expect(await recovery.move()).toBeUndefined();
     });
   });
 

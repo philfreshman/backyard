@@ -1,19 +1,21 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { HistoryJob, JobState } from "../src/api";
+import type { GithubRun, HistoryJob, JobState } from "../src/api";
 import { JobHistoryPage } from "../src/job-history";
-import { FakeJobHistory, MINUTE, pastJob } from "./support/job-history";
+import { FakeJobHistory, githubRun, MINUTE, pastJob } from "./support/job-history";
 
 const NOW = new Date("2026-12-24T12:00:00");
 
 let history: FakeJobHistory;
 let openOnGithub: ReturnType<typeof vi.fn<(...args: unknown[]) => Promise<void>>>;
+let showWorkflows: ReturnType<typeof vi.fn<() => void>>;
 let root: HTMLElement;
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
   history = new FakeJobHistory();
   openOnGithub = vi.fn(async () => {});
+  showWorkflows = vi.fn();
   root = document.createElement("main");
   document.body.replaceChildren(root);
 });
@@ -27,7 +29,7 @@ const settle = () => vi.advanceTimersByTimeAsync(0);
 /** Opens the page with these jobs, newest first. */
 async function open(...jobs: HistoryJob[]): Promise<JobHistoryPage> {
   history.history.jobs = jobs;
-  const page = new JobHistoryPage(root, { ...history.api, openOnGithub });
+  const page = new JobHistoryPage(root, { ...history.api, openOnGithub }, showWorkflows);
   await page.listen();
   page.setShown(true);
   await settle();
@@ -183,6 +185,130 @@ describe("the list of jobs", () => {
   });
 });
 
+describe("runs that went to GitHub", () => {
+  const openRuns = (runs: GithubRun[], ...jobs: HistoryJob[]) => {
+    history.history.githubRuns = runs;
+    return open(...jobs);
+  };
+  const advice = (row: number) => text(rows()[row]?.querySelector("details p"));
+
+  it("say why, and what helps", async () => {
+    await openRuns([githubRun(7)]);
+
+    expect(cell(0, "job")).toBe("ci.yml octo/one");
+    expect(cell(0, "result")).toMatch(/^Went to GitHub This machine was offline\./);
+    expect(cell(0, "started")).toBe("23 Dec, 22:41");
+    expect(cell(0, "time")).toBe("–");
+    expect(advice(0)).toMatch(/Re-run all jobs/);
+  });
+
+  it("have only their number if someone else started them", async () => {
+    await openRuns([
+      githubRun(7, { reason: "actor_not_owner", workflowFile: null, runAttempt: 2 }),
+    ]);
+
+    expect(cell(0, "job")).toBe("Run 7 octo/one · attempt 2");
+    expect(cell(0, "result")).toMatch(/Someone else started it/);
+  });
+
+  it("open on GitHub", async () => {
+    await openRuns([githubRun(7)]);
+
+    button("Open ci.yml on GitHub")?.click();
+
+    expect(openOnGithub).toHaveBeenCalledWith("octo/one", { name: "run", runId: 7 });
+  });
+
+  it("stand among the jobs by their time", async () => {
+    const at = (hour: number) => ({ arrivedAt: Date.parse(`2026-12-23T${hour}:00:00`) });
+
+    await openRuns([githubRun(7)], pastJob(2, at(23)), pastJob(1, at(10)));
+
+    expect(rows().map((row) => row.dataset.entry)).toEqual(["job-2", "run-7-1", "job-1"]);
+  });
+
+  it("keep an opened advice open when the list changes", async () => {
+    await openRuns([githubRun(7)]);
+    const details = root.querySelector("details");
+    if (details) details.open = true;
+
+    history.report([pastJob(1)]);
+    await settle();
+
+    expect(rows()).toHaveLength(2);
+    expect(root.querySelector("tbody details[open]")).toBe(details);
+  });
+
+  it("can be picked out, together with the jobs that were moved there", async () => {
+    await openRuns(
+      [githubRun(7)],
+      pastJob(3, { state: { name: "notStarted", detail: "no image" } }),
+      pastJob(2, {
+        state: { name: "finished", conclusion: "cancelled" },
+        movedBecause: "device_lost",
+      }),
+      pastJob(1),
+    );
+
+    choose("Result", "github");
+
+    expect(rows().map((row) => row.dataset.entry)).toEqual(["run-7-1", "job-3", "job-2"]);
+  });
+});
+
+describe("a job whose run was moved to GitHub", () => {
+  const moved = { movedBecause: "device_lost" };
+
+  it.each([["cancelled"], [null]])("isn't just called %s", async (conclusion) => {
+    await open(finished(conclusion, moved));
+
+    expect(cell(0, "result")).toMatch(/^Moved to GitHub This machine lost its connection/);
+  });
+
+  it("keeps the result it had reached before", async () => {
+    await open(finished("success", moved));
+
+    expect(cell(0, "result")).toMatch(/^Passed This machine lost its connection/);
+  });
+
+  it("also says that Backyard was closed", async () => {
+    await open(finished("cancelled", { ...moved, interrupted: true }));
+
+    expect(cell(0, "result")).toMatch(/Backyard was closed before this job ended\. This machine/);
+  });
+});
+
+describe("workflows that can't ask Backyard", () => {
+  const notice = () => root.querySelector<HTMLElement>("[data-cannot-ask]");
+
+  it("are named without claiming that one of them ran", async () => {
+    const page = await open();
+    expect(notice()?.hidden).toBe(true);
+
+    page.showCannotAsk([{ repository: "octo/one", file: "deploy.yml", job: "pick" }]);
+
+    expect(notice()?.hidden).toBe(false);
+    expect(text(notice())).toMatch(/can't show up here/);
+    // A branch may have a version that can ask.
+    expect(text(notice())).toMatch(/^On the default branch/);
+    // A second "permissions:" in one job would break the file.
+    expect(text(notice())).toMatch(/already has "permissions:", add only the second line/);
+    expect(text(notice()?.querySelector("li"))).toBe('deploy.yml in octo/one, job "pick"');
+    expect(text(notice()?.querySelector("pre"))).toBe("permissions: id-token: write");
+    button("Show the workflows")?.click();
+    expect(showWorkflows).toHaveBeenCalled();
+  });
+
+  it("are gone once a check finds them fixed", async () => {
+    const page = await open();
+    page.showCannotAsk([{ repository: "octo/one", file: "deploy.yml", job: "pick" }]);
+
+    page.showCannotAsk([]);
+
+    expect(notice()?.hidden).toBe(true);
+  });
+});
+
 describe("filters", () => {
   const jobs = [
     pastJob(5, { repository: "octo/two" }),
@@ -191,21 +317,21 @@ describe("filters", () => {
     pastJob(2, { state: { name: "finished", conclusion: "skipped" } }),
     pastJob(1),
   ];
-  const shown = () => rows().map((row) => Number(row.dataset.job));
+  const shown = () => rows().map((row) => row.dataset.entry);
 
   it("filters by repository and by result", async () => {
     await open(...jobs);
-    expect(count()).toBe("5 jobs");
+    expect(count()).toBe("5 entries");
 
     choose("Repository", "octo/one");
-    expect(shown()).toEqual([4, 3, 2, 1]);
+    expect(shown()).toEqual(["job-4", "job-3", "job-2", "job-1"]);
     choose("Result", "failed");
-    expect(shown()).toEqual([4]);
-    expect(count()).toBe("1 of 5 jobs");
+    expect(shown()).toEqual(["job-4"]);
+    expect(count()).toBe("1 of 5 entries");
     choose("Result", "running");
-    expect(shown()).toEqual([3]);
+    expect(shown()).toEqual(["job-3"]);
     choose("Result", "other");
-    expect(shown()).toEqual([2]);
+    expect(shown()).toEqual(["job-2"]);
   });
 
   it("offers a way back when nothing matches", async () => {
@@ -213,7 +339,7 @@ describe("filters", () => {
     choose("Result", "cancelled");
     expect(rows()).toHaveLength(0);
 
-    button("Show all jobs")?.click();
+    button("Show all")?.click();
 
     expect(rows()).toHaveLength(5);
   });
@@ -228,7 +354,7 @@ describe("filters", () => {
 
     history.report([pastJob(6, { repository: "octo/two" }), pastJob(1)]);
     await settle();
-    expect(shown()).toEqual([6]);
+    expect(shown()).toEqual(["job-6"]);
   });
 });
 
@@ -236,7 +362,7 @@ describe("the page", () => {
   it("says what will be there while there are no jobs", async () => {
     await open();
 
-    expect(text(root)).toMatch(/No jobs yet/);
+    expect(text(root)).toMatch(/Nothing yet/);
     expect(text(root)).toMatch(/90 days/);
     expect(root.querySelector("table")?.closest("[hidden]")).not.toBeNull();
   });

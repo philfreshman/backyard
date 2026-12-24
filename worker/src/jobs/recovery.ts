@@ -1,8 +1,18 @@
 import type { RunRef } from "../github/app-client";
+import type { MoveReason } from "../pick/reasons";
+
+/** Why a run that was meant for the device is re-run on GitHub. */
+export interface Move {
+  /** The attempt that is cancelled. The next one is the App's re-run. */
+  fromAttempt: number;
+  reason: MoveReason;
+}
 
 export interface RecoveryRequest extends RunRef {
   /** Re-run on GitHub after cancelling (device trouble), or only cancel (refused run). */
   rerun: boolean;
+  /** Set for a re-run, unless its job was handed out by an older version of the worker. */
+  move?: Move;
 }
 
 export interface RecoveryGitHub {
@@ -53,13 +63,18 @@ export class Recovery {
     return state && state.step !== "finished" ? state.request : undefined;
   }
 
+  /** Why the run was moved, or is being moved, to GitHub. */
+  async move(): Promise<Move | undefined> {
+    return (await this.storage.get<State>(KEY))?.request.move;
+  }
+
   /** Runs the current step. */
   async step(): Promise<number | undefined> {
     const state = await this.storage.get<State>(KEY);
     if (!state) return undefined;
     if (state.step === "finished") return this.forgetIfOld(state);
 
-    const { rerun, ...run } = state.request;
+    const { rerun, move: _move, ...run } = state.request;
     let outcome: "done" | "retry";
     try {
       outcome =

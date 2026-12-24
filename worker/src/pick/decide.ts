@@ -1,17 +1,19 @@
 import type { WorkflowRun } from "../github/app-client";
 import type { ActionsTokenClaims } from "../github/oidc";
+import type { PickReason } from "./reasons";
 
 export const FALLBACK_RUNNER = "ubuntu-latest";
 
-export type RefusalReason =
+/** Why a run is refused by who started it, what it is, and whether the device is there. */
+export type RefusalReason = Extract<
+  PickReason,
   | "not_linked"
   | "run_mismatch"
   | "actor_not_owner"
   | "triggering_actor_not_owner"
   | "fork_pull_request"
   | "device_offline"
-  /** Found out when the run is approved, see `DeviceSession.approveRun`. */
-  | "device_paused";
+>;
 
 export type Decision =
   | { approved: true; runner: string }

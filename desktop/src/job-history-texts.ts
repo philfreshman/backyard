@@ -1,13 +1,16 @@
-import type { HistoryJob } from "./api";
+import type { GithubRun, HistoryJob } from "./api";
+import { refusalText } from "./refusal-texts";
 
 /** What the page can filter by. `other` has everything that fits none of the rest. */
-export type ResultGroup = "running" | "passed" | "failed" | "cancelled" | "other";
+export type ResultGroup = "running" | "passed" | "failed" | "cancelled" | "github" | "other";
 
 export interface JobResult {
   group: ResultGroup;
   label: string;
   /** What the label leaves open. */
   note?: string;
+  /** What the user can do about it. */
+  fix?: string;
 }
 
 /** GitHub usually says the result within seconds after the runner has ended. */
@@ -32,16 +35,36 @@ export function jobResult(job: HistoryJob, now: number): JobResult {
       return { group: "running", label: "Running" };
     case "notStarted":
       return {
-        group: "other",
+        group: "github",
         label: "Didn't start",
         note: `The run went to GitHub instead. Reason: ${state.detail}`,
       };
     case "finished":
+      if (wasCancelledToMove(job))
+        return { ...movedNote(job), group: "github", label: "Moved to GitHub" };
       if (isResultDue(job, now)) return { group: "running", label: "Waiting for result" };
       return state.conclusion === null
         ? unknownResult(job)
         : { ...knownResult(state.conclusion), ...circumstances(job) };
   }
+}
+
+/** Nothing is known of how it ended there: the worker isn't told. */
+export function githubRunResult({ reason }: GithubRun): JobResult {
+  const { why, fix } = refusalText(reason);
+  return { group: "github", label: "Went to GitHub", note: why, fix };
+}
+
+/** Cancelling is how the worker takes a run away from this machine. */
+const wasCancelledToMove = ({ state, movedBecause }: HistoryJob): boolean =>
+  movedBecause !== null &&
+  state.name === "finished" &&
+  (state.conclusion === null || state.conclusion === CANCELLED);
+
+function movedNote({ movedBecause, interrupted }: HistoryJob): Pick<JobResult, "note" | "fix"> {
+  if (movedBecause === null) return {};
+  const { why, fix } = refusalText(movedBecause);
+  return { note: interrupted ? `${INTERRUPTED} ${why}` : why, fix };
 }
 
 const knownResult = (conclusion: string): JobResult =>
@@ -55,8 +78,10 @@ const unknownResult = ({ interrupted }: HistoryJob): JobResult => ({
   note: `${interrupted ? `${INTERRUPTED} ` : ""}Open the job on GitHub to see how it ended.`,
 });
 
-/** What helps to understand a job that was cancelled, which the worker does to move it to GitHub. */
-function circumstances({ state, interrupted, startedAt }: HistoryJob): Pick<JobResult, "note"> {
+/** What helps to understand how a job ended. */
+function circumstances(job: HistoryJob): Pick<JobResult, "note" | "fix"> {
+  const { state, interrupted, startedAt, movedBecause } = job;
+  if (movedBecause !== null) return movedNote(job);
   if (state.name !== "finished" || state.conclusion !== CANCELLED) return {};
   if (interrupted) return { note: INTERRUPTED };
   return startedAt === null ? { note: "It was cancelled before it started here." } : {};
@@ -71,7 +96,7 @@ function isResultDue({ state, endedAt }: HistoryJob, now: number): boolean {
 export const isOutdated = (job: HistoryJob, then: number, now: number): boolean =>
   jobResult(job, then).group === "running" || !isSameDay(then, now);
 
-const isSameDay = (a: number, b: number): boolean =>
+export const isSameDay = (a: number, b: number): boolean =>
   new Date(a).toDateString() === new Date(b).toDateString();
 
 /** `action_required` → `Action required` */
@@ -84,8 +109,15 @@ export const NOTHING = "–";
 
 export const jobName = ({ name, jobId }: HistoryJob): string => name ?? `Job ${jobId}`;
 
-/** Where the job belongs: repository, workflow, and which attempt if it isn't the first. */
-export function jobOrigin({ repository, workflow, runAttempt }: HistoryJob): string {
+export const runName = ({ workflowFile, runId }: GithubRun): string =>
+  workflowFile ?? `Run ${runId}`;
+
+/** Where a job or run belongs: repository, workflow, and which attempt if it isn't the first. */
+export function originText(
+  repository: string,
+  workflow: string | null,
+  runAttempt: number | null,
+): string {
   const attempt = runAttempt !== null && runAttempt > 1 ? `attempt ${runAttempt}` : null;
   return [repository, workflow, attempt].filter((part) => part !== null).join(" · ");
 }
@@ -116,6 +148,6 @@ export function startText(startedAt: number, now: number): string {
 }
 
 export function countText(shown: number, all: number): string {
-  const jobs = `${all} ${all === 1 ? "job" : "jobs"}`;
-  return shown === all ? jobs : `${shown} of ${jobs}`;
+  const entries = `${all} ${all === 1 ? "entry" : "entries"}`;
+  return shown === all ? entries : `${shown} of ${entries}`;
 }

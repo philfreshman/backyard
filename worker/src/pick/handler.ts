@@ -1,8 +1,10 @@
 import type { RunApproval, RunRefusal } from "../devices/protocol";
 import type { WorkflowRun } from "../github/app-client";
 import { type ActionsTokenClaims, InvalidTokenError } from "../github/oidc";
+import type { Move } from "../jobs/recovery";
 import type { Link } from "../links/store";
-import { decide, FALLBACK_RUNNER, type RefusalReason } from "./decide";
+import { decide, FALLBACK_RUNNER } from "./decide";
+import { isSomeoneElses, type PickReason } from "./reasons";
 
 /** A container image reference: no whitespace or shell metacharacters, at most 255 characters. */
 const IMAGE = /^[A-Za-z0-9][A-Za-z0-9._\-/:@]{0,254}$/;
@@ -20,9 +22,16 @@ export interface PickDependencies {
     approveRun(approval: RunApproval): Promise<boolean>;
     runRefused(refusal: RunRefusal): Promise<void>;
   };
+  /** Why the worker moved a run to GitHub, if it did. */
+  moveOf: (runId: number) => Promise<Move | undefined>;
+  /** Lets work go on after the answer was sent. */
+  inBackground: (work: Promise<void>) => void;
 }
 
-class InvalidRequestError extends Error {}
+interface PickAnswer {
+  runner: string;
+  reason?: PickReason;
+}
 
 /**
  * `POST /pick`, called by the pick-runner action with its OIDC token.
@@ -32,21 +41,17 @@ export async function handlePick(request: Request, deps: PickDependencies): Prom
   try {
     return Response.json(await pick(request, deps));
   } catch (error) {
-    const reason =
-      error instanceof InvalidTokenError
-        ? "invalid_token"
-        : error instanceof InvalidRequestError
-          ? "invalid_request"
-          : "error";
-    if (reason === "error") console.error("pick failed", error);
-    return Response.json({ runner: FALLBACK_RUNNER, reason });
+    if (error instanceof InvalidTokenError) return Response.json(onGitHub("invalid_token"));
+    console.error("pick failed", error);
+    return Response.json(onGitHub("error"));
   }
 }
 
-async function pick(request: Request, deps: PickDependencies) {
+const onGitHub = (reason: PickReason): PickAnswer => ({ runner: FALLBACK_RUNNER, reason });
+
+async function pick(request: Request, deps: PickDependencies): Promise<PickAnswer> {
   const token = request.headers.get("authorization")?.match(/^Bearer (\S+)$/)?.[1];
-  if (!token) return { runner: FALLBACK_RUNNER, reason: "missing_token" };
-  const image = await imageInput(request);
+  if (!token) return onGitHub("missing_token");
 
   const claims = await deps.verifyToken(token);
   const { installationId, run } = await deps.fetchRun(claims.repository, claims.runId);
@@ -58,53 +63,83 @@ async function pick(request: Request, deps: PickDependencies) {
     ownerId: link?.ownerId,
     deviceOnline: (await device?.isOnline()) ?? false,
   });
-  const refuse = async (reason: RefusalReason) => {
+  const refuse = (reason: PickReason) => {
     if (device && belongsToDevice(reason)) {
-      await tellDevice(device, { runId: run.id, repository: claims.repository, reason });
+      const tell = async () =>
+        device.runRefused(refusalOf(run, claims.repository, await realReason(run, reason, deps)));
+      deps.inBackground(tellDevice(run.id, tell));
     }
-    return { runner: FALLBACK_RUNNER, reason };
+    return onGitHub(reason);
   };
   if (!decision.approved) return refuse(decision.reason);
 
+  const input = await readInput(request);
+  if (!input) return refuse("invalid_request");
   const accepted = await device?.approveRun({
     runId: run.id,
     repository: claims.repository,
     triggeringActor: run.triggeringActor,
-    ...(image ? { image } : {}),
+    ...input,
   });
   return accepted ? { runner: decision.runner } : refuse("device_paused");
 }
 
+type RealReason = Pick<RunRefusal, "reason" | "movedFrom">;
+
+const refusalOf = (
+  { id, attempt, workflowFile }: WorkflowRun,
+  repository: string,
+  why: RealReason,
+): RunRefusal => ({
+  runId: id,
+  runAttempt: attempt,
+  repository,
+  ...(workflowFile && isFromOwner(why.reason) ? { workflowFile } : {}),
+  ...why,
+});
+
+/** Whoever opened a pull request from a fork may have named the workflow's file. */
+const isFromOwner = (reason: RunRefusal["reason"]) =>
+  !isSomeoneElses(reason) && reason !== "fork_pull_request";
+
+/** Looks behind a re-run by the App, which only moves a run to GitHub. */
+async function realReason(
+  { id, attempt }: WorkflowRun,
+  reason: PickReason,
+  { moveOf }: PickDependencies,
+): Promise<RealReason> {
+  if (reason !== "triggering_actor_not_owner") return { reason };
+  const move = await moveOf(id);
+  return move && attempt === move.fromAttempt + 1
+    ? { reason: move.reason, movedFrom: move.fromAttempt }
+    : { reason };
+}
+
 /** A mismatched run may be from a repository that isn't the device's. */
-const belongsToDevice = (reason: RefusalReason) =>
+const belongsToDevice = (reason: PickReason) =>
   reason !== "not_linked" && reason !== "run_mismatch";
 
-/** Only informs the user, so a failure must not change where the run goes. */
-async function tellDevice(
-  device: ReturnType<PickDependencies["device"]>,
-  refusal: RunRefusal,
-): Promise<void> {
+/** Only informs the user, so a failure must not change where the run goes, and nobody waits for it. */
+async function tellDevice(runId: number, tell: () => Promise<void>): Promise<void> {
   try {
-    await device.runRefused(refusal);
+    await tell();
   } catch (error) {
-    console.error(`telling the device about run ${refusal.runId} failed`, error);
+    console.error(`telling the device about run ${runId} failed`, error);
   }
 }
 
-async function imageInput(request: Request): Promise<string | undefined> {
+/** What the workflow asks for, or nothing if it can't be used. */
+async function readInput(request: Request): Promise<{ image?: string } | undefined> {
   const text = await request.text();
-  if (text.trim() === "") return undefined;
+  if (text.trim() === "") return {};
   let body: unknown;
   try {
     body = JSON.parse(text);
   } catch {
-    throw new InvalidRequestError("body is not JSON");
+    return undefined;
   }
-  if (typeof body !== "object" || body === null)
-    throw new InvalidRequestError("expected an object");
+  if (typeof body !== "object" || body === null) return undefined;
   const { image } = body as { image?: unknown };
-  if (image === undefined || image === "") return undefined;
-  if (typeof image !== "string" || !IMAGE.test(image))
-    throw new InvalidRequestError("invalid image");
-  return image;
+  if (image === undefined || image === "") return {};
+  return typeof image === "string" && IMAGE.test(image) ? { image } : undefined;
 }

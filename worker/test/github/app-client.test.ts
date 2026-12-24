@@ -17,7 +17,10 @@ afterEach(() => {
 
 const runPayload = {
   id: 42,
+  run_attempt: 2,
   event: "push",
+  name: "Deploy by @mallory",
+  path: ".github/workflows/ci.yml@refs/heads/main",
   actor: { id: 1001, login: "octocat" },
   triggering_actor: { id: 1001, login: "octocat" },
   repository: { id: 7, full_name: "octo/repo" },
@@ -78,8 +81,22 @@ describe("GitHubAppClient.fetchRun", () => {
         triggeringActor: "octocat",
         repositoryId: 7,
         headRepositoryId: 7,
+        attempt: 2,
+        workflowFile: "ci.yml",
       },
     });
+  });
+
+  it("copes with a run whose attempt and workflow file GitHub leaves out", async () => {
+    const { run_attempt: _attempt, path: _path, ...run } = runPayload;
+    const github = fakeGitHub({
+      "GET /repos/octo/repo/actions/runs/42": Response.json(run),
+    });
+
+    const answer = await client(github.fetchFn).fetchRun("octo/repo", 42);
+
+    expect(answer.run.attempt).toBe(1);
+    expect(answer.run).not.toHaveProperty("workflowFile");
   });
 
   it("uses the global fetch by default", async () => {

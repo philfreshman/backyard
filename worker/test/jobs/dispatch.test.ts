@@ -189,7 +189,7 @@ describe("dispatchJobEvent", () => {
 
     await dispatchJobEvent(event(), deps);
 
-    expect(device.trackJob).toHaveBeenCalledWith({ ...run, jobId: 9001 });
+    expect(device.trackJob).toHaveBeenCalledWith({ ...run, jobId: 9001, runAttempt: 1 });
     expect(device.untrackJob).not.toHaveBeenCalled();
     expect(deps.recoverRun).not.toHaveBeenCalled();
   });
@@ -238,7 +238,11 @@ describe("dispatchJobEvent", () => {
 
     await dispatchJobEvent(event(), deps);
 
-    expect(deps.recoverRun).toHaveBeenCalledWith({ ...run, rerun: true });
+    expect(deps.recoverRun).toHaveBeenCalledWith({
+      ...run,
+      rerun: true,
+      move: { fromAttempt: 1, reason: "device_lost" },
+    });
   });
 
   it("re-runs on GitHub when the device disappears before getting the job", async () => {
@@ -247,7 +251,11 @@ describe("dispatchJobEvent", () => {
 
     await dispatchJobEvent(event(), deps);
 
-    expect(deps.recoverRun).toHaveBeenCalledWith({ ...run, rerun: true });
+    expect(deps.recoverRun).toHaveBeenCalledWith({
+      ...run,
+      rerun: true,
+      move: { fromAttempt: 1, reason: "device_lost" },
+    });
     expect(device.untrackJob).toHaveBeenCalledWith(9001);
   });
 
@@ -259,7 +267,11 @@ describe("dispatchJobEvent", () => {
     });
 
     expect(await dispatchJobEvent(event(), deps)).toBe("failed");
-    expect(deps.recoverRun).toHaveBeenCalledWith({ ...run, rerun: true });
+    expect(deps.recoverRun).toHaveBeenCalledWith({
+      ...run,
+      rerun: true,
+      move: { fromAttempt: 1, reason: "no_runner" },
+    });
   });
 
   describe("re-runs by someone else", () => {
