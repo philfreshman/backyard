@@ -262,7 +262,10 @@ async fn the_real_runner() {
 
     println!("lines came after {delays:?} ms");
     assert_eq!(delays.len(), 5);
-    assert!(delays.iter().all(|delay| *delay < LONGEST_DELAY_MS), "{delays:?}");
+    assert!(
+        delays.iter().all(|delay| *delay < LONGEST_DELAY_MS),
+        "{delays:?}"
+    );
     check_finished_job(&logs);
     assert!(!view(&logs, None).is_incomplete);
     check_secret_is_hidden(&logs, &sent);
