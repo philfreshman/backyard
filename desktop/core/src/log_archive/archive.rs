@@ -144,13 +144,16 @@ impl LogArchive {
     fn save(&self, job_id: u64) {
         let log = self.live.transcript(job_id);
         let Some(log) = log.filter(|log| !log.steps.is_empty()) else {
-            return;
+            return self.live.stay_unsaved(job_id);
         };
         match self.saved.save(job_id, log) {
             Ok(()) => self.live.forget(job_id),
-            Err(error) => app_log::error(format_args!(
-                "job {job_id}: its log can't be saved, {error}"
-            )),
+            Err(error) => {
+                app_log::error(format_args!(
+                    "job {job_id}: its log can't be saved, {error}"
+                ));
+                self.live.stay_unsaved(job_id);
+            }
         }
     }
 

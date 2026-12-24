@@ -173,6 +173,40 @@ fn a_job_without_a_log_leaves_no_file() {
 }
 
 #[test]
+fn no_log_is_lost_when_many_jobs_end_at_once() {
+    let app = App::new();
+    let jobs: Vec<u64> = (1..=20).collect();
+    for &job_id in &jobs {
+        app.begins(job_id, NOW);
+        app.prints(job_id, "done");
+    }
+    // Their containers are all gone before the first log is saved.
+    for &job_id in &jobs {
+        app.live.end(job_id);
+    }
+
+    for &job_id in &jobs {
+        app.ends(job_id, NOW);
+    }
+
+    assert_eq!(app.archive.saved_size().unwrap().logs, jobs.len());
+}
+
+#[test]
+fn only_a_few_logs_that_cannot_be_saved_stay_in_memory() {
+    let app = App::new();
+    // A file where the folder should be.
+    std::fs::write(app.dir.path().join("logs"), "").unwrap();
+    app.begins(100, NOW);
+
+    for job_id in 1..=9 {
+        app.runs(job_id, NOW);
+    }
+
+    assert_eq!(app.live.job_ids(), [100, 5, 6, 7, 8, 9]);
+}
+
+#[test]
 fn a_log_that_cannot_be_saved_stays_until_it_can() {
     let app = App::new();
     // A file where the folder should be.
