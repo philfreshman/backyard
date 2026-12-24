@@ -312,6 +312,7 @@ mod tests {
             run_id,
             repository: REPOSITORY.into(),
             reason: reason.into(),
+            ..RunRefusal::default()
         }
     }
 

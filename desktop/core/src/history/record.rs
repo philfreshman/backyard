@@ -41,6 +41,9 @@ pub struct JobRecord {
     /// The app ended before the job did, so nobody here saw how it went on.
     #[serde(default)]
     pub interrupted: bool,
+    /// Why the worker cancelled the job's run and started it again on GitHub, if it did.
+    #[serde(default)]
+    pub moved_because: Option<String>,
 }
 
 impl JobRecord {
@@ -60,6 +63,7 @@ impl JobRecord {
             ended_at: None,
             state: JobState::Preparing,
             interrupted: false,
+            moved_because: None,
         }
     }
 

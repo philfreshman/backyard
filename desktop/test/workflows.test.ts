@@ -42,9 +42,9 @@ const oneFile = (check: Partial<WorkflowCheck>, name = "ci.yml"): RepositoryChec
 };
 
 /** The checks of an app that can check, but isn't asked for a proposal. */
-const checksWith = (checkWorkflows: Check, create?: Create) => {
+const checksWith = (checkWorkflows: Check, create?: Create, onChange?: () => void) => {
   const unexpected = async () => Promise.reject("not expected");
-  return new WorkflowChecks({
+  const api: Api = {
     ...pullRequestApi(),
     ...claudeApi(),
     openOnGithub: unexpected,
@@ -52,7 +52,8 @@ const checksWith = (checkWorkflows: Check, create?: Create) => {
     proposeWorkflow: unexpected,
     editWorkflowOnGithub: unexpected,
     createWorkflowOnGithub: create ?? unexpected,
-  });
+  };
+  return new WorkflowChecks(api, onChange);
 };
 
 const RUST_STARTER: Starter = {
@@ -400,5 +401,56 @@ describe("suggested workflow", () => {
     await flush();
 
     expect(panel.querySelector(".starter")).toBeNull();
+  });
+});
+
+describe("workflows that can't ask Backyard", () => {
+  const lacksPermission = oneFile(
+    {
+      state: "needs_fix",
+      problems: [problem({ code: "no_id_token", job: "pick" }), problem({ code: "no_pick_job" })],
+    },
+    "deploy.yml",
+  );
+  const links = [{ installationId: 5, repositories: ["octo/one"] }];
+
+  it("are those whose pick job lacks the permission", async () => {
+    const onChange = vi.fn();
+    const checks = checksWith(async () => lacksPermission, undefined, onChange);
+
+    checks.panel(5, "octo/one");
+    await flush();
+
+    expect(onChange).toHaveBeenCalled();
+    expect(checks.cannotAsk()).toEqual([
+      { repository: "octo/one", file: "deploy.yml", job: "pick" },
+    ]);
+  });
+
+  it("are forgotten when a new check finds none, or fails, or the repository is unlinked", async () => {
+    const answer = vi.fn<Check>(async () => lacksPermission);
+    const checks = checksWith(answer);
+    const panel = checks.panel(5, "octo/one");
+    await flush();
+    const checkAgain = async () => {
+      panel.querySelector("button")?.click();
+      await flush();
+    };
+
+    answer.mockResolvedValueOnce(oneFile({}));
+    await checkAgain();
+    expect(checks.cannotAsk()).toEqual([]);
+
+    await checkAgain();
+    expect(checks.cannotAsk()).toHaveLength(1);
+    answer.mockRejectedValueOnce("no connection");
+    await checkAgain();
+    expect(checks.cannotAsk()).toEqual([]);
+
+    await checkAgain();
+    checks.keepOnly(links);
+    expect(checks.cannotAsk()).toHaveLength(1);
+    checks.keepOnly([]);
+    expect(checks.cannotAsk()).toEqual([]);
   });
 });

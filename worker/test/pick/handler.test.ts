@@ -10,6 +10,8 @@ const run = {
   triggeringActor: "octocat",
   repositoryId: 7,
   headRepositoryId: 7,
+  attempt: 1,
+  workflowFile: "ci.yml",
 };
 
 function setup(overrides: Partial<PickDependencies> = {}) {
@@ -23,20 +25,26 @@ function setup(overrides: Partial<PickDependencies> = {}) {
     fetchRun: vi.fn(async () => ({ installationId: 555, run })),
     getLink: vi.fn(async () => ({ installationId: 555, deviceId: "device-1", ownerId: 1001 })),
     device: vi.fn(() => device),
+    moveOf: vi.fn(async () => undefined),
+    inBackground: vi.fn(),
     ...overrides,
   };
   return { deps, device };
 }
 
-const pick = (deps: PickDependencies, body: unknown = {}, token: string | null = "oidc-token") =>
-  handlePick(
-    new Request("https://worker.test/pick", {
-      method: "POST",
-      headers: token ? { authorization: `Bearer ${token}` } : {},
-      body: JSON.stringify(body),
-    }),
-    deps,
-  );
+const request = (body: unknown = {}, token: string | null = "oidc-token") =>
+  new Request("https://worker.test/pick", {
+    method: "POST",
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+    body: JSON.stringify(body),
+  });
+
+/** The answer, once the work behind it is done too. */
+async function pick(deps: PickDependencies, body?: unknown, token?: string | null) {
+  const response = await handlePick(request(body, token), deps);
+  await Promise.all(vi.mocked(deps.inBackground).mock.calls.map(([work]) => work));
+  return response;
+}
 
 describe("handlePick", () => {
   it("answers backyard-<run_id> for an approved run", async () => {
@@ -105,23 +113,113 @@ describe("handlePick", () => {
     });
     expect(device.runRefused).toHaveBeenCalledWith({
       runId: 42,
+      runAttempt: 1,
       repository: "octo/repo",
+      workflowFile: "ci.yml",
       reason: "device_paused",
     });
   });
 
-  it("tells the linked device why its run goes to GitHub", async () => {
+  it("tells a device that is offline too, so that the user finds out later", async () => {
+    const { deps, device } = setup();
+    device.isOnline.mockResolvedValue(false);
+
+    await pick(deps);
+
+    expect(device.runRefused).toHaveBeenCalledWith({
+      runId: 42,
+      runAttempt: 1,
+      repository: "octo/repo",
+      workflowFile: "ci.yml",
+      reason: "device_offline",
+    });
+  });
+
+  it.each([
+    ["actor_not_owner", { actorId: 2002 }],
+    ["triggering_actor_not_owner", { triggeringActorId: 2002 }],
+  ])("says of someone else's run only which one it is: %s", async (reason, change) => {
     const { deps, device } = setup({
-      fetchRun: vi.fn(async () => ({ installationId: 555, run: { ...run, actorId: 2002 } })),
+      fetchRun: vi.fn(async () => ({ installationId: 555, run: { ...run, ...change } })),
     });
 
     await pick(deps);
 
     expect(device.runRefused).toHaveBeenCalledWith({
       runId: 42,
+      runAttempt: 1,
       repository: "octo/repo",
-      reason: "actor_not_owner",
+      reason,
     });
+  });
+
+  it("doesn't pass on the file name of a run from a fork, which a stranger may have chosen", async () => {
+    const forked = { ...run, event: "pull_request", headRepositoryId: 9999 };
+    const { deps, device } = setup({
+      fetchRun: vi.fn(async () => ({ installationId: 555, run: forked })),
+    });
+
+    await pick(deps);
+
+    expect(device.runRefused).toHaveBeenCalledWith({
+      runId: 42,
+      runAttempt: 1,
+      repository: "octo/repo",
+      reason: "fork_pull_request",
+    });
+  });
+
+  describe("a run that the worker moved to GitHub", () => {
+    const moved = (attempt: number) =>
+      setup({
+        fetchRun: vi.fn(async () => ({
+          installationId: 555,
+          run: { ...run, attempt, triggeringActorId: 3003 },
+        })),
+        moveOf: vi.fn(async () => ({ fromAttempt: 1, reason: "device_lost" }) as const),
+      });
+
+    it("isn't called someone else's, although the App started it again", async () => {
+      const { deps, device } = moved(2);
+
+      expect(await (await pick(deps)).json()).toMatchObject({
+        reason: "triggering_actor_not_owner",
+      });
+
+      expect(deps.moveOf).toHaveBeenCalledWith(42);
+      expect(device.runRefused).toHaveBeenCalledWith({
+        runId: 42,
+        runAttempt: 2,
+        repository: "octo/repo",
+        workflowFile: "ci.yml",
+        reason: "device_lost",
+        movedFrom: 1,
+      });
+    });
+
+    it("is someone else's once somebody starts it yet again", async () => {
+      const { deps, device } = moved(3);
+
+      await pick(deps);
+
+      expect(device.runRefused).toHaveBeenCalledWith({
+        runId: 42,
+        runAttempt: 3,
+        repository: "octo/repo",
+        reason: "triggering_actor_not_owner",
+      });
+    });
+  });
+
+  it("tells the device about an image name that can't be used", async () => {
+    const { deps, device } = setup();
+
+    await pick(deps, { image: "ubuntu; rm -rf /" });
+
+    expect(device.approveRun).not.toHaveBeenCalled();
+    expect(device.runRefused).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: "invalid_request" }),
+    );
   });
 
   it("doesn't tell the device about a run that isn't the one its token names", async () => {
@@ -143,6 +241,17 @@ describe("handlePick", () => {
       runner: "ubuntu-latest",
       reason: "actor_not_owner",
     });
+  });
+
+  it("doesn't wait until the device was told", async () => {
+    const { deps, device } = setup();
+    device.isOnline.mockResolvedValue(false);
+    device.runRefused.mockReturnValue(new Promise(() => {}));
+
+    const response = await handlePick(request(), deps);
+
+    expect(await response.json()).toEqual({ runner: "ubuntu-latest", reason: "device_offline" });
+    expect(deps.inBackground).toHaveBeenCalledOnce();
   });
 
   it("falls back when the installation isn't linked", async () => {

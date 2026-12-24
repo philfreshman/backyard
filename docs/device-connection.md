@@ -36,7 +36,7 @@ After `ready`:
 | worker → device | `{"type":"job","runId","jobId","runAttempt","repository",…details,"triggeringActor"?,"labels","image"?,"jitConfig"?}`                                    |
 | device → worker | `{"type":"job_finished","runId","jobId","outcome","detail"?}` when a job's runner exits                                                                  |
 | worker → device | `{"type":"prepare","runId","repository","image"?}` after `pick` approves a run                                                                           |
-| worker → device | `{"type":"run_refused","runId","repository","reason"}` when `pick` sends a run to GitHub                                                                 |
+| worker → device | `{"type":"run_refused","runId","repository","reason",…}` when `pick` sends a run to GitHub ([all fields](pick.md#telling-the-device))                    |
 | worker → device | `{"type":"job_status","runId","jobId","runAttempt","repository"?,…details,"action","conclusion"?,"startedAt"?,"completedAt"?,"delivery"?}` from webhooks |
 | device → worker | `{"type":"received","delivery"}` once the device has saved a message with a `delivery` ([kept messages](#kept-messages))                                 |
 | device → worker | `{"type":"pause","id","onlyIfIdle"?}` to take no new runs; answered with `pause_state`                                                                   |
@@ -49,24 +49,30 @@ that names `pause` in `features`, and `received` only to one that names `deliver
 
 `…details` stands for `"name"?,"workflow"?,"branch"?,"commit"?`: what the job is about, for the app to
 show. `startedAt` and `completedAt` are GitHub's times in ms. An older worker sends none of these, and no
-`runAttempt`.
+`runAttempt`. Of a refused run it only says `runId`, `repository` and `reason`.
 
 ## Kept messages
 
-A job can end while the device is offline. So the worker keeps the result of every job it gave to the
-device: the `job_status` with `"action":"completed"`, but only its IDs, attempt, conclusion and times. It
-leaves out the repository and all names, because the app has them.
+A job can end while the device is offline, and a run can go to GitHub because of it. So the worker keeps:
 
-- The message carries a `delivery`, an ID such as `job:9001`. The device answers `received` with that ID
+- the result of every job it gave to the device: the `job_status` with `"action":"completed"`, but only its IDs,
+  attempt, conclusion and times. It leaves out the repository and all names, because the app has them;
+- why a run went to GitHub: the whole `run_refused`.
+
+For both:
+
+- The message carries a `delivery`, an ID such as `job:9001` or `run:42:1` (run and attempt). The device answers `received` with that ID
   once it has saved the message, and the worker deletes it.
 - The worker sends everything it still keeps after each `ready`. So a message can come twice, and the
   device has to cope with that.
-- It also keeps a result while the device is online, because a dead connection takes up to a minute to
+- It also keeps a message while the device is online, because a dead connection takes up to a minute to
   notice.
-- It keeps at most 100 messages for 7 days. After that the app can't learn the result any more and shows it
-  as unknown.
+- It keeps them for 7 days, which covers a long weekend: at most 100 results, 100 runs of the owner and 50
+  runs of other people. Each kind has its own limit, so a busy repository can't push out the owner's news.
+  After that the app can't learn a result any more and shows it as unknown, and a run is missing from its list.
 
-An older app ignores `delivery` and confirms nothing, so for it the messages stay until the 7 days are over.
+An older app ignores `delivery` and confirms nothing, so for it the messages stay until the 7 days are over
+and come again after each reconnect.
 
 ## Pausing
 

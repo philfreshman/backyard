@@ -10,15 +10,15 @@ Two parts prove the whole path:
    Only this part proves that GitHub, the deployed worker, the `actions/runner` download and your
    container engine work together. The steps are below.
 
-| Scenario                                  | Expected                                                           | Automated test                                                       |
-| ----------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------- |
-| A. Owner push, device online              | Job runs on the device                                             | runs the owner's push on the owner's device                          |
-| B. Device offline                         | `ubuntu-latest` (`device_offline`)                                 | sends runs to ubuntu-latest while the device is offline              |
-| C. Someone else starts or re-runs the run | `ubuntu-latest` (`actor_not_owner` / `triggering_actor_not_owner`) | sends runs to ubuntu-latest when someone else started or re-ran them |
-| D. Pull request from a fork               | `ubuntu-latest` (`no_oidc_token` / `fork_pull_request`)            | sends pull requests from forks to ubuntu-latest                      |
-| E. Workflow forces a `backyard-` label    | Run cancelled, never runs anywhere                                 | cancels a run whose workflow forces a backyard label without pick    |
-| F. Device goes offline mid-job            | Run cancelled and re-run; the re-run goes to `ubuntu-latest`       | re-runs a run on GitHub when the device goes offline mid-job         |
-| G. "Re-run failed jobs" by someone else   | The job fails on the device before its first step                  | `desktop/core` executor hook tests                                   |
+| Scenario                                  | Expected                                                           | Automated test                                                              |
+| ----------------------------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| A. Owner push, device online              | Job runs on the device                                             | runs the owner's push on the owner's device                                 |
+| B. Device offline                         | `ubuntu-latest` (`device_offline`)                                 | sends runs to ubuntu-latest while the device is offline, and tells it later |
+| C. Someone else starts or re-runs the run | `ubuntu-latest` (`actor_not_owner` / `triggering_actor_not_owner`) | sends runs to ubuntu-latest when someone else started or re-ran them        |
+| D. Pull request from a fork               | `ubuntu-latest` (`no_oidc_token` / `fork_pull_request`)            | sends pull requests from forks to ubuntu-latest                             |
+| E. Workflow forces a `backyard-` label    | Run cancelled, never runs anywhere                                 | cancels a run whose workflow forces a backyard label without pick           |
+| F. Device goes offline mid-job            | Run cancelled and re-run; the re-run goes to `ubuntu-latest`       | re-runs a run on GitHub when the device goes offline mid-job                |
+| G. "Re-run failed jobs" by someone else   | The job fails on the device before its first step                  | `desktop/core` executor hook tests                                          |
 
 ## Before you start
 
@@ -68,7 +68,10 @@ docker ps -a --filter label=dev.backyard-ci.run-id
 1. Quit the app (tray › **Quit Backyard**), then push a commit.
 2. Expected:
    - [ ] `pick` says `ubuntu-latest (device_offline)`, and `test` runs on a GitHub-hosted runner.
-3. Start the app again.
+3. Start the app again. Expected:
+   - [ ] **Runs** shows the run as **Went to GitHub**, with `ci.yml`, the time of the push and "This machine
+         was offline."
+   - [ ] After another restart of the app it is still there, once.
 
 ### C. Another person's run goes to ubuntu-latest
 
@@ -80,6 +83,8 @@ Needs a second GitHub account with write access to `backyard-test`.
 3. From the second account, re-run a run that you started (**Re-run all jobs**).
 4. Expected:
    - [ ] `pick` says `ubuntu-latest (triggering_actor_not_owner)`.
+   - [ ] **Runs** shows both as **Went to GitHub**, with their numbers but no name of the workflow or the other
+         person.
 
 ### D. Fork pull request goes to ubuntu-latest
 
@@ -110,8 +115,8 @@ Needs a second account and a public `backyard-test`.
    - [ ] In attempt #2, `pick` says `ubuntu-latest (triggering_actor_not_owner)`, because the
          App started the re-run. `test` runs on GitHub and finishes after 10 minutes.
 5. Turn Wi-Fi back on. Expected:
-   - [ ] **Runs** shows the job of attempt #1 as **Cancelled**, although the app was offline when GitHub
-         cancelled it.
+   - [ ] **Runs** shows the job of attempt #1 as **Moved to GitHub**, because this machine lost its connection.
+         Attempt #2 has no row of its own.
    - [ ] The app is online again. Once its runner hears of the cancellation, the container
          from attempt #1 exits and is removed (`docker ps -a --filter label=dev.backyard-ci.run-id`).
 

@@ -184,9 +184,35 @@ describe("dashboard", () => {
     expect(page?.querySelectorAll("tbody tr")).toHaveLength(1);
   });
 
+  it("explains on the runs page which workflows can't ask, and leads to them", async () => {
+    api.state.links = [{ installationId: 5, repositories: ["octo/one"] }];
+    api.guideState = { ...api.guideState, view: "open" };
+    const problems = [{ code: "no_id_token" as const, job: "pick", line: 3, detail: null }];
+    api.checkWorkflows.mockResolvedValue({
+      state: "needs_fix",
+      workflows: [
+        {
+          name: "deploy.yml",
+          outcome: { checked: { state: "needs_fix", problems, jobs: [] } },
+          setup: null,
+        },
+      ],
+      starter: null,
+    });
+    await mountDashboard(root, api);
+
+    root.querySelector<HTMLElement>('[data-nav="runs"]')?.click();
+    await flush();
+    expect(text("[data-cannot-ask] li")).toBe('deploy.yml in octo/one, job "pick"');
+
+    button("Show the workflows")?.click();
+    expect(root.querySelector<HTMLElement>('[data-page="dashboard"]')?.hidden).toBe(false);
+    expect(document.activeElement?.textContent).toBe("Dashboard");
+  });
+
   describe("notifications", () => {
     const openPage = () => root.querySelector<HTMLElement>("[data-page]:not([hidden])");
-    const focusedJob = () => (document.activeElement as HTMLElement).dataset.job;
+    const focusedJob = () => (document.activeElement as HTMLElement).dataset.entry;
 
     beforeEach(() => {
       history.history.jobs = [pastJob(2), pastJob(1)];
@@ -199,7 +225,7 @@ describe("dashboard", () => {
       await flush();
 
       expect(openPage()?.dataset.page).toBe("runs");
-      expect(focusedJob()).toBe("1");
+      expect(focusedJob()).toBe("job-1");
     });
 
     it("opens the job when the click has started the app, instead of the guide", async () => {
@@ -210,7 +236,7 @@ describe("dashboard", () => {
       await flush();
 
       expect(openPage()?.dataset.page).toBe("runs");
-      expect(focusedJob()).toBe("1");
+      expect(focusedJob()).toBe("job-1");
     });
 
     it("can be chosen in the settings for each linked repository", async () => {

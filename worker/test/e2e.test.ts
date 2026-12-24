@@ -22,7 +22,9 @@ const STRANGER = { id: 2002, login: "mallory" };
 
 interface FakeRun {
   id: number;
+  run_attempt: number;
   event: string;
+  path: string;
   status: string;
   actor: { id: number; login: string };
   triggering_actor: { id: number; login: string };
@@ -41,7 +43,9 @@ class FakeGitHub {
   run(id: number, overrides: Partial<FakeRun> = {}): FakeRun {
     const run: FakeRun = {
       id,
+      run_attempt: 1,
       event: "push",
+      path: ".github/workflows/ci.yml",
       status: "in_progress",
       actor: OWNER,
       triggering_actor: OWNER,
@@ -243,11 +247,19 @@ describe("end to end", () => {
     expect(await recovery(101).pending()).toBeUndefined();
   });
 
-  it("sends runs to ubuntu-latest while the device is offline", async () => {
-    await linkedDevice();
+  it("sends runs to ubuntu-latest while the device is offline, and tells it later", async () => {
+    const device = await linkedDevice();
     github.run(102);
 
     expect(await pick(102)).toEqual({ runner: "ubuntu-latest", reason: "device_offline" });
+
+    const connection = await connectAuthenticated(device);
+    expect(await connection.next()).toMatchObject({
+      type: "run_refused",
+      runId: 102,
+      workflowFile: "ci.yml",
+      reason: "device_offline",
+    });
   });
 
   it("sends new runs to ubuntu-latest while the device waits for its runs to end", async () => {
@@ -296,8 +308,11 @@ describe("end to end", () => {
     expect(await connection.next()).toEqual({
       type: "run_refused",
       runId: 111,
+      runAttempt: 1,
       repository: REPOSITORY,
       reason: "actor_not_owner",
+      refusedAt: expect.any(Number),
+      delivery: "run:111:1",
     });
   });
 
@@ -359,7 +374,20 @@ describe("end to end", () => {
       `POST /repos/${REPOSITORY}/actions/runs/110/rerun`,
     ]);
     // The re-run's `pick` comes from the App, not the owner, so it goes to ubuntu-latest.
-    github.run(110, { triggering_actor: { id: 3003, login: "backyard-ci[bot]" } });
+    github.run(110, {
+      run_attempt: 2,
+      triggering_actor: { id: 3003, login: "backyard-ci[bot]" },
+    });
     expect((await pick(110)).runner).toBe("ubuntu-latest");
+
+    const back = await connectAuthenticated(device);
+    expect(await back.next()).toMatchObject({
+      type: "run_refused",
+      runId: 110,
+      runAttempt: 2,
+      workflowFile: "ci.yml",
+      reason: "device_lost",
+      movedFrom: 1,
+    });
   });
 });

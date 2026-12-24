@@ -134,7 +134,8 @@ runner exits:
 
 ## Job history
 
-**Runs** lists the jobs that came to this machine, newest first, running ones included: what each job was
+**Runs** lists the jobs that came to this machine and the
+[runs that went to GitHub](#runs-that-went-to-github), newest first, running jobs included: what each job was
 about, how it ended, when it started and how long it took. The list can be filtered by repository and result,
 and **Open** shows the job on GitHub.
 
@@ -148,13 +149,32 @@ the window is closed. They are in `jobs.json` in the app's data folder.
   ([kept messages](device-connection.md#kept-messages)).
 - **If the app quit during a job**, the job no longer counts as running at the next start. It takes its result
   from the worker. If there is none, or the job was cancelled, the row says that Backyard was closed.
-- **If a job didn't start here**, the row says why. The worker moves its run to GitHub. That new attempt
-  isn't in the list, because its jobs never come here.
+- **If a job didn't start here**, or this machine was lost while it had the job, the worker moves the run to
+  GitHub. The row of the job says so and why. The new attempt on GitHub gets no row of its own.
 - **A re-run** gets rows of its own, with the number of the attempt.
 
 Jobs leave the list 90 days after they arrived, and the oldest ones earlier if there are more than 1000. If
 the file can't be read, the app starts a new list, says so on the page, and keeps the old file as
 `jobs.unreadable.json`.
+
+### Runs that went to GitHub
+
+A run that asked Backyard and went to GitHub is in the same list, with the reason and what helps. The filter
+**Went to GitHub** shows these runs and the jobs that were moved there. The app doesn't know how such a run ended.
+**Open** shows it on GitHub.
+
+- **If this machine was off**, the runs appear once the app is back. The worker keeps the reasons for up to 7
+  days ([kept messages](device-connection.md#kept-messages)).
+- **Of someone else's run**, or one from a fork, the list has only the number, the repository and the reason.
+- **A workflow without `id-token: write`** can't ask Backyard, so its runs can't be in the list. The page names the
+  workflows that the last [check](workflow-check.md) found on the default branch, with the lines they lack. It
+  doesn't say that one of them ran, because the app can't know that.
+- **Some reasons never get here**, because the worker can't tell whose run it is
+  ([pick](pick.md#runs-that-cant-be-explained-this-way)).
+
+These runs stay for 90 days too, at most 500 of them. They have their own limit, so other people's runs can't
+push a job out of the list. If there are more, other people's runs leave first, so they can't push out yours
+either.
 
 ## Notifications
 

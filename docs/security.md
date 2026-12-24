@@ -216,23 +216,29 @@ only has the repositories if you want that, and nothing from the [job history](d
 
 All state lives in Durable Objects of the worker.
 
-| Where                        | What                                                                                  | How long                                    |
-| ---------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------- |
-| `LinkRegistry`               | Per installation: installation ID, device ID, owner's numeric user ID                 | Until unlinked or the App is removed        |
-|                              | Per device: its public key                                                            | Kept                                        |
-|                              | Pending links: installation ID, owner's user ID, expiry                               | 10 minutes, or until confirmed              |
-| `DeviceSession` (per device) | Approved runs: run ID, repository, login of who triggered it, image                   | 24 hours (the image is used 10 min)         |
-|                              | Jobs handed to the device: installation ID, repository, run ID, job ID, start time    | Until the job finishes                      |
-|                              | Jobs handed to the device whose result is still to come: job ID                       | Until the result arrives, 7 days at most    |
-|                              | Results of those jobs: run ID, job ID, attempt, conclusion, start and end time        | Until the app confirms them, 7 days at most |
-|                              | When the device went offline                                                          | Until it is back                            |
-|                              | That the device takes no new runs because it is about to update                       | 5 minutes, or until it disconnects          |
-| `RunRecovery` (per run)      | Installation ID, repository, run ID, whether to re-run, progress of cancel and re-run | 24 hours after it finished                  |
+| Where                        | What                                                                                 | How long                                    |
+| ---------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------- |
+| `LinkRegistry`               | Per installation: installation ID, device ID, owner's numeric user ID                | Until unlinked or the App is removed        |
+|                              | Per device: its public key                                                           | Kept                                        |
+|                              | Pending links: installation ID, owner's user ID, expiry                              | 10 minutes, or until confirmed              |
+| `DeviceSession` (per device) | Approved runs: run ID, repository, login of who triggered it, image                  | 24 hours (the image is used 10 min)         |
+|                              | Jobs on the device: installation ID, repository, run ID, job ID, attempt, start time | Until the job finishes                      |
+|                              | Jobs handed to the device whose result is still to come: job ID                      | Until the result arrives, 7 days at most    |
+|                              | Results of those jobs: run ID, job ID, attempt, conclusion, start and end time       | Until the app confirms them, 7 days at most |
+|                              | Runs that went to GitHub: run ID, attempt, repository, file name, reason, time       | Until the app confirms them, 7 days at most |
+|                              | When the device went offline                                                         | Until it is back                            |
+|                              | That the device takes no new runs because it is about to update                      | 5 minutes, or until it disconnects          |
+| `RunRecovery` (per run)      | Installation ID, repository, run ID, attempt, why and how far it is re-run           | 24 hours after it finished                  |
 
 When a run of a linked repository goes to GitHub instead, the worker tells the linked device the run
-ID, the repository and the reason, and stores none of it. It doesn't say who started the run. For a
-job labelled `backyard-<run_id>` it also passes on the job's name, workflow, branch and commit, when it ran,
-and GitHub's result, such as `failure`. It doesn't store the names: a result that waits for a device that is
+ID, the attempt, the repository, the reason and the time, and keeps that until the app confirms it. For the owner's
+own runs it adds the name of the workflow's file, such as `ci.yml`, but not for a pull request from a fork, where a
+stranger may have chosen that name. It doesn't say who started the run, and a
+run that someone else started is only a number ([pick](pick.md#telling-the-device)). It doesn't use GitHub's own
+name for a run, because a workflow can put a person's name into it.
+
+For a job labelled `backyard-<run_id>` the worker passes on the job's name, workflow, branch and commit, when it
+ran, and GitHub's result, such as `failure`. It doesn't store the names: a result that waits for a device that is
 offline has only IDs, the conclusion and times ([kept messages](device-connection.md#kept-messages)).
 
 The worker **never stores**: OIDC tokens or installation tokens (used for one request), JIT
@@ -256,7 +262,8 @@ Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
   and whether a first job ran).
 - In the same folder, `jobs.json`: the [jobs that came to this machine](desktop.md#job-history) in the last 90
   days, at most 1000. For each job its repository, workflow, name, branch, commit, IDs, times and result, and
-  why it didn't start if it didn't. No logs, no secrets (that reason goes through
+  why it didn't start or was moved to GitHub if so. Also the runs that went to GitHub in that time, at most 500, with
+  what the worker says about them. No logs, no secrets (the reason why a job didn't start goes through
   [the same filter](#the-apps-log-and-problem-reports) as the app's log) and not who started it. A file that couldn't be read
   stays there as `jobs.unreadable.json` until you delete it.
 - [Notifications](desktop.md#notifications) are handed to your operating system, which can show them on a locked
