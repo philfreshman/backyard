@@ -46,7 +46,7 @@ fn follows_a_run_by_its_ids() {
 
     worker_says(r#"{"type":"prepare","runId":71,"repository":"octo/one","image":"node:22"}"#);
     worker_says(
-        r#"{"type":"job","runId":71,"jobId":72,"repository":"octo/one","labels":[],"jitConfig":"for one job"}"#,
+        r#"{"type":"job","runId":71,"jobId":72,"repository":"octo/one","labels":[],"jitConfig":"for one job","name":"hush job","workflow":"hush flow","branch":"hush-branch"}"#,
     );
     log_events::job_starts(71, 72, "node:22");
     log_events::job_ended(71, 72, JobOutcome::NotStarted, "could not pull node:22");
@@ -63,6 +63,8 @@ fn follows_a_run_by_its_ids() {
     assert_logged("error job 72 of run 71: not started, could not pull node:22");
     assert_logged("info  job 72 of run 71: GitHub says failure");
     assert_logged("info  run 73 of repository octo/one: goes to GitHub, device_offline");
+    // A report couldn't hide these, as it only knows the names of repositories.
+    assert!(!app_log::read().contains("hush"));
 }
 
 #[test]

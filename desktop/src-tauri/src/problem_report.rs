@@ -27,18 +27,17 @@ pub async fn prepare_problem_report(
         engine,
         settings,
         log: app_log::read(),
-        repositories: linked_repositories(&state),
+        repositories: known_repositories(&state),
         home: Platform::current().home,
     }))
 }
 
-fn linked_repositories(state: &AppState) -> Vec<String> {
+/// The linked ones, and those whose jobs ran here before they were unlinked.
+fn known_repositories(state: &AppState) -> Vec<String> {
     // Without readable links, the report still finds the repositories that the log names.
     let links = state.linker.links().unwrap_or_default();
-    links
-        .into_iter()
-        .flat_map(|link| link.repositories)
-        .collect()
+    let linked = links.into_iter().flat_map(|link| link.repositories);
+    linked.chain(state.history.repositories()).collect()
 }
 
 /// Saves what the user saw and chose. Returns the name of the file, or nothing if the user
