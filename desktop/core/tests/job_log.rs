@@ -171,6 +171,9 @@ const DOWNLOAD: &str = r#"if [ ! -x "$release/run.sh" ]; then
 fi
 "#;
 
+/// The runner's own Node.js. On Intel and AMD it brings another one for Alpine, `node24_alpine`.
+const NODE: &str = "externals/node[0-9][0-9]/bin/node";
+
 /// The container of a job as the app makes it, up to the last command: instead of the listener,
 /// which needs GitHub, `job.mjs` starts the runner's worker.
 fn real_job(name: &str, steps: &serde_json::Value) -> ContainerSpec {
@@ -200,7 +203,8 @@ fn real_job(name: &str, steps: &serde_json::Value) -> ContainerSpec {
     let setup = setup.replace("work=$(mktemp", &format!("{DOWNLOAD}work=$(mktemp"));
     spec.command[2] = format!(
         "{setup}echo \"$JOB_SCRIPT\" >/tmp/job.mjs\n\
-         exec externals/node*/bin/node /tmp/job.mjs \"$work\" \"$JOB\"\n"
+         set -- {NODE}\n\
+         exec \"$1\" /tmp/job.mjs \"$work\" \"$JOB\"\n"
     );
     spec
 }
@@ -231,7 +235,7 @@ async fn the_real_runner() {
         )
         .await
     });
-    let delays = watch_slow_step(&logs).await;
+    let delays = watch_slow_step(&logs, || job.is_finished()).await;
     let report = job.await.unwrap();
 
     println!("{report:?}, lines came after {delays:?} ms");
@@ -322,9 +326,9 @@ fn without_checksums(sent: &[u8]) -> Vec<u8> {
 }
 
 /// How long each line of the step `Slow` took from the runner to here.
-async fn watch_slow_step(logs: &JobLogs) -> Vec<u64> {
+async fn watch_slow_step(logs: &JobLogs, is_over: impl Fn() -> bool) -> Vec<u64> {
     let mut delays = Vec::new();
-    for _ in 0..1200 {
+    while !is_over() {
         tokio::time::sleep(Duration::from_millis(100)).await;
         let Some(view) = logs.view(JOB_ID, WantedLines::default()) else {
             continue;
@@ -339,9 +343,6 @@ async fn watch_slow_step(logs: &JobLogs) -> Vec<u64> {
             let ticks = lines.filter(|line| line.text.starts_with("tick "));
             let new = ticks.skip(delays.len()).map(|line| now - line.at.unwrap());
             delays.extend(new.collect::<Vec<_>>());
-        }
-        if view.state == LogState::Ended {
-            break;
         }
     }
     delays
