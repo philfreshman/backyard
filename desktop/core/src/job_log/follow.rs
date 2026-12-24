@@ -1,0 +1,290 @@
+//! Follows the log of a job from its container's start until its end, whether or not the window
+//! shows it: the runner deletes a step's page as soon as the step is over.
+//!
+//! The job never waits for this, and no error here is an error of the job.
+
+use super::frames::{FrameReader, MAX_CHUNK_BYTES};
+use super::store::JobLogs;
+use crate::app_log;
+use crate::executor::{CacheAccess, ContainerError, ContainerSpec, Containers};
+use bollard::container::LogOutput;
+use bollard::exec::{CreateExecOptions, StartExecResults};
+use bollard::Docker;
+use futures_util::stream::BoxStream;
+use futures_util::StreamExt;
+use std::future::Future;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+use tokio::task::JoinHandle;
+
+/// How long the rest of a log may take to arrive once the container has ended.
+const LAST_LINES_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct LogSourceError(pub String);
+
+/// What the script in the container sends, until the container ends.
+pub type LogOutputStream = BoxStream<'static, Result<Vec<u8>, LogSourceError>>;
+
+/// Reads the log files in a running container.
+pub trait LogSource: Send + Sync {
+    fn open(
+        &self,
+        container: &str,
+    ) -> impl Future<Output = Result<LogOutputStream, LogSourceError>> + Send;
+}
+
+/// Containers whose jobs are followed. Everything else is up to `containers`.
+pub struct Followed<C, S> {
+    containers: C,
+    source: Arc<S>,
+    logs: Arc<JobLogs>,
+    job_id: u64,
+    /// The container of the job itself, as opposed to the one that downloads the runner.
+    job_container: Mutex<Option<String>>,
+    following: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl<C, S> Followed<C, S> {
+    pub fn new(containers: C, source: S, logs: Arc<JobLogs>, job_id: u64) -> Self {
+        Self {
+            containers,
+            source: Arc::new(source),
+            logs,
+            job_id,
+            job_container: Mutex::default(),
+            following: Mutex::default(),
+        }
+    }
+
+    fn is_job(&self, id: &str) -> bool {
+        lock(&self.job_container).as_deref() == Some(id)
+    }
+}
+
+impl<C: Containers, S: LogSource + 'static> Containers for Followed<C, S> {
+    async fn create(&self, spec: &ContainerSpec) -> Result<String, ContainerError> {
+        let id = self.containers.create(spec).await?;
+        // Only the container of the job may not write to the runner's files.
+        if spec.runner_cache == CacheAccess::ReadOnly {
+            *lock(&self.job_container) = Some(id.clone());
+        }
+        Ok(id)
+    }
+
+    async fn start(&self, id: &str) -> Result<(), ContainerError> {
+        self.containers.start(id).await?;
+        if self.is_job(id) {
+            self.logs.begin(self.job_id);
+            let (source, logs) = (self.source.clone(), self.logs.clone());
+            let following = tokio::spawn(follow(source, id.into(), logs, self.job_id));
+            *lock(&self.following) = Some(following);
+        }
+        Ok(())
+    }
+
+    async fn wait(&self, id: &str) -> Result<i64, ContainerError> {
+        self.containers.wait(id).await
+    }
+
+    async fn remove(&self, id: &str) -> Result<(), ContainerError> {
+        let following = lock(&self.following).take();
+        if let Some(mut following) = following {
+            let ends = tokio::time::timeout(LAST_LINES_TIMEOUT, &mut following);
+            if ends.await.is_err() {
+                following.abort();
+            }
+            self.logs.end(self.job_id);
+        }
+        self.containers.remove(id).await
+    }
+}
+
+fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+async fn follow(source: Arc<impl LogSource>, container: String, logs: Arc<JobLogs>, job_id: u64) {
+    if let Err(error) = read(&*source, &container, &logs, job_id).await {
+        app_log::warn(format_args!(
+            "job {job_id}: its log can't be followed, {error}"
+        ));
+    }
+    logs.end(job_id);
+}
+
+async fn read(
+    source: &impl LogSource,
+    container: &str,
+    logs: &JobLogs,
+    job_id: u64,
+) -> Result<(), LogSourceError> {
+    let mut output = source.open(container).await?;
+    let mut reader = FrameReader::default();
+    while let Some(bytes) = output.next().await {
+        let frames = reader.push(&bytes?);
+        for frame in frames.map_err(|error| LogSourceError(error.to_string()))? {
+            logs.add(job_id, &frame);
+        }
+    }
+    Ok(())
+}
+
+/// Reads the logs with a script that the engine starts in the job's container.
+pub struct DockerLogs {
+    docker: Docker,
+}
+
+impl DockerLogs {
+    pub fn new(docker: Docker) -> Self {
+        Self { docker }
+    }
+}
+
+/// The script for the container. It needs only what a job's image has anyway.
+fn script() -> String {
+    include_str!("follow.sh").replace("MAX_CHUNK_BYTES", &MAX_CHUNK_BYTES.to_string())
+}
+
+impl From<bollard::errors::Error> for LogSourceError {
+    fn from(error: bollard::errors::Error) -> Self {
+        Self(error.to_string())
+    }
+}
+
+impl LogSource for DockerLogs {
+    async fn open(&self, container: &str) -> Result<LogOutputStream, LogSourceError> {
+        let options = CreateExecOptions {
+            attach_stdout: Some(true),
+            cmd: Some(vec!["/bin/sh".to_string(), "-c".into(), script()]),
+            ..Default::default()
+        };
+        let exec = self.docker.create_exec(container, options).await?;
+        match self.docker.start_exec(&exec.id, None).await? {
+            StartExecResults::Attached { output, .. } => Ok(output
+                .filter_map(|part| async {
+                    match part {
+                        Ok(LogOutput::StdOut { message }) => Some(Ok(message.to_vec())),
+                        Ok(_) => None,
+                        // The app logs this error, and the engine's own words might quote the log.
+                        Err(_) => Some(Err(LogSourceError("the connection broke".into()))),
+                    }
+                })
+                .boxed()),
+            StartExecResults::Detached => Err(LogSourceError("the script didn't start".into())),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::job_log::{JobLogView, LogState, StepState, WantedLines};
+    use futures_util::stream;
+
+    const JOB_ID: u64 = 7;
+    const STEP: &[u8] =
+        b"[2026-12-24 09:47:37Z INFO StepsRunner] Processing step: DisplayName='Build'\n";
+
+    struct FakeContainers;
+
+    impl Containers for FakeContainers {
+        async fn create(&self, spec: &ContainerSpec) -> Result<String, ContainerError> {
+            Ok(spec.name.clone())
+        }
+        async fn start(&self, _id: &str) -> Result<(), ContainerError> {
+            Ok(())
+        }
+        async fn wait(&self, _id: &str) -> Result<i64, ContainerError> {
+            Ok(0)
+        }
+        async fn remove(&self, _id: &str) -> Result<(), ContainerError> {
+            Ok(())
+        }
+    }
+
+    enum FakeSource {
+        /// The container ends after these pieces.
+        Ends(Vec<Vec<u8>>),
+        /// The engine never says that the container ended.
+        Hangs(Vec<Vec<u8>>),
+        Fails,
+    }
+
+    impl LogSource for FakeSource {
+        async fn open(&self, _container: &str) -> Result<LogOutputStream, LogSourceError> {
+            let pieces = |pieces: &Vec<Vec<u8>>| stream::iter(pieces.clone().into_iter().map(Ok));
+            match self {
+                Self::Ends(sent) => Ok(pieces(sent).boxed()),
+                Self::Hangs(sent) => Ok(pieces(sent).chain(stream::pending()).boxed()),
+                Self::Fails => Err(LogSourceError("no such container".into())),
+            }
+        }
+    }
+
+    fn trace(content: &[u8]) -> Vec<u8> {
+        let header = format!("trace Worker_1.log {}\n", content.len());
+        [header.as_bytes(), content].concat()
+    }
+
+    fn spec(runner_cache: CacheAccess) -> ContainerSpec {
+        ContainerSpec {
+            name: "container".into(),
+            image: String::new(),
+            command: Vec::new(),
+            env: Vec::new(),
+            labels: Default::default(),
+            runner_cache,
+            caches: Vec::new(),
+        }
+    }
+
+    /// Runs a container to its end, and returns the log that is left.
+    async fn run(source: FakeSource, runner_cache: CacheAccess) -> Option<JobLogView> {
+        let logs = Arc::new(JobLogs::default());
+        let containers = Followed::new(FakeContainers, source, logs.clone(), JOB_ID);
+        let id = containers.create(&spec(runner_cache)).await.unwrap();
+        containers.start(&id).await.unwrap();
+        assert_eq!(containers.wait(&id).await.unwrap(), 0);
+        containers.remove(&id).await.unwrap();
+        logs.view(JOB_ID, WantedLines::default())
+    }
+
+    #[tokio::test]
+    async fn keeps_the_log_of_a_job_whose_container_is_gone() {
+        let log = run(FakeSource::Ends(vec![trace(STEP)]), CacheAccess::ReadOnly).await;
+
+        let log = log.unwrap();
+        assert_eq!(log.state, LogState::Ended);
+        assert_eq!(log.steps[0].state, StepState::Unknown);
+    }
+
+    #[tokio::test]
+    async fn does_not_follow_the_container_that_downloads_the_runner() {
+        let source = FakeSource::Ends(vec![trace(STEP)]);
+
+        assert_eq!(run(source, CacheAccess::ReadWrite).await, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_job_does_not_wait_for_a_log_that_hangs() {
+        let source = FakeSource::Hangs(vec![trace(STEP)]);
+        let began = tokio::time::Instant::now();
+
+        let log = run(source, CacheAccess::ReadOnly).await;
+
+        assert_eq!(began.elapsed(), LAST_LINES_TIMEOUT);
+        assert_eq!(log.unwrap().state, LogState::Ended);
+    }
+
+    #[tokio::test]
+    async fn a_job_goes_on_without_its_log() {
+        let nonsense = FakeSource::Ends(vec![b"sh: not found\n".to_vec()]);
+        for source in [FakeSource::Fails, nonsense] {
+            let log = run(source, CacheAccess::ReadOnly).await;
+
+            assert_eq!(log.unwrap().state, LogState::Unavailable);
+        }
+    }
+}
