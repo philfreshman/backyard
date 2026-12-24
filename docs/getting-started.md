@@ -8,15 +8,10 @@ your machine.
 ## 1. Install the desktop app and link a repository
 
 1. Download Backyard and install it:
+   - [Mac with Apple silicon](https://github.com/philfreshman/backyard/releases/latest/download/Backyard-mac-apple-silicon.dmg) (M1 or newer)
+   - [Mac with Intel](https://github.com/philfreshman/backyard/releases/latest/download/Backyard-mac-intel.dmg)
 
-   | System                                                                 | Download                                                                                                                                                                                                                                           |
-   | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | Mac                                                                    | [Apple silicon](https://github.com/philfreshman/backyard/releases/latest/download/Backyard-mac-apple-silicon.dmg) (M1 or newer) or [Intel](https://github.com/philfreshman/backyard/releases/latest/download/Backyard-mac-intel.dmg)               |
-   | Windows 11, or Windows 10 version 22H2, with an Intel or AMD processor | [Installer](https://github.com/philfreshman/backyard/releases/latest/download/Backyard-windows-x64-setup.exe)                                                                                                                                      |
-   | Linux with an Intel or AMD processor (x86-64)                          | [AppImage](https://github.com/philfreshman/backyard/releases/latest/download/Backyard-linux-x64.AppImage) or [.deb](https://github.com/philfreshman/backyard/releases/latest/download/Backyard-linux-x64.deb) for Ubuntu 24.04, Debian 13 or newer |
-
-   [Installing the app](installing.md) has the steps for each system, and explains the warning that
-   Windows shows.
+   There is no download for Windows and Linux for now. [Installing the app](installing.md) has the steps.
 2. Start the [desktop app](desktop.md). It lives in the tray. On the first start it opens the
    [setup guide](setup-guide.md), which leads you through everything up to your first job: a
    container engine, GitHub, a repository and its workflow file. The rest of this page says the same

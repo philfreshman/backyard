@@ -5,6 +5,9 @@ it installs only what the Backyard project signed. This works on a Mac, on Windo
 AppImage. Where the app can't replace itself, it tells you about a new version and links to the download
 ([below](#on-each-system)).
 
+**New releases are only for Mac for now**, so an app on Windows or Linux finds no update. What this page
+says about them holds once they have downloads again.
+
 Updates are **off until the project has a key to sign them with**
 ([how to create it](releasing-app.md#turn-on-automatic-updates-once)). Until then **Settings ›
 Updates** says so and links to the downloads.
@@ -103,6 +106,7 @@ that. Install the newest version by hand then; the key and the settings are stil
 | What happens                                   | What the app does                                                                                             |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | The check or the download fails                | Tries again after 5 minutes, then after 10, 20 and so on                                                      |
+| The new version isn't there for your system    | Says so in **Settings › Updates** and keeps looking. This is so on Windows and Linux for now                  |
 | The download is refused                        | Installs nothing, says so on the dashboard, and looks again at the next check                                 |
 | The disk is full, or the app can't be replaced | Keeps the version you have. It tries this update again only when you ask                                      |
 | The old version starts again after an update   | Says so, and tries this update again only when you ask, so it doesn't restart over and over                   |

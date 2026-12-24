@@ -1,7 +1,7 @@
 name: Windows and Linux
 
-# Builds the installers for Windows and Linux like release.yml does, but signs and publishes
-# nothing, and tries them out. The Mac ones are built on a Mac of ours (docs/releasing-app.md).
+# Builds the installers for Windows and Linux, which release.yml leaves out for now, and tries them
+# out. It signs and publishes nothing. The Mac ones are built on a Mac of ours (docs/releasing-app.md).
 
 # Only when somebody starts it: both systems are on hold until the app is released to the public.
 on:
