@@ -121,6 +121,7 @@ export class JobHistoryPage {
     this.repository.value = ALL;
     this.result.value = ALL;
     this.toReveal = jobKey(jobId);
+    if (this.openedKey !== undefined) this.closeLog();
   }
 
   /** Shows the workflows whose runs never get into this list. */
