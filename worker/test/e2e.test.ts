@@ -235,6 +235,7 @@ describe("end to end", () => {
       ...ABOUT_THE_JOB,
       repository: REPOSITORY,
       conclusion: "failure",
+      delivery: "job:1011",
     });
 
     expect(github.writes).toContain(`POST /repos/${REPOSITORY}/actions/runners/generate-jitconfig`);

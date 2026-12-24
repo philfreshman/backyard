@@ -30,6 +30,16 @@ describe("parseDeviceMessage", () => {
     ).toEqual({ type: "job_finished", runId: 42, jobId: 9001, outcome: "failed" });
   });
 
+  it("parses the confirmation of a delivery", () => {
+    expect(parseDeviceMessage('{"type":"received","delivery":"job:9001"}')).toEqual({
+      type: "received",
+      delivery: "job:9001",
+    });
+    const tooLong = JSON.stringify({ type: "received", delivery: "x".repeat(101) });
+    expect(parseDeviceMessage(tooLong)).toBeNull();
+    expect(parseDeviceMessage('{"type":"received"}')).toBeNull();
+  });
+
   it("parses a pause and its end", () => {
     expect(parseDeviceMessage('{"type":"pause","id":3}')).toEqual({
       type: "pause",
