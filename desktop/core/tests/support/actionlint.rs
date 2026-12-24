@@ -5,6 +5,10 @@ use std::process::{Command, Stdio};
 
 /// What actionlint says about a workflow. None if it isn't installed on a developer's machine; on
 /// CI it must be there.
+#[allow(
+    clippy::print_stderr,
+    reason = "only tests use it, but clippy doesn't see that in a helper"
+)]
 pub fn actionlint(workflow: &str) -> Option<String> {
     // Scripts in `run` aren't what this is about, and shellcheck isn't installed everywhere.
     let command = Command::new("actionlint")
