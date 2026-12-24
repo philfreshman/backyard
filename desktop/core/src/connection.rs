@@ -6,6 +6,7 @@ use crate::device_key::DeviceKey;
 use crate::log_events;
 use crate::messages;
 use crate::redact;
+use crate::report_detail::ReportDetail;
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -223,7 +224,7 @@ pub enum DeviceMessage {
         job_id: u64,
         outcome: JobOutcome,
         #[serde(skip_serializing_if = "Option::is_none")]
-        detail: Option<String>,
+        detail: Option<ReportDetail>,
     },
     /// What the message with this `delivery` said is saved, so the worker needn't keep it.
     Received {
@@ -785,7 +786,7 @@ mod tests {
             run_id: 7,
             job_id,
             outcome: JobOutcome::NotStarted,
-            detail: Some("pull failed".into()),
+            detail: Some(ReportDetail::new("pull failed")),
         }
     }
 
