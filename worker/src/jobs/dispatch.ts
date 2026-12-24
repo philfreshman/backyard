@@ -54,8 +54,12 @@ export async function dispatchJobEvent(
     action: event.action,
     runId: event.runId,
     jobId: event.jobId,
+    runAttempt: event.runAttempt,
     repository,
+    ...event.details,
     ...(event.conclusion ? { conclusion: event.conclusion } : {}),
+    ...(event.startedAt === undefined ? {} : { startedAt: event.startedAt }),
+    ...(event.completedAt === undefined ? {} : { completedAt: event.completedAt }),
   });
   if (!queued) return "status_forwarded";
 
@@ -117,7 +121,9 @@ async function startOnDevice(
   const delivered = await device.pushJob({
     runId: event.runId,
     jobId: event.jobId,
+    runAttempt: event.runAttempt,
     repository,
+    ...event.details,
     ...(approval.triggeringActor ? { triggeringActor: approval.triggeringActor } : {}),
     labels: [event.runnerLabel],
     ...(approval.image ? { image: approval.image } : {}),

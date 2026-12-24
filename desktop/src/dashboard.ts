@@ -4,12 +4,14 @@ import type {
   EngineApi,
   GuideApi,
   GuideSnapshot,
+  JobHistoryApi,
   LinkedInstallation,
   ProblemReportApi,
   UpdateApi,
 } from "./api";
 import { element, required } from "./dom";
 import { type GuideStart, SetupGuide } from "./guide";
+import { JobHistoryPage } from "./job-history";
 import { ProblemReportCard } from "./problem-report";
 import { PullRequestSettings } from "./pull-request-settings";
 import { mountEngineSettings } from "./settings";
@@ -17,10 +19,10 @@ import { statusLabel } from "./status";
 import { followUpdates } from "./updates";
 import { WorkflowChecks } from "./workflows";
 
-/** Renders the app (dashboard, setup guide and settings) into `root` and keeps it up to date. */
+/** Renders the app (dashboard, runs, setup guide and settings) into `root` and keeps it up to date. */
 export async function mountDashboard(
   root: HTMLElement,
-  api: DesktopApi & EngineApi & GuideApi & UpdateApi & ProblemReportApi,
+  api: DesktopApi & EngineApi & GuideApi & UpdateApi & JobHistoryApi & ProblemReportApi,
 ): Promise<void> {
   const [initial, guideSnapshot] = await Promise.all([
     api.dashboard(),
@@ -86,7 +88,9 @@ export async function mountDashboard(
 
   void new ProblemReportCard(required(root, "[data-problem-report]"), api);
   const pullRequests = new PullRequestSettings(required(root, "[data-pull-requests]"), api);
+  const history = new JobHistoryPage(required(root, '[data-page="runs"]'), api);
   const navigation = new Navigation(root, (page) => {
+    history.setShown(page === "runs");
     guide?.setShown(page === "guide");
     if (page === "settings") {
       loadSettings(root, api);
@@ -126,6 +130,7 @@ export async function mountDashboard(
     api.onLinks(showLinks),
     api.onLinkError(showLinkError),
     guide?.listen(),
+    history.listen(),
     // The dashboard also works without knowing about updates.
     followUpdates(root, api, () => navigation.open("settings")).catch(() => {}),
   ]);
@@ -141,6 +146,7 @@ function layout(deviceId: string): DocumentFragment {
       <div class="brand">Backyard</div>
       <nav>
         <a class="nav active" href="#dashboard" data-nav="dashboard">Dashboard</a>
+        <a class="nav" href="#runs" data-nav="runs">Runs</a>
         <a class="nav" href="#guide" data-nav="guide">Setup guide</a>
         <a class="nav" href="#settings" data-nav="settings">Settings</a>
       </nav>
@@ -174,6 +180,7 @@ function layout(deviceId: string): DocumentFragment {
         <div class="links" data-links></div>
       </section>
     </main>
+    <main class="content" data-page="runs" hidden></main>
     <main class="content" data-page="guide" hidden></main>
     <main class="content" data-page="settings" hidden>
       <header><h1>Settings</h1></header>
@@ -187,7 +194,7 @@ function layout(deviceId: string): DocumentFragment {
   return fragment;
 }
 
-type Page = "dashboard" | "guide" | "settings";
+type Page = "dashboard" | "runs" | "guide" | "settings";
 
 /** Switches pages, from the sidebar or from a button on another page. */
 class Navigation {

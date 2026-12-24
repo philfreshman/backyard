@@ -24,7 +24,7 @@ Two parts prove the whole path:
 
 - [ ] The worker is deployed from current `main` (`npx wrangler deploy` in `worker/`).
       Changes since your last deploy need it: `/links/repositories` (#10), `jobId` and
-      `triggeringActor` in job messages, and `job_finished` (#13).
+      `triggeringActor` in job messages, `job_finished` (#13), and the names and kept results of jobs (#55).
 - [ ] The GitHub App exists with the permissions in [GitHub App](github-app.md), and its
       secrets are set.
 - [ ] The desktop app is built from current `main` (`pnpm build:desktop`) and running.
@@ -60,6 +60,8 @@ docker ps -a --filter label=dev.backyard-ci.run-id
    - [ ] All steps pass, and the run is green.
    - [ ] Afterwards `docker ps -a --filter label=dev.backyard-ci.run-id` shows nothing (the
          container was removed).
+   - [ ] **Runs** in the app shows the job as **Running** and then as **Passed**, with its workflow,
+         branch and commit. **Open** leads to the job on GitHub.
 
 ### B. Device offline goes to ubuntu-latest
 
@@ -108,6 +110,8 @@ Needs a second account and a public `backyard-test`.
    - [ ] In attempt #2, `pick` says `ubuntu-latest (triggering_actor_not_owner)`, because the
          App started the re-run. `test` runs on GitHub and finishes after 10 minutes.
 5. Turn Wi-Fi back on. Expected:
+   - [ ] **Runs** shows the job of attempt #1 as **Cancelled**, although the app was offline when GitHub
+         cancelled it.
    - [ ] The app is online again. Once its runner hears of the cancellation, the container
          from attempt #1 exits and is removed (`docker ps -a --filter label=dev.backyard-ci.run-id`).
 
@@ -116,7 +120,8 @@ Needs a second account and a public `backyard-test`.
 Needs the second account. `Re-run failed jobs` doesn't run `pick` again, so the worker hands the
 job to your device on the strength of the first approval, and the device's own check refuses it.
 
-1. Make `CI` fail on the device: push a commit that breaks `test/sum.test.js`.
+1. Make `CI` fail on the device: push a commit that breaks `test/sum.test.js`. **Runs** in the app shows
+   the job as **Failed**.
 2. From the second account: open that run › **Re-run failed jobs**.
 3. Expected:
    - [ ] The re-run `test` job fails in its "Set up runner" step (where the job-started hook runs) with

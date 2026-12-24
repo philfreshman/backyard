@@ -1,8 +1,11 @@
+import type { JobDetails } from "../github/workflow-job";
+
 /**
  * WebSocket protocol between the worker and a device. All frames are JSON text.
  *
  *   worker → device: challenge, ready, pong, prepare, run_refused, job, job_status, pause_state
- *   device → worker: auth (signed challenge), ping (heartbeat), job_finished, pause, resume
+ *   device → worker: auth (signed challenge), ping (heartbeat), job_finished, received, pause,
+ *                    resume
  */
 
 /** How often the device sends `ping`. */
@@ -33,6 +36,7 @@ export const CloseCode = {
 export type JobOutcome = "succeeded" | "failed" | "not_started";
 const JOB_OUTCOMES: readonly string[] = ["succeeded", "failed", "not_started"];
 const MAX_DETAIL_LENGTH = 1000;
+const MAX_DELIVERY_ID_LENGTH = 100;
 
 export interface JobFinishedMessage {
   runId: number;
@@ -52,17 +56,25 @@ export interface PauseMessage {
   onlyIfIdle: boolean;
 }
 
+/** The device has saved what a message with this `delivery` said, so the worker can forget it. */
+export interface ReceivedMessage {
+  delivery: string;
+}
+
 export type DeviceMessage =
   | { type: "auth"; signature: string }
   | { type: "ping" }
   | ({ type: "job_finished" } & JobFinishedMessage)
+  | ({ type: "received" } & ReceivedMessage)
   | ({ type: "pause" } & PauseMessage)
   | { type: "resume" };
 
 /** A job for the device to run, see #7 for when `jitConfig` is set. */
-export interface JobMessage {
+export interface JobMessage extends JobDetails {
   runId: number;
   jobId: number;
+  /** 1 for the first attempt of the run, higher for re-runs. */
+  runAttempt: number;
   repository: string;
   /** Login the job must be triggered by; the device checks it before any step runs. */
   triggeringActor?: string;
@@ -72,14 +84,25 @@ export interface JobMessage {
 }
 
 /** Progress of a job the device runs, forwarded from `workflow_job` webhooks. */
-export interface JobStatusMessage {
+export interface JobStatusMessage extends JobDetails {
   runId: number;
   jobId: number;
+  runAttempt: number;
   repository: string;
   action: "queued" | "in_progress" | "completed";
   /** GitHub's result of a completed job, e.g. `success`. The runner exits with 0 either way. */
   conclusion?: string;
+  /** When a runner took the job, in ms. */
+  startedAt?: number;
+  /** When the job ended, in ms. */
+  completedAt?: number;
 }
+
+/** What is kept of a completed job until the device has it: nothing that it knows, and no names. */
+export type JobResult = Pick<
+  JobStatusMessage,
+  "runId" | "jobId" | "runAttempt" | "action" | "conclusion" | "startedAt" | "completedAt"
+>;
 
 /** A run `pick` approved for this device; the device pre-pulls `image`. */
 export interface RunApproval {
@@ -108,17 +131,29 @@ export interface PauseState {
 
 /**
  * What this worker can do that older ones couldn't. `ready` names it, so that the app can tell a
- * worker with nothing to say from one that is too old to say it, and never sends a `pause` to a
- * worker that would close the connection over it.
+ * worker with nothing to say from one that is too old to say it, and never sends a `pause` or a
+ * `received` to a worker that would close the connection over it.
  */
-export const FEATURES = ["run_refused", "job_conclusion", "pause"] as const;
+export const FEATURES = ["run_refused", "job_conclusion", "pause", "deliveries"] as const;
+
+/**
+ * News for the device that is kept until the device says that it has it. Another kind of news
+ * joins by adding its message here.
+ */
+export type KeptMessage = { type: "job_status" } & JobResult;
+
+/** Names a kept message, so that the device can confirm it with `received`. */
+interface Delivery {
+  delivery?: string;
+}
 
 export type WorkerMessage =
   | { type: "challenge"; nonce: string }
   | { type: "ready"; features: readonly string[] }
   | { type: "pong" }
   | ({ type: "job" } & JobMessage)
-  | ({ type: "job_status" } & JobStatusMessage)
+  | ({ type: "job_status" } & JobStatusMessage & Delivery)
+  | (KeptMessage & Delivery)
   | ({ type: "prepare" } & RunApproval)
   | ({ type: "run_refused" } & RunRefusal)
   | ({ type: "pause_state" } & PauseState);
@@ -138,13 +173,18 @@ export function parseDeviceMessage(frame: string | ArrayBuffer): DeviceMessage |
   }
   if (typeof message !== "object" || message === null) return null;
 
-  const { type, signature, runId, jobId, outcome, detail, id, onlyIfIdle } = message as Record<
-    string,
-    unknown
-  >;
+  const { type, signature, runId, jobId, outcome, detail, id, onlyIfIdle, delivery } =
+    message as Record<string, unknown>;
   if (type === "ping" || type === "resume") return { type };
   if (type === "pause" && isId(id) && isOptionalBoolean(onlyIfIdle)) {
     return { type, id, onlyIfIdle: onlyIfIdle ?? false };
+  }
+  if (
+    type === "received" &&
+    typeof delivery === "string" &&
+    delivery.length <= MAX_DELIVERY_ID_LENGTH
+  ) {
+    return { type, delivery };
   }
   if (type === "auth" && typeof signature === "string") return { type, signature };
   if (
