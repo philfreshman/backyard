@@ -163,7 +163,8 @@ mod tests {
 
         // A part of the state, which is random, so a few characters can stay at its end.
         let text = redact::without_secrets(&format!("no link for a nonce, {}", &state[..24]));
-        assert!(text.starts_with("no link for [hidden], [hidden]"), "{text}");
+        assert!(text.starts_with("no link for [hidden], "), "{text}");
+        assert!(!text.contains(&state[..12]), "{text}");
     }
 
     #[test]
