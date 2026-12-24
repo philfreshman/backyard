@@ -104,6 +104,8 @@ jobs:
         if: ${{ !cancelled() && needs.changes.outputs.desktop != 'false' }}
         runs-on: ubuntu-latest
         defaults: { run: { working-directory: desktop } }
+        # Enough for the line numbers of a crash. All of the debug info makes the Rust cache slow to unpack.
+        env: { CARGO_PROFILE_DEV_DEBUG: line-tables-only }
         steps:
             - uses: actions/checkout@v7
             - name: Install Tauri system dependencies
