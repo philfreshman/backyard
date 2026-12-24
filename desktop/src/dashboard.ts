@@ -5,6 +5,7 @@ import type {
   GuideApi,
   GuideSnapshot,
   JobHistoryApi,
+  JobLogApi,
   LinkedInstallation,
   ProblemReportApi,
   UpdateApi,
@@ -22,7 +23,7 @@ import { WorkflowChecks } from "./workflows";
 /** Renders the app (dashboard, runs, setup guide and settings) into `root` and keeps it up to date. */
 export async function mountDashboard(
   root: HTMLElement,
-  api: DesktopApi & EngineApi & GuideApi & UpdateApi & JobHistoryApi & ProblemReportApi,
+  api: DesktopApi & EngineApi & GuideApi & UpdateApi & JobHistoryApi & JobLogApi & ProblemReportApi,
 ): Promise<void> {
   const [initial, guideSnapshot] = await Promise.all([
     api.dashboard(),
