@@ -1,5 +1,6 @@
 import type { JobDetails } from "../github/workflow-job";
 import type { MoveReason, PickReason } from "../pick/reasons";
+import { shortened } from "../text";
 
 /**
  * WebSocket protocol between the worker and a device. All frames are JSON text.
@@ -36,6 +37,7 @@ export const CloseCode = {
  */
 export type JobOutcome = "succeeded" | "failed" | "not_started";
 const JOB_OUTCOMES: readonly string[] = ["succeeded", "failed", "not_started"];
+/** Longer texts are cut. An older app sends the whole error of a job that didn't start. */
 const MAX_DETAIL_LENGTH = 1000;
 const MAX_DELIVERY_ID_LENGTH = 100;
 
@@ -205,14 +207,14 @@ export function parseDeviceMessage(frame: string | ArrayBuffer): DeviceMessage |
     isId(jobId) &&
     typeof outcome === "string" &&
     JOB_OUTCOMES.includes(outcome) &&
-    (detail === undefined || (typeof detail === "string" && detail.length <= MAX_DETAIL_LENGTH))
+    (detail === undefined || typeof detail === "string")
   ) {
     return {
       type,
       runId,
       jobId,
       outcome: outcome as JobOutcome,
-      ...(detail === undefined ? {} : { detail }),
+      ...(detail === undefined ? {} : { detail: shortened(detail, MAX_DETAIL_LENGTH) }),
     };
   }
   return null;

@@ -1,3 +1,5 @@
+import { shortened } from "../text";
+
 /** `workflow_job` actions backyard-ci reacts to. */
 const HANDLED_ACTIONS = ["queued", "in_progress", "completed"] as const;
 
@@ -109,14 +111,9 @@ function timesOf(
   });
 }
 
-/**
- * These fields only inform the user, so an odd value is left out instead of refused. The cut can
- * go through the middle of an emoji, and the app drops a whole message with half a character in it.
- */
+/** These fields only inform the user, so an odd value is left out instead of refused. */
 const detail = (value: unknown): string | undefined =>
-  typeof value === "string" && value !== ""
-    ? value.slice(0, MAX_DETAIL_LENGTH).toWellFormed()
-    : undefined;
+  typeof value === "string" && value !== "" ? shortened(value, MAX_DETAIL_LENGTH) : undefined;
 
 /** The time in ms. A year such as 0001 means "none", and the app can't read a negative number. */
 function timestamp(value: unknown): number | undefined {

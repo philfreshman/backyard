@@ -47,9 +47,18 @@ A device ignores messages it doesn't know, so the worker can be newer than the a
 the connection over a message it doesn't know, so the app sends `pause` and `resume` only to a worker
 that names `pause` in `features`, and `received` only to one that names `deliveries`.
 
+The `detail` of a finished job says in words how it ended, such as `runner exited with 1` or why it didn't start.
+The app takes out [secrets and the home folder](security.md#the-apps-log-and-problem-reports) and shortens the text to
+1000 characters, counted as JavaScript does: an emoji is two. A worker shortens a longer `detail` itself, because
+an older app sends it whole. An older worker closes the connection over it, and the report is lost.
+
 `…details` stands for `"name"?,"workflow"?,"branch"?,"commit"?`: what the job is about, for the app to
 show. `startedAt` and `completedAt` are GitHub's times in ms. An older worker sends none of these, and no
 `runAttempt`. Of a refused run it only says `runId`, `repository` and `reason`.
+
+App and worker don't share code for these messages, so both are tested with
+[the same examples](../worker/test/devices/example-messages.json): the app must write what the worker reads, and the
+other way round. A new or changed message needs an example there.
 
 ## Kept messages
 
