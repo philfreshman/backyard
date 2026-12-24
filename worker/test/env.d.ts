@@ -2,8 +2,8 @@
 type WorkerEnv = import("../src/index").Env;
 
 declare namespace Cloudflare {
-  interface Env extends WorkerEnv {}
-  interface GlobalProps {
-    mainModule: typeof import("../src/index");
-  }
+    interface Env extends WorkerEnv {}
+    interface GlobalProps {
+        mainModule: typeof import("../src/index");
+    }
 }

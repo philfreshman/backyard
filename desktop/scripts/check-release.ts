@@ -6,16 +6,16 @@ import { releaseProblems } from "./release-check.ts";
 
 const [tag] = process.argv.slice(2);
 if (!tag) {
-  console.error("usage: node scripts/check-release.ts <tag>");
-  process.exit(1);
+    console.error("usage: node scripts/check-release.ts <tag>");
+    process.exit(1);
 }
 
 const updatePublicKey = tauriConfig.plugins.updater.pubkey;
 const problems = releaseProblems({
-  tag,
-  appVersion: tauriConfig.version,
-  updatePublicKey,
-  environment: process.env,
+    tag,
+    appVersion: tauriConfig.version,
+    updatePublicKey,
+    environment: process.env,
 });
 // GitHub shows lines that start like this on the run's summary page.
 for (const problem of problems) console.error(`::error::${problem}`);

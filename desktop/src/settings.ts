@@ -1,164 +1,167 @@
 import type {
-  CacheGroup,
-  CacheGroupSize,
-  CacheSizes,
-  ClearedCaches,
-  EngineApi,
-  EngineChoice,
-  EngineHealth,
-  EngineStatus,
-  ImageCache,
+    CacheGroup,
+    CacheGroupSize,
+    CacheSizes,
+    ClearedCaches,
+    EngineApi,
+    EngineChoice,
+    EngineHealth,
+    EngineStatus,
+    ImageCache,
 } from "./api";
 import { element, required } from "./dom";
 
 /** Renders the container engine settings into `root`. */
 export async function mountEngineSettings(root: HTMLElement, api: EngineApi): Promise<void> {
-  const initial = await api.engineStatus();
-  root.replaceChildren(layout());
+    const initial = await api.engineStatus();
+    root.replaceChildren(layout());
 
-  const options = required(root, "[data-engine-options]");
-  const socketForm = required(root, "[data-socket-form]") as HTMLFormElement;
-  const socketPath = required(root, "[data-socket-path]") as HTMLInputElement;
-  const error = required(root, "[data-settings-error]");
+    const options = required(root, "[data-engine-options]");
+    const socketForm = required(root, "[data-socket-form]") as HTMLFormElement;
+    const socketPath = required(root, "[data-socket-path]") as HTMLInputElement;
+    const error = required(root, "[data-settings-error]");
 
-  const show = (status: EngineStatus) => {
-    error.hidden = true;
-    options.replaceChildren(...engineOptions(status, choose));
-    if (status.choice.mode === "socket") socketPath.value = status.choice.path;
-    required(root, "[data-engine-socket]").textContent = status.socket ?? "None";
-    const health = required(root, "[data-engine-health]");
-    health.textContent = healthLabel(status.health);
-    health.dataset.state = status.health.state;
-  };
-  const showError = (message: unknown) => {
-    error.textContent = String(message);
-    error.hidden = false;
-  };
-  const choose = (choice: EngineChoice) => {
-    api.setEngine(choice).then(show, showError);
-  };
+    const show = (status: EngineStatus) => {
+        error.hidden = true;
+        options.replaceChildren(...engineOptions(status, choose));
+        if (status.choice.mode === "socket") socketPath.value = status.choice.path;
+        required(root, "[data-engine-socket]").textContent = status.socket ?? "None";
+        const health = required(root, "[data-engine-health]");
+        health.textContent = healthLabel(status.health);
+        health.dataset.state = status.health.state;
+    };
+    const showError = (message: unknown) => {
+        error.textContent = String(message);
+        error.hidden = false;
+    };
+    const choose = (choice: EngineChoice) => {
+        api.setEngine(choice).then(show, showError);
+    };
 
-  socketForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    choose({ mode: "socket", path: socketPath.value.trim() });
-  });
-  required(root, "[data-check-engine]").addEventListener("click", () => {
-    api.engineStatus().then(show, showError);
-  });
-  show(initial);
-  await mountImages(root, api);
-  await mountCaches(root, api);
+    socketForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        choose({ mode: "socket", path: socketPath.value.trim() });
+    });
+    required(root, "[data-check-engine]").addEventListener("click", () => {
+        api.engineStatus().then(show, showError);
+    });
+    show(initial);
+    await mountImages(root, api);
+    await mountCaches(root, api);
 }
 
 /** The engine's image cache: what is cached, how much space it takes, and pruning. */
 async function mountImages(root: HTMLElement, api: EngineApi): Promise<void> {
-  const list = required(root, "[data-images]");
-  const total = required(root, "[data-images-total]");
-  const note = required(root, "[data-images-note]");
+    const list = required(root, "[data-images]");
+    const total = required(root, "[data-images-total]");
+    const note = required(root, "[data-images-note]");
 
-  const show = (cache: ImageCache) => {
-    list.replaceChildren(...cache.images.map(imageRow));
-    total.textContent =
-      cache.images.length === 0
-        ? "No images cached"
-        : `${cache.images.length} ${cache.images.length === 1 ? "image" : "images"} · up to ${formatBytes(cache.totalSize)} on disk`;
-  };
-  const refresh = () =>
-    api.imageCache().then(show, (error: unknown) => {
-      list.replaceChildren();
-      total.textContent = `Could not read images: ${String(error)}`;
+    const show = (cache: ImageCache) => {
+        list.replaceChildren(...cache.images.map(imageRow));
+        total.textContent =
+            cache.images.length === 0
+                ? "No images cached"
+                : `${cache.images.length} ${cache.images.length === 1 ? "image" : "images"} · up to ${formatBytes(cache.totalSize)} on disk`;
+    };
+    const refresh = () =>
+        api.imageCache().then(show, (error: unknown) => {
+            list.replaceChildren();
+            total.textContent = `Could not read images: ${String(error)}`;
+        });
+
+    required(root, "[data-prune-images]").addEventListener("click", () => {
+        api.pruneImages().then(
+            ({ spaceReclaimed }) => {
+                note.textContent = `Freed ${formatBytes(spaceReclaimed)}`;
+                return refresh();
+            },
+            (error: unknown) => {
+                note.textContent = `Could not prune: ${String(error)}`;
+            },
+        );
     });
-
-  required(root, "[data-prune-images]").addEventListener("click", () => {
-    api.pruneImages().then(
-      ({ spaceReclaimed }) => {
-        note.textContent = `Freed ${formatBytes(spaceReclaimed)}`;
-        return refresh();
-      },
-      (error: unknown) => {
-        note.textContent = `Could not prune: ${String(error)}`;
-      },
-    );
-  });
-  await api.onImagesChanged(() => {
+    await api.onImagesChanged(() => {
+        refresh();
+    });
     refresh();
-  });
-  refresh();
 }
 
 /** The repositories' cache volumes: their size, and clearing them. */
 async function mountCaches(root: HTMLElement, api: EngineApi): Promise<void> {
-  const note = required(root, "[data-caches-note]");
-  const size = (group: CacheGroup) => required(root, `[data-cache="${group}"] [data-cache-size]`);
+    const note = required(root, "[data-caches-note]");
+    const size = (group: CacheGroup) => required(root, `[data-cache="${group}"] [data-cache-size]`);
 
-  const show = (sizes: CacheSizes) => {
-    size("tools").textContent = cacheSizeLabel(sizes.tools);
-    size("gitAndPackages").textContent = cacheSizeLabel(sizes.gitAndPackages);
-  };
-  const refresh = () =>
-    api.cacheSizes().then(show, (error: unknown) => {
-      note.textContent = `Could not read caches: ${String(error)}`;
-    });
+    const show = (sizes: CacheSizes) => {
+        size("tools").textContent = cacheSizeLabel(sizes.tools);
+        size("gitAndPackages").textContent = cacheSizeLabel(sizes.gitAndPackages);
+    };
+    const refresh = () =>
+        api.cacheSizes().then(show, (error: unknown) => {
+            note.textContent = `Could not read caches: ${String(error)}`;
+        });
 
-  for (const group of ["tools", "gitAndPackages"] as const) {
-    required(root, `[data-cache="${group}"] button`).addEventListener("click", () => {
-      api.clearCache(group).then(
-        (cleared) => {
-          note.textContent = clearedLabel(cleared);
-          return refresh();
-        },
-        (error: unknown) => {
-          note.textContent = `Could not clear: ${String(error)}`;
-        },
-      );
+    for (const group of ["tools", "gitAndPackages"] as const) {
+        required(root, `[data-cache="${group}"] button`).addEventListener("click", () => {
+            api.clearCache(group).then(
+                (cleared) => {
+                    note.textContent = clearedLabel(cleared);
+                    return refresh();
+                },
+                (error: unknown) => {
+                    note.textContent = `Could not clear: ${String(error)}`;
+                },
+            );
+        });
+    }
+    await api.onCachesChanged(() => {
+        refresh();
     });
-  }
-  await api.onCachesChanged(() => {
     refresh();
-  });
-  refresh();
 }
 
 export function cacheSizeLabel({ volumes, size }: CacheGroupSize): string {
-  if (volumes === 0) return "Empty";
-  return size === null ? "Size unknown" : formatBytes(size);
+    if (volumes === 0) return "Empty";
+    return size === null ? "Size unknown" : formatBytes(size);
 }
 
 export function clearedLabel({ removed, inUse }: ClearedCaches): string {
-  if (inUse === 0) return removed === 0 ? "Nothing to clear" : "Cleared";
-  const busy = inUse === 1 ? "1 cache is" : `${inUse} caches are`;
-  return `Cleared what no job uses; ${busy} in use by a running job and stayed`;
+    if (inUse === 0) return removed === 0 ? "Nothing to clear" : "Cleared";
+    const busy = inUse === 1 ? "1 cache is" : `${inUse} caches are`;
+    return `Cleared what no job uses; ${busy} in use by a running job and stayed`;
 }
 
 function imageRow(image: ImageCache["images"][number]): HTMLElement {
-  const row = element("li", "image");
-  row.dataset.image = "";
-  const name = image.tags.length > 0 ? image.tags.join(", ") : `Untagged ${image.id}`;
-  row.append(element("span", "image-name", name), element("span", "hint", formatBytes(image.size)));
-  return row;
+    const row = element("li", "image");
+    row.dataset.image = "";
+    const name = image.tags.length > 0 ? image.tags.join(", ") : `Untagged ${image.id}`;
+    row.append(
+        element("span", "image-name", name),
+        element("span", "hint", formatBytes(image.size)),
+    );
+    return row;
 }
 
 /** Bytes in decimal units, as engines and Finder report them. */
 export function formatBytes(bytes: number): string {
-  const units = ["B", "kB", "MB", "GB", "TB"];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1000 && unit < units.length - 1) {
-    value /= 1000;
-    unit++;
-  }
-  return unit === 0 ? `${value} B` : `${value.toFixed(1)} ${units[unit]}`;
+    const units = ["B", "kB", "MB", "GB", "TB"];
+    let value = bytes;
+    let unit = 0;
+    while (value >= 1000 && unit < units.length - 1) {
+        value /= 1000;
+        unit++;
+    }
+    return unit === 0 ? `${value} B` : `${value.toFixed(1)} ${units[unit]}`;
 }
 
 export function healthLabel(health: EngineHealth): string {
-  return health.state === "healthy"
-    ? `Connected · ${health.product} ${health.version} (API ${health.apiVersion})`
-    : `Not reachable: ${health.error}`;
+    return health.state === "healthy"
+        ? `Connected · ${health.product} ${health.version} (API ${health.apiVersion})`
+        : `Not reachable: ${health.error}`;
 }
 
 function layout(): DocumentFragment {
-  const template = document.createElement("template");
-  template.innerHTML = `
+    const template = document.createElement("template");
+    template.innerHTML = `
     <section class="card">
       <h2>Container engine</h2>
       <p class="hint">Jobs run in containers on a Docker-compatible engine.</p>
@@ -204,63 +207,63 @@ function layout(): DocumentFragment {
       </ul>
       <p class="hint" data-caches-note></p>
     </section>`;
-  return template.content;
+    return template.content;
 }
 
 function engineOptions(
-  status: EngineStatus,
-  choose: (choice: EngineChoice) => void,
+    status: EngineStatus,
+    choose: (choice: EngineChoice) => void,
 ): HTMLElement[] {
-  const { choice } = status;
-  const rows = [
-    option("auto", "Automatic", "First engine found", choice.mode === "auto", false, () =>
-      choose({ mode: "auto" }),
-    ),
-    ...status.engines.map((engine) => {
-      const row = option(
-        engine.kind,
-        engine.label,
-        engine.socket ? "Detected" : "Not found",
-        choice.mode === "engine" && choice.kind === engine.kind,
-        engine.socket === null,
-        () => choose({ mode: "engine", kind: engine.kind }),
-      );
-      row.dataset.engine = engine.kind;
-      return row;
-    }),
-  ];
-  // Picking "Custom socket" waits for a path; the form below saves it.
-  rows.push(
-    option(
-      "socket",
-      "Custom socket",
-      "Set a path below",
-      choice.mode === "socket",
-      false,
-      () => {},
-    ),
-  );
-  return rows;
+    const { choice } = status;
+    const rows = [
+        option("auto", "Automatic", "First engine found", choice.mode === "auto", false, () =>
+            choose({ mode: "auto" }),
+        ),
+        ...status.engines.map((engine) => {
+            const row = option(
+                engine.kind,
+                engine.label,
+                engine.socket ? "Detected" : "Not found",
+                choice.mode === "engine" && choice.kind === engine.kind,
+                engine.socket === null,
+                () => choose({ mode: "engine", kind: engine.kind }),
+            );
+            row.dataset.engine = engine.kind;
+            return row;
+        }),
+    ];
+    // Picking "Custom socket" waits for a path; the form below saves it.
+    rows.push(
+        option(
+            "socket",
+            "Custom socket",
+            "Set a path below",
+            choice.mode === "socket",
+            false,
+            () => {},
+        ),
+    );
+    return rows;
 }
 
 function option(
-  value: string,
-  label: string,
-  hint: string,
-  checked: boolean,
-  disabled: boolean,
-  onPick: () => void,
+    value: string,
+    label: string,
+    hint: string,
+    checked: boolean,
+    disabled: boolean,
+    onPick: () => void,
 ): HTMLElement {
-  const row = element("label", "option");
-  const input = element("input", "");
-  input.type = "radio";
-  input.name = "engine";
-  input.value = value;
-  input.checked = checked;
-  input.disabled = disabled;
-  input.addEventListener("change", () => {
-    if (input.checked) onPick();
-  });
-  row.append(input, element("span", "", label), element("span", "hint", hint));
-  return row;
+    const row = element("label", "option");
+    const input = element("input", "");
+    input.type = "radio";
+    input.name = "engine";
+    input.value = value;
+    input.checked = checked;
+    input.disabled = disabled;
+    input.addEventListener("change", () => {
+        if (input.checked) onPick();
+    });
+    row.append(input, element("span", "", label), element("span", "hint", hint));
+    return row;
 }

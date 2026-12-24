@@ -5,4 +5,4 @@ export const readFile = (path: string) => readFileSync(new URL(path, import.meta
 
 /** The page as visitors get it, before the first release or after it. */
 export const pageAt = (release: { firstReleaseIsOut: boolean }): Document =>
-  new DOMParser().parseFromString(pageFor(readFile("../../index.html"), release), "text/html");
+    new DOMParser().parseFromString(pageFor(readFile("../../index.html"), release), "text/html");

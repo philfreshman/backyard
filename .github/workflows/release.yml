@@ -3,189 +3,189 @@ name: Release
 # Pushing a version tag builds, signs and publishes the Mac app. Windows and Linux are on hold until
 # the app is released to the public. See docs/releasing-app.md.
 on:
-  push:
-    tags: ["v*"]
+    push:
+        tags: ["v*"]
 
 permissions:
-  contents: read
+    contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+    group: release-${{ github.ref }}
+    cancel-in-progress: false
 
 # Actions are pinned to a commit here, because a moved tag could otherwise change what we sign.
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    environment: release
-    outputs:
-      # "true" once the app has the public key that it checks updates with.
-      updates: ${{ steps.check.outputs.updates }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: 22, package-manager-cache: false }
-      - name: The tag matches the app's version and every secret is there
-        id: check
-        run: node desktop/scripts/check-release.ts "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+    check:
+        runs-on: ubuntu-latest
+        environment: release
+        outputs:
+            # "true" once the app has the public key that it checks updates with.
+            updates: ${{ steps.check.outputs.updates }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with: { persist-credentials: false }
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with: { node-version: 22, package-manager-cache: false }
+            - name: The tag matches the app's version and every secret is there
+              id: check
+              run: node desktop/scripts/check-release.ts "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+              env:
+                  APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+                  APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+                  APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+                  APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+                  APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+                  TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+                  TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+    mac:
+        name: mac (${{ matrix.processor }})
+        needs: check
+        strategy:
+            # Macs are scarce and Apple's check is slow: when one build fails, keep the other's result.
+            fail-fast: false
+            matrix:
+                include:
+                    - {
+                          processor: arm64,
+                          target: aarch64-apple-darwin,
+                          installer: Backyard-mac-apple-silicon.dmg,
+                          update: Backyard-mac-apple-silicon.app.tar.gz,
+                      }
+                    - {
+                          processor: x86_64,
+                          target: x86_64-apple-darwin,
+                          installer: Backyard-mac-intel.dmg,
+                          update: Backyard-mac-intel.app.tar.gz,
+                      }
+        runs-on: macos-latest
+        environment: release
+        defaults: { run: { working-directory: desktop } }
         env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+            BUNDLES: target/${{ matrix.target }}/release/bundle
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with: { persist-credentials: false }
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+            # No caches: a release is built from the tagged commit alone.
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with: { node-version: 22, package-manager-cache: false }
+            - run: rustup target add ${{ matrix.target }}
+            - run: pnpm install --frozen-lockfile
 
-  mac:
-    name: mac (${{ matrix.processor }})
-    needs: check
-    strategy:
-      # Macs are scarce and Apple's check is slow: when one build fails, keep the other's result.
-      fail-fast: false
-      matrix:
-        include:
-          - {
-              processor: arm64,
-              target: aarch64-apple-darwin,
-              installer: Backyard-mac-apple-silicon.dmg,
-              update: Backyard-mac-apple-silicon.app.tar.gz,
-            }
-          - {
-              processor: x86_64,
-              target: x86_64-apple-darwin,
-              installer: Backyard-mac-intel.dmg,
-              update: Backyard-mac-intel.app.tar.gz,
-            }
-    runs-on: macos-latest
-    environment: release
-    defaults: { run: { working-directory: desktop } }
-    env:
-      BUNDLES: target/${{ matrix.target }}/release/bundle
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      # No caches: a release is built from the tagged commit alone.
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: 22, package-manager-cache: false }
-      - run: rustup target add ${{ matrix.target }}
-      - run: pnpm install --frozen-lockfile
+            # Building runs code from every dependency, so it is a step of its own without the secrets.
+            - name: Build the app
+              run: pnpm tauri build --target ${{ matrix.target }} --no-bundle
 
-      # Building runs code from every dependency, so it is a step of its own without the secrets.
-      - name: Build the app
-        run: pnpm tauri build --target ${{ matrix.target }} --no-bundle
+            - name: Save the notarization key
+              run: (umask 077 && printf '%s' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/notarization-key.p8")
+              env:
+                  APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
 
-      - name: Save the notarization key
-        run: (umask 077 && printf '%s' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/notarization-key.p8")
+            # The update is the same app, packed and signed with the update key.
+            - name: Sign the app, have Apple check it and pack the installer and the update
+              run: pnpm tauri bundle --target ${{ matrix.target }} --bundles app,dmg --config "$UPDATE_CONFIG"
+              env:
+                  UPDATE_CONFIG: '{"bundle":{"createUpdaterArtifacts":${{ needs.check.outputs.updates }}}}'
+                  TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+                  TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+                  APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+                  APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+                  APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+                  APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+                  APPLE_API_KEY_PATH: ${{ runner.temp }}/notarization-key.p8
+
+            # Tauri has Apple check the app, but not the disk image people download.
+            - name: Have Apple check the installer
+              run: |
+                  mv "$BUNDLES"/dmg/*.dmg "$RUNNER_TEMP/$INSTALLER"
+                  xcrun notarytool submit "$RUNNER_TEMP/$INSTALLER" --wait \
+                    --issuer "$APPLE_API_ISSUER" --key-id "$APPLE_API_KEY" --key "$RUNNER_TEMP/notarization-key.p8"
+                  xcrun stapler staple "$RUNNER_TEMP/$INSTALLER"
+              env:
+                  INSTALLER: ${{ matrix.installer }}
+                  APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+                  APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+
+            - name: The installer is signed and complete
+              run: scripts/check-mac-installer.sh "$RUNNER_TEMP/$INSTALLER" ${{ matrix.processor }} --signed
+              env:
+                  INSTALLER: ${{ matrix.installer }}
+
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: ${{ matrix.installer }}
+                  path: ${{ runner.temp }}/${{ matrix.installer }}
+                  if-no-files-found: error
+
+            - name: The update is signed and complete
+              if: needs.check.outputs.updates == 'true'
+              run: |
+                  mkdir "$RUNNER_TEMP/update"
+                  mv "$BUNDLES/macos/Backyard.app.tar.gz" "$RUNNER_TEMP/update/$UPDATE"
+                  mv "$BUNDLES/macos/Backyard.app.tar.gz.sig" "$RUNNER_TEMP/update/$UPDATE.sig"
+                  scripts/check-mac-installer.sh "$RUNNER_TEMP/update/$UPDATE" ${{ matrix.processor }} --signed
+              env:
+                  UPDATE: ${{ matrix.update }}
+
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              if: needs.check.outputs.updates == 'true'
+              with:
+                  name: ${{ matrix.update }}
+                  path: ${{ runner.temp }}/update
+                  if-no-files-found: error
+
+    # The only job that can write to the repository. It starts once every installer is built, signed
+    # and checked. An installer for another system adds its job to `needs`, its file to the list, and
+    # its update to desktop/scripts/update-manifest.ts.
+    publish:
+        needs: [check, mac]
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
         env:
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-
-      # The update is the same app, packed and signed with the update key.
-      - name: Sign the app, have Apple check it and pack the installer and the update
-        run: pnpm tauri bundle --target ${{ matrix.target }} --bundles app,dmg --config "$UPDATE_CONFIG"
-        env:
-          UPDATE_CONFIG: '{"bundle":{"createUpdaterArtifacts":${{ needs.check.outputs.updates }}}}'
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_PATH: ${{ runner.temp }}/notarization-key.p8
-
-      # Tauri has Apple check the app, but not the disk image people download.
-      - name: Have Apple check the installer
-        run: |
-          mv "$BUNDLES"/dmg/*.dmg "$RUNNER_TEMP/$INSTALLER"
-          xcrun notarytool submit "$RUNNER_TEMP/$INSTALLER" --wait \
-            --issuer "$APPLE_API_ISSUER" --key-id "$APPLE_API_KEY" --key "$RUNNER_TEMP/notarization-key.p8"
-          xcrun stapler staple "$RUNNER_TEMP/$INSTALLER"
-        env:
-          INSTALLER: ${{ matrix.installer }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-
-      - name: The installer is signed and complete
-        run: scripts/check-mac-installer.sh "$RUNNER_TEMP/$INSTALLER" ${{ matrix.processor }} --signed
-        env:
-          INSTALLER: ${{ matrix.installer }}
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ matrix.installer }}
-          path: ${{ runner.temp }}/${{ matrix.installer }}
-          if-no-files-found: error
-
-      - name: The update is signed and complete
-        if: needs.check.outputs.updates == 'true'
-        run: |
-          mkdir "$RUNNER_TEMP/update"
-          mv "$BUNDLES/macos/Backyard.app.tar.gz" "$RUNNER_TEMP/update/$UPDATE"
-          mv "$BUNDLES/macos/Backyard.app.tar.gz.sig" "$RUNNER_TEMP/update/$UPDATE.sig"
-          scripts/check-mac-installer.sh "$RUNNER_TEMP/update/$UPDATE" ${{ matrix.processor }} --signed
-        env:
-          UPDATE: ${{ matrix.update }}
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: needs.check.outputs.updates == 'true'
-        with:
-          name: ${{ matrix.update }}
-          path: ${{ runner.temp }}/update
-          if-no-files-found: error
-
-  # The only job that can write to the repository. It starts once every installer is built, signed
-  # and checked. An installer for another system adds its job to `needs`, its file to the list, and
-  # its update to desktop/scripts/update-manifest.ts.
-  publish:
-    needs: [check, mac]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-    steps:
-      # Someone may have moved the tag to a newer commit while this run was busy, or re-run an old
-      # run after that. The release would then offer an app that isn't built from its tag.
-      - name: The tag still points to the commit that was built
-        run: |
-          tagged_commit=$(gh api "repos/$GH_REPO/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)
-          if [[ $tagged_commit != "$GITHUB_SHA" ]]; then
-            echo "::error::$GITHUB_REF_NAME now points to $tagged_commit, but this run built $GITHUB_SHA."
-            exit 1
-          fi
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: 22, package-manager-cache: false }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { path: files, merge-multiple: true }
-      - name: Write what changed
-        run: |
-          gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body > notes.md
-      # Refuses the release if an installed app would refuse one of its updates.
-      - name: Check the updates and describe them for installed apps
-        if: needs.check.outputs.updates == 'true'
-        run: node desktop/scripts/write-update-manifest.ts "$GITHUB_REF_NAME" files notes.md
-      # gh makes a draft, uploads the files and only then publishes it. If an upload fails, it
-      # deletes the draft. A file missing here stops it before that.
-      - name: Publish the release
-        run: |
-          options=(--verify-tag --notes-file notes.md --title "Backyard ${GITHUB_REF_NAME#v}")
-          # A test version such as v0.2.0-beta.1 must not become the download the docs link to.
-          if [[ $GITHUB_REF_NAME == *-* ]]; then options+=(--prerelease); fi
-          files=(
-            files/Backyard-mac-apple-silicon.dmg
-            files/Backyard-mac-intel.dmg
-            # Not built while Windows and Linux are on hold. The website still links to them, and
-            # its test (website/test/page.test.ts) reads their names here.
-            # files/Backyard-windows-x64-setup.exe
-            # files/Backyard-linux-x64.AppImage
-            # files/Backyard-linux-x64.deb
-          )
-          if [[ $UPDATES == true ]]; then files+=(files/latest.json files/*.app.tar.gz); fi
-          gh release create "$GITHUB_REF_NAME" "${options[@]}" "${files[@]}"
-        env:
-          UPDATES: ${{ needs.check.outputs.updates }}
+            GH_TOKEN: ${{ github.token }}
+            GH_REPO: ${{ github.repository }}
+        steps:
+            # Someone may have moved the tag to a newer commit while this run was busy, or re-run an old
+            # run after that. The release would then offer an app that isn't built from its tag.
+            - name: The tag still points to the commit that was built
+              run: |
+                  tagged_commit=$(gh api "repos/$GH_REPO/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)
+                  if [[ $tagged_commit != "$GITHUB_SHA" ]]; then
+                    echo "::error::$GITHUB_REF_NAME now points to $tagged_commit, but this run built $GITHUB_SHA."
+                    exit 1
+                  fi
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with: { persist-credentials: false }
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with: { node-version: 22, package-manager-cache: false }
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with: { path: files, merge-multiple: true }
+            - name: Write what changed
+              run: |
+                  gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body > notes.md
+            # Refuses the release if an installed app would refuse one of its updates.
+            - name: Check the updates and describe them for installed apps
+              if: needs.check.outputs.updates == 'true'
+              run: node desktop/scripts/write-update-manifest.ts "$GITHUB_REF_NAME" files notes.md
+            # gh makes a draft, uploads the files and only then publishes it. If an upload fails, it
+            # deletes the draft. A file missing here stops it before that.
+            - name: Publish the release
+              run: |
+                  options=(--verify-tag --notes-file notes.md --title "Backyard ${GITHUB_REF_NAME#v}")
+                  # A test version such as v0.2.0-beta.1 must not become the download the docs link to.
+                  if [[ $GITHUB_REF_NAME == *-* ]]; then options+=(--prerelease); fi
+                  files=(
+                    files/Backyard-mac-apple-silicon.dmg
+                    files/Backyard-mac-intel.dmg
+                    # Not built while Windows and Linux are on hold. The website still links to them, and
+                    # its test (website/test/page.test.ts) reads their names here.
+                    # files/Backyard-windows-x64-setup.exe
+                    # files/Backyard-linux-x64.AppImage
+                    # files/Backyard-linux-x64.deb
+                  )
+                  if [[ $UPDATES == true ]]; then files+=(files/latest.json files/*.app.tar.gz); fi
+                  gh release create "$GITHUB_REF_NAME" "${options[@]}" "${files[@]}"
+              env:
+                  UPDATES: ${{ needs.check.outputs.updates }}

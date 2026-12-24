@@ -1,31 +1,31 @@
 {
-  "name": "backyard-ci",
-  "private": true,
-  "packageManager": "bun@1.5.0",
-  "workspaces": [
-    "worker",
-    "action",
-    "desktop",
-    "website"
-  ],
-  "engines": {
-    "node": ">=22"
-  },
-  "scripts": {
-    "prepare": "node .githooks/switch-on.mjs",
-    "build": "bun run --workspaces build",
-    "build:worker": "bun run --filter @backyard-ci/worker build",
-    "build:action": "bun run --filter @backyard-ci/pick-runner build",
-    "build:desktop": "bun run --filter @backyard-ci/desktop build:app",
-    "build:website": "bun run --filter @backyard-ci/website build",
-    "test": "bun run --workspaces test",
-    "test:mac-installers": "bun run --filter @backyard-ci/desktop test:mac-installers",
-    "typecheck": "bun run --workspaces typecheck",
-    "lint": "bun lint && bun fmt --check",
-    "format": "bun lint --fix && bun fmt"
-  },
-  "trustedDependencies": [
-    "esbuild",
-    "workerd"
-  ]
+    "name": "backyard-ci",
+    "private": true,
+    "packageManager": "bun@1.5.0",
+    "workspaces": [
+        "worker",
+        "action",
+        "desktop",
+        "website"
+    ],
+    "engines": {
+        "node": ">=22"
+    },
+    "scripts": {
+        "prepare": "node .githooks/switch-on.mjs",
+        "build": "bun run --workspaces build",
+        "build:worker": "bun run --filter @backyard-ci/worker build",
+        "build:action": "bun run --filter @backyard-ci/pick-runner build",
+        "build:desktop": "bun run --filter @backyard-ci/desktop build:app",
+        "build:website": "bun run --filter @backyard-ci/website build",
+        "test": "bun run --workspaces test",
+        "test:mac-installers": "bun run --filter @backyard-ci/desktop test:mac-installers",
+        "typecheck": "bun run --workspaces typecheck",
+        "lint": "bun lint && bun fmt --check",
+        "format": "bun lint --fix && bun fmt"
+    },
+    "trustedDependencies": [
+        "esbuild",
+        "workerd"
+    ]
 }

@@ -12,58 +12,58 @@ const TRUSTED_COMMENT = "trusted comment: ";
 const ED25519_KEY_HEADER = Buffer.from("302a300506032b6570032100", "hex");
 
 interface Block {
-  kind: string;
-  keyId: Buffer;
-  content: Buffer;
+    kind: string;
+    keyId: Buffer;
+    content: Buffer;
 }
 
 export interface UpdatePublicKey {
-  id: Buffer;
-  key: KeyObject;
+    id: Buffer;
+    key: KeyObject;
 }
 
 /** Reads what `tauri signer generate` writes to the `.pub` file. Null if it is something else. */
 export function readPublicKey(text: string): UpdatePublicKey | null {
-  const [, line] = decodedLines(text);
-  const block = readBlock(line, KEY_LENGTH);
-  if (block?.kind !== KEY_KIND) return null;
-  const der = Buffer.concat([ED25519_KEY_HEADER, block.content]);
-  return { id: block.keyId, key: createPublicKey({ key: der, format: "der", type: "spki" }) };
+    const [, line] = decodedLines(text);
+    const block = readBlock(line, KEY_LENGTH);
+    if (block?.kind !== KEY_KIND) return null;
+    const der = Buffer.concat([ED25519_KEY_HEADER, block.content]);
+    return { id: block.keyId, key: createPublicKey({ key: der, format: "der", type: "spki" }) };
 }
 
 export interface UpdateSignature {
-  keyId: Buffer;
-  /** The version the file was signed for. */
-  version: string | null;
-  isRightFor(file: Buffer, publicKey: UpdatePublicKey): boolean;
+    keyId: Buffer;
+    /** The version the file was signed for. */
+    version: string | null;
+    isRightFor(file: Buffer, publicKey: UpdatePublicKey): boolean;
 }
 
 /** Reads a `.sig` file. Null if it is something else. */
 export function readSignature(text: string): UpdateSignature | null {
-  const [, line, commentLine, commentSignatureLine] = decodedLines(text);
-  const block = readBlock(line, SIGNATURE_LENGTH);
-  if (block?.kind !== SIGNATURE_KIND || !commentLine?.startsWith(TRUSTED_COMMENT)) return null;
-  const comment = commentLine.slice(TRUSTED_COMMENT.length);
-  // The version is in the comment, so the comment has a signature of its own.
-  const signedComment = Buffer.concat([block.content, Buffer.from(comment)]);
-  const commentSignature = Buffer.from(commentSignatureLine ?? "", "base64");
-  return {
-    keyId: block.keyId,
-    version: /(?:^|\t)version:([^\t]+)/.exec(comment)?.[1] ?? null,
-    isRightFor: (file, { key }) =>
-      verify(null, createHash("blake2b512").update(file).digest(), key, block.content) &&
-      verify(null, signedComment, key, commentSignature),
-  };
+    const [, line, commentLine, commentSignatureLine] = decodedLines(text);
+    const block = readBlock(line, SIGNATURE_LENGTH);
+    if (block?.kind !== SIGNATURE_KIND || !commentLine?.startsWith(TRUSTED_COMMENT)) return null;
+    const comment = commentLine.slice(TRUSTED_COMMENT.length);
+    // The version is in the comment, so the comment has a signature of its own.
+    const signedComment = Buffer.concat([block.content, Buffer.from(comment)]);
+    const commentSignature = Buffer.from(commentSignatureLine ?? "", "base64");
+    return {
+        keyId: block.keyId,
+        version: /(?:^|\t)version:([^\t]+)/.exec(comment)?.[1] ?? null,
+        isRightFor: (file, { key }) =>
+            verify(null, createHash("blake2b512").update(file).digest(), key, block.content) &&
+            verify(null, signedComment, key, commentSignature),
+    };
 }
 
 const decodedLines = (text: string) => Buffer.from(text, "base64").toString().split("\n");
 
 function readBlock(line: string | undefined, contentLength: number): Block | null {
-  const bytes = Buffer.from(line ?? "", "base64");
-  if (bytes.length !== KIND_LENGTH + KEY_ID_LENGTH + contentLength) return null;
-  return {
-    kind: bytes.subarray(0, KIND_LENGTH).toString(),
-    keyId: bytes.subarray(KIND_LENGTH, KIND_LENGTH + KEY_ID_LENGTH),
-    content: bytes.subarray(KIND_LENGTH + KEY_ID_LENGTH),
-  };
+    const bytes = Buffer.from(line ?? "", "base64");
+    if (bytes.length !== KIND_LENGTH + KEY_ID_LENGTH + contentLength) return null;
+    return {
+        kind: bytes.subarray(0, KIND_LENGTH).toString(),
+        keyId: bytes.subarray(KIND_LENGTH, KIND_LENGTH + KEY_ID_LENGTH),
+        content: bytes.subarray(KIND_LENGTH + KEY_ID_LENGTH),
+    };
 }

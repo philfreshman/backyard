@@ -5,8 +5,8 @@ import { vi } from "vitest";
  * of another object (`this.fetchFn(…)`). A plain mock would hide that crash.
  */
 export function mockGlobalFetch(handle: typeof fetch) {
-  return vi.spyOn(globalThis, "fetch").mockImplementation(function (this: unknown, input, init) {
-    if (this !== undefined && this !== globalThis) throw new TypeError("Illegal invocation");
-    return handle(input, init);
-  });
+    return vi.spyOn(globalThis, "fetch").mockImplementation(function (this: unknown, input, init) {
+        if (this !== undefined && this !== globalThis) throw new TypeError("Illegal invocation");
+        return handle(input, init);
+    });
 }

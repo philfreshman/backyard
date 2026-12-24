@@ -9,39 +9,39 @@ const MAX_PACKAGE_JSON_BYTES = 256 * 1024;
  * which of these are there, and nothing about any other file.
  */
 const TELLING_NAMES = new Set([
-  PACKAGE_JSON,
-  "package-lock.json",
-  "npm-shrinkwrap.json",
-  "pnpm-lock.yaml",
-  "yarn.lock",
-  ".yarnrc.yml",
-  "bun.lock",
-  "bun.lockb",
-  ".nvmrc",
-  "pyproject.toml",
-  "setup.py",
-  "requirements.txt",
-  ".python-version",
-  "Gemfile",
-  "Rakefile",
-  ".rspec",
-  ".ruby-version",
-  "go.mod",
-  "Cargo.toml",
+    PACKAGE_JSON,
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    ".yarnrc.yml",
+    "bun.lock",
+    "bun.lockb",
+    ".nvmrc",
+    "pyproject.toml",
+    "setup.py",
+    "requirements.txt",
+    ".python-version",
+    "Gemfile",
+    "Rakefile",
+    ".rspec",
+    ".ruby-version",
+    "go.mod",
+    "Cargo.toml",
 ]);
 
 /** What the app gets to know about the root folder of a repository without workflows. */
 export interface ProjectFiles {
-  /** Which of the telling names are there. */
-  files: string[];
-  /** The text of package.json, unless there is none or it is too large. */
-  packageJson?: string;
+    /** Which of the telling names are there. */
+    files: string[];
+    /** The text of package.json, unless there is none or it is too large. */
+    packageJson?: string;
 }
 
 /** Leaves out everything the app doesn't need to know. */
 export const tellingFiles = (entries: DirectoryEntry[]): DirectoryEntry[] =>
-  entries.filter(({ type, name }) => type === "file" && TELLING_NAMES.has(name));
+    entries.filter(({ type, name }) => type === "file" && TELLING_NAMES.has(name));
 
 /** The package.json to read, if there is one of a normal size. */
 export const readablePackageJson = (entries: DirectoryEntry[]): DirectoryEntry | undefined =>
-  entries.find(({ name, size }) => name === PACKAGE_JSON && size <= MAX_PACKAGE_JSON_BYTES);
+    entries.find(({ name, size }) => name === PACKAGE_JSON && size <= MAX_PACKAGE_JSON_BYTES);

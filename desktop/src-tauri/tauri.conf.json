@@ -1,62 +1,62 @@
 {
-  "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Backyard",
-  "version": "0.1.0-beta.2",
-  "identifier": "dev.backyard-ci.desktop",
-  "build": {
-    "frontendDist": "../dist",
-    "devUrl": "http://localhost:5173",
-    "beforeDevCommand": "bun run dev",
-    "beforeBuildCommand": "bun run build"
-  },
-  "app": {
-    "windows": [
-      {
-        "label": "main",
-        "title": "Backyard",
-        "width": 960,
-        "height": 680,
-        "minWidth": 720,
-        "minHeight": 480,
-        "visible": false
-      }
-    ],
-    "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
-    }
-  },
-  "bundle": {
-    "active": true,
-    "targets": "all",
-    "category": "DeveloperTool",
-    "shortDescription": "Runs your GitHub Actions jobs on your own computer",
-    "icon": [
-      "icons/32x32.png",
-      "icons/128x128.png",
-      "icons/128x128@2x.png",
-      "icons/icon.png",
-      "icons/icon.icns",
-      "icons/icon.ico"
-    ],
-    "linux": {
-      "deb": {
-        "depends": ["xdg-utils"],
-        "recommends": ["gnome-keyring | kwalletmanager"]
-      }
-    }
-  },
-  "plugins": {
-    "deep-link": {
-      "desktop": {
-        "schemes": ["backyard-ci"]
-      }
+    "$schema": "https://schema.tauri.app/config/2",
+    "productName": "Backyard",
+    "version": "0.1.0-beta.2",
+    "identifier": "dev.backyard-ci.desktop",
+    "build": {
+        "frontendDist": "../dist",
+        "devUrl": "http://localhost:5173",
+        "beforeDevCommand": "bun run dev",
+        "beforeBuildCommand": "bun run build"
     },
-    "updater": {
-      "pubkey": "",
-      "endpoints": [
-        "https://github.com/philfreshman/backyard/releases/latest/download/latest.json"
-      ],
-      "requireSignedVersion": true
+    "app": {
+        "windows": [
+            {
+                "label": "main",
+                "title": "Backyard",
+                "width": 960,
+                "height": 680,
+                "minWidth": 720,
+                "minHeight": 480,
+                "visible": false
+            }
+        ],
+        "security": {
+            "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
+        }
+    },
+    "bundle": {
+        "active": true,
+        "targets": "all",
+        "category": "DeveloperTool",
+        "shortDescription": "Runs your GitHub Actions jobs on your own computer",
+        "icon": [
+            "icons/32x32.png",
+            "icons/128x128.png",
+            "icons/128x128@2x.png",
+            "icons/icon.png",
+            "icons/icon.icns",
+            "icons/icon.ico"
+        ],
+        "linux": {
+            "deb": {
+                "depends": ["xdg-utils"],
+                "recommends": ["gnome-keyring | kwalletmanager"]
+            }
+        }
+    },
+    "plugins": {
+        "deep-link": {
+            "desktop": {
+                "schemes": ["backyard-ci"]
+            }
+        },
+        "updater": {
+            "pubkey": "",
+            "endpoints": [
+                "https://github.com/philfreshman/backyard/releases/latest/download/latest.json"
+            ],
+            "requireSignedVersion": true
+        }
     }
-  }
 }

@@ -1,55 +1,55 @@
 /* The dark colors are those of the app (desktop/src/style.css), the light ones their counterparts. */
 :root {
-  color-scheme: light dark;
-  --background: light-dark(#f7f8f9, #131416);
-  --surface: light-dark(#ffffff, #1c1d20);
-  --line: light-dark(#dcdfe3, #2c2e33);
-  --text: light-dark(#17181b, #ecedef);
-  --muted: light-dark(#545963, #a6aab2);
-  --accent: light-dark(#0b6396, #6cc7ff);
-  /* The share of the width leaves room for words when the text is very large on a narrow screen. */
-  --gap: min(6vw, clamp(1.25rem, 0.75rem + 2.5vw, 2.5rem));
+    color-scheme: light dark;
+    --background: light-dark(#f7f8f9, #131416);
+    --surface: light-dark(#ffffff, #1c1d20);
+    --line: light-dark(#dcdfe3, #2c2e33);
+    --text: light-dark(#17181b, #ecedef);
+    --muted: light-dark(#545963, #a6aab2);
+    --accent: light-dark(#0b6396, #6cc7ff);
+    /* The share of the width leaves room for words when the text is very large on a narrow screen. */
+    --gap: min(6vw, clamp(1.25rem, 0.75rem + 2.5vw, 2.5rem));
 
-  font-family: Inter, system-ui, sans-serif;
-  line-height: 1.55;
-  color: var(--text);
-  background: var(--background);
-  /* Phones in landscape would otherwise enlarge some of the text. */
-  -webkit-text-size-adjust: 100%;
-  text-size-adjust: 100%;
+    font-family: Inter, system-ui, sans-serif;
+    line-height: 1.55;
+    color: var(--text);
+    background: var(--background);
+    /* Phones in landscape would otherwise enlarge some of the text. */
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
 }
 
 body {
-  max-inline-size: 66rem;
-  margin: 0 auto;
-  padding-inline: var(--gap);
-  /* Lets the table and the cards get narrower than a long word when the text is very large. */
-  overflow-wrap: anywhere;
+    max-inline-size: 66rem;
+    margin: 0 auto;
+    padding-inline: var(--gap);
+    /* Lets the table and the cards get narrower than a long word when the text is very large. */
+    overflow-wrap: anywhere;
 }
 
 h1,
 h2,
 h3 {
-  margin: 0;
-  line-height: 1.2;
-  font-weight: 600;
-  text-wrap: balance;
+    margin: 0;
+    line-height: 1.2;
+    font-weight: 600;
+    text-wrap: balance;
 }
 
 h1 {
-  max-inline-size: 18ch;
-  font-size: clamp(2rem, 1.4rem + 3vw, 3.5rem);
-  line-height: 1.08;
-  letter-spacing: -0.025em;
+    max-inline-size: 18ch;
+    font-size: clamp(2rem, 1.4rem + 3vw, 3.5rem);
+    line-height: 1.08;
+    letter-spacing: -0.025em;
 }
 
 h2 {
-  font-size: 1.5rem;
-  letter-spacing: -0.01em;
+    font-size: 1.5rem;
+    letter-spacing: -0.01em;
 }
 
 h3 {
-  font-size: 1.0625rem;
+    font-size: 1.0625rem;
 }
 
 p,
@@ -58,292 +58,292 @@ ol,
 dl,
 dd,
 figure {
-  margin: 0;
+    margin: 0;
 }
 
 p,
 li,
 dd {
-  max-inline-size: 62ch;
-  text-wrap: pretty;
+    max-inline-size: 62ch;
+    text-wrap: pretty;
 }
 
 a {
-  color: var(--accent);
-  text-underline-offset: 0.2em;
+    color: var(--accent);
+    text-underline-offset: 0.2em;
 }
 
 nav a {
-  display: block;
-  padding-block: 0.5rem;
+    display: block;
+    padding-block: 0.5rem;
 }
 
 a:hover {
-  text-decoration-thickness: 2px;
+    text-decoration-thickness: 2px;
 }
 
 :focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 3px;
-  border-radius: 4px;
+    outline: 3px solid var(--accent);
+    outline-offset: 3px;
+    border-radius: 4px;
 }
 
 /* These only take the focus so that the keyboard goes on from there. */
 [tabindex="-1"]:focus-visible {
-  outline: none;
+    outline: none;
 }
 
 code {
-  font-family: "JetBrains Mono", ui-monospace, monospace;
-  font-size: 0.92em;
+    font-family: "JetBrains Mono", ui-monospace, monospace;
+    font-size: 0.92em;
 }
 
 .skip {
-  position: absolute;
-  inset-block-start: 0.5rem;
-  padding: 1rem 1.25rem;
-  background: var(--background);
+    position: absolute;
+    inset-block-start: 0.5rem;
+    padding: 1rem 1.25rem;
+    background: var(--background);
 }
 
 .skip:not(:focus) {
-  clip-path: inset(50%);
+    clip-path: inset(50%);
 }
 
 .site {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem 1.5rem;
-  padding-block: 1.25rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1.5rem;
+    padding-block: 1.25rem;
 }
 
 footer.site {
-  margin-block-start: 4rem;
-  border-block-start: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 0.9375rem;
+    margin-block-start: 4rem;
+    border-block-start: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 0.9375rem;
 }
 
 .brand {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-weight: 600;
 }
 
 nav ul {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 1.25rem;
-  padding: 0;
-  list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1.25rem;
+    padding: 0;
+    list-style: none;
 }
 
 .intro {
-  display: grid;
-  gap: 1.5rem;
-  padding-block: clamp(2rem, 1rem + 4vw, 4.5rem) clamp(2rem, 1.5rem + 2vw, 3.5rem);
+    display: grid;
+    gap: 1.5rem;
+    padding-block: clamp(2rem, 1rem + 4vw, 4.5rem) clamp(2rem, 1.5rem + 2vw, 3.5rem);
 }
 
 .lede {
-  max-inline-size: 52ch;
-  font-size: 1.1875rem;
-  color: var(--muted);
+    max-inline-size: 52ch;
+    font-size: 1.1875rem;
+    color: var(--muted);
 }
 
 .fitting {
-  display: grid;
-  gap: 1rem;
+    display: grid;
+    gap: 1rem;
 }
 
 .fitting:empty {
-  display: none;
+    display: none;
 }
 
 .files {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  padding: 0;
-  /* Unlike "none", this keeps it a list for VoiceOver in Safari. */
-  list-style-type: "";
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    padding: 0;
+    /* Unlike "none", this keeps it a list for VoiceOver in Safari. */
+    list-style-type: "";
 }
 
 .files a,
 .fitting:empty + p .to-downloads {
-  display: inline-block;
-  padding: 0.75rem min(4vw, 1.25rem);
-  border: 1px solid var(--text);
-  border-radius: 8px;
-  background: var(--text);
-  color: var(--background);
-  font-weight: 500;
-  text-decoration: none;
+    display: inline-block;
+    padding: 0.75rem min(4vw, 1.25rem);
+    border: 1px solid var(--text);
+    border-radius: 8px;
+    background: var(--text);
+    color: var(--background);
+    font-weight: 500;
+    text-decoration: none;
 }
 
 .files a:hover,
 .fitting:empty + p .to-downloads:hover {
-  background: color-mix(in oklab, var(--text), var(--background) 15%);
+    background: color-mix(in oklab, var(--text), var(--background) 15%);
 }
 
 figure img {
-  display: block;
-  inline-size: 100%;
-  block-size: auto;
-  box-sizing: border-box;
-  border: 1px solid var(--line);
-  border-radius: 12px;
+    display: block;
+    inline-size: 100%;
+    block-size: auto;
+    box-sizing: border-box;
+    border: 1px solid var(--line);
+    border-radius: 12px;
 }
 
 figcaption {
-  padding-block-start: 0.75rem;
-  color: var(--muted);
-  font-size: 0.9375rem;
+    padding-block-start: 0.75rem;
+    color: var(--muted);
+    font-size: 0.9375rem;
 }
 
 .topic {
-  display: grid;
-  gap: 1.25rem;
-  margin-block-start: clamp(3.5rem, 2.5rem + 4vw, 6rem);
+    display: grid;
+    gap: 1.25rem;
+    margin-block-start: clamp(3.5rem, 2.5rem + 4vw, 6rem);
 }
 
 .topic > ul {
-  display: grid;
-  gap: 0.75rem;
-  padding-inline-start: 1.25rem;
+    display: grid;
+    gap: 0.75rem;
+    padding-inline-start: 1.25rem;
 }
 
 table {
-  inline-size: 100%;
-  margin-block-start: 0.75rem;
-  border-collapse: collapse;
-  /* Two columns of very large text don't fit a phone. Then at least split words where they may be. */
-  -webkit-hyphens: auto;
-  hyphens: auto;
+    inline-size: 100%;
+    margin-block-start: 0.75rem;
+    border-collapse: collapse;
+    /* Two columns of very large text don't fit a phone. Then at least split words where they may be. */
+    -webkit-hyphens: auto;
+    hyphens: auto;
 }
 
 caption {
-  padding-block-end: 0.5rem;
-  font-weight: 600;
-  text-align: start;
+    padding-block-end: 0.5rem;
+    font-weight: 600;
+    text-align: start;
 }
 
 th,
 td {
-  padding: 0.75rem min(3vw, 1rem) 0.75rem 0;
-  border-block-end: 1px solid var(--line);
-  text-align: start;
-  vertical-align: baseline;
+    padding: 0.75rem min(3vw, 1rem) 0.75rem 0;
+    border-block-end: 1px solid var(--line);
+    text-align: start;
+    vertical-align: baseline;
 }
 
 th {
-  color: var(--muted);
-  font-size: 0.9375rem;
-  font-weight: 500;
+    color: var(--muted);
+    font-size: 0.9375rem;
+    font-weight: 500;
 }
 
 /* Short enough to stay whole, so the other column gives way first. */
 .place {
-  overflow-wrap: normal;
+    overflow-wrap: normal;
 }
 
 /* The bar of the app's tray icon: filled is this computer, hollow is not. */
 .place::before {
-  content: "";
-  display: inline-block;
-  box-sizing: border-box;
-  inline-size: 0.6em;
-  block-size: 1.15em;
-  margin-inline-end: 0.6em;
-  border: 2px solid var(--muted);
-  border-radius: 2px;
-  vertical-align: -0.2em;
+    content: "";
+    display: inline-block;
+    box-sizing: border-box;
+    inline-size: 0.6em;
+    block-size: 1.15em;
+    margin-inline-end: 0.6em;
+    border: 2px solid var(--muted);
+    border-radius: 2px;
+    vertical-align: -0.2em;
 }
 
 .place.here {
-  font-weight: 600;
+    font-weight: 600;
 }
 
 .place.here::before {
-  border-color: var(--accent);
-  background: var(--accent);
+    border-color: var(--accent);
+    background: var(--accent);
 }
 
 /* High contrast mode takes the filling away, and with it the difference. */
 @media (forced-colors: active) {
-  .place.here::before {
-    background: CanvasText;
-  }
+    .place.here::before {
+        background: CanvasText;
+    }
 }
 
 .steps {
-  display: grid;
-  gap: 1.5rem;
-  padding: 0;
-  list-style-type: "";
-  counter-reset: step;
+    display: grid;
+    gap: 1.5rem;
+    padding: 0;
+    list-style-type: "";
+    counter-reset: step;
 }
 
 .steps li {
-  counter-increment: step;
+    counter-increment: step;
 }
 
 .steps h3::before {
-  content: counter(step) ". ";
-  color: var(--accent);
+    content: counter(step) ". ";
+    color: var(--accent);
 }
 
 .steps p {
-  margin-block-start: 0.5rem;
-  color: var(--muted);
+    margin-block-start: 0.5rem;
+    color: var(--muted);
 }
 
 dl {
-  display: grid;
-  gap: 1.5rem;
+    display: grid;
+    gap: 1.5rem;
 }
 
 dt {
-  font-weight: 600;
+    font-weight: 600;
 }
 
 dd {
-  margin-block-start: 0.25rem;
-  color: var(--muted);
+    margin-block-start: 0.25rem;
+    color: var(--muted);
 }
 
 .systems {
-  display: grid;
-  gap: 1rem;
+    display: grid;
+    gap: 1rem;
 }
 
 .system {
-  display: grid;
-  align-content: start;
-  gap: 1rem;
-  padding: 1.5rem min(5vw, 1.5rem);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
+    display: grid;
+    align-content: start;
+    gap: 1rem;
+    padding: 1.5rem min(5vw, 1.5rem);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
 }
 
 @media (width >= 48rem) {
-  .steps {
-    grid-template-columns: repeat(3, 1fr);
-    gap: 2rem;
-  }
-
-  .split {
-    grid-template-columns: 1fr 2fr;
-    column-gap: 2rem;
-
-    & > * {
-      grid-column: 2;
+    .steps {
+        grid-template-columns: repeat(3, 1fr);
+        gap: 2rem;
     }
 
-    & > :first-child {
-      grid-area: 1 / 1;
+    .split {
+        grid-template-columns: 1fr 2fr;
+        column-gap: 2rem;
+
+        & > * {
+            grid-column: 2;
+        }
+
+        & > :first-child {
+            grid-area: 1 / 1;
+        }
     }
-  }
 }

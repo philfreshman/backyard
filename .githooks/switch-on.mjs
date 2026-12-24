@@ -16,33 +16,33 @@ const git = (...args) => execFileSync("git", args, { encoding: "utf8", stdio: "p
 
 /** At once, because a push may be reading the old copy. */
 function replaceFile(path, content) {
-  const unfinished = `${path}.${process.pid}.new`;
-  writeFileSync(unfinished, content, { mode: EXECUTABLE });
-  renameSync(unfinished, path);
+    const unfinished = `${path}.${process.pid}.new`;
+    writeFileSync(unfinished, content, { mode: EXECUTABLE });
+    renameSync(unfinished, path);
 }
 
 function switchOnHook() {
-  // Asking git instead would find the repository around a copy that has none itself.
-  if (!existsSync(".git")) return;
+    // Asking git instead would find the repository around a copy that has none itself.
+    if (!existsSync(".git")) return;
 
-  const hooksFolder = git("rev-parse", "--git-path", "hooks");
-  const installed = join(hooksFolder, HOOK);
-  const current = existsSync(installed) ? readFileSync(installed, "utf8") : undefined;
-  const choseOwnFolder = git("config", "--default", "", "--get", "core.hooksPath") !== "";
-  if (choseOwnFolder || (current !== undefined && !current.includes(MARKER))) {
-    console.log("Left your own git hooks as they are. The secret scan before a push is off.");
-    return;
-  }
+    const hooksFolder = git("rev-parse", "--git-path", "hooks");
+    const installed = join(hooksFolder, HOOK);
+    const current = existsSync(installed) ? readFileSync(installed, "utf8") : undefined;
+    const choseOwnFolder = git("config", "--default", "", "--get", "core.hooksPath") !== "";
+    if (choseOwnFolder || (current !== undefined && !current.includes(MARKER))) {
+        console.log("Left your own git hooks as they are. The secret scan before a push is off.");
+        return;
+    }
 
-  const wanted = readFileSync(new URL(HOOK, import.meta.url), "utf8");
-  if (current === wanted) return;
-  mkdirSync(hooksFolder, { recursive: true });
-  replaceFile(installed, wanted);
-  console.log(`Switched on the secret scan before a push: ${installed}`);
+    const wanted = readFileSync(new URL(HOOK, import.meta.url), "utf8");
+    if (current === wanted) return;
+    mkdirSync(hooksFolder, { recursive: true });
+    replaceFile(installed, wanted);
+    console.log(`Switched on the secret scan before a push: ${installed}`);
 }
 
 try {
-  switchOnHook();
+    switchOnHook();
 } catch (error) {
-  console.log(`Couldn't switch on the secret scan before a push: ${error.message}`);
+    console.log(`Couldn't switch on the secret scan before a push: ${error.message}`);
 }

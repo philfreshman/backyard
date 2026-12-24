@@ -15,19 +15,19 @@ export type WorkflowFile = { name: string; text: string } | { name: string; skip
 
 /** What the app gets to know about a repository's workflows. */
 export interface WorkflowFolder {
-  /** The branch the files are from, if GitHub names it. */
-  defaultBranch?: string;
-  files: WorkflowFile[];
-  /** Only for a repository without workflows. */
-  project?: ProjectFiles;
+    /** The branch the files are from, if GitHub names it. */
+    defaultBranch?: string;
+    files: WorkflowFile[];
+    /** Only for a repository without workflows. */
+    project?: ProjectFiles;
 }
 
 /** An entry of GitHub's directory listing. */
 export interface DirectoryEntry {
-  type: string;
-  name: string;
-  size: number;
-  sha: string;
+    type: string;
+    name: string;
+    size: number;
+    sha: string;
 }
 
 /** What to do with a file: read its blob, or tell the app why not. */
@@ -35,17 +35,17 @@ export type PlannedFile = { name: string; sha: string } | { name: string; skippe
 
 /** Picks the workflow files out of a listing, up to the limits. */
 export function planReads(entries: DirectoryEntry[]): PlannedFile[] {
-  let files = 0;
-  let bytes = 0;
-  return entries.filter(isWorkflow).map(({ name, size, sha }) => {
-    if (files >= MAX_FILES) return { name, skipped: "too_many_files" };
-    if (size > MAX_FILE_BYTES || bytes + size > MAX_TOTAL_BYTES) {
-      return { name, skipped: "too_large" };
-    }
-    files += 1;
-    bytes += size;
-    return { name, sha };
-  });
+    let files = 0;
+    let bytes = 0;
+    return entries.filter(isWorkflow).map(({ name, size, sha }) => {
+        if (files >= MAX_FILES) return { name, skipped: "too_many_files" };
+        if (size > MAX_FILE_BYTES || bytes + size > MAX_TOTAL_BYTES) {
+            return { name, skipped: "too_large" };
+        }
+        files += 1;
+        bytes += size;
+        return { name, sha };
+    });
 }
 
 const isWorkflow = ({ type, name }: DirectoryEntry) => type === "file" && /\.ya?ml$/.test(name);
