@@ -2,6 +2,7 @@
 //! of the job's ID only, so nothing that came from GitHub is in a path.
 
 use super::transcript::Transcript;
+use crate::job_log::LogLine;
 use crate::redact;
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -10,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 /// What all saved logs together may take. The oldest go first.
 pub const MAX_TOTAL_BYTES: u64 = 500 * 1000 * 1000;
+
+const LINES_CHECKED_AT_ONCE: usize = 1000;
 
 const EXTENSION: &str = "json";
 /// A log that isn't whole yet has this one.
@@ -168,13 +171,27 @@ fn job_of(path: &Path, extension: &str) -> Option<u64> {
 /// credential, which a step can read from the container.
 fn without_known_secrets(mut log: Transcript) -> Transcript {
     for step in &mut log.steps {
-        let names = step.name.iter_mut();
-        let texts = step.lines.iter_mut().map(|line| &mut line.text);
-        for text in names.chain(texts) {
-            *text = redact::without_known_secrets(text);
+        if let Some(name) = &mut step.name {
+            *name = redact::without_known_secrets(name);
+        }
+        for lines in step.lines.chunks_mut(LINES_CHECKED_AT_ONCE) {
+            hide_known_secrets(lines);
         }
     }
     log
+}
+
+/// Nearly always there is nothing to hide, and one look at all lines is much quicker than one at
+/// each.
+fn hide_known_secrets(lines: &mut [LogLine]) {
+    let texts: Vec<_> = lines.iter().map(|line| line.text.as_str()).collect();
+    let text = texts.join("\n");
+    if redact::without_known_secrets(&text) == text {
+        return;
+    }
+    for line in lines {
+        line.text = redact::without_known_secrets(&line.text);
+    }
 }
 
 fn write_private(path: &Path, log: &Transcript) -> io::Result<()> {

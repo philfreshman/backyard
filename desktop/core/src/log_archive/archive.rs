@@ -1,0 +1,191 @@
+//! Every log the window can show: those of the running jobs, and the saved ones of jobs that are
+//! over. The window doesn't need to know which is which.
+
+use super::saved::{SavedLogError, SavedLogs};
+use super::search::{Place, StepHits};
+use super::transcript::{LogPart, Transcript};
+use crate::app_log;
+use crate::history::JobHistory;
+use crate::job_log::{EarlierLines, JobLogView, JobLogs, WantedLines};
+use serde::Serialize;
+use std::collections::BTreeSet;
+use std::io;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// What the window says when there is no log. The page always has the one on GitHub next to it.
+#[derive(Debug, thiserror::Error)]
+pub enum LogError {
+    #[error("The log of this job isn't on this machine any more. GitHub may still have it.")]
+    NotKept,
+    #[error("The saved log of this job can't be read: {0}. GitHub may still have the job's log.")]
+    Unreadable(#[from] SavedLogError),
+}
+
+/// How much is saved.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct SavedSize {
+    pub logs: usize,
+    pub bytes: u64,
+}
+
+pub struct LogArchive {
+    live: Arc<JobLogs>,
+    saved: SavedLogs,
+    /// Held while logs are written or deleted, or one that is being written could outlive a
+    /// deletion.
+    changing: Mutex<()>,
+    /// The saved log that was read last, because the window asks for it piece by piece.
+    opened: Mutex<Option<(u64, Arc<Transcript>)>>,
+}
+
+impl LogArchive {
+    pub fn new(live: Arc<JobLogs>, folder: impl Into<PathBuf>) -> Self {
+        Self {
+            live,
+            saved: SavedLogs::new(folder),
+            changing: Mutex::default(),
+            opened: Mutex::default(),
+        }
+    }
+
+    /// The jobs whose log can be shown.
+    pub fn job_ids(&self) -> Vec<u64> {
+        let saved = self.saved.files().unwrap_or_default();
+        let saved = saved.iter().map(|file| file.job_id);
+        let ids: BTreeSet<_> = self.live.job_ids().into_iter().chain(saved).collect();
+        ids.into_iter().collect()
+    }
+
+    pub fn view(&self, job_id: u64, wanted: WantedLines) -> Result<JobLogView, LogError> {
+        match self.live.view(job_id, wanted) {
+            Some(view) => Ok(view),
+            None => Ok(self.read(job_id)?.view(wanted)),
+        }
+    }
+
+    pub fn earlier(&self, job_id: u64, step: usize, before: u64) -> Result<EarlierLines, LogError> {
+        match self.live.earlier(job_id, step, before) {
+            Some(lines) => Ok(lines),
+            None => {
+                let lines = self.read(job_id)?.earlier(step, before);
+                lines.ok_or(LogError::NotKept)
+            }
+        }
+    }
+
+    pub fn lines_from(&self, job_id: u64, step: usize, from: u64) -> Result<LogPart, LogError> {
+        match self.live.lines_from(job_id, step, from) {
+            Some(part) => Ok(part),
+            None => {
+                let part = self.read(job_id)?.lines_from(step, from);
+                part.ok_or(LogError::NotKept)
+            }
+        }
+    }
+
+    pub fn search(&self, job_id: u64, text: &str) -> Result<Vec<StepHits>, LogError> {
+        Ok(self.transcript(job_id)?.search(text))
+    }
+
+    pub fn first_error(&self, job_id: u64) -> Result<Option<Place>, LogError> {
+        Ok(self.transcript(job_id)?.first_error())
+    }
+
+    /// The whole log as plain text.
+    pub fn text(&self, job_id: u64) -> Result<String, LogError> {
+        Ok(self.transcript(job_id)?.text())
+    }
+
+    /// One step as plain text.
+    pub fn step_text(&self, job_id: u64, step: usize) -> Result<String, LogError> {
+        let text = self.transcript(job_id)?.step_text(step);
+        text.ok_or(LogError::NotKept)
+    }
+
+    fn transcript(&self, job_id: u64) -> Result<Arc<Transcript>, LogError> {
+        match self.live.transcript(job_id) {
+            Some(log) => Ok(Arc::new(log)),
+            None => self.read(job_id),
+        }
+    }
+
+    fn read(&self, job_id: u64) -> Result<Arc<Transcript>, LogError> {
+        let mut opened = lock(&self.opened);
+        if let Some((_, log)) = opened.as_ref().filter(|(opened, _)| *opened == job_id) {
+            return Ok(log.clone());
+        }
+        let log = Arc::new(self.saved.read(job_id)?.ok_or(LogError::NotKept)?);
+        *opened = Some((job_id, log.clone()));
+        Ok(log)
+    }
+
+    /// Saves the log of a job, as far as there is one. The job itself is over or goes on without
+    /// this, so an error only goes to the app's log. The log then stays in memory for a while.
+    pub fn keep(&self, job_id: u64) {
+        let _changing = lock(&self.changing);
+        self.save(job_id);
+    }
+
+    /// Saves the logs of all jobs that aren't saved yet, because the app is about to end.
+    pub fn keep_all(&self) {
+        let _changing = lock(&self.changing);
+        for job_id in self.live.job_ids() {
+            self.save(job_id);
+        }
+    }
+
+    fn save(&self, job_id: u64) {
+        let log = self.live.transcript(job_id);
+        let Some(log) = log.filter(|log| !log.steps.is_empty()) else {
+            return;
+        };
+        match self.saved.save(job_id, log) {
+            Ok(()) => self.live.forget(job_id),
+            Err(error) => app_log::error(format_args!(
+                "job {job_id}: its log can't be saved, {error}"
+            )),
+        }
+    }
+
+    /// Deletes logs that are older than `days` or have no job in `history`, and the oldest ones if
+    /// all of them take too much space. Without `days`, age doesn't matter.
+    pub fn tidy(&self, history: &JobHistory, days: Option<u32>, now: u64) {
+        let _changing = lock(&self.changing);
+        for job_id in self.live.ended() {
+            self.save(job_id);
+        }
+        let mut opened = lock(&self.opened);
+        // Only what is younger than so many days may stay.
+        let oldest = days.map(|days| (now + 1).saturating_sub(u64::from(days) * DAY_MS));
+        if let Err(error) = self.saved.tidy(&history.job_times(), oldest) {
+            app_log::error(format_args!("old logs of jobs can't be deleted, {error}"));
+        }
+        *opened = None;
+    }
+
+    /// Deletes every log of a job that is over. The running ones go on.
+    pub fn delete_saved(&self) -> io::Result<()> {
+        let _changing = lock(&self.changing);
+        let mut opened = lock(&self.opened);
+        *opened = None;
+        for job_id in self.live.ended() {
+            self.live.forget(job_id);
+        }
+        self.saved.delete_all()
+    }
+
+    pub fn saved_size(&self) -> io::Result<SavedSize> {
+        let files = self.saved.files()?;
+        Ok(SavedSize {
+            logs: files.len(),
+            bytes: files.iter().map(|file| file.bytes).sum(),
+        })
+    }
+}
+
+fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
+}
