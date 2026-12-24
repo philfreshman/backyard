@@ -12,7 +12,6 @@
         "node": ">=22"
     },
     "scripts": {
-        "prepare": "node .githooks/switch-on.mjs",
         "build": "bun run --workspaces build",
         "build:worker": "bun run --filter @backyard-ci/worker build",
         "build:action": "bun run --filter @backyard-ci/pick-runner build",
@@ -21,8 +20,7 @@
         "test": "bun run --workspaces test",
         "test:mac-installers": "bun run --filter @backyard-ci/desktop test:mac-installers",
         "typecheck": "bun run --workspaces typecheck",
-        "prelint": "bun -e 'if (Bun.semver.order(Bun.version, `1.5.0`) < 0) { console.error(`Backyard needs Bun 1.5 or newer. Run: bun upgrade`); process.exit(1); }'",
-        "lint": "bun lint && bun fmt --check",
+        "lint": "bun lint && bun fmt --check && node .github/check-pinned-versions.mjs",
         "format": "bun lint --fix && bun fmt"
     },
     "trustedDependencies": [

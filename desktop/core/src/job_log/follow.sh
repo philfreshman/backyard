@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Runs next to the runner in a job's container, and sends what is new in its log files. It only
 # reads them: the runner doesn't know about it, and never waits for it.
 renice -n 19 $$ >/dev/null 2>&1
@@ -45,6 +46,7 @@ send() {
     # Nobody listens any more when this fails.
     printf '%s %s %s\n' "$1" "$name" "$size" && cat "$keep/piece" || exit 0
     mv -f "$keep/next" "$keep/$name.sent"
+    # shellcheck disable=SC2170 # The app puts the number there.
     [ "$size" -lt MAX_CHUNK_BYTES ] || has_more=1
 }
 

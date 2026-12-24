@@ -12,13 +12,13 @@
         "tauri": "tauri"
     },
     "devDependencies": {
-        "@types/node": "^22.0.0",
-        "@tauri-apps/cli": "^2.13.1",
-        "happy-dom": "^21.0.4",
-        "vite": "^8.4.4",
-        "vitest": "^5.1.2"
+        "@types/node": "22.20.8",
+        "@tauri-apps/cli": "2.13.1",
+        "happy-dom": "21.0.4",
+        "vite": "8.4.4",
+        "vitest": "5.1.2"
     },
     "dependencies": {
-        "@tauri-apps/api": "^2.13.0"
+        "@tauri-apps/api": "2.13.0"
     }
 }

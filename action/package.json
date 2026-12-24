@@ -8,11 +8,11 @@
         "typecheck": "bun check -p ."
     },
     "dependencies": {
-        "@actions/core": "^3.0.1"
+        "@actions/core": "3.0.1"
     },
     "devDependencies": {
-        "@types/node": "^22.0.0",
-        "esbuild": "^0.28.2",
-        "vitest": "^5.1.2"
+        "@types/node": "22.20.8",
+        "esbuild": "0.28.2",
+        "vitest": "5.1.2"
     }
 }

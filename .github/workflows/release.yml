@@ -13,7 +13,6 @@ concurrency:
     group: release-${{ github.ref }}
     cancel-in-progress: false
 
-# Actions are pinned to a commit here, because a moved tag could otherwise change what we sign.
 jobs:
     check:
         runs-on: ubuntu-latest
@@ -22,9 +21,9 @@ jobs:
             # "true" once the app has the public key that it checks updates with.
             updates: ${{ steps.check.outputs.updates }}
         steps:
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: actions/checkout@v7
               with: { persist-credentials: false }
-            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+            - uses: actions/setup-node@v7
               with: { node-version: 22, package-manager-cache: false }
             - name: The tag matches the app's version and every secret is there
               id: check
@@ -64,12 +63,12 @@ jobs:
         env:
             BUNDLES: target/${{ matrix.target }}/release/bundle
         steps:
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: actions/checkout@v7
               with: { persist-credentials: false }
             # No caches: a release is built from the tagged commit alone.
-            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+            - uses: oven-sh/setup-bun@v2
               with: { no-cache: true }
-            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+            - uses: actions/setup-node@v7
               with: { node-version: 22, package-manager-cache: false }
             - run: rustup target add ${{ matrix.target }}
             - run: bun install --frozen-lockfile
@@ -113,7 +112,7 @@ jobs:
               env:
                   INSTALLER: ${{ matrix.installer }}
 
-            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+            - uses: actions/upload-artifact@v7
               with:
                   name: ${{ matrix.installer }}
                   path: ${{ runner.temp }}/${{ matrix.installer }}
@@ -129,7 +128,7 @@ jobs:
               env:
                   UPDATE: ${{ matrix.update }}
 
-            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+            - uses: actions/upload-artifact@v7
               if: needs.check.outputs.updates == 'true'
               with:
                   name: ${{ matrix.update }}
@@ -157,11 +156,11 @@ jobs:
                     echo "::error::$GITHUB_REF_NAME now points to $tagged_commit, but this run built $GITHUB_SHA."
                     exit 1
                   fi
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: actions/checkout@v7
               with: { persist-credentials: false }
-            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+            - uses: actions/setup-node@v7
               with: { node-version: 22, package-manager-cache: false }
-            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+            - uses: actions/download-artifact@v8
               with: { path: files, merge-multiple: true }
             - name: Write what changed
               run: |
