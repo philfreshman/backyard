@@ -51,7 +51,7 @@ export class ActiveJobs {
     await this.storage.delete(key(jobId));
   }
 
-  async update({ jobId, action }: JobStatusMessage): Promise<void> {
+  async update({ jobId, action }: Pick<JobStatusMessage, "jobId" | "action">): Promise<void> {
     if (action === "completed") {
       await this.storage.delete(key(jobId));
       return;

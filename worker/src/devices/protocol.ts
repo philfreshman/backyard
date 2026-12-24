@@ -1,3 +1,5 @@
+import type { JobDetails } from "../github/workflow-job";
+
 /**
  * WebSocket protocol between the worker and a device. All frames are JSON text.
  *
@@ -60,9 +62,11 @@ export type DeviceMessage =
   | { type: "resume" };
 
 /** A job for the device to run, see #7 for when `jitConfig` is set. */
-export interface JobMessage {
+export interface JobMessage extends JobDetails {
   runId: number;
   jobId: number;
+  /** 1 for the first attempt of the run, higher for re-runs. */
+  runAttempt: number;
   repository: string;
   /** Login the job must be triggered by; the device checks it before any step runs. */
   triggeringActor?: string;
@@ -72,13 +76,18 @@ export interface JobMessage {
 }
 
 /** Progress of a job the device runs, forwarded from `workflow_job` webhooks. */
-export interface JobStatusMessage {
+export interface JobStatusMessage extends JobDetails {
   runId: number;
   jobId: number;
+  runAttempt: number;
   repository: string;
   action: "queued" | "in_progress" | "completed";
   /** GitHub's result of a completed job, e.g. `success`. The runner exits with 0 either way. */
   conclusion?: string;
+  /** When a runner took the job, in ms. */
+  startedAt?: number;
+  /** When the job ended, in ms. */
+  completedAt?: number;
 }
 
 /** A run `pick` approved for this device; the device pre-pulls `image`. */

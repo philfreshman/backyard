@@ -3,6 +3,17 @@ const HANDLED_ACTIONS = ["queued", "in_progress", "completed"] as const;
 
 export type WorkflowJobAction = (typeof HANDLED_ACTIONS)[number];
 
+/** What a job is about, for the device to show. Passed on and never stored. */
+export interface JobDetails {
+  /** The job's name, with its matrix values. */
+  name?: string;
+  workflow?: string;
+  /** The branch or tag the run is for. */
+  branch?: string;
+  /** The full SHA of the commit. */
+  commit?: string;
+}
+
 /** The few fields of a `workflow_job` delivery the worker needs. Nothing else is kept. */
 export interface WorkflowJobEvent {
   action: WorkflowJobAction;
@@ -13,11 +24,18 @@ export interface WorkflowJobEvent {
   runnerLabel: string;
   /** GitHub's result of a completed job, e.g. `success` or `failure`. */
   conclusion?: string;
+  /** When a runner took the job, in ms. Missing for a job that no runner got. */
+  startedAt?: number;
+  /** When the job ended, in ms. */
+  completedAt?: number;
+  details: JobDetails;
   repository: { id: number; fullName: string };
   installationId: number;
 }
 
 const LABEL_PREFIX = "backyard-";
+/** Longer names are cut: they only inform the user, and must not make a message huge. */
+const MAX_DETAIL_LENGTH = 255;
 
 /** The runner label the `pick` endpoint hands out for a run, e.g. `backyard-42`. */
 const runnerLabelFor = (runId: number) => `${LABEL_PREFIX}${runId}`;
@@ -61,12 +79,50 @@ export function parseWorkflowJobEvent(
       job.run_attempt === undefined ? 1 : integer(job.run_attempt, "workflow_job.run_attempt"),
     runnerLabel,
     ...(typeof job.conclusion === "string" ? { conclusion: job.conclusion } : {}),
+    ...timesOf(job),
+    details: detailsOf(job),
     repository: {
       id: integer(repository.id, "repository.id"),
       fullName: text(repository.full_name, "repository.full_name"),
     },
     installationId: integer(installation.id, "installation.id"),
   };
+}
+
+function detailsOf(job: Record<string, unknown>): JobDetails {
+  return withoutMissing({
+    name: detail(job.name),
+    workflow: detail(job.workflow_name),
+    branch: detail(job.head_branch),
+    commit: detail(job.head_sha),
+  });
+}
+
+/** GitHub also names a start for a job that was cancelled before a runner took it. */
+function timesOf(
+  job: Record<string, unknown>,
+): Pick<WorkflowJobEvent, "startedAt" | "completedAt"> {
+  const hadRunner = typeof job.runner_name === "string" && job.runner_name !== "";
+  return withoutMissing({
+    startedAt: hadRunner ? timestamp(job.started_at) : undefined,
+    completedAt: timestamp(job.completed_at),
+  });
+}
+
+/** These fields only inform the user, so an odd value is left out instead of refused. */
+const detail = (value: unknown): string | undefined =>
+  typeof value === "string" && value !== "" ? value.slice(0, MAX_DETAIL_LENGTH) : undefined;
+
+function timestamp(value: unknown): number | undefined {
+  const ms = typeof value === "string" ? Date.parse(value) : Number.NaN;
+  return Number.isNaN(ms) ? undefined : ms;
+}
+
+function withoutMissing<T extends object>(
+  fields: { [K in keyof T]: T[K] | undefined },
+): Partial<T> {
+  const present = Object.entries(fields).filter(([, value]) => value !== undefined);
+  return Object.fromEntries(present) as Partial<T>;
 }
 
 const isHandledAction = (action: unknown): action is WorkflowJobAction =>
