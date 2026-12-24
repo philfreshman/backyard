@@ -10,10 +10,12 @@ import type {
   GuideSnapshot,
   GuideView,
   LinkedInstallation,
+  ProblemReportApi,
   RepositoryCheck,
   UpdateApi,
 } from "../src/api";
 import { mountDashboard } from "../src/dashboard";
+import { problemReportApi } from "./support/problem-report";
 import { FakePullRequests } from "./support/pull-requests";
 import { FakeUpdates, offer } from "./support/updates";
 
@@ -115,13 +117,13 @@ class FakeApi extends FakePullRequests implements DesktopApi, EngineApi, GuideAp
   }
 }
 
-let api: FakeApi & UpdateApi;
+let api: FakeApi & UpdateApi & ProblemReportApi;
 let updates: FakeUpdates;
 let root: HTMLElement;
 
 beforeEach(() => {
   updates = new FakeUpdates();
-  api = Object.assign(new FakeApi(), updates.api);
+  api = Object.assign(new FakeApi(), updates.api, problemReportApi());
   document.body.innerHTML = "";
   root = document.createElement("div");
   document.body.append(root);

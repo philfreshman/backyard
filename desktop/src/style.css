@@ -1029,3 +1029,48 @@ progress:indeterminate {
   word-break: normal;
   overflow-wrap: anywhere;
 }
+
+.report,
+.report-parts {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* These set `display`; keep `hidden` working. */
+.report[hidden] {
+  display: none;
+}
+
+.report h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.report-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.report-part pre {
+  max-height: 260px;
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border: 1px solid #2c2e33;
+  border-radius: 8px;
+  background: #131416;
+  font:
+    12px/1.6 "JetBrains Mono",
+    monospace;
+  white-space: pre-wrap;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.report-part.left-out pre {
+  opacity: 0.45;
+}
