@@ -12,7 +12,6 @@
         "node": ">=22"
     },
     "scripts": {
-        "prepare": "node .githooks/switch-on.mjs",
         "build": "bun run --workspaces build",
         "build:worker": "bun run --filter @backyard-ci/worker build",
         "build:action": "bun run --filter @backyard-ci/pick-runner build",

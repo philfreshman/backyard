@@ -23,7 +23,7 @@ jobs:
             - run: bun install --frozen-lockfile
             - run: bun run lint
             - name: Check the shell scripts
-              run: git ls-files -z '*.sh' .githooks/pre-push | xargs -0 shellcheck
+              run: git ls-files -z '*.sh' | xargs -0 shellcheck
             # It also runs shellcheck on the commands in the workflows.
             - name: Check the workflows
               run: |
