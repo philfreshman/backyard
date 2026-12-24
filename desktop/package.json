@@ -9,16 +9,12 @@
     "test": "vitest run && cargo test --workspace",
     "test:mac-installers": "scripts/test-mac-installers.sh",
     "typecheck": "tsc -p . && tsc -p scripts",
-    "lint": "oxlint --deny-warnings && oxfmt --check",
-    "format": "oxlint --fix && oxfmt",
     "tauri": "tauri"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@tauri-apps/cli": "^2.13.1",
     "happy-dom": "^21.0.4",
-    "oxfmt": "^0.84.0",
-    "oxlint": "^1.99.0",
     "vite": "^8.4.4",
     "vitest": "^5.1.2"
   },
