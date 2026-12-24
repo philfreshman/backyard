@@ -1,5 +1,5 @@
 use super::*;
-use crate::connection::{JobAction, JobAssignment, JobDetails};
+use crate::connection::{JobAction, JobAssignment, JobDetails, JobStatus, RunRefusal};
 
 const NOW: u64 = 1_798_106_400_000;
 const MINUTE: u64 = 60_000;
@@ -34,6 +34,15 @@ impl Machine {
 
     fn github_says(&self, status: JobStatus, now: u64) -> Option<DeviceMessage> {
         self.history.on_event(&WorkerEvent::JobStatus(status), now)
+    }
+
+    fn went_to_github(&self, refusal: RunRefusal, now: u64) -> Option<DeviceMessage> {
+        self.history
+            .on_event(&WorkerEvent::RunRefused(refusal), now)
+    }
+
+    fn github_runs(&self) -> Vec<GithubRun> {
+        self.history.view(NOW).github_runs
     }
 
     fn runner_exits(&self, job_id: u64, now: u64) {
@@ -135,6 +144,7 @@ fn records_a_job_from_its_arrival_to_its_end() {
             ended_at: None,
             state: JobState::Preparing,
             interrupted: false,
+            moved_because: None,
         }
     );
 
@@ -337,7 +347,11 @@ fn keeps_a_limited_number_of_jobs() {
         ..machine.job()
     };
     let jobs = (1..=MAX_JOBS as u64).map(numbered).collect();
-    json_file::write(&machine.file(), &SavedHistory { jobs }).unwrap();
+    let saved = SavedHistory {
+        jobs,
+        ..SavedHistory::default()
+    };
+    json_file::write(&machine.file(), &saved).unwrap();
 
     let machine = machine.restart(NOW);
     machine.job_arrives(9000, NOW);
@@ -377,4 +391,211 @@ fn reads_a_file_with_only_the_fields_every_version_knows() {
 
     assert_eq!(job.state, finished(Some("success")));
     assert_eq!(job.name, None);
+}
+
+/// A run of someone else, or one that found this machine offline.
+fn refusal(run_id: u64, reason: &str) -> RunRefusal {
+    RunRefusal {
+        run_id,
+        run_attempt: Some(1),
+        repository: "octo/repo".into(),
+        workflow_file: Some("ci.yml".into()),
+        reason: reason.into(),
+        refused_at: Some(NOW - DAY),
+        moved_from: None,
+        delivery: Some(format!("run:{run_id}:1")),
+    }
+}
+
+/// The worker moved attempt 2 of the run with the jobs of these tests.
+fn moved(reason: &str) -> RunRefusal {
+    RunRefusal {
+        run_attempt: Some(3),
+        moved_from: Some(2),
+        ..refusal(1, reason)
+    }
+}
+
+/// What a worker from before the job history says.
+fn older_refusal(run_id: u64, reason: &str) -> RunRefusal {
+    RunRefusal {
+        run_id,
+        repository: "octo/repo".into(),
+        reason: reason.into(),
+        ..RunRefusal::default()
+    }
+}
+
+#[test]
+fn lists_a_run_that_went_to_github_while_the_machine_was_off() {
+    let machine = Machine::new();
+
+    let answer = machine.went_to_github(refusal(7, "device_offline"), NOW);
+
+    let expected = GithubRun {
+        run_id: 7,
+        run_attempt: Some(1),
+        repository: "octo/repo".into(),
+        workflow_file: Some("ci.yml".into()),
+        reason: "device_offline".into(),
+        refused_at: NOW - DAY,
+    };
+    assert_eq!(machine.github_runs(), vec![expected.clone()]);
+    assert_eq!(machine.jobs(), []);
+    assert_eq!(
+        answer,
+        Some(DeviceMessage::Received {
+            delivery: "run:7:1".into()
+        })
+    );
+    assert_eq!(machine.restart(NOW).github_runs(), vec![expected]);
+}
+
+#[test]
+fn lists_a_run_once_although_its_reason_comes_twice() {
+    let machine = Machine::new();
+    machine.went_to_github(refusal(7, "device_offline"), NOW);
+    machine.went_to_github(refusal(7, "device_offline"), NOW + MINUTE);
+    assert_eq!(machine.github_runs().len(), 1);
+
+    let re_run = RunRefusal {
+        run_attempt: Some(2),
+        ..refusal(7, "device_paused")
+    };
+    machine.went_to_github(re_run, NOW);
+    assert_eq!(machine.github_runs().len(), 2);
+}
+
+#[test]
+fn sorts_runs_by_when_they_went_to_github() {
+    let machine = Machine::new();
+    let at = |run_id, refused_at| RunRefusal {
+        refused_at: Some(refused_at),
+        ..refusal(run_id, "device_offline")
+    };
+    machine.went_to_github(at(2, NOW - 2), NOW);
+    machine.went_to_github(at(3, NOW - 3), NOW);
+    machine.went_to_github(at(1, NOW - 1), NOW);
+
+    let ids: Vec<_> = machine.github_runs().iter().map(|r| r.run_id).collect();
+    assert_eq!(ids, [1, 2, 3]);
+}
+
+#[test]
+fn a_moved_run_explains_the_job_that_was_here_instead_of_a_second_entry() {
+    let machine = Machine::new();
+    machine.job_arrives(10, NOW);
+    machine.github_says(started(10), NOW);
+    machine.github_says(result(10, "cancelled"), NOW);
+
+    let answer = machine.went_to_github(moved("device_lost"), NOW);
+
+    assert!(answer.is_some());
+    assert_eq!(machine.github_runs(), []);
+    assert_eq!(machine.job().moved_because.as_deref(), Some("device_lost"));
+    let machine = machine.restart(NOW);
+    assert_eq!(machine.job().moved_because.as_deref(), Some("device_lost"));
+}
+
+#[test]
+fn a_moved_run_whose_job_never_arrived_is_listed() {
+    let machine = Machine::new();
+    // A job of another attempt says nothing about this one.
+    machine.job_arrives(10, NOW);
+    let later = RunRefusal {
+        run_attempt: Some(5),
+        moved_from: Some(4),
+        ..moved("device_lost")
+    };
+
+    machine.went_to_github(later, NOW);
+
+    assert_eq!(machine.github_runs().len(), 1);
+    assert_eq!(machine.job().moved_because, None);
+}
+
+#[test]
+fn a_run_that_someone_else_started_again_is_listed_next_to_its_first_attempt() {
+    let machine = Machine::new();
+    machine.job_arrives(10, NOW);
+    machine.github_says(result(10, "success"), NOW);
+    let re_run = RunRefusal {
+        run_attempt: Some(3),
+        ..refusal(1, "triggering_actor_not_owner")
+    };
+
+    machine.went_to_github(re_run, NOW);
+
+    assert_eq!(machine.github_runs().len(), 1);
+    assert_eq!(machine.job().moved_because, None);
+}
+
+#[test]
+fn takes_what_an_older_worker_says_about_a_run() {
+    let machine = Machine::new();
+
+    let answer = machine.went_to_github(older_refusal(7, "actor_not_owner"), NOW);
+
+    assert_eq!(answer, None);
+    let run = machine.github_runs().remove(0);
+    assert_eq!((run.run_attempt, run.refused_at), (None, NOW));
+}
+
+#[test]
+fn an_older_workers_word_on_a_run_that_didnt_start_here_adds_nothing() {
+    let machine = Machine::new();
+    machine.job_arrives(10, NOW);
+    let detail = "could not pull node:22";
+    machine
+        .history
+        .job_ended(10, JobOutcome::NotStarted, detail, NOW);
+
+    // The App's re-run looks like someone else's to an older worker.
+    machine.went_to_github(older_refusal(1, "triggering_actor_not_owner"), NOW);
+
+    assert_eq!(machine.github_runs(), []);
+}
+
+#[test]
+fn confirms_a_reason_only_once_it_is_saved() {
+    let machine = Machine::new();
+    std::fs::create_dir(machine.file()).unwrap();
+
+    assert_eq!(
+        machine.went_to_github(refusal(7, "device_offline"), NOW),
+        None
+    );
+
+    std::fs::remove_dir(machine.file()).unwrap();
+    assert!(machine
+        .went_to_github(refusal(7, "device_offline"), NOW)
+        .is_some());
+}
+
+#[test]
+fn forgets_runs_on_github_after_a_while_and_keeps_a_limited_number() {
+    let machine = Machine::new();
+    machine.job_arrives(10, NOW);
+    machine.went_to_github(refusal(100, "actor_not_owner"), NOW);
+    let numbered = |run_id| GithubRun {
+        run_id,
+        ..machine.github_runs().remove(0)
+    };
+    let saved = SavedHistory {
+        jobs: machine.jobs(),
+        github_runs: (100..100 + MAX_GITHUB_RUNS as u64).map(numbered).collect(),
+    };
+    json_file::write(&machine.file(), &saved).unwrap();
+
+    let machine = machine.restart(NOW);
+    machine.went_to_github(refusal(7000, "actor_not_owner"), NOW);
+
+    let runs = machine.github_runs();
+    assert_eq!(runs.len(), MAX_GITHUB_RUNS);
+    assert_eq!(runs.first().unwrap().run_id, 7000);
+    assert_eq!(runs.last().unwrap().run_id, 101);
+    // Other people's runs push out no job.
+    assert_eq!(machine.jobs().len(), 1);
+    let later = NOW + (KEPT_DAYS + 1) * DAY;
+    assert_eq!(machine.history.view(later).github_runs, []);
 }
