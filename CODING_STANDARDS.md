@@ -26,8 +26,8 @@ or many jobs end at once.
 
 ### Files survive a crash, and what jobs print is only for the user
 
-A file that the app replaces is written under another name, synced to disk and then renamed. Files with output of jobs, and
-files that the user exports, are created readable by the user alone.
+A file that the app replaces is written under another name, synced to disk and then renamed. Files with output of
+jobs, and files that the user exports, are created readable by the user alone.
 
 - **Why:** a power cut could leave an empty file, and other users of the machine could read an exported log.
 - **Existing helpers:** `json_file::write` for small JSON files (it doesn't restrict who can read them),
@@ -55,8 +55,8 @@ of entries is enough only if each entry has a largest size.
 
 ### A job never waits for side work
 
-The answer to `pick` goes out before any work that it doesn't depend on, and slow work with files or long texts runs off the threads that the
-jobs use.
+The answer to `pick` goes out before any work that it doesn't depend on, and slow work with files or long texts
+runs off the threads that the jobs use.
 
 - **Why:** a slow store could delay `pick` until the action gave up, and an export held a thread that jobs need.
 - **Existing helpers:** `inBackground` in `worker/src/pick/handler.ts`, and `spawn_blocking` as in
