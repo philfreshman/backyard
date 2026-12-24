@@ -16,7 +16,9 @@ release only the Mac app". That restores the jobs, the published files, their up
 
 ## Make a release
 
-1. Set the new version in `desktop/src-tauri/tauri.conf.json` and merge that to `main`.
+1. Set the new version in `desktop/src-tauri/tauri.conf.json` and merge that to `development`. Then open a
+   pull request from `development` to `main` and merge it with a merge commit, so that both branches keep the
+   same history.
 2. On a Mac, run `pnpm test:mac-installers` on that commit. CI doesn't build the Mac app, so this is
    what shows that both installers still build.
 3. Before the first release in which the app can [ask Claude](claude-proposals.md): ask Anthropic whether an
@@ -24,7 +26,7 @@ release only the Mac app". That restores the jobs, the published files, their up
    [Its rules](https://code.claude.com/docs/en/legal-and-compliance) allow running the unmodified program
    with the user's own login, but don't mention this case. Then try one real proposal with a Claude
    plan, as no test does that.
-4. Tag the merged commit with the same version and push the tag:
+4. Tag the merged commit on `main` with the same version and push the tag:
 
    ```sh
    git switch main && git pull
