@@ -123,6 +123,8 @@ export interface RunRefusal {
   workflowFile?: string;
   /** Says nothing about who started the run. */
   reason: PickReason | MoveReason;
+  /** Set if the run was moved: the attempt that was meant for the device. */
+  movedFrom?: number;
 }
 
 /** A refusal can wait for the device for days, so it says when it was. */

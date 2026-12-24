@@ -4,7 +4,7 @@ import { type ActionsTokenClaims, InvalidTokenError } from "../github/oidc";
 import type { Move } from "../jobs/recovery";
 import type { Link } from "../links/store";
 import { decide, FALLBACK_RUNNER } from "./decide";
-import { isSomeoneElses, type MoveReason, type PickReason } from "./reasons";
+import { isSomeoneElses, type PickReason } from "./reasons";
 
 /** A container image reference: no whitespace or shell metacharacters, at most 255 characters. */
 const IMAGE = /^[A-Za-z0-9][A-Za-z0-9._\-/:@]{0,254}$/;
@@ -82,16 +82,18 @@ async function pick(request: Request, deps: PickDependencies): Promise<PickAnswe
   return accepted ? { runner: decision.runner } : refuse("device_paused");
 }
 
+type RealReason = Pick<RunRefusal, "reason" | "movedFrom">;
+
 const refusalOf = (
   { id, attempt, workflowFile }: WorkflowRun,
   repository: string,
-  reason: PickReason | MoveReason,
+  why: RealReason,
 ): RunRefusal => ({
   runId: id,
   runAttempt: attempt,
   repository,
-  ...(workflowFile && !isSomeoneElses(reason) ? { workflowFile } : {}),
-  reason,
+  ...(workflowFile && !isSomeoneElses(why.reason) ? { workflowFile } : {}),
+  ...why,
 });
 
 /** Looks behind a re-run by the App, which only moves a run to GitHub. */
@@ -99,10 +101,12 @@ async function realReason(
   { id, attempt }: WorkflowRun,
   reason: PickReason,
   { moveOf }: PickDependencies,
-): Promise<PickReason | MoveReason> {
-  if (reason !== "triggering_actor_not_owner") return reason;
+): Promise<RealReason> {
+  if (reason !== "triggering_actor_not_owner") return { reason };
   const move = await moveOf(id);
-  return move && attempt === move.fromAttempt + 1 ? move.reason : reason;
+  return move && attempt === move.fromAttempt + 1
+    ? { reason: move.reason, movedFrom: move.fromAttempt }
+    : { reason };
 }
 
 /** A mismatched run may be from a repository that isn't the device's. */
