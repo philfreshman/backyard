@@ -558,7 +558,7 @@ export type JobState =
   | { name: "finished"; conclusion: string | null }
   | { name: "notStarted"; detail: string };
 
-/** A job that came to this machine. Times are in ms; an older server leaves out the names. */
+/** A job that came to this machine. Times are in ms; an older worker leaves out the names. */
 export interface HistoryJob {
   runId: number;
   jobId: number;
