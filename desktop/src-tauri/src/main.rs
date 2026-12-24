@@ -8,6 +8,7 @@ mod job_log;
 mod keychain;
 mod notifications;
 mod problem_report;
+mod save_window;
 mod tray;
 mod updater;
 
@@ -33,6 +34,7 @@ use backyard_core::install::InstallFlow;
 use backyard_core::job_log::JobLogs;
 use backyard_core::linking::Linker;
 use backyard_core::links::{LinkedInstallation, LinksFile};
+use backyard_core::log_archive::LogArchive;
 use backyard_core::log_events;
 use backyard_core::problem_report::ProblemReports;
 use backyard_core::pull_request::{
@@ -85,7 +87,9 @@ struct AppState {
     pulled_images: Mutex<PulledImagesFile>,
     guide: Guide,
     history: JobHistory,
+    /// The logs of the running jobs. The window reads them from `logs`.
     job_logs: Arc<JobLogs>,
+    logs: LogArchive,
     runner_versions: RunnerVersions,
     /// Which repositories' work folder volumes a running job uses.
     workspaces: WorkspaceLeases,
@@ -367,9 +371,11 @@ fn create_workflow_on_github(
 }
 
 fn copy_file(app: &AppHandle, text: String) -> Result<(), String> {
-    app.clipboard()
-        .write_text(text)
-        .map_err(|e| format!("the new file couldn't be copied: {e}"))
+    copy_text(app, text).map_err(|e| format!("the new file couldn't be copied: {e}"))
+}
+
+fn copy_text(app: &AppHandle, text: String) -> Result<(), String> {
+    app.clipboard().write_text(text).map_err(|e| e.to_string())
 }
 
 /// Whether the app can open pull requests, and as whom.
@@ -759,6 +765,7 @@ async fn run_job(app: &AppHandle, job: JobAssignment, work: InProgress) {
         .job_ended(job.run_id, job.job_id, report.outcome, &report.detail);
     announce_guide(app);
     job_history::job_ended(app, &job, &report);
+    job_log::keep(app, job.job_id);
     let finished = DeviceMessage::JobFinished {
         run_id: job.run_id,
         job_id: job.job_id,
@@ -851,6 +858,7 @@ fn main() {
             };
             let (updates, updater) = start_updates(handle, setup);
             let update_view = updates.watch();
+            let job_logs = Arc::<JobLogs>::default();
             app.manage(ProblemReports::default());
             app.manage(AppState {
                 linker: Linker::new(key.clone(), worker, InstallFlow::new(app_slug), links),
@@ -868,7 +876,8 @@ fn main() {
                 pulled_images: Mutex::new(PulledImagesFile::new(data_dir.join("images.json"))),
                 guide,
                 history: JobHistory::load(data_dir.join("jobs.json"), now_ms()),
-                job_logs: Arc::default(),
+                logs: LogArchive::new(job_logs.clone(), data_dir.join("logs")),
+                job_logs,
                 runner_versions: RunnerVersions::new(Url::parse(LATEST_RELEASE_URL)?),
                 workspaces: WorkspaceLeases::default(),
                 to_worker,
@@ -890,6 +899,7 @@ fn main() {
             notifications::start(handle)?;
             handle_worker_events(handle.clone(), events);
             log_engine(handle.clone());
+            job_log::tidy_regularly(handle.clone());
             let tray = Arc::new(tray::Tray::build(handle)?);
             report_status(handle.clone(), status, tray.clone());
             report_updates(handle.clone(), update_view, tray);
@@ -960,6 +970,14 @@ fn main() {
             job_log::job_logs,
             job_log::job_log,
             job_log::earlier_log_lines,
+            job_log::log_lines_from,
+            job_log::search_log,
+            job_log::first_log_error,
+            job_log::copy_log_step,
+            job_log::export_log,
+            job_log::saved_logs,
+            job_log::set_log_days,
+            job_log::delete_saved_logs,
             notifications::notification_settings,
             notifications::set_notifications,
             notifications::open_notification_settings,
@@ -985,10 +1003,12 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while running backyard-ci")
         .run(|app, event| {
-            // Quitting ends the app without cleaning up, and Claude Code would go on by itself.
+            // Quitting ends the app without cleaning up. Claude Code would go on by itself, and the
+            // logs of the running jobs would be lost.
             if let RunEvent::Exit = event {
                 if let Some(state) = app.try_state::<AppState>() {
                     state.claude.cancel();
+                    state.logs.keep_all();
                 }
                 app_log::info("Backyard ends");
                 app_log::flush();
