@@ -1,26 +1,40 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type DeviceMessage,
-  FEATURES,
-  type JobMessage,
-  type JobStatusMessage,
   parseDeviceMessage,
   type RunApproval,
   type WorkerMessage,
 } from "../../src/devices/protocol";
 import { parseWorkflowJobEvent } from "../../src/github/workflow-job";
-import { type DispatchDependencies, dispatchJobEvent } from "../../src/jobs/dispatch";
+import { dispatchJobEvent } from "../../src/jobs/dispatch";
+import {
+  answerChallenge,
+  connectAuthenticated,
+  deviceSession,
+  type Message,
+  openSocket,
+  registeredDevice,
+} from "../support/device-socket";
+import { mockGlobalFetch } from "../support/global-fetch";
 import examples from "./example-messages.json";
 
-/** What the app writes. A type without an example doesn't pass the type check. */
-const FROM_DEVICE: Record<DeviceMessage["type"], Record<string, object>> = examples.deviceToWorker;
+/** By what is special about each. */
+type Examples = Record<string, object>;
+type Connection = Awaited<ReturnType<typeof openSocket>>;
 
-type Examples<Message> = Record<string, Message>;
+// A type without an example doesn't pass the type check.
+const FROM_DEVICE: Record<DeviceMessage["type"], Examples> = examples.deviceToWorker;
+const TO_DEVICE: Record<WorkerMessage["type"], Examples> = examples.workerToDevice;
 
+const WHAT_TO_DO =
+  "The worker and example-messages.json disagree. If the message should change, change its example, " +
+  "and then the app's test in desktop/core/tests/example_messages.rs. Older versions of the app stay in use";
+
+const REPOSITORY = "octo/repo";
+const RUN = { runId: 42, repository: REPOSITORY };
+const JOB_ID = 9001;
 const STARTED = "2026-12-24T10:00:00Z";
 const ENDED = "2026-12-24T10:01:30Z";
-const STARTED_MS = 1_798_106_400_000;
-const ENDED_MS = 1_798_106_490_000;
 /** How some of GitHub's services write "no time". */
 const NO_TIME = "0001-01-01T00:00:00Z";
 
@@ -33,142 +47,178 @@ const DETAILS = {
   head_branch: "main",
   head_sha: "0123456789abcdef0123456789abcdef01234567",
 };
+const TAKEN = { runner_name: "backyard-42-9001", started_at: STARTED };
 
-/** What the worker sends to the device after a webhook for a job of an approved run. */
-async function sentAfterWebhook(
-  action: string,
-  job: Record<string, unknown> = {},
-  approval: Partial<RunApproval> = {},
-) {
-  const jobs: JobMessage[] = [];
-  const statuses: JobStatusMessage[] = [];
-  const device: ReturnType<DispatchDependencies["device"]> = {
-    approvedRun: async () => ({ runId: 42, repository: "octo/repo", ...approval }),
-    isOnline: async () => true,
-    pushJob: async (message) => jobs.push(message) > 0,
-    jobStatusChanged: async (message) => statuses.push(message) > 0,
-    trackJob: vi.fn(),
-    untrackJob: vi.fn(),
-  };
+async function onlineDevice() {
+  const device = await registeredDevice();
+  const connection = await connectAuthenticated(device);
+  return { id: device.id, connection, session: deviceSession(device.id) };
+}
+
+/** The next message of this type. What comes before it doesn't matter here. */
+async function next(connection: Connection, type: WorkerMessage["type"]): Promise<Message> {
+  const message = await connection.next();
+  return message.type === type ? message : next(connection, type);
+}
+
+/** Gives a value that is different each time the one of the example. */
+function withFixed(message: Message, field: string, value: unknown): Message {
+  expect(message[field]).toEqual(expect.any(Object(value).constructor));
+  return { ...message, [field]: value };
+}
+
+/** Handles GitHub's webhook for the job as the worker does. */
+async function webhook(deviceId: string, action: string, job: object = {}) {
   const event = parseWorkflowJobEvent("workflow_job", {
     action,
-    workflow_job: { id: 9001, run_id: 42, labels: ["backyard-42"], ...job },
-    repository: { id: 7, full_name: "octo/repo" },
+    workflow_job: { id: JOB_ID, run_id: RUN.runId, labels: ["backyard-42"], ...job },
+    repository: { id: 7, full_name: REPOSITORY },
     installation: { id: 555 },
   });
   if (!event) throw new Error("the worker ignores this webhook");
   await dispatchJobEvent(event, {
-    getLink: async () => ({ installationId: 555, deviceId: "device-1", ownerId: 1001 }),
-    device: () => device,
+    getLink: async () => ({ installationId: 555, deviceId, ownerId: 1001 }),
+    device: deviceSession,
     createJitConfig: async () => ({ runnerId: 23, jitConfig: "a credential for one job" }),
     deleteRunner: vi.fn(),
     recoverRun: vi.fn(),
   });
-  return { jobs, statuses };
 }
 
-async function jobAfterWebhook(job?: Record<string, unknown>, approval?: Partial<RunApproval>) {
-  const { jobs } = await sentAfterWebhook("queued", job, approval);
-  if (!jobs[0]) throw new Error("the worker sent no job");
-  return { type: "job", ...jobs[0] } as const;
+async function prepare(approval: Partial<RunApproval> = {}) {
+  const { connection, session } = await onlineDevice();
+  await session.approveRun({ ...RUN, ...approval });
+  return next(connection, "prepare");
 }
 
-async function statusAfterWebhook(action: string, job?: Record<string, unknown>) {
-  const { statuses } = await sentAfterWebhook(action, job);
-  if (!statuses[0]) throw new Error("the worker sent no status");
-  return { type: "job_status", ...statuses[0] } as const;
+async function job(fields?: object, approval: Partial<RunApproval> = {}) {
+  const { id, connection, session } = await onlineDevice();
+  await session.approveRun({ ...RUN, ...approval });
+  await webhook(id, "queued", fields);
+  return next(connection, "job");
 }
 
-/** What the worker sends. A type that is missing here doesn't pass the type check. */
-const TO_DEVICE: {
-  [Type in WorkerMessage["type"]]: Examples<Extract<WorkerMessage, { type: Type }>>;
-} = {
-  challenge: { "after connecting": { type: "challenge", nonce: "a random text" } },
-  ready: { "with what this worker can do": { type: "ready", features: FEATURES } },
-  pong: { "the answer to a heartbeat": { type: "pong" } },
-  prepare: {
-    "with an image": {
-      type: "prepare",
-      runId: 42,
-      repository: "octo/repo",
-      triggeringActor: "octocat",
-      image: "node:22",
-    },
-    "without an image": { type: "prepare", runId: 42, repository: "octo/repo" },
+async function jobStatus(action: string, fields?: object) {
+  const { id, connection } = await onlineDevice();
+  await webhook(id, action, fields);
+  return next(connection, "job_status");
+}
+
+const trackJob = (deviceId: string) =>
+  deviceSession(deviceId).trackJob({ ...RUN, jobId: JOB_ID, runAttempt: 1, installationId: 555 });
+
+async function resultOfOwnJob(fields: object) {
+  const { id, connection } = await onlineDevice();
+  await trackJob(id);
+  await webhook(id, "completed", fields);
+  return next(connection, "job_status");
+}
+
+async function resultThatWaited(fields: object) {
+  const device = await registeredDevice();
+  await trackJob(device.id);
+  await webhook(device.id, "completed", fields);
+  return next(await connectAuthenticated(device), "job_status");
+}
+
+async function refusal(run: Parameters<ReturnType<typeof deviceSession>["runRefused"]>[0]) {
+  const { connection, session } = await onlineDevice();
+  await session.runRefused(run);
+  return withFixed(await next(connection, "run_refused"), "refusedAt", Date.parse(STARTED));
+}
+
+async function pauseState(pause: { id: number; onlyIfIdle: boolean }, openRuns: number[]) {
+  const { connection, session } = await onlineDevice();
+  for (const runId of openRuns) await session.approveRun({ ...RUN, runId });
+  connection.send({ type: "pause", ...pause });
+  return next(connection, "pause_state");
+}
+
+/** What really arrives at a device, for each example. */
+const SENT_BY_WORKER: Record<WorkerMessage["type"], () => Promise<Examples>> = {
+  challenge: async () => {
+    const connection = await openSocket((await registeredDevice()).id);
+    const challenge = await next(connection, "challenge");
+    return { "after connecting": withFixed(challenge, "nonce", "a random text") };
   },
-  run_refused: {
-    "the owner's run, moved from the device": {
-      type: "run_refused",
-      runId: 42,
+  ready: async () => {
+    const device = await registeredDevice();
+    const connection = await openSocket(device.id);
+    await answerChallenge(connection, device);
+    return { "with what this worker can do": await next(connection, "ready") };
+  },
+  pong: async () => {
+    const { connection } = await onlineDevice();
+    connection.send({ type: "ping" });
+    return { "the answer to a heartbeat": await next(connection, "pong") };
+  },
+  prepare: async () => ({
+    "with an image": await prepare({ triggeringActor: "octocat", image: "node:22" }),
+    "without an image": await prepare(),
+  }),
+  run_refused: async () => ({
+    "the owner's run, moved from the device": await refusal({
+      ...RUN,
       runAttempt: 2,
-      repository: "octo/repo",
       workflowFile: "ci.yml",
       reason: "device_lost",
       movedFrom: 1,
-      refusedAt: STARTED_MS,
-      delivery: "run:42:2",
-    },
-    "someone else's run": {
-      type: "run_refused",
+    }),
+    "someone else's run": await refusal({
+      ...RUN,
       runId: 43,
       runAttempt: 1,
-      repository: "octo/repo",
       reason: "actor_not_owner",
-      refusedAt: STARTED_MS,
-      delivery: "run:43:1",
-    },
-  },
-  job: {
-    "with everything": await jobAfterWebhook(
+    }),
+  }),
+  job: async () => ({
+    "with everything": await job(
       { ...DETAILS, run_attempt: 2 },
       { triggeringActor: "octocat", image: "node:22" },
     ),
-    "with only what every job has": await jobAfterWebhook(),
-    "with a name cut in the middle of an emoji": await jobAfterWebhook({
+    "with only what every job has": await job(),
+    "with a name cut in the middle of an emoji": await job({
       name: `${"x".repeat(254)}🚀 and more`,
     }),
-  },
-  job_status: {
-    queued: await statusAfterWebhook("queued"),
-    "in progress": await statusAfterWebhook("in_progress", {
-      name: "test (22)",
-      runner_name: "backyard-42-9001",
-      started_at: STARTED,
+  }),
+  job_status: async () => ({
+    queued: await jobStatus("queued"),
+    "in progress": await jobStatus("in_progress", { ...TAKEN, name: DETAILS.name }),
+    "completed, with everything": await resultOfOwnJob({
+      ...DETAILS,
+      ...TAKEN,
+      run_attempt: 2,
+      conclusion: "failure",
+      completed_at: ENDED,
     }),
-    "completed, with everything": {
-      ...(await statusAfterWebhook("completed", {
-        ...DETAILS,
-        run_attempt: 2,
-        conclusion: "failure",
-        runner_name: "backyard-42-9001",
-        started_at: STARTED,
-        completed_at: ENDED,
-      })),
-      delivery: "job:9001",
-    },
-    "completed, with a date before 1970 from GitHub": await statusAfterWebhook("completed", {
+    "completed, with a date before 1970 from GitHub": await jobStatus("completed", {
+      ...TAKEN,
       conclusion: "cancelled",
-      runner_name: "backyard-42-9001",
       started_at: NO_TIME,
       completed_at: ENDED,
     }),
-    "a result that waited for the device": {
-      type: "job_status",
-      runId: 42,
-      jobId: 9001,
-      runAttempt: 1,
-      action: "completed",
+    "a result that waited for the device": await resultThatWaited({
+      ...DETAILS,
+      ...TAKEN,
       conclusion: "success",
-      startedAt: STARTED_MS,
-      completedAt: ENDED_MS,
-      delivery: "job:9001",
-    },
-  },
-  pause_state: {
-    paused: { type: "pause_state", id: 1, paused: true, openRuns: 0 },
-    "not paused": { type: "pause_state", id: 2, paused: false, openRuns: 2 },
-  },
+      completed_at: ENDED,
+    }),
+  }),
+  pause_state: async () => ({
+    paused: await pauseState({ id: 1, onlyIfIdle: false }, []),
+    "not paused": await pauseState({ id: 2, onlyIfIdle: true }, [42, 43]),
+  }),
 };
+
+beforeEach(() => {
+  // A run that can't be looked up counts as open. The worker logs that it couldn't.
+  mockGlobalFetch(async () => new Response("unavailable", { status: 503 }));
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 /** The app's tests read the same file (`desktop/core/tests/example_messages.rs`). */
 describe("the example messages that app and worker share", () => {
@@ -177,21 +227,19 @@ describe("the example messages that app and worker share", () => {
   );
 
   it.each(written)("has the worker understand $type from the app: $name", ({ message }) => {
-    expect(parseDeviceMessage(JSON.stringify(message))).toEqual(message);
+    expect(parseDeviceMessage(JSON.stringify(message)), WHAT_TO_DO).toEqual(message);
   });
 
-  it.each(Object.entries(TO_DEVICE))("has what the worker sends as %s", (type, sent) => {
-    const shared = examples.workerToDevice[type as WorkerMessage["type"]];
+  it.each(Object.entries(SENT_BY_WORKER))("has what the worker sends as %s", async (type, send) => {
+    const sent = await send();
 
-    // Through JSON, as on the way to the app.
-    const json = JSON.stringify(sent);
     // First, because the test runner can't print the difference with half a character in it.
-    expect(json).not.toMatch(HALF_CHARACTER);
-    expect(shared).toEqual(JSON.parse(json));
+    expect(JSON.stringify(sent), "The app can't read half a character").not.toMatch(HALF_CHARACTER);
+    expect(sent, WHAT_TO_DO).toEqual(TO_DEVICE[type as WorkerMessage["type"]]);
   });
 
-  it("has no message that the worker doesn't send, and one for each type", () => {
-    expect(Object.keys(examples.workerToDevice).sort()).toEqual(Object.keys(TO_DEVICE).sort());
+  it("has at least one example of each type, and no type that nobody sends", () => {
+    expect(Object.keys(TO_DEVICE).sort()).toEqual(Object.keys(SENT_BY_WORKER).sort());
     for (const cases of [...Object.values(FROM_DEVICE), ...Object.values(TO_DEVICE)]) {
       expect(Object.keys(cases)).not.toEqual([]);
     }
