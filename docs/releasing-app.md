@@ -1,18 +1,24 @@
 # Releasing the app
 
-Pushing a version tag such as `v0.1.0` builds the app for Mac (Apple silicon and Intel), Windows and
-Linux, signs the Mac app, and publishes all installers on
+Pushing a version tag such as `v0.1.0` builds the app for Mac (Apple silicon and Intel), signs it, and
+publishes both installers on
 [GitHub Releases](https://github.com/philfreshman/backyard/releases). Installed apps then
 [update themselves](updates.md), once [updates are turned on](#turn-on-automatic-updates-once). The work
 is done by [`release.yml`](../.github/workflows/release.yml).
+
+## Windows and Linux are on hold
+
+Until the app is released to the public, a release has no files for Windows and Linux. The code for both
+stays, and so do the sections about them on this page. To bring both back, revert the pull request "ci:
+release only the Mac app". That restores the jobs, the published files, their updates in
+`desktop/scripts/update-manifest.ts`, and these docs. Then start the **Windows and Linux** workflow on
+`main` in the Actions tab before the next release. Its run must be green.
 
 ## Make a release
 
 1. Set the new version in `desktop/src-tauri/tauri.conf.json` and merge that to `main`.
 2. On a Mac, run `pnpm test:mac-installers` on that commit. CI doesn't build the Mac app, so this is
-   what shows that both installers still build. A release also builds the ones for Windows and Linux, so
-   start the **Windows and Linux** workflow on `main` in the Actions tab before anything else is merged.
-   Its run must be green.
+   what shows that both installers still build.
 3. Before the first release in which the app can [ask Claude](claude-proposals.md): ask Anthropic whether an
    app may start the user's own Claude Code in the background.
    [Its rules](https://code.claude.com/docs/en/legal-and-compliance) allow running the unmodified program
@@ -34,26 +40,23 @@ To try a release first, use a version like `0.1.0-beta.1` (tag `v0.1.0-beta.1`).
 as a pre-release, so the download links in [getting started](getting-started.md) don't change and
 installed apps don't get it.
 
-Linux sorts `0.1.0-beta.1` after `0.1.0`. So whoever tested a .deb is asked to confirm a downgrade when
-they install the normal release with `sudo apt install ./Backyard-linux-x64.deb`. That is fine.
+Once there is a .deb again: Linux sorts `0.1.0-beta.1` after `0.1.0`. So whoever tested a .deb is asked to
+confirm a downgrade when they install the normal release with `sudo apt install ./Backyard-linux-x64.deb`.
+That is fine.
 
 ## What the workflow does
 
-| Job            | What it does                                                                           |
-| -------------- | -------------------------------------------------------------------------------------- |
-| `check`        | Refuses a tag that isn't the app's version, and stops when a secret is missing         |
-| `mac`          | Per processor: builds, signs, has Apple check the app and the installer, and checks it |
-| `windows`      | Builds the installer, then installs, starts, updates and removes the app with it       |
-| `linux`        | Builds the AppImage and the .deb, and checks them                                      |
-| `sign-updates` | Signs the Windows installer and the AppImage with the update key                       |
-| `publish`      | Checks the updates, then publishes the release, only after every other job succeeded   |
+| Job       | What it does                                                                           |
+| --------- | -------------------------------------------------------------------------------------- |
+| `check`   | Refuses a tag that isn't the app's version, and stops when a secret is missing         |
+| `mac`     | Per processor: builds, signs, has Apple check the app and the installer, and checks it |
+| `publish` | Checks the updates, then publishes the release, only after every other job succeeded   |
 
 The names of the files have no version in them, so the links in
 [getting started](getting-started.md) always lead to the newest release.
 
 Once updates are turned on, each `mac` job also packs the app as an update (`….app.tar.gz`) and signs it
-with the update key. On Windows and Linux the download itself is the update. `publish` then checks each
-update the way an installed app does: it must be signed with the key whose public half is in the app, for
+with the update key. `publish` then checks each update the way an installed app does: it must be signed with the key whose public half is in the app, for
 exactly this version. If one isn't, nothing is published. Otherwise it writes `latest.json`, the file in
 which installed apps find the release, with GitHub's list of what changed. Before updates are turned on,
 all of this is left out.
@@ -79,7 +82,7 @@ processors yet, it tells you what to run. The files stay in `desktop/target`; no
 
 For Windows and Linux, [`windows-linux.yml`](../.github/workflows/windows-linux.yml) does that. It runs
 the tests on Windows, builds all installers, installs the Windows one, and starts the Linux ones on
-several systems. Work on both systems is on hold until the app is released to the public, so it only runs
+several systems. Both systems are [on hold](#windows-and-linux-are-on-hold), so it only runs
 when somebody starts it in the Actions tab. To check every pull request again, give it back its `push`
 and `pull_request` triggers. Don't make its jobs required checks then: a pull request that doesn't change
 the app skips them and would wait forever.
@@ -165,6 +168,8 @@ new release needs a new certificate.
 
 ## Sign the Windows app (not done yet)
 
+This matters once releases have [a Windows installer again](#windows-and-linux-are-on-hold).
+
 Without a certificate, Windows [warns about the installer](installing.md#the-warning-from-windows), and
 Smart App Control blocks it. The ways to change that, as of December 2026:
 
@@ -182,8 +187,8 @@ That also holds for the expensive "EV" certificates now.
 
 We suggest staying unsigned for the first releases, because SignPath Foundation only takes projects that
 already have some. After that, choose SignPath Foundation if its name as the publisher is fine, otherwise
-Certum's cloud version. The signing belongs in the `windows` job of `release.yml`, where a comment marks
-the place: before the check, and before `sign-updates`, because a file that changes after that is refused
+Certum's cloud version. The signing belongs in the `windows` job that `release.yml` then has again,
+where a comment marks the place: before the check, and before `sign-updates`, because a file that changes after that is refused
 by installed apps.
 
 ## Turn on automatic updates (once)
@@ -253,6 +258,8 @@ Use a Mac, or a new macOS virtual machine, that never had Backyard:
       dashboard.
 
 ## Check a release on Windows and Linux
+
+Skip this while both are [on hold](#windows-and-linux-are-on-hold).
 
 CI installs and starts the app on both, but has no person, no GitHub account and no Docker with Linux
 containers on Windows. Use a computer or a virtual machine that never had Backyard: once Windows 11, once
