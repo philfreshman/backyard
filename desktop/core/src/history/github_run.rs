@@ -5,6 +5,9 @@ use super::SavedHistory;
 use crate::connection::RunRefusal;
 use serde::{Deserialize, Serialize};
 
+/// The reasons for a run that someone else started, or started again.
+const SOMEONE_ELSES: [&str; 2] = ["actor_not_owner", "triggering_actor_not_owner"];
+
 /// Nothing is known of its jobs or how it ended: the worker only passes on why it went there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +34,10 @@ impl GithubRun {
             reason: refusal.reason,
             refused_at: refusal.refused_at.unwrap_or(now),
         }
+    }
+
+    pub(super) fn is_someone_elses(&self) -> bool {
+        SOMEONE_ELSES.contains(&self.reason.as_str())
     }
 
     fn is_same_attempt(&self, other: &Self) -> bool {

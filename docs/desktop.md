@@ -173,7 +173,8 @@ A run that asked Backyard and went to GitHub is in the same list, with the reaso
   ([pick](pick.md#runs-that-cant-be-explained-this-way)).
 
 These runs stay for 90 days too, at most 500 of them. They have their own limit, so other people's runs can't
-push a job out of the list.
+push a job out of the list. If there are more, other people's runs leave first, so they can't push out yours
+either.
 
 ## Caches
 
