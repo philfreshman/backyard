@@ -21,6 +21,7 @@ jobs:
             worker: ${{ steps.parts.outputs.worker }}
             action: ${{ steps.parts.outputs.action }}
             desktop: ${{ steps.parts.outputs.desktop }}
+            website: ${{ steps.parts.outputs.website }}
         steps:
             - uses: actions/checkout@v7
               with: { fetch-depth: 0 }
@@ -39,10 +40,13 @@ jobs:
                     worker/test/devices/example-messages.json
                     .github/check-pinned-versions.mjs
                   )
+                  # The website tests check its links to the docs and to the installers of a release.
+                  used_by_website=(docs .github/workflows/release.yml)
                   {
                     echo "worker=$(changed worker "${shared[@]}")"
                     echo "action=$(changed action "${shared[@]}")"
                     echo "desktop=$(changed desktop "${used_by_desktop[@]}" "${shared[@]}")"
+                    echo "website=$(changed website "${used_by_website[@]}" "${shared[@]}")"
                   } | tee -a "$GITHUB_OUTPUT"
 
     lint:
@@ -61,12 +65,6 @@ jobs:
               run: |
                   go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
                   "$(go env GOPATH)/bin/actionlint"
-            # Here rather than in a job of its own, because the names of the required checks are fixed.
-            - name: Check the website
-              run: |
-                  bun run --filter @backyard-ci/website typecheck
-                  bun run --filter @backyard-ci/website test
-                  bun run build:website
 
     worker:
         needs: changes
@@ -146,3 +144,18 @@ jobs:
               # GitHub's machines have a Docker that is new enough for this.
               env: { BACKYARD_CI_ENGINE_REPORTS_SIZES: 1 }
             - run: bun run tauri build --no-bundle
+
+    website:
+        needs: changes
+        if: ${{ !cancelled() && needs.changes.outputs.website != 'false' }}
+        runs-on: ubuntu-latest
+        defaults: { run: { working-directory: website } }
+        steps:
+            - uses: actions/checkout@v7
+            - uses: oven-sh/setup-bun@v2
+            - uses: actions/setup-node@v7
+              with: { node-version: 22 }
+            - run: bun install --frozen-lockfile
+            - run: bun run typecheck
+            - run: bun run test
+            - run: bun run build
