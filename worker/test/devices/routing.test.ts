@@ -37,6 +37,7 @@ describe("routing workflow_job events", () => {
       action: "in_progress",
       runId: 42,
       jobId: 9001,
+      runAttempt: 1,
       repository: "octo/repo",
     });
   });

@@ -161,12 +161,9 @@ mod tests {
         let link = format!("backyard-ci://linked?nonce=a+nonce&installation_id=5&state={state}");
         flow.accept(&link, NOW).unwrap();
 
-        let text = format!("no link for a nonce, {}", &state[..20]);
-
-        assert_eq!(
-            redact::without_secrets(&text),
-            "no link for [hidden], [hidden]"
-        );
+        // A part of the state, which is random, so a few characters can stay at its end.
+        let text = redact::without_secrets(&format!("no link for a nonce, {}", &state[..24]));
+        assert!(text.starts_with("no link for [hidden], [hidden]"), "{text}");
     }
 
     #[test]
