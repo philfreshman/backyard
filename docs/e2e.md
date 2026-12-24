@@ -167,6 +167,29 @@ Expected: on the warm run, `setup-node` and `setup-python` report a cache hit ("
 and `npm install` is faster than on the cold run. The first job on a new image also pays for the
 image pull (about 1.3 GB for `act-24.04`). Pull it before you measure by running scenario A once.
 
+## J. Notifications (#60)
+
+Needs the bundled app (`pnpm build:desktop`), which macOS has never asked about notifications. Close the window
+before each run.
+
+1. Push a commit that breaks `test/sum.test.js`.
+   - [ ] When the job has failed, macOS asks whether Backyard may show notifications. It didn't ask before.
+   - [ ] After **Allow**, one notification says "test failed" with the repository.
+2. Click it.
+   - [ ] The window opens on **Runs**, with that job marked.
+3. Break the test again, quit Backyard when the notification has come, and click it in Notification Center.
+   - [ ] Backyard starts and opens **Runs** with that job marked.
+   - [ ] No notification comes a second time.
+4. Settings › Notifications: choose **Never** for `backyard-test`, and push another failing commit.
+   - [ ] **Runs** shows the job as **Failed**, and there is no notification.
+5. Choose **Always**, and revert the breaking commit.
+   - [ ] One notification says "test passed", also with Backyard's window in front.
+6. In the system settings, switch off notifications for Backyard, and go back to Settings › Notifications.
+   - [ ] It says that macOS doesn't let Backyard show notifications. **Open notification settings** leads to
+         Backyard's page there. After you allow them again and come back, the note is gone.
+7. On Windows and Linux, with the installed app: repeat 1, 2 and 4.
+   - [ ] There is one notification and no question. A click opens the job while the notification is on the screen.
+
 ## Clean up
 
 - Unlink the installation in the app, or remove `backyard-test` from the App's installation.
