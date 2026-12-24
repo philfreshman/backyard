@@ -1091,9 +1091,12 @@ select {
 }
 
 @container (width >= 560px) {
-  .history [data-cell="job"],
+  .history [data-cell="job"] {
+    width: 21%;
+  }
+
   .history [data-cell="result"] {
-    width: 24%;
+    width: 28%;
   }
 
   .history [data-cell="branch"] {
@@ -1149,6 +1152,40 @@ select {
 
 .history-result[data-result="failed"] {
   color: #f0b4b4;
+}
+
+.history-result[data-result="github"] {
+  color: #d6d8dc;
+}
+
+.history-advice {
+  margin-top: 2px;
+}
+
+.history-advice summary {
+  padding: 4px 0;
+  font-size: 12px;
+  color: #a6aab2;
+  cursor: pointer;
+}
+
+.history-advice p {
+  margin: 0 0 4px;
+}
+
+.history-cannot-ask {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.history-lines {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #131416;
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 .history-result[data-result="cancelled"],

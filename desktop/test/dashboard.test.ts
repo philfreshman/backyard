@@ -172,6 +172,32 @@ describe("dashboard", () => {
     expect(page?.querySelectorAll("tbody tr")).toHaveLength(1);
   });
 
+  it("explains on the runs page which workflows can't ask, and leads to them", async () => {
+    api.state.links = [{ installationId: 5, repositories: ["octo/one"] }];
+    api.guideState = { ...api.guideState, view: "open" };
+    const problems = [{ code: "no_id_token" as const, job: "pick", line: 3, detail: null }];
+    api.checkWorkflows.mockResolvedValue({
+      state: "needs_fix",
+      workflows: [
+        {
+          name: "deploy.yml",
+          outcome: { checked: { state: "needs_fix", problems, jobs: [] } },
+          setup: null,
+        },
+      ],
+      starter: null,
+    });
+    await mountDashboard(root, api);
+
+    root.querySelector<HTMLElement>('[data-nav="runs"]')?.click();
+    await flush();
+    expect(text("[data-cannot-ask] li")).toBe('deploy.yml in octo/one, job "pick"');
+
+    button("Show the workflows")?.click();
+    expect(root.querySelector<HTMLElement>('[data-page="dashboard"]')?.hidden).toBe(false);
+    expect(document.activeElement?.textContent).toBe("Dashboard");
+  });
+
   it("points to an update that needs the user, and to why no new runs come", async () => {
     const banner = () => root.querySelector<HTMLElement>("[data-update-banner]");
     await mountDashboard(root, api);
