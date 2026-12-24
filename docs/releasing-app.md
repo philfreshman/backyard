@@ -11,7 +11,8 @@ is done by [`release.yml`](../.github/workflows/release.yml).
 1. Set the new version in `desktop/src-tauri/tauri.conf.json` and merge that to `main`.
 2. On a Mac, run `pnpm test:mac-installers` on that commit. CI doesn't build the Mac app, so this is
    what shows that both installers still build. A release also builds the ones for Windows and Linux, so
-   start the **Windows and Linux** workflow for that commit in the Actions tab. Its run must be green.
+   start the **Windows and Linux** workflow on `main` in the Actions tab before anything else is merged.
+   Its run must be green.
 3. Before the first release in which the app can [ask Claude](claude-proposals.md): ask Anthropic whether an
    app may start the user's own Claude Code in the background.
    [Its rules](https://code.claude.com/docs/en/legal-and-compliance) allow running the unmodified program
