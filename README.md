@@ -70,6 +70,7 @@ The desktop tests also check changed workflows with [actionlint](https://github.
 if it is installed. CI always does.
 
 Rust code is checked with `cargo fmt` and `cargo clippy` from `desktop/`.
+CI also runs [shellcheck](https://www.shellcheck.net) on the shell scripts, and actionlint on this repository's workflows.
 
 `bun install` also puts a `pre-push` hook into `.git/hooks`: GitGuardian looks for secrets in new commits before a
 push. To use it, once per machine: `brew install ggshield`, `ggshield auth login`, then `ggshield api-status` to
