@@ -1,4 +1,4 @@
-//! The log of a job, step by step, while it runs (docs/desktop.md).
+//! The log of a job, step by step, while it runs (docs/live-log.md).
 //!
 //! GitHub's runner writes what a step prints to page files in its `_diag` folder, with the secrets
 //! already hidden. A small script in the job's container (`follow.sh`) sends what is new in them,
