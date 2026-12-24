@@ -202,8 +202,8 @@ All state lives in Durable Objects of the worker.
 When a run of a linked repository goes to GitHub instead, the worker tells the linked device the run
 ID, the repository and the reason, and stores none of it. It doesn't say who started the run. For a
 job labelled `backyard-<run_id>` it also passes on the job's name, workflow, branch and commit, when it ran,
-and GitHub's result, such as `failure`. It stores no names: a result that waits for a device that is offline
-has only IDs, the conclusion and times ([kept messages](device-connection.md#kept-messages)).
+and GitHub's result, such as `failure`. It doesn't store the names: a result that waits for a device that is
+offline has only IDs, the conclusion and times ([kept messages](device-connection.md#kept-messages)).
 
 The worker **never stores**: OIDC tokens or installation tokens (used for one request), JIT
 runner configs, your email, repository contents, workflow logs, or secrets. The only login it
