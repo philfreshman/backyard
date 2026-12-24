@@ -422,6 +422,7 @@ export interface GuideSnapshot {
 export type RepositoryPage =
   | { name: "runs" }
   | { name: "run"; runId: number }
+  | { name: "job"; runId: number; jobId: number }
   | { name: "newWorkflow" }
   | { name: "pullRequest"; number: number };
 
@@ -549,12 +550,54 @@ export interface UpdateApi {
   openReleasesPage(): Promise<void>;
 }
 
+/** How far a job got; the states of desktop/core/src/history/record.rs. */
+export type JobState =
+  | { name: "preparing" }
+  | { name: "running" }
+  /** `conclusion` is GitHub's result, null while (or if) nobody has said it. */
+  | { name: "finished"; conclusion: string | null }
+  | { name: "notStarted"; detail: string };
+
+/** A job that came to this machine. Times are in ms; an older server leaves out the names. */
+export interface HistoryJob {
+  runId: number;
+  jobId: number;
+  runAttempt: number | null;
+  /** `owner/name` */
+  repository: string;
+  workflow: string | null;
+  name: string | null;
+  branch: string | null;
+  commit: string | null;
+  arrivedAt: number;
+  startedAt: number | null;
+  endedAt: number | null;
+  state: JobState;
+  /** Backyard was closed before the job ended. */
+  interrupted: boolean;
+}
+
+export interface JobHistory {
+  /** Newest first. */
+  jobs: HistoryJob[];
+  keptDays: number;
+  /** The saved history couldn't be read when the app started, so it began a new one. */
+  wasUnreadable: boolean;
+}
+
+/** The jobs that this machine ran. The app records them, whether or not the window is open. */
+export interface JobHistoryApi {
+  jobHistory(): Promise<JobHistory>;
+  /** A job arrived, or something about one changed. */
+  onJobHistoryChanged(listener: () => void): Promise<void>;
+}
+
 async function on<T>(event: string, listener: (payload: T) => void): Promise<void> {
   await listen<T>(event, ({ payload }) => listener(payload));
 }
 
 /** The Tauri commands and events of src-tauri/src/main.rs. */
-export const tauriApi: DesktopApi & EngineApi & GuideApi & UpdateApi = {
+export const tauriApi: DesktopApi & EngineApi & GuideApi & UpdateApi & JobHistoryApi = {
   dashboard: () => invoke("dashboard"),
   startLink: () => invoke("start_link"),
   unlink: (installationId) => invoke("unlink", { installationId }),
@@ -611,4 +654,6 @@ export const tauriApi: DesktopApi & EngineApi & GuideApi & UpdateApi = {
   keepTakingRuns: () => invoke("keep_taking_runs"),
   setAutomaticUpdates: (automatic) => invoke("set_automatic_updates", { automatic }),
   openReleasesPage: () => invoke("open_releases_page"),
+  jobHistory: () => invoke("job_history"),
+  onJobHistoryChanged: (listener) => on("job-history-changed", listener),
 };
