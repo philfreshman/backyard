@@ -14,7 +14,7 @@ use crate::app_log;
 use crate::connection::{DeviceMessage, JobOutcome, WorkerEvent};
 use crate::json_file;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -140,6 +140,14 @@ impl JobHistory {
         let of_runs = state.saved.github_runs.iter().map(|run| &run.repository);
         let names: BTreeSet<_> = of_jobs.chain(of_runs).cloned().collect();
         names.into_iter().collect()
+    }
+
+    /// When each job ended, or arrived if nobody saw its end. Its log is as old as that.
+    pub fn job_times(&self) -> HashMap<u64, u64> {
+        let state = self.state.lock().unwrap();
+        let jobs = state.saved.jobs.iter();
+        jobs.map(|job| (job.job_id, job.ended_at.unwrap_or(job.arrived_at)))
+            .collect()
     }
 
     pub fn view(&self, now: u64) -> HistoryView {
