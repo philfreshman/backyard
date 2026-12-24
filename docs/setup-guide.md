@@ -80,8 +80,8 @@ The step is done when a job really started here, also if it fails later: then it
 problem, not the setup. A job from any linked repository counts.
 
 The app can't explain a run that never asked Backyard, for example because the `pick` job failed or the
-workflow has no trigger for that push. It also hears nothing of runs that asked while this machine was
-offline. **Nothing happens?** says where to look.
+workflow has no trigger for that push. Of a run that asked while this machine was offline it hears once the
+machine is back. **Nothing happens?** says where to look.
 
 ### With an older server
 

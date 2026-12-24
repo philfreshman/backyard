@@ -50,23 +50,61 @@ or
 | `device_offline`             | The owner's device isn't connected                                       |
 | `device_paused`              | The device takes no new runs: it is about to [update](updates.md)        |
 
-Other fallbacks: `missing_token`, `invalid_token`, `invalid_request` and `error` (anything
-unexpected, such as GitHub being unreachable).
+Other fallbacks: `missing_token`, `invalid_token`, `invalid_request` (the image isn't a plain image
+reference) and `error` (anything unexpected, such as GitHub being unreachable). The body is only read once the
+run itself is approved, so any reason in the table comes before `invalid_request`.
+
+All of them are in [`reasons.ts`](../worker/src/pick/reasons.ts). The app has a sentence for each one
+([`refusal-texts.ts`](../desktop/src/refusal-texts.ts)), and a test of the app fails if one is missing.
 
 ## Telling the device
 
-If the run's repository is linked and the device is connected, the device gets
-`{"type":"run_refused","runId","repository","reason"}`, so the app can say why the run went to
-GitHub ([setup guide](setup-guide.md)). It names neither who started the run nor anything else about
-it. The worker stores nothing for this, so a device that is offline never hears of it.
+If the run's repository is linked, the device gets
 
-Not every run can be explained this way:
+```json
+{
+  "type": "run_refused",
+  "runId": 42,
+  "runAttempt": 1,
+  "repository": "octo/repo",
+  "workflowFile": "ci.yml",
+  "reason": "device_offline",
+  "refusedAt": 1798106400000,
+  "delivery": "run:42:1"
+}
+```
+
+so the app can say why the run went to GitHub ([runs page](desktop.md#runs-that-went-to-github),
+[setup guide](setup-guide.md)). It never names who started the run. For a run that someone else started or
+started again, it leaves out `workflowFile` too. The worker keeps the message until the device confirms it, 7
+days at most, so a machine that was off hears of it later ([kept messages](device-connection.md#kept-messages)).
+
+### Runs that the worker moved
+
+If an approved run can't start or finish on the device, the worker cancels it and the App starts it again
+([runners](runners.md#no-job-waits-for-a-runner)). `pick` answers that attempt with
+`triggering_actor_not_owner`, but the device gets the real reason, and in `movedFrom` the attempt that was
+meant for it:
+
+| Reason            | The run was moved because                                                                       |
+| ----------------- | ----------------------------------------------------------------------------------------------- |
+| `device_lost`     | The device was offline when the job was queued, or for more than 2 minutes while it had the job |
+| `job_not_started` | The device couldn't start the job, or didn't within 10 minutes                                  |
+| `no_runner`       | No just-in-time runner could be made                                                            |
+
+If somebody starts the run yet again, that attempt counts as theirs.
+
+### Runs that can't be explained this way
 
 - `not_linked`: there is no device to tell. `run_mismatch`: it isn't clear whose run it is.
-- `device_offline`: the device can't be reached.
-- `missing_token`, `invalid_token`, `invalid_request` and `error`: the worker doesn't know, or can't
-  prove, which run is asking.
-- The run never asked, for example because its `pick` job failed or has no `id-token: write`.
+- `missing_token`, `invalid_token` and `error`: the worker doesn't know, or can't prove, which run is asking.
+- The run never asked, for example because its `pick` job failed. Without `id-token: write` it can't ask. The app
+  can't know of such a run, but its [workflow check](workflow-check.md) finds the workflow, and the runs page
+  names it.
+- The action gave up on the worker, and its log says `timeout`, `worker_unreachable`, `worker_error` or
+  `invalid_response`.
+
+For these the log of the `pick` job on GitHub is the only place with a reason.
 
 ## Approval
 
