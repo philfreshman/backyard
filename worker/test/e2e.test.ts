@@ -379,6 +379,7 @@ describe("end to end", () => {
       runAttempt: 2,
       workflowFile: "ci.yml",
       reason: "device_lost",
+      movedFrom: 1,
     });
   });
 });

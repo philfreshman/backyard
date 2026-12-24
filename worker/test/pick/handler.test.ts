@@ -172,6 +172,7 @@ describe("handlePick", () => {
         repository: "octo/repo",
         workflowFile: "ci.yml",
         reason: "device_lost",
+        movedFrom: 1,
       });
     });
 
@@ -180,9 +181,12 @@ describe("handlePick", () => {
 
       await pick(deps);
 
-      expect(device.runRefused).toHaveBeenCalledWith(
-        expect.objectContaining({ runAttempt: 3, reason: "triggering_actor_not_owner" }),
-      );
+      expect(device.runRefused).toHaveBeenCalledWith({
+        runId: 42,
+        runAttempt: 3,
+        repository: "octo/repo",
+        reason: "triggering_actor_not_owner",
+      });
     });
   });
 
