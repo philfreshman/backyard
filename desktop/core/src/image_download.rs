@@ -1,5 +1,6 @@
 //! The progress of an image download, and the setup guide's download of the default image.
 
+use crate::app_log;
 use crate::images::{Ensured, ImageStore, Prefetcher, DEFAULT_IMAGE};
 use bollard::models::CreateImageInfo;
 use serde::Serialize;
@@ -189,6 +190,7 @@ impl DefaultImage {
                 ensured
             }
             Err(error) => {
+                app_log::error(format_args!("could not download {DEFAULT_IMAGE}: {error}"));
                 show(ImageDownload::Failed {
                     error: error.to_string(),
                 });

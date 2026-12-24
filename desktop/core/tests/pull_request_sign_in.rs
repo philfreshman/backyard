@@ -3,6 +3,7 @@
 mod support;
 
 use backyard_core::pull_request::SignInEnd;
+use backyard_core::redact;
 use serde_json::json;
 use std::time::Duration;
 use support::{tokens, Github, MemoryStore, DEVICE_GRANT, HOUR, NOW, RENEWAL_GRANT};
@@ -29,6 +30,17 @@ async fn signs_in_with_a_code_and_remembers_it_after_a_restart() {
     assert_eq!(user.login.as_deref(), Some("octo"));
     let asked = github.sent_to("/login/device/code").await;
     assert_eq!(asked, ["client_id=test-client&scope=offline_access"]);
+}
+
+#[tokio::test]
+async fn the_code_can_be_told_from_other_text_once_the_app_has_it() {
+    let github = Github::start().await;
+    github.hands_out_codes(900).await;
+
+    github.sign_in().start().await.unwrap();
+
+    let text = redact::without_secrets("typed word-code, not WORD-CODE");
+    assert_eq!(text, "typed word-code, not [hidden]");
 }
 
 #[tokio::test]

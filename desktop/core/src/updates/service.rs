@@ -9,6 +9,7 @@ use super::{
     Request, UpdateView, Updater, Updates,
 };
 use crate::activity::{Activity, Running};
+use crate::app_log;
 use crate::connection::{ConnectionStatus, DeviceMessage, Outgoing, PauseState};
 use std::future::Future;
 use std::sync::Arc;
@@ -129,6 +130,11 @@ impl<U: Updater> Service<U> {
             offer: None,
             problem: setup.last.failed_version.as_deref().map(not_started),
         });
+        if let Some(version) = &setup.last.failed_version {
+            app_log::warn(format_args!(
+                "update: {version} was installed but didn't start"
+            ));
+        }
         let now = Instant::now();
         let service = Self {
             updater,
@@ -397,6 +403,7 @@ impl<U: Updater> Service<U> {
     /// Installs and restarts. Returns only if that fails. Nothing slow may come between the
     /// `moment` before this and `install`, which ends the app on Windows.
     async fn install(&mut self, offer: &Offer) {
+        app_log::info(format_args!("update: installing {}", offer.version));
         self.show(Phase::Installing);
         let window_open = self.updater.window().open;
         let installed = match self.record.installing(&offer.version, window_open) {
@@ -498,6 +505,7 @@ impl<U: Updater> Service<U> {
     }
 
     fn report(&self, kind: ProblemKind, detail: String) {
+        app_log::warn(format_args!("update: {kind:?} problem, {detail}"));
         self.view
             .send_modify(|view| view.problem = Some(Problem { kind, detail }));
     }

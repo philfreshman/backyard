@@ -599,3 +599,27 @@ fn forgets_runs_on_github_after_a_while_and_keeps_a_limited_number() {
     let later = NOW + (KEPT_DAYS + 1) * DAY;
     assert_eq!(machine.history.view(later).github_runs, []);
 }
+
+#[test]
+fn a_reason_for_not_starting_never_has_a_secret_in_the_file() {
+    let machine = Machine::new();
+    machine.job_arrives(10, NOW);
+
+    let detail = r#"bad request: {"Env":["BACKYARD_CI_JIT_CONFIG=jit-secret"]}"#;
+    machine
+        .history
+        .job_ended(10, JobOutcome::NotStarted, detail, NOW);
+
+    let file = std::fs::read_to_string(machine.file()).unwrap();
+    assert!(!file.contains("jit-secret"), "{file}");
+    assert!(file.contains("bad request"), "{file}");
+}
+
+#[test]
+fn names_the_repositories_of_its_jobs() {
+    let machine = Machine::new();
+    machine.job_arrives(10, NOW);
+    machine.job_arrives(11, NOW);
+
+    assert_eq!(machine.history.repositories(), ["octo/repo"]);
+}

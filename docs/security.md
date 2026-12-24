@@ -86,7 +86,8 @@ on macOS and Windows run containers inside a Linux VM.
   is unset before the runner starts, so it isn't in the steps' environment. A step could still
   read it from the container's init process, but by then it is used up: it works for one job
   only, and this job's runner has already taken it. Neither the worker nor the app stores or logs
-  it.
+  it, also not when the container engine repeats it in an error
+  ([below](#the-apps-log-and-problem-reports)).
 
 ## Your device's identity
 
@@ -182,6 +183,35 @@ The app [updates itself](updates.md), so whoever can sign an update can run code
 - If you want to decide about each version yourself, turn off **Settings › Updates › Install updates
   automatically**.
 
+## The app's log and problem reports
+
+The app keeps [a log](desktop.md#the-apps-log) on your machine, and can save a
+[problem report](desktop.md#problem-report) with that log as a file. It sends neither of them anywhere.
+You see the whole report before it is saved, and decide whom you give it to.
+
+Both can have error messages of the container engine, the system, a server or Claude Code, and those can
+repeat what they were given. So every message goes through the same filter before it is written, and a report goes
+through it once more:
+
+- **What the app knows is secret** is remembered at the moment the app gets it, and replaced wherever it
+  turns up: the device key in every usual spelling, the runner credential of each job, the tokens for
+  pull requests, and the codes of a sign-in and of a link. This also works if one is cut off, broken into
+  lines or escaped, as long as fifteen of its letters and digits follow each other. Up to three characters
+  can stay at each end of such a piece.
+- **What looks like a secret** is replaced too: tokens of GitHub, Docker and GitLab, long codes, private keys,
+  passwords in addresses, everything after the `?` of an address, email addresses, and any value that is
+  called a token, a secret, a password or the like. This also hides some harmless text.
+- **Your home folder** is written as `~`. A report also replaces your user name.
+
+[A test](../desktop/core/tests/problem_report.rs) puts secrets into such errors and into the settings, and
+checks that no piece of them is in the log or in a report.
+
+The filter can't know a secret that looks like an ordinary word and that Backyard has nothing to do with. Read a
+report before you publish it.
+
+The log itself has the names of your repositories, but not those of branches, workflows and jobs. A report
+only has the repositories if you want that, and nothing from the [job history](desktop.md#job-history).
+
 ## What the worker stores
 
 All state lives in Durable Objects of the worker.
@@ -231,6 +261,9 @@ Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
 - In the same folder, `jobs.json`: the [jobs that came to this machine](desktop.md#job-history) in the last 90
   days, at most 1000. For each job its repository, workflow, name, branch, commit, IDs, times and result, and
   why it didn't start or was moved to GitHub if so. Also the runs that went to GitHub in that time, at most 500, with
-  what the worker says about them. No logs, no secrets and not who started it. A file that couldn't be read
+  what the worker says about them. No logs, no secrets (the reason why a job didn't start goes through
+  [the same filter](#the-apps-log-and-problem-reports) as the app's log) and not who started it. A file that couldn't be read
   stays there as `jobs.unreadable.json` until you delete it.
+- Also there, `backyard.log` and `backyard.old.log`: the [app's log](#the-apps-log-and-problem-reports), of
+  at most 512 KB each.
 - Images and volumes on your container engine, which Settings shows and clears.

@@ -4,6 +4,7 @@
 //! send the user a setup URL for their own installation and run jobs on this device
 //! (docs/linking.md).
 
+use crate::redact;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use rand::RngCore;
@@ -48,6 +49,7 @@ impl InstallFlow {
     pub fn start(&mut self, now_ms: u64) -> String {
         self.forget_expired(now_ms);
         let state = random_state();
+        redact::remember(&state);
         self.pending.insert(state.clone(), now_ms + STATE_TTL_MS);
         let mut url = Url::parse("https://github.com/apps/").expect("valid base URL");
         url.path_segments_mut()
@@ -74,6 +76,7 @@ impl InstallFlow {
         };
         let state = param("state")?;
         let nonce = param("nonce")?;
+        redact::remember(&nonce);
         let installation_id = param("installation_id")?
             .parse::<u64>()
             .ok()
@@ -149,6 +152,19 @@ mod tests {
                 installation_id: 555
             })
         );
+    }
+
+    #[test]
+    fn the_codes_of_a_link_can_be_told_from_other_text() {
+        let mut flow = InstallFlow::new("backyard-ci");
+        let state = state_of(&flow.start(NOW));
+        let link = format!("backyard-ci://linked?nonce=a+nonce&installation_id=5&state={state}");
+        flow.accept(&link, NOW).unwrap();
+
+        // A part of the state, which is random, so a few characters can stay at its end.
+        let text = redact::without_secrets(&format!("no link for a nonce, {}", &state[..24]));
+        assert!(text.starts_with("no link for [hidden], "), "{text}");
+        assert!(!text.contains(&state[..12]), "{text}");
     }
 
     #[test]

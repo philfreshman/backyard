@@ -1,6 +1,7 @@
 //! One job in the history, and how GitHub's word and its container here change it.
 
 use crate::connection::{JobAction, JobAssignment, JobDetails, JobOutcome, JobStatus};
+use crate::redact;
 use serde::{Deserialize, Serialize};
 
 /// How far a job got. There is no "succeeded" by itself: GitHub's runner exits with 0 even when
@@ -105,7 +106,8 @@ impl JobRecord {
         }
         self.state = if outcome == JobOutcome::NotStarted {
             JobState::NotStarted {
-                detail: detail.to_string(),
+                // An engine can repeat the runner's credential in its error.
+                detail: redact::without_secrets(detail),
             }
         } else {
             JobState::Finished { conclusion: None }
