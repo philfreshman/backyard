@@ -12,6 +12,16 @@ done 2>/dev/null
 diag=$1
 keep=$(mktemp -d /tmp/backyard-ci-log.XXXXXX) || exit 1
 
+# The runner deletes a page within a second after its step, and sooner if a step prints much. A
+# second name for the same file keeps its content until all of it is sent. The note of what was sent
+# stays behind, so that the page doesn't come again.
+hold_pages() {
+  for new in "$diag"/pages/*.log; do
+    held=$keep/${new##*/}
+    [ -e "$held.sent" ] || [ -e "$held" ] || ln "$new" "$held"
+  done 2>/dev/null
+}
+
 # sent_of NAME: sets `sent` to how much of a file was sent.
 sent_of() {
   sent=0
@@ -53,30 +63,42 @@ place_of() {
   case $number in '' | 0* | *[!0-9]*) number=0 ;; esac
 }
 
+# look_around: sets `first` and `last` to the places of the first and the last page of `step` that are
+# here. Those between them can be missing.
+look_around() {
+  first=$number
+  last=$number
+  for other in "$keep/$step"_*.log; do
+    place=${other##*_}
+    place=${place%.log}
+    case $place in '' | 0* | *[!0-9]*) continue ;; esac
+    [ "$place" -ge "$first" ] || first=$place
+    [ "$place" -le "$last" ] || last=$place
+  done
+}
+
 while :; do
   has_more=
-  # The runner deletes a page within a second after its step. A second name for the same file
-  # keeps its content until all of it is sent. The note of what was sent stays behind, so that the
-  # page doesn't come again.
-  for page in "$diag"/pages/*.log; do
-    name=${page##*/}
-    [ -e "$keep/$name.sent" ] || [ -e "$keep/$name" ] || ln "$page" "$keep/$name"
-  done 2>/dev/null
+  hold_pages
   # All of it before the pages, because it says whose they are.
   for trace in "$diag"/Worker_*.log; do
     [ -e "$trace" ] || continue
     send trace "$trace"
     while [ -n "$has_more" ]; do
       has_more=
+      # A page can come and go while a long trace is sent.
+      hold_pages
       send trace "$trace"
     done
   done
   for page in "$keep"/*.log; do
     [ -e "$page" ] || continue
+    hold_pages
     name=${page##*/}
     place_of "$name"
-    # The pages of a step are one text, so the one before must be through.
-    [ ! -e "$keep/${step}_$((number - 1)).log" ] || continue
+    look_around
+    # The pages of a step are one text, so those before must be through.
+    [ "$first" -eq "$number" ] || continue
     # An empty piece says that this page wasn't missed, even if nothing is in it yet.
     if [ ! -e "$keep/$name.sent" ]; then
       printf 'page %s 0\n' "$name" || exit 0
@@ -86,8 +108,8 @@ while :; do
     is_over=
     has_next=
     [ -e "$diag/pages/$name" ] || is_over=1
-    [ ! -e "$keep/${step}_$((number + 1)).log" ] || has_next=1
-    if [ -e "$keep/${step}_$((number + 2)).log" ]; then
+    [ "$last" -eq "$number" ] || has_next=1
+    if [ "$last" -gt $((number + 1)) ]; then
       # A step prints faster than this can send. The app keeps no more than a page of it anyway, so
       # only the last pages matter, and with the number of lines the rest can still be counted.
       sent_of "$name"

@@ -679,4 +679,15 @@ mod tests {
 
         assert_eq!(runner.log.steps().len(), MAX_STEPS);
     }
+
+    #[test]
+    fn a_made_up_number_of_a_page_breaks_nothing() {
+        let mut log = JobLog::default();
+
+        for number in [u32::MAX, 0, 1] {
+            log.add_page(&format!("t_build_{number}.log"), b"line\n");
+        }
+
+        assert!(log.may_lack_lines());
+    }
 }
