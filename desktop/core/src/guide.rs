@@ -442,6 +442,7 @@ mod tests {
             run_id: 1,
             repository: REPOSITORY.into(),
             reason: "actor_not_owner".into(),
+            ..RunRefusal::default()
         }));
 
         let run = guide.snapshot(&one_repository()).run.unwrap();

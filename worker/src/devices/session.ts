@@ -71,7 +71,8 @@ export class DeviceSession extends DurableObject<Env> {
     "other-refusal:",
     MAX_SOMEONE_ELSES_REFUSALS,
   );
-  private readonly news = [this.results, this.refusals, this.someoneElsesRefusals];
+  /** In the order they are sent. The setup guide shows the last run it hears of, so the owner's. */
+  private readonly news = [this.results, this.someoneElsesRefusals, this.refusals];
 
   override async fetch(request: Request): Promise<Response> {
     const deviceId = new URL(request.url).searchParams.get("device") ?? "";

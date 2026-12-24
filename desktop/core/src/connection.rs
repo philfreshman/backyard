@@ -118,14 +118,23 @@ pub struct RunApproval {
     pub image: Option<String>,
 }
 
-/// A run that `pick` sent to GitHub.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+/// A run that `pick` sent to GitHub. An older worker says only the first three things.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunRefusal {
     pub run_id: u64,
     pub repository: String,
-    /// One of `pick`'s reasons (docs/pick.md), or one that a newer worker knows.
+    /// One of the reasons in docs/pick.md, or one that a newer worker knows.
     pub reason: String,
+    pub run_attempt: Option<u32>,
+    /// The name of the workflow's file. Missing for a run that someone else started.
+    pub workflow_file: Option<String>,
+    /// In ms.
+    pub refused_at: Option<u64>,
+    /// The attempt that was meant for this device, if the worker moved the run.
+    pub moved_from: Option<u32>,
+    /// The worker keeps this message under that ID until it gets a `DeviceMessage::Received`.
+    pub delivery: Option<String>,
 }
 
 /// What GitHub says about a job of a run `pick` sent here.
@@ -467,7 +476,23 @@ mod tests {
             WorkerMessage::RunRefused(RunRefusal {
                 run_id: 1,
                 repository: "octo/repo".into(),
-                reason: "actor_not_owner".into()
+                reason: "actor_not_owner".into(),
+                ..RunRefusal::default()
+            })
+        );
+        assert_eq!(
+            parse(
+                r#"{"type":"run_refused","runId":1,"runAttempt":2,"repository":"octo/repo","workflowFile":"ci.yml","reason":"device_lost","movedFrom":1,"refusedAt":1000,"delivery":"run:1:2"}"#
+            ),
+            WorkerMessage::RunRefused(RunRefusal {
+                run_id: 1,
+                repository: "octo/repo".into(),
+                reason: "device_lost".into(),
+                run_attempt: Some(2),
+                workflow_file: Some("ci.yml".into()),
+                refused_at: Some(1000),
+                moved_from: Some(1),
+                delivery: Some("run:1:2".into()),
             })
         );
         let status = |conclusion: Option<&str>| {
