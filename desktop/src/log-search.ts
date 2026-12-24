@@ -18,7 +18,7 @@ export interface SearchedPage {
 
 /** So long the user has to stop typing. */
 const TYPING_PAUSE_MS = 150;
-/** The app doesn't search for a longer text (desktop/core/src/log_archive/search.rs). */
+/** The app takes up to 1000 bytes (desktop/core/src/log_archive/search.rs). */
 const MAX_LENGTH = 200;
 /** What `keyCode` is while a character is still being written, for WebKit. */
 const COMPOSING_KEY = 229;

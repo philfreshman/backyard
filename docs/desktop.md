@@ -132,7 +132,8 @@ runner exits:
    worker. If the runner never started (no engine, image pull failed, …) the worker re-runs the
    run on GitHub right away.
 
-While the job runs, **Log** in its row under **Runs** shows its steps and what they print ([live log](live-log.md)).
+While the job runs, **Log** in its row under **Runs** shows its steps and what they print. The
+app then [saves the log](live-log.md#saved-logs), so you can read and search it later.
 
 ## Job history
 
