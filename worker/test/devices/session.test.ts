@@ -12,6 +12,7 @@ import {
 const job = {
   runId: 42,
   jobId: 9001,
+  runAttempt: 1,
   repository: "octo/repo",
   triggeringActor: "octocat",
   labels: ["backyard-42"],

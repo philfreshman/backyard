@@ -31,6 +31,7 @@ describe("DeviceSession recovering runs", () => {
     await deviceSession(device.id).jobStatusChanged({
       jobId: 1010,
       runId: 101,
+      runAttempt: 1,
       repository: "octo/repo",
       action: "in_progress",
     });
@@ -65,6 +66,7 @@ describe("DeviceSession recovering runs", () => {
     await deviceSession(device.id).jobStatusChanged({
       jobId: 1030,
       runId: 103,
+      runAttempt: 1,
       repository: "octo/repo",
       action: "in_progress",
     });
