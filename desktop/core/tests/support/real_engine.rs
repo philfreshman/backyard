@@ -5,9 +5,15 @@
 use backyard_core::engine::{
     detect, socket_exists, status, DetectedEngine, EngineChoice, EngineHealth, Platform,
 };
+use backyard_core::images::{ensure, Ensured, ImageStore};
+use std::time::Duration;
 
 /// Names another engine than the one the app would use.
 const SOCKET_VARIABLE: &str = "BACKYARD_CI_ENGINE_SOCKET";
+
+/// A registry that is away for a moment says nothing about the app, and must not block a merge.
+const PULL_ATTEMPTS: u32 = 3;
+const PAUSE_BETWEEN_PULLS: Duration = Duration::from_secs(10);
 
 /// The socket of an engine that answers.
 pub async fn socket() -> String {
@@ -35,4 +41,19 @@ pub async fn find(named: Option<String>, engines: Vec<DetectedEngine>) -> Result
     Err(format!(
         "{problem} This test needs a running one. Start it, or set {SOCKET_VARIABLE} to its socket."
     ))
+}
+
+/// Makes sure that the image is on the engine. It stays there after the test, since it may have been
+/// there before.
+pub async fn image(images: &impl ImageStore, reference: &str) -> Ensured {
+    let mut attempt = 1;
+    loop {
+        match ensure(images, reference, &|_| {}).await {
+            Ok(ensured) => return ensured,
+            Err(error) if attempt == PULL_ATTEMPTS => panic!("could not get {reference}: {error}"),
+            Err(error) => println!("attempt {attempt} to get {reference} failed: {error}"),
+        }
+        attempt += 1;
+        tokio::time::sleep(PAUSE_BETWEEN_PULLS).await;
+    }
 }
