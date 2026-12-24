@@ -64,30 +64,7 @@ jobs:
             - name: Committed bundle is up to date
               run: git diff --exit-code -- dist || { echo "::error::Run 'bun run build:action' and commit action/dist"; exit 1; }
 
-    # Only the desktop job is slow enough to be worth skipping. A push to a branch above runs it always.
-    changes:
-        runs-on: ubuntu-latest
-        outputs:
-            desktop: ${{ steps.desktop.outputs.changed }}
-        steps:
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              # The commit that merges the pull request, and the base before it.
-              with: { fetch-depth: 2 }
-            - name: Does the pull request change what the app is made of or tested with?
-              id: desktop
-              if: github.event_name == 'pull_request'
-              run: |
-                  if git diff --quiet HEAD^1 HEAD -- \
-                    desktop \
-                    worker/src/pick/reasons.ts worker/test/devices/example-messages.json \
-                    .github package.json bun.lock bunfig.toml tsconfig.base.json
-                  then echo "changed=false" >> "$GITHUB_OUTPUT"
-                  fi
-
     desktop:
-        needs: changes
-        # Not `== 'true'`: GitHub lets a skipped job pass as a required check, so without an answer it runs.
-        if: ${{ !cancelled() && needs.changes.outputs.desktop != 'false' }}
         runs-on: ubuntu-latest
         defaults: { run: { working-directory: desktop } }
         steps:
