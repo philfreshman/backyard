@@ -643,7 +643,7 @@ export interface JobHistoryApi {
 export type NotifyWhen = "failures" | "always" | "never";
 
 export interface NotificationSettings {
-  /** By `owner/name`. The others notify about failures. */
+  /** By `owner/name`, lowercase. The others notify about failures. */
   repositories: Record<string, NotifyWhen>;
   /** `unknown`: the system doesn't tell. */
   permission: "allowed" | "notAsked" | "denied" | "unknown";

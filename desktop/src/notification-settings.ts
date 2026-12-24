@@ -100,7 +100,7 @@ export class NotificationSettingsCard {
       repositories.length > 0
         ? plainList(
             "notify-choices",
-            repositories.map((name) => this.choice(name, chosen[name] ?? DEFAULT)),
+            repositories.map((name) => this.choice(name, chosen[name.toLowerCase()] ?? DEFAULT)),
           )
         : paragraph("Link a repository on the dashboard to choose for it.", "empty"),
     );
