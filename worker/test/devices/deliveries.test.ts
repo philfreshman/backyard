@@ -27,6 +27,7 @@ const giveJob = (device: Device, jobId: number) =>
   deviceSession(device.id).trackJob({
     jobId,
     runId: 42,
+    runAttempt: 2,
     repository: REPOSITORY,
     installationId: 555,
   });

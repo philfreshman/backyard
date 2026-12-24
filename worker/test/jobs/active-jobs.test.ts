@@ -1,6 +1,7 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { ActiveJobs, OFFLINE_GRACE_MS, START_TIMEOUT_MS } from "../../src/jobs/active-jobs";
+import type { MoveReason } from "../../src/pick/reasons";
 
 const NOW = 1_800_000_000_000;
 let instance = 0;
@@ -8,10 +9,16 @@ let instance = 0;
 const job = (jobId: number, runId = 42) => ({
   jobId,
   runId,
+  runAttempt: 1,
   repository: "octo/repo",
   installationId: 555,
 });
-const target = (runId = 42) => ({ runId, repository: "octo/repo", installationId: 555 });
+const target = (reason: MoveReason, runId = 42) => ({
+  runId,
+  repository: "octo/repo",
+  installationId: 555,
+  move: { fromAttempt: 1, reason },
+});
 const status = (jobId: number, action: "in_progress" | "completed", runId = 42) => ({
   jobId,
   runId,
@@ -55,7 +62,7 @@ describe("ActiveJobs", () => {
       await jobs.track(job(1));
       clock.now += START_TIMEOUT_MS;
 
-      expect(await jobs.due(true)).toEqual([target()]);
+      expect(await jobs.due(true)).toEqual([target("job_not_started")]);
       expect(await jobs.due(true)).toEqual([]);
     });
   });
@@ -83,7 +90,7 @@ describe("ActiveJobs", () => {
       expect(await jobs.due(false)).toEqual([]);
       clock.now += OFFLINE_GRACE_MS;
 
-      expect(await jobs.due(false)).toEqual([target(42), target(43)]);
+      expect(await jobs.due(false)).toEqual([target("device_lost", 42), target("device_lost", 43)]);
       expect(await jobs.due(false)).toEqual([]);
     });
   });

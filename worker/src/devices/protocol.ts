@@ -1,5 +1,5 @@
 import type { JobDetails } from "../github/workflow-job";
-import type { PickReason } from "../pick/reasons";
+import type { MoveReason, PickReason } from "../pick/reasons";
 
 /**
  * WebSocket protocol between the worker and a device. All frames are JSON text.
@@ -122,7 +122,7 @@ export interface RunRefusal {
   /** The name of the workflow's file. Missing for a run that someone else started. */
   workflowFile?: string;
   /** Says nothing about who started the run. */
-  reason: PickReason;
+  reason: PickReason | MoveReason;
 }
 
 /** A refusal can wait for the device for days, so it says when it was. */

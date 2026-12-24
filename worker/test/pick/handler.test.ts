@@ -25,6 +25,7 @@ function setup(overrides: Partial<PickDependencies> = {}) {
     fetchRun: vi.fn(async () => ({ installationId: 555, run })),
     getLink: vi.fn(async () => ({ installationId: 555, deviceId: "device-1", ownerId: 1001 })),
     device: vi.fn(() => device),
+    moveOf: vi.fn(async () => undefined),
     ...overrides,
   };
   return { deps, device };
@@ -144,6 +145,44 @@ describe("handlePick", () => {
       runAttempt: 1,
       repository: "octo/repo",
       reason,
+    });
+  });
+
+  describe("a run that the worker moved to GitHub", () => {
+    const moved = (attempt: number) =>
+      setup({
+        fetchRun: vi.fn(async () => ({
+          installationId: 555,
+          run: { ...run, attempt, triggeringActorId: 3003 },
+        })),
+        moveOf: vi.fn(async () => ({ fromAttempt: 1, reason: "device_lost" }) as const),
+      });
+
+    it("isn't called someone else's, although the App started it again", async () => {
+      const { deps, device } = moved(2);
+
+      expect(await (await pick(deps)).json()).toMatchObject({
+        reason: "triggering_actor_not_owner",
+      });
+
+      expect(deps.moveOf).toHaveBeenCalledWith(42);
+      expect(device.runRefused).toHaveBeenCalledWith({
+        runId: 42,
+        runAttempt: 2,
+        repository: "octo/repo",
+        workflowFile: "ci.yml",
+        reason: "device_lost",
+      });
+    });
+
+    it("is someone else's once somebody starts it yet again", async () => {
+      const { deps, device } = moved(3);
+
+      await pick(deps);
+
+      expect(device.runRefused).toHaveBeenCalledWith(
+        expect.objectContaining({ runAttempt: 3, reason: "triggering_actor_not_owner" }),
+      );
     });
   });
 

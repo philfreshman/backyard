@@ -14,6 +14,7 @@ function advanceClock(ms: number) {
 const tracked = (runId: number) => ({
   jobId: runId * 10,
   runId,
+  runAttempt: 1,
   repository: "octo/repo",
   installationId: 555,
 });
@@ -85,7 +86,11 @@ describe("DeviceSession recovering runs", () => {
     connection.send({ type: "ping" });
     await connection.next();
 
-    expect(await recoveryOf(103)).toMatchObject({ runId: 103, rerun: true });
+    expect(await recoveryOf(103)).toMatchObject({
+      runId: 103,
+      rerun: true,
+      move: { fromAttempt: 1, reason: "job_not_started" },
+    });
   });
 
   it("stops tracking a job the device finished", async () => {
