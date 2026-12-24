@@ -6,7 +6,7 @@ use super::step::{page_line, StepLog};
 use super::trace::{StepReport, TraceEvent, TraceReader};
 use super::{LogLine, StepState, MAX_STEPS};
 
-/// How much text of a job stays in memory. The oldest lines of the longest step go first.
+/// How much of a job's log stays in memory. The oldest lines of the longest step go first.
 const MAX_JOB_BYTES: usize = 24 * 1024 * 1024;
 
 /// GitHub's names for the two steps that the runner adds. The trace doesn't have them.
@@ -42,6 +42,7 @@ impl JobLog {
         for event in self.trace.push(bytes) {
             self.on_event(event);
         }
+        self.keep_within_limit();
     }
 
     /// Takes in a piece of a page file. `name` is the name of the file.
@@ -261,12 +262,9 @@ impl JobLog {
     }
 
     fn keep_within_limit(&mut self) {
-        let bytes: usize = self.steps.iter().map(|step| step.lines().bytes()).sum();
+        let bytes: usize = self.steps.iter().map(StepLog::bytes).sum();
         let surplus = bytes.saturating_sub(MAX_JOB_BYTES);
-        let longest = self
-            .steps
-            .iter_mut()
-            .max_by_key(|step| step.lines().bytes());
+        let longest = self.steps.iter_mut().max_by_key(|step| step.bytes());
         if let Some(step) = longest.filter(|_| surplus > 0) {
             step.drop_oldest_bytes(surplus);
         }
@@ -601,6 +599,34 @@ mod tests {
             let newest = step.lines().iter().last().unwrap();
             assert!(newest.text.starts_with("1199 "));
         }
+    }
+
+    #[test]
+    fn made_up_steps_cannot_fill_the_memory_through_the_trace_or_with_empty_lines() {
+        let names: Vec<_> = (0..200).map(|n| n.to_string()).collect();
+        let steps: Vec<_> = names.iter().map(|n| (n.as_str(), n.as_str())).collect();
+        let line = "x".repeat(7 * 1024);
+        let mut runner = Runner::with_steps(&steps);
+        for name in &names {
+            runner.starts(name);
+            for _ in 0..100 {
+                runner.prints(&line);
+            }
+            runner.ends("Succeeded");
+            let empty = "\n".repeat(20_000);
+            runner
+                .log
+                .add_page(&format!("t_{name}_1.log"), empty.as_bytes());
+        }
+
+        let used = |step: &StepLog| {
+            let lines = step.lines().iter().chain(step.newest());
+            lines
+                .map(|line| line.text.len() + size_of::<LogLine>())
+                .sum::<usize>()
+        };
+        let bytes: usize = runner.log.steps().iter().map(used).sum();
+        assert!(bytes <= MAX_JOB_BYTES, "{bytes}");
     }
 
     #[test]
