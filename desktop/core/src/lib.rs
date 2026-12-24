@@ -6,6 +6,13 @@
     reason = "log with `app_log` instead: printing crashes the app once nobody takes its output any more"
 )]
 
+// The tests in here share a helper with those in `tests/`, which know this crate by its name.
+#[cfg(test)]
+extern crate self as backyard_core;
+#[cfg(test)]
+#[path = "../tests/support/real_engine.rs"]
+mod real_engine;
+
 pub mod activity;
 #[cfg(unix)]
 pub mod app_image;
