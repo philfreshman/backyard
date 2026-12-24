@@ -5,7 +5,7 @@ name: Starter samples
 
 on:
   push:
-    branches: [main]
+    branches: [main, development]
     paths: &paths
       - desktop/core/tests/starters/**
       - .github/workflows/starter-samples.yml
