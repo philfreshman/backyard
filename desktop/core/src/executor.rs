@@ -3,6 +3,7 @@
 //! and the container is removed when the runner exits. The repository's cache volumes
 //! ([`crate::cache`]) are mounted so later jobs start faster.
 
+use crate::app_log;
 use crate::cache::{self, CacheStore, CacheVolume, WorkspaceLease, WorkspaceLeases};
 use crate::connection::{JobAssignment, JobOutcome};
 use crate::images::{ensure, Ensured, ImageStore};
@@ -418,7 +419,10 @@ pub async fn run_job(containers: &impl Containers, spec: &ContainerSpec) -> JobR
         },
     };
     if let Err(error) = containers.remove(&id).await {
-        eprintln!("could not remove container {}: {error}", spec.name);
+        app_log::error(format_args!(
+            "could not remove container {}: {error}",
+            spec.name
+        ));
     }
     report
 }

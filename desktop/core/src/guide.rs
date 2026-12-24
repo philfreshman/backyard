@@ -2,6 +2,7 @@
 //! what the worker said about the first run. Which step is next isn't saved. The app works that
 //! out from what it finds, so it can't be wrong after a restart.
 
+use crate::app_log;
 use crate::connection::{JobOutcome, WorkerEvent};
 use crate::image_download::{DefaultImage, ImageDownload};
 use crate::json_file::{self, JsonFileError};
@@ -112,7 +113,7 @@ impl Guide {
             Ok(Some(saved)) => after_restart(saved),
             Ok(None) => first_guide(&path, has_links),
             Err(error) => {
-                eprintln!("the setup guide stays closed: {error}");
+                app_log::error(format_args!("the setup guide stays closed: {error}"));
                 SavedGuide::new(GuideView::Closed)
             }
         };
@@ -186,7 +187,9 @@ impl Guide {
             return;
         };
         if let Err(error) = self.choose(repository) {
-            eprintln!("could not remember the guide's repository: {error}");
+            app_log::error(format_args!(
+                "could not remember the guide's repository: {error}"
+            ));
         }
     }
 
@@ -199,7 +202,7 @@ impl Guide {
         };
         if is_first {
             if let Err(error) = self.save(|saved| saved.first_job_ran = true) {
-                eprintln!("could not remember the first job: {error}");
+                app_log::error(format_args!("could not remember the first job: {error}"));
             }
         }
     }
@@ -228,7 +231,7 @@ fn first_guide(path: &std::path::Path, has_links: bool) -> SavedGuide {
     });
     // Right away: after the first link, a new user would look like one from before the guide.
     if let Err(error) = json_file::write(path, &saved) {
-        eprintln!("could not save the setup guide: {error}");
+        app_log::error(format_args!("could not save the setup guide: {error}"));
     }
     saved
 }
