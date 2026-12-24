@@ -378,3 +378,27 @@ fn reads_a_file_with_only_the_fields_every_version_knows() {
     assert_eq!(job.state, finished(Some("success")));
     assert_eq!(job.name, None);
 }
+
+#[test]
+fn a_reason_for_not_starting_never_has_a_secret_in_the_file() {
+    let machine = Machine::new();
+    machine.job_arrives(10, NOW);
+
+    let detail = r#"bad request: {"Env":["BACKYARD_CI_JIT_CONFIG=jit-secret"]}"#;
+    machine
+        .history
+        .job_ended(10, JobOutcome::NotStarted, detail, NOW);
+
+    let file = std::fs::read_to_string(machine.file()).unwrap();
+    assert!(!file.contains("jit-secret"), "{file}");
+    assert!(file.contains("bad request"), "{file}");
+}
+
+#[test]
+fn names_the_repositories_of_its_jobs() {
+    let machine = Machine::new();
+    machine.job_arrives(10, NOW);
+    machine.job_arrives(11, NOW);
+
+    assert_eq!(machine.history.repositories(), ["octo/repo"]);
+}
