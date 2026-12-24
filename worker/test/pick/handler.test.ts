@@ -10,6 +10,8 @@ const run = {
   triggeringActor: "octocat",
   repositoryId: 7,
   headRepositoryId: 7,
+  attempt: 1,
+  workflowFile: "ci.yml",
 };
 
 function setup(overrides: Partial<PickDependencies> = {}) {
