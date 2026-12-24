@@ -105,9 +105,10 @@ export class DeviceSession extends DurableObject<Env> {
       this.closeOthers(socket);
       socket.serializeAttachment({ ...connection, authenticated: true, lastSeen: Date.now() });
       send(socket, { type: "ready", features: FEATURES });
-      await this.sendDeliveries(socket);
       await this.checkJobs();
       await this.scheduleCheck();
+      // Last, because it fails if the socket closed meanwhile.
+      await this.sendDeliveries(socket);
       return;
     }
 
