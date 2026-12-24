@@ -270,7 +270,10 @@ export class JobLogPage {
     try {
       const part = await this.api.logLinesFrom(jobId, step, from);
       if (jobId !== this.jobId || step !== this.shownStep) return;
-      this.view.showLater(part);
+      // Without a gap, or else after the lines that the app had to let go of in the meantime.
+      if (part.first === from) this.view.showLater(part);
+      else this.view.showPart(part);
+      this.oldest = part.oldest;
     } catch (failure) {
       this.showError(failure);
     }
