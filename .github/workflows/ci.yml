@@ -24,17 +24,6 @@ jobs:
             - run: bun run lint
             - name: Check the shell scripts
               run: git ls-files -z '*.sh' | xargs -0 shellcheck
-            # It also runs shellcheck on the commands in the workflows.
-            - name: Check the workflows
-              run: |
-                  go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-                  "$(go env GOPATH)/bin/actionlint"
-            # Here rather than in a job of its own, because the names of the required checks are fixed.
-            - name: Check the website
-              run: |
-                  bun run --filter @backyard-ci/website typecheck
-                  bun run --filter @backyard-ci/website test
-                  bun run build:website
 
     worker:
         runs-on: ubuntu-latest
@@ -67,6 +56,8 @@ jobs:
     desktop:
         runs-on: ubuntu-latest
         defaults: { run: { working-directory: desktop } }
+        # Enough for the line numbers of a crash. All of the debug info makes the Rust cache slow to unpack.
+        env: { CARGO_PROFILE_DEV_DEBUG: line-tables-only }
         steps:
             - uses: actions/checkout@v7
             - name: Install Tauri system dependencies
@@ -106,4 +97,20 @@ jobs:
                   done
               # GitHub's machines have a Docker that is new enough for this.
               env: { BACKYARD_CI_ENGINE_REPORTS_SIZES: 1 }
-            - run: bun run tauri build --no-bundle
+            # Not on pull requests, as it takes almost a minute and compiles the code that clippy and the tests
+            # have compiled already.
+            - if: github.event_name == 'push'
+              run: bun run tauri build --no-bundle
+
+    website:
+        runs-on: ubuntu-latest
+        defaults: { run: { working-directory: website } }
+        steps:
+            - uses: actions/checkout@v7
+            - uses: oven-sh/setup-bun@v2
+            - uses: actions/setup-node@v7
+              with: { node-version: 22 }
+            - run: bun install --frozen-lockfile
+            - run: bun run typecheck
+            - run: bun run test
+            - run: bun run build

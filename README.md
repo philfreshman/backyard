@@ -70,4 +70,5 @@ The desktop tests also check changed workflows with [actionlint](https://github.
 if it is installed. CI always does.
 
 Rust code is checked with `cargo fmt` and `cargo clippy` from `desktop/`.
-CI also runs [shellcheck](https://www.shellcheck.net) on the shell scripts, and actionlint on this repository's workflows.
+CI also runs [shellcheck](https://www.shellcheck.net) on the shell scripts.
+The optimized build of the app only runs after a merge, not on the pull request.
