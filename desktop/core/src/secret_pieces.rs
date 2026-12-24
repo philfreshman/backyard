@@ -6,7 +6,7 @@ use std::collections::HashMap;
 /// Long enough that other text doesn't have it by chance.
 const LENGTH: usize = 12;
 /// Only every fourth piece of a secret is kept, as a runner's credential has thousands of
-/// characters. At most three characters stay at each end of what is found.
+/// characters. So any fifteen in a row are found, and at most three stay at each end.
 const STEP: usize = 4;
 
 type Piece = [u8; LENGTH];
