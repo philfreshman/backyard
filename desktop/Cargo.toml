@@ -5,3 +5,10 @@ members = ["core", "src-tauri"]
 [workspace.package]
 edition = "2021"
 license = "MIT"
+
+# The app logs through `app_log`. These would crash it once nobody takes its output any more.
+# Tests may print, see clippy.toml.
+[workspace.lints.clippy]
+dbg_macro = "deny"
+print_stderr = "deny"
+print_stdout = "deny"
