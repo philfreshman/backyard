@@ -12,10 +12,12 @@ import type {
   LinkedInstallation,
   RepositoryCheck,
   JobHistoryApi,
+  NotificationApi,
   UpdateApi,
 } from "../src/api";
 import { mountDashboard } from "../src/dashboard";
 import { FakeJobHistory, pastJob } from "./support/job-history";
+import { FakeNotifications } from "./support/notifications";
 import { FakePullRequests } from "./support/pull-requests";
 import { FakeUpdates, offer } from "./support/updates";
 
@@ -117,15 +119,17 @@ class FakeApi extends FakePullRequests implements DesktopApi, EngineApi, GuideAp
   }
 }
 
-let api: FakeApi & UpdateApi & JobHistoryApi;
+let api: FakeApi & UpdateApi & JobHistoryApi & NotificationApi;
 let history: FakeJobHistory;
+let notifications: FakeNotifications;
 let updates: FakeUpdates;
 let root: HTMLElement;
 
 beforeEach(() => {
   updates = new FakeUpdates();
   history = new FakeJobHistory();
-  api = Object.assign(new FakeApi(), updates.api, history.api);
+  notifications = new FakeNotifications();
+  api = Object.assign(new FakeApi(), updates.api, history.api, notifications.api);
   document.body.innerHTML = "";
   root = document.createElement("div");
   document.body.append(root);
@@ -170,6 +174,50 @@ describe("dashboard", () => {
     const page = root.querySelector<HTMLElement>('[data-page="runs"]');
     expect(page?.hidden).toBe(false);
     expect(page?.querySelectorAll("tbody tr")).toHaveLength(1);
+  });
+
+  describe("notifications", () => {
+    const openPage = () => root.querySelector<HTMLElement>("[data-page]:not([hidden])");
+    const focusedJob = () => (document.activeElement as HTMLElement).dataset.job;
+
+    beforeEach(() => {
+      history.history.jobs = [pastJob(2), pastJob(1)];
+    });
+
+    it("opens the job whose notification is clicked", async () => {
+      await mountDashboard(root, api);
+
+      notifications.click(1);
+      await flush();
+
+      expect(openPage()?.dataset.page).toBe("runs");
+      expect(focusedJob()).toBe("1");
+    });
+
+    it("opens the job when the click has started the app, instead of the guide", async () => {
+      api.guideState = { ...api.guideState, view: "open" };
+      notifications.click(1);
+
+      await mountDashboard(root, api);
+      await flush();
+
+      expect(openPage()?.dataset.page).toBe("runs");
+      expect(focusedJob()).toBe("1");
+    });
+
+    it("can be chosen in the settings for each linked repository", async () => {
+      api.state.links = [
+        { installationId: 1, repositories: ["octo/one"] },
+        { installationId: 2, repositories: ["octo/two"] },
+      ];
+      await mountDashboard(root, api);
+
+      root.querySelector<HTMLElement>('[data-nav="settings"]')?.click();
+      await flush();
+
+      const names = [...root.querySelectorAll("[data-notifications] label")];
+      expect(names.map((name) => name.textContent)).toEqual(["octo/one", "octo/two"]);
+    });
   });
 
   it("points to an update that needs the user, and to why no new runs come", async () => {
