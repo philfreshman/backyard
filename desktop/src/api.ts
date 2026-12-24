@@ -639,6 +639,72 @@ export interface JobHistoryApi {
   onJobHistoryChanged(listener: () => void): Promise<void>;
 }
 
+/** How a step of a job is going; the states of desktop/core/src/job_log/mod.rs. */
+export type LogStepState =
+  | "pending"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "cancelled"
+  | "skipped"
+  /** It ran, but nobody saw how it ended. */
+  | "unknown";
+
+/** Times are in ms. */
+export interface LogStep {
+  /** Null if only its lines were found. */
+  name: string | null;
+  state: LogStepState;
+  startedAt: number | null;
+  endedAt: number | null;
+  hasLines: boolean;
+}
+
+export interface LogLine {
+  /** Null for the further lines of a message. */
+  at: number | null;
+  /** Anything that a program can print. */
+  text: string;
+}
+
+/** Lines of a step that follow each other. They are numbered from 0. */
+export interface LogLines {
+  first: number;
+  /** The oldest line that can still be asked for. */
+  oldest: number;
+  lines: LogLine[];
+}
+
+export interface ShownLogLines extends LogLines {
+  step: number;
+  /** The lines after `lines`. They may still change, so they come again each time. */
+  newest: LogLine[];
+}
+
+export interface JobLog {
+  /** `unavailable`: the runner's files aren't there, or look different from what the app knows. */
+  state: "waiting" | "following" | "ended" | "unavailable";
+  steps: LogStep[];
+  /** The step that is worth looking at now. */
+  current: number | null;
+  shown: ShownLogLines | null;
+}
+
+export interface WantedLogLines {
+  /** Null for the current one. */
+  step: number | null;
+  /** The first line that is missing, or null to get the last ones. */
+  from: number | null;
+}
+
+/** The logs of the running jobs and of the last few that ended. */
+export interface JobLogApi {
+  /** The jobs that have a log. */
+  jobLogs(): Promise<number[]>;
+  jobLog(jobId: number, wanted: WantedLogLines): Promise<JobLog>;
+  earlierLogLines(jobId: number, step: number, before: number): Promise<LogLines>;
+}
+
 async function on<T>(event: string, listener: (payload: T) => void): Promise<void> {
   await listen<T>(event, ({ payload }) => listener(payload));
 }
@@ -649,6 +715,7 @@ export const tauriApi: DesktopApi &
   GuideApi &
   UpdateApi &
   JobHistoryApi &
+  JobLogApi &
   ProblemReportApi = {
   dashboard: () => invoke("dashboard"),
   startLink: () => invoke("start_link"),
@@ -708,6 +775,9 @@ export const tauriApi: DesktopApi &
   openReleasesPage: () => invoke("open_releases_page"),
   prepareProblemReport: () => invoke("prepare_problem_report"),
   saveProblemReport: (choice) => invoke("save_problem_report", { choice }),
+  jobLogs: () => invoke("job_logs"),
+  jobLog: (jobId, wanted) => invoke("job_log", { jobId, wanted }),
+  earlierLogLines: (jobId, step, before) => invoke("earlier_log_lines", { jobId, step, before }),
   jobHistory: () => invoke("job_history"),
   onJobHistoryChanged: (listener) => on("job-history-changed", listener),
 };
