@@ -3,6 +3,7 @@
 
 #[cfg(target_os = "linux")]
 mod browser;
+mod job_history;
 mod keychain;
 mod tray;
 mod updater;
@@ -20,6 +21,7 @@ use backyard_core::engine_start::{self, EngineOption};
 use backyard_core::executor::{self, DockerContainers, Engine};
 use backyard_core::github_page::{AccessPage, RepositoryPage};
 use backyard_core::guide::{ChosenRepository, Guide, GuideSnapshot, GuideView};
+use backyard_core::history::JobHistory;
 use backyard_core::images::{
     self, DockerImages, Ensured, ImageCache, Prefetcher, Pruned, PulledImagesFile,
 };
@@ -74,6 +76,7 @@ struct AppState {
     /// The images the app pulled: the only ones it lists and prunes.
     pulled_images: Mutex<PulledImagesFile>,
     guide: Guide,
+    history: JobHistory,
     runner_versions: RunnerVersions,
     /// Which repositories' work folder volumes a running job uses.
     workspaces: WorkspaceLeases,
@@ -603,6 +606,7 @@ fn handle_worker_events(app: AppHandle, mut events: mpsc::UnboundedReceiver<Work
         while let Some(event) = events.recv().await {
             app.state::<AppState>().guide.on_event(&event);
             announce_guide(&app);
+            job_history::on_event(&app, &event);
             // Work counts from here on, not from when its task starts: the next event may be the
             // worker's word that nothing is left to do.
             let state = app.state::<AppState>();
@@ -628,7 +632,7 @@ fn handle_worker_events(app: AppHandle, mut events: mpsc::UnboundedReceiver<Work
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move { run_job(&app, job, work).await });
                 }
-                // The guide has taken these in.
+                // The guide and the history have taken these in.
                 WorkerEvent::Ready { .. }
                 | WorkerEvent::RunRefused(_)
                 | WorkerEvent::JobStatus(_)
@@ -725,6 +729,7 @@ async fn run_job(app: &AppHandle, job: JobAssignment, work: InProgress) {
         .guide
         .job_ended(job.run_id, job.job_id, report.outcome, &report.detail);
     announce_guide(app);
+    job_history::job_ended(app, &job, &report);
     let finished = DeviceMessage::JobFinished {
         run_id: job.run_id,
         job_id: job.job_id,
@@ -825,6 +830,7 @@ fn main() {
                 prefetcher: Prefetcher::default(),
                 pulled_images: Mutex::new(PulledImagesFile::new(data_dir.join("images.json"))),
                 guide,
+                history: JobHistory::load(data_dir.join("jobs.json"), now_ms()),
                 runner_versions: RunnerVersions::new(Url::parse(LATEST_RELEASE_URL)?),
                 workspaces: WorkspaceLeases::default(),
                 to_worker,
@@ -908,6 +914,7 @@ fn main() {
             prune_images,
             cache_sizes,
             clear_cache,
+            job_history::job_history,
             guide,
             show_guide,
             choose_guide_repository,
