@@ -354,4 +354,46 @@ mod tests {
             assert_eq!(line.text, format!("{number} {text}"));
         }
     }
+
+    fn wait_until(is_done: impl Fn() -> bool) {
+        for _ in 0..500 {
+            if is_done() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("it took too long");
+    }
+
+    #[test]
+    fn a_page_that_is_over_while_the_disk_is_full_comes_once_there_is_room() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pages = tmp.path().join("backyard-ci-runner.x/_diag/pages");
+        std::fs::create_dir_all(&pages).unwrap();
+        let page = pages.join("t_a_1.log");
+        std::fs::write(&page, "").unwrap();
+        let mut script = run_script(tmp.path());
+        let keep = || {
+            let mut entries = std::fs::read_dir(tmp.path()).unwrap().flatten();
+            entries.find(|entry| {
+                let name = entry.file_name();
+                name.to_string_lossy().starts_with("backyard-ci-log.")
+            })
+        };
+        wait_until(|| keep().is_some_and(|keep| keep.path().join("t_a_1.log.sent").exists()));
+
+        // Writing the next piece fails, as it does on a full disk.
+        let piece = keep().unwrap().path().join("piece");
+        std::fs::create_dir(&piece).unwrap();
+        std::fs::write(&page, "last words\n").unwrap();
+        std::fs::remove_file(&page).unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+        std::fs::remove_dir(&piece).unwrap();
+
+        let frames = frames_until_end(&mut script, "t_a_1.log");
+        script.kill().unwrap();
+        script.wait().unwrap();
+        let sent = Frame::Page("t_a_1.log".into(), b"last words\n".to_vec());
+        assert!(frames.contains(&sent), "{frames:?}");
+    }
 }
