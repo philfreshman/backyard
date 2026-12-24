@@ -10,6 +10,7 @@ use backyard_core::report_detail::ReportDetail;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::fmt::Debug;
 use std::path::Path;
 
 /// By type and by what is special about it.
@@ -21,6 +22,10 @@ struct Examples {
     device_to_worker: Messages<Value>,
     worker_to_device: Messages<Value>,
 }
+
+const WHAT_TO_DO: &str = "The app and example-messages.json disagree. If the message should \
+    change, change its example, this test, and the worker's test next to the examples. Older \
+    versions of the worker may still be deployed";
 
 const REPOSITORY: &str = "octo/repo";
 const STARTED: u64 = 1_798_106_400_000;
@@ -43,6 +48,29 @@ fn by_type<T>(messages: impl IntoIterator<Item = (&'static str, &'static str, T)
         assert!(replaced.is_none(), "two examples for {kind}: {case}");
     }
     sorted
+}
+
+fn names_of<T>(messages: &Messages<T>) -> Vec<String> {
+    let each = messages.iter();
+    each.flat_map(|(kind, cases)| cases.keys().map(move |case| format!("{kind}: {case}")))
+        .collect()
+}
+
+/// One message after the other, because nobody finds the difference between two whole lists.
+fn assert_same<T: PartialEq + Debug>(left: Messages<T>, right: Messages<T>, what_left_is: &str) {
+    assert_eq!(
+        names_of(&left),
+        names_of(&right),
+        "left is what {what_left_is}. {WHAT_TO_DO}"
+    );
+    for (kind, cases) in &left {
+        for (case, message) in cases {
+            assert_eq!(
+                message, &right[kind][case],
+                "{kind}: {case}. Left is what {what_left_is}. {WHAT_TO_DO}"
+            );
+        }
+    }
 }
 
 /// If a new message doesn't compile here, add an example of it to `written_by_the_app` as well.
@@ -71,7 +99,8 @@ fn finished(
 }
 
 fn written_by_the_app() -> Vec<(&'static str, DeviceMessage)> {
-    let long_error = format!("could not pull node: {}", "🚀".repeat(1000));
+    // Too long only for JavaScript, which counts an emoji as two.
+    let long_error = format!("could not pull node: {}", "🚀".repeat(600));
     let received = |delivery: &str| DeviceMessage::Received {
         delivery: delivery.into(),
     };
@@ -116,7 +145,11 @@ fn the_app_writes_the_messages_that_the_worker_is_tested_with() {
         (type_of(&message), case, json)
     });
 
-    assert_eq!(by_type(written), examples().device_to_worker);
+    assert_same(
+        by_type(written),
+        examples().device_to_worker,
+        "the app writes",
+    );
 }
 
 fn approval(image: Option<&str>) -> WorkerMessage {
@@ -314,5 +347,9 @@ fn the_app_understands_the_messages_that_the_worker_sends() {
         .map(|(kind, cases)| (kind, cases.into_iter().map(parse).collect()))
         .collect();
 
-    assert_eq!(parsed, understood_by_the_app());
+    assert_same(
+        parsed,
+        understood_by_the_app(),
+        "the app reads from the example",
+    );
 }
