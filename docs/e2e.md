@@ -194,6 +194,7 @@ before each run.
    - [ ] After **Allow**, one notification says "test failed" with the repository.
 2. Click it.
    - [ ] The window opens on **Runs**, with that job marked.
+   - [ ] It does so too while the window shows the **Log** of a job.
 3. Break the test again, quit Backyard when the notification has come, and click it in Notification Center.
    - [ ] Backyard starts and opens **Runs** with that job marked.
    - [ ] No notification comes a second time.

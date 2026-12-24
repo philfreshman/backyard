@@ -109,6 +109,40 @@ describe("the way to a log", () => {
     expect(logs.api.jobLog).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["another job", 7],
+    ["the same job", JOB],
+  ])("closes the log when a notification of %s was clicked", async (_which, clicked) => {
+    logs.start("Build");
+    await openLog();
+
+    page.reveal(clicked);
+    page.setShown(true);
+    await vi.advanceTimersByTimeAsync(0);
+
+    const row = root.querySelector<HTMLElement>(`[data-entry="job-${clicked}"]`) as HTMLElement;
+    expect(isVisible(row)).toBe(true);
+    expect(document.activeElement).toBe(row);
+    expect(isVisible(box())).toBe(false);
+    logs.api.jobLog.mockClear();
+    await poll();
+    expect(logs.api.jobLog).not.toHaveBeenCalled();
+  });
+
+  it("closes the log for a clicked notification also while another page is open", async () => {
+    logs.start("Build");
+    await openLog();
+    page.setShown(false);
+
+    page.reveal(7);
+    page.setShown(true);
+    await vi.advanceTimersByTimeAsync(0);
+
+    const row = root.querySelector<HTMLElement>('[data-entry="job-7"]') as HTMLElement;
+    expect(isVisible(row)).toBe(true);
+    expect(document.activeElement).toBe(row);
+  });
+
   it("asks for nothing while another page is open", async () => {
     logs.start("Build");
     await openLog();
