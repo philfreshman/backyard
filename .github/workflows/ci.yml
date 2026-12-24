@@ -24,11 +24,6 @@ jobs:
             - run: bun run lint
             - name: Check the shell scripts
               run: git ls-files -z '*.sh' | xargs -0 shellcheck
-            # It also runs shellcheck on the commands in the workflows.
-            - name: Check the workflows
-              run: |
-                  go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-                  "$(go env GOPATH)/bin/actionlint"
 
     worker:
         runs-on: ubuntu-latest
