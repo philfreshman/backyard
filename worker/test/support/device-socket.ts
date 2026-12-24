@@ -53,14 +53,20 @@ export async function openSocket(deviceId: string) {
   };
 }
 
-/** Connects and completes the challenge/response handshake. */
-export async function connectAuthenticated(device: Device & { id: string }) {
-  const connection = await openSocket(device.id);
+type Connection = Awaited<ReturnType<typeof openSocket>>;
+
+export async function answerChallenge(connection: Connection, device: Device & { id: string }) {
   const challenge = await connection.next();
   connection.send({
     type: "auth",
     signature: await device.sign(`backyard-ci:connect:${device.id}:${challenge.nonce}`),
   });
+}
+
+/** Connects and completes the challenge/response handshake. */
+export async function connectAuthenticated(device: Device & { id: string }) {
+  const connection = await openSocket(device.id);
+  await answerChallenge(connection, device);
   const ready = await connection.next();
   if (ready.type !== "ready") throw new Error(`handshake failed: ${JSON.stringify(ready)}`);
   return connection;

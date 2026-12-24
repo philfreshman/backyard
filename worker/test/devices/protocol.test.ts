@@ -30,6 +30,18 @@ describe("parseDeviceMessage", () => {
     ).toEqual({ type: "job_finished", runId: 42, jobId: 9001, outcome: "failed" });
   });
 
+  it.each([
+    ["is too long", "x".repeat(1001), "x".repeat(1000)],
+    ["would be cut in the middle of an emoji", `${"x".repeat(999)}🚀`, `${"x".repeat(999)}\uFFFD`],
+  ])("shortens a detail from an older app that %s", (_case, detail, shortened) => {
+    const finished = { type: "job_finished", runId: 42, jobId: 9001, outcome: "not_started" };
+
+    const message = parseDeviceMessage(JSON.stringify({ ...finished, detail }));
+
+    // As JSON, because the test runner can't print half a character.
+    expect(JSON.stringify(message)).toBe(JSON.stringify({ ...finished, detail: shortened }));
+  });
+
   it("parses the confirmation of a delivery", () => {
     expect(parseDeviceMessage('{"type":"received","delivery":"job:9001"}')).toEqual({
       type: "received",
@@ -64,8 +76,8 @@ describe("parseDeviceMessage", () => {
       '{"type":"job_finished","runId":42,"jobId":1,"outcome":"meh"}',
     ],
     [
-      "job_finished with a long detail",
-      `{"type":"job_finished","runId":42,"jobId":1,"outcome":"failed","detail":"${"x".repeat(1001)}"}`,
+      "job_finished with a detail that isn't text",
+      '{"type":"job_finished","runId":42,"jobId":1,"outcome":"failed","detail":["x"]}',
     ],
     ["not JSON", "{"],
     ["not an object", "[]"],
