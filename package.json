@@ -6,6 +6,7 @@
     "node": ">=22"
   },
   "scripts": {
+    "prepare": "node .githooks/switch-on.mjs",
     "build": "pnpm -r run build",
     "build:worker": "pnpm --filter @backyard-ci/worker build",
     "build:action": "pnpm --filter @backyard-ci/pick-runner build",
