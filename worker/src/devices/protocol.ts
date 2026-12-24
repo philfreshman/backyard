@@ -1,4 +1,5 @@
 import type { JobDetails } from "../github/workflow-job";
+import type { PickReason } from "../pick/reasons";
 
 /**
  * WebSocket protocol between the worker and a device. All frames are JSON text.
@@ -116,9 +117,12 @@ export interface RunApproval {
 /** A run of one of the device's repositories that `pick` sent to GitHub. */
 export interface RunRefusal {
   runId: number;
+  runAttempt: number;
   repository: string;
-  /** One of `pick`'s refusal reasons. Says nothing about who started the run. */
-  reason: string;
+  /** The name of the workflow's file. Missing for a run that someone else started. */
+  workflowFile?: string;
+  /** Says nothing about who started the run. */
+  reason: PickReason;
 }
 
 /** The answer to a `pause`. */

@@ -258,7 +258,12 @@ describe("what the worker can tell", () => {
 });
 
 describe("runRefused", () => {
-  const refusal = { runId: 42, repository: "octo/repo", reason: "actor_not_owner" };
+  const refusal = {
+    runId: 42,
+    runAttempt: 1,
+    repository: "octo/repo",
+    reason: "actor_not_owner",
+  } as const;
 
   it("tells the connected device", async () => {
     const device = await registeredDevice();

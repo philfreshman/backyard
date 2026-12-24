@@ -296,6 +296,7 @@ describe("end to end", () => {
     expect(await connection.next()).toEqual({
       type: "run_refused",
       runId: 111,
+      runAttempt: 1,
       repository: REPOSITORY,
       reason: "actor_not_owner",
     });
