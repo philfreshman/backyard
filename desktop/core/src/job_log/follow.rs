@@ -182,8 +182,11 @@ impl LogSource for DockerLogs {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::job_log::{JobLogView, LogState, StepState, WantedLines};
+    use crate::job_log::{Frame, JobLogView, LogState, StepState, WantedLines};
     use futures_util::stream;
+    use std::io::Read;
+    use std::path::Path;
+    use std::process::{Child, Command, Stdio};
 
     const JOB_ID: u64 = 7;
     const STEP: &[u8] =
@@ -307,5 +310,111 @@ mod tests {
 
             assert_eq!(log.unwrap().state, LogState::Unavailable);
         }
+    }
+
+    /// Runs the script on this machine, with `tmp` in place of the container's `/tmp`.
+    fn run_script(tmp: &Path) -> Child {
+        let script = script().replace("/tmp/", &format!("{}/", tmp.display()));
+        Command::new("sh")
+            .args(["-c", &script])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    /// Everything that the script sends up to the end of the page `last`.
+    fn frames_until_end(script: &mut Child, last: &str) -> Vec<Frame> {
+        let mut output = script.stdout.take().unwrap();
+        let (mut reader, mut frames) = (FrameReader::default(), Vec::new());
+        let mut bytes = vec![0; MAX_CHUNK_BYTES];
+        while !frames.contains(&Frame::PageEnd(last.into())) {
+            let size = output.read(&mut bytes).unwrap();
+            assert_ne!(size, 0, "the script ended");
+            frames.extend(reader.push(&bytes[..size]).unwrap());
+        }
+        frames
+    }
+
+    #[test]
+    fn many_waiting_pages_come_in_order_up_to_the_last_line() {
+        const PAGES: usize = 12;
+        const LINES: usize = 9_000;
+        let tmp = tempfile::tempdir().unwrap();
+        let pages = tmp.path().join("backyard-ci-runner.x/_diag/pages");
+        std::fs::create_dir_all(&pages).unwrap();
+        let text = "x".repeat(40);
+        for page in 0..PAGES {
+            let lines = (page * LINES..(page + 1) * LINES).map(|n| format!("{n} {text}\n"));
+            let file = pages.join(format!("t_a_{}.log", page + 1));
+            std::fs::write(file, lines.collect::<String>()).unwrap();
+        }
+        // The next page says that the last one with lines is complete.
+        std::fs::write(pages.join(format!("t_a_{}.log", PAGES + 1)), "").unwrap();
+
+        let mut script = run_script(tmp.path());
+        let frames = frames_until_end(&mut script, &format!("t_a_{PAGES}.log"));
+        script.kill().unwrap();
+        script.wait().unwrap();
+
+        let logs = JobLogs::default();
+        logs.begin(JOB_ID);
+        for frame in &frames {
+            logs.add(JOB_ID, frame);
+        }
+        let shown = logs.view(
+            JOB_ID,
+            WantedLines {
+                step: Some(0),
+                from: None,
+            },
+        );
+        let shown = shown.unwrap().shown.unwrap();
+        assert_eq!(shown.first as usize + shown.lines.len(), PAGES * LINES);
+        for (number, line) in (shown.first..).zip(&shown.lines) {
+            assert_eq!(line.text, format!("{number} {text}"));
+        }
+    }
+
+    fn wait_until(is_done: impl Fn() -> bool) {
+        for _ in 0..500 {
+            if is_done() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("it took too long");
+    }
+
+    #[test]
+    fn a_page_that_is_over_while_the_disk_is_full_comes_once_there_is_room() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pages = tmp.path().join("backyard-ci-runner.x/_diag/pages");
+        std::fs::create_dir_all(&pages).unwrap();
+        let page = pages.join("t_a_1.log");
+        std::fs::write(&page, "").unwrap();
+        let mut script = run_script(tmp.path());
+        let keep = || {
+            let mut entries = std::fs::read_dir(tmp.path()).unwrap().flatten();
+            entries.find(|entry| {
+                let name = entry.file_name();
+                name.to_string_lossy().starts_with("backyard-ci-log.")
+            })
+        };
+        wait_until(|| keep().is_some_and(|keep| keep.path().join("t_a_1.log.sent").exists()));
+
+        // Writing the next piece fails, as it does on a full disk.
+        let piece = keep().unwrap().path().join("piece");
+        std::fs::create_dir(&piece).unwrap();
+        std::fs::write(&page, "last words\n").unwrap();
+        std::fs::remove_file(&page).unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+        std::fs::remove_dir(&piece).unwrap();
+
+        let frames = frames_until_end(&mut script, "t_a_1.log");
+        script.kill().unwrap();
+        script.wait().unwrap();
+        let sent = Frame::Page("t_a_1.log".into(), b"last words\n".to_vec());
+        assert!(frames.contains(&sent), "{frames:?}");
     }
 }

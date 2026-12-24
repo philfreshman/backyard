@@ -42,7 +42,7 @@ pub enum TraceEvent {
     Report(StepReport),
     /// All steps are over, and the runner cleans up.
     Finalizing,
-    /// A line for the window on GitHub, with the secrets already hidden.
+    /// The first line of a message for the window on GitHub, with the secrets already hidden.
     Line {
         text: String,
         at: u64,
@@ -69,8 +69,6 @@ pub struct TraceReader {
     lines: LineSplitter,
     /// The report that is being read. It spreads over several lines.
     report: Option<Vec<String>>,
-    /// The time of the console line that was read last. The next lines without a time belong to it.
-    console: Option<u64>,
     steps: Option<usize>,
 }
 
@@ -85,15 +83,13 @@ impl TraceReader {
             return self.read_continuation(line);
         };
         self.report = None;
-        self.console = None;
         self.read_entry(&entry)
     }
 
+    /// Reads on in a report. A line that a step printed can go on here as well, but so can what a
+    /// library writes past the runner, which hides no secrets in it. The pages have the rest of the
+    /// line for sure.
     fn read_continuation(&mut self, line: &str) -> Option<TraceEvent> {
-        if let Some(at) = self.console {
-            let text = line.to_string();
-            return Some(TraceEvent::Line { text, at });
-        }
         let mut report = self.report.take()?;
         if line == REPORT_ENDS {
             return parse_report(&report).map(TraceEvent::Report);
@@ -114,7 +110,6 @@ impl TraceReader {
         match source {
             "JobServerQueue" => {
                 if let Some(text) = message.strip_prefix("Enqueue web console line queue: ") {
-                    self.console = Some(at);
                     let text = text.to_string();
                     return Some(TraceEvent::Line { text, at });
                 }
@@ -296,7 +291,15 @@ mod tests {
             ("VERB Variables", "Get 'x' (not found)\nnot a console line"),
         ]);
 
-        assert_eq!(read(&trace), [line("##[error]first"), line("second")]);
+        assert_eq!(read(&trace), [line("##[error]first")]);
+    }
+
+    #[test]
+    fn leaves_out_what_a_library_writes_past_the_runner() {
+        let printed = ("VERB JobServerQueue", "Enqueue web console line queue: hi");
+        let trace = entries(&[printed]) + "DevTunnelRelay Verbose: 0 : not masked\n";
+
+        assert_eq!(read(&trace), [line("hi")]);
     }
 
     #[test]

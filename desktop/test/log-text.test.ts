@@ -57,6 +57,25 @@ describe("a line of a log", () => {
     expect(pieces.map(({ text }) => text).join("")).toBe("one link\ttab");
   });
 
+  it("can't change the order of the letters or hide a command", () => {
+    const { pieces } = readLine("safe \u202etxt.exe\u202c \u2067a\u2069 \u009b31m \u05d0");
+
+    expect(pieces).toEqual([{ text: "safe txt.exe a 31m \u05d0", style: "" }]);
+  });
+
+  it("doesn't come in more pieces than it has styles", () => {
+    const rainbow = [..."rainbow"].map((letter, n) => `${ESC}[38;5;${100 + n}m${letter}`).join("");
+
+    expect(readLine(rainbow).pieces).toEqual([{ text: "rainbow", style: "" }]);
+  });
+
+  it("gives up on colors in a line that has hundreds of them", () => {
+    const { pieces } = readLine(`${ESC}[31ma${ESC}[32mb`.repeat(1000));
+
+    expect(pieces.length).toBeLessThanOrEqual(201);
+    expect(pieces.map(({ text }) => text).join("")).toBe("ab".repeat(1000));
+  });
+
   it("shows the last state of a line that was written over", () => {
     expect(readLine("10 %\r100 %").pieces).toEqual([{ text: "100 %", style: "" }]);
     expect(readLine("done\r").pieces).toEqual([{ text: "done", style: "" }]);

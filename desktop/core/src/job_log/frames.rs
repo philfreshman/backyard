@@ -1,5 +1,5 @@
 //! How the script in the container sends pieces of files: a line `<kind> <name> <size>`, then
-//! that many bytes.
+//! that many bytes. For a page that is skipped, the size is a number of lines, and nothing follows.
 //!
 //! A step runs as the same user as the script, so it could write anything into this. The worst it
 //! can do is to spoil the log of its own job.
@@ -14,6 +14,9 @@ pub enum Frame {
     Trace(Vec<u8>),
     /// A piece of a page file with this name.
     Page(String, Vec<u8>),
+    /// The rest of this page has this many lines. It isn't sent, because later pages push it out of
+    /// what is kept anyway.
+    PageSkipped(String, u32),
     /// The runner deleted this page, and all of it was sent.
     PageEnd(String),
 }
@@ -53,6 +56,13 @@ fn next_frame(bytes: &[u8]) -> Result<Option<(Frame, usize)>, FrameError> {
     let header = std::str::from_utf8(&bytes[..end]).map_err(|_| FrameError)?;
     let (kind, name, size) = parse_header(header).ok_or(FrameError)?;
     let begin = end + 1;
+    if kind == "skip" {
+        let lines = size.try_into().map_err(|_| FrameError)?;
+        return Ok(Some((Frame::PageSkipped(name.into(), lines), begin)));
+    }
+    if size > MAX_CHUNK_BYTES {
+        return Err(FrameError);
+    }
     let Some(content) = bytes.get(begin..begin + size) else {
         return Ok(None);
     };
@@ -69,8 +79,7 @@ fn next_frame(bytes: &[u8]) -> Result<Option<(Frame, usize)>, FrameError> {
 fn parse_header(header: &str) -> Option<(&str, &str, usize)> {
     let (kind, rest) = header.split_once(' ')?;
     let (name, size) = rest.rsplit_once(' ')?;
-    let size = size.parse().ok().filter(|size| *size <= MAX_CHUNK_BYTES)?;
-    Some((kind, name, size))
+    Some((kind, name, size.parse().ok()?))
 }
 
 #[cfg(test)]
@@ -79,11 +88,12 @@ mod tests {
 
     #[test]
     fn reads_frames_however_they_arrive() {
-        let sent = b"trace Worker_1.log 4\na\nb\npage t_a b_1.log 2\nhiend t_a b_1.log 0\n";
+        let sent = b"trace Worker_1.log 4\na\nb\npage t_a b_1.log 2\nhiend t_a b_1.log 0\nskip t_a b_2.log 300000\n";
         let expected = [
             Frame::Trace(b"a\nb\n".to_vec()),
             Frame::Page("t_a b_1.log".into(), b"hi".to_vec()),
             Frame::PageEnd("t_a b_1.log".into()),
+            Frame::PageSkipped("t_a b_2.log".into(), 300_000),
         ];
 
         let mut in_pieces = FrameReader::default();
@@ -105,6 +115,7 @@ mod tests {
             "page a\n",
             "page a -1\n",
             "other a 0\n",
+            "skip a 4294967296\n",
             &too_large,
             &endless,
         ] {
