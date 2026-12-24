@@ -74,13 +74,27 @@ impl TalkativeEngine {
         let (_, jit_config) = env[0].split_once('=').unwrap();
         ContainerError(format!(
             "Docker responded with status code 400: bad request in {HOME}/.orbstack: \
-             {{\"Env\":{}}} {env:?} {} {:.60} {jit_config:.40} {} (end)",
+             {{\"Env\":{}}} {env:?} {} {:.60} {jit_config:.40} {} {} {} {} (end)",
             json!(env),
             env[0],
             env[0],
+            &jit_config[jit_config.len() - 28..],
+            in_short_lines(jit_config),
+            in_an_address(jit_config),
             self.rsa_key,
         ))
     }
+}
+
+fn in_short_lines(secret: &str) -> String {
+    let lines = secret.as_bytes().chunks(20);
+    let lines: Vec<_> = lines.map(String::from_utf8_lossy).collect();
+    lines.join("\n")
+}
+
+fn in_an_address(secret: &str) -> String {
+    let escaped = secret.replace('+', "%2B").replace('/', "%2F");
+    escaped.replace('=', "%3D")
 }
 
 impl Containers for TalkativeEngine {
