@@ -1,5 +1,7 @@
 import type { JobStatusMessage } from "../devices/protocol";
 import type { RunRef } from "../github/app-client";
+import type { MoveReason } from "../pick/reasons";
+import type { Move } from "./recovery";
 
 /** A job handed to the device must start within this time. */
 export const START_TIMEOUT_MS = 10 * 60_000;
@@ -8,7 +10,12 @@ export const OFFLINE_GRACE_MS = 2 * 60_000;
 
 export interface TrackedJob extends RunRef {
   jobId: number;
+  /** Missing in jobs stored before #56. */
+  runAttempt?: number;
 }
+
+/** A run to re-run on GitHub, and why. */
+export type RunToMove = RunRef & { move?: Move };
 
 interface StoredJob extends TrackedJob {
   dispatchedAt: number;
@@ -62,7 +69,7 @@ export class ActiveJobs {
   }
 
   /** Removes and returns the runs that need recovering now. */
-  async due(online: boolean): Promise<RunRef[]> {
+  async due(online: boolean): Promise<RunToMove[]> {
     const jobs = [...(await this.jobs()).values()];
     const offlineSince = await this.noteOnline(online, jobs.length > 0);
     const now = this.now();
@@ -72,7 +79,7 @@ export class ActiveJobs {
     );
 
     await this.storage.delete(due.map((job) => key(job.jobId)));
-    return distinctRuns(due);
+    return runsOf(due).map((job) => runToMove(job, deviceGone ? "device_lost" : "job_not_started"));
   }
 
   /** When `due` may next return something. */
@@ -104,10 +111,17 @@ export class ActiveJobs {
 
 const key = (jobId: number) => `${PREFIX}${jobId}`;
 
-function distinctRuns(jobs: StoredJob[]): RunRef[] {
-  const runs = new Map<number, RunRef>();
-  for (const { runId, repository, installationId } of jobs) {
-    runs.set(runId, { runId, repository, installationId });
-  }
-  return [...runs.values()];
-}
+/** One job of each run. */
+const runsOf = (jobs: TrackedJob[]): TrackedJob[] => [
+  ...new Map(jobs.map((job) => [job.runId, job])).values(),
+];
+
+export const runToMove = (
+  { runId, repository, installationId, runAttempt }: TrackedJob,
+  reason: MoveReason,
+): RunToMove => ({
+  runId,
+  repository,
+  installationId,
+  ...(runAttempt === undefined ? {} : { move: { fromAttempt: runAttempt, reason } }),
+});

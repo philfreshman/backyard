@@ -7,6 +7,7 @@ import type {
   WorkflowFileCheck,
   WorkflowProblem,
 } from "./api";
+import type { CannotAsk } from "./cannot-ask";
 import { element } from "./dom";
 import { type StarterApi, starterView } from "./starter-workflow";
 import { type SetupApi, setupView } from "./workflow-setup";
@@ -28,11 +29,22 @@ type WorkflowApi = SetupApi & StarterApi & Pick<DesktopApi, "checkWorkflows">;
 /** Checks the workflows of linked repositories and keeps one panel with the result for each. */
 export class WorkflowChecks {
   private readonly panels = new Map<string, HTMLElement>();
+  /** By panel, what the last check of its repository found. */
+  private readonly results = new Map<string, CannotAsk[]>();
   private readonly waiting: (() => Promise<void>)[] = [];
   private running = 0;
   private automaticChecks = 0;
 
-  constructor(private readonly api: WorkflowApi) {}
+  constructor(
+    private readonly api: WorkflowApi,
+    /** What `cannotAsk` returns may have changed. */
+    private readonly onChange: () => void = () => {},
+  ) {}
+
+  /** The workflows whose pick job lacks the permission to ask, as of their last check. */
+  cannotAsk(): CannotAsk[] {
+    return [...this.results.values()].flat();
+  }
 
   /** The panel of a repository. The same one each time, so drawing the list again checks nothing. */
   panel(installationId: number, repository: string): HTMLElement {
@@ -53,8 +65,11 @@ export class WorkflowChecks {
       ),
     );
     for (const key of this.panels.keys()) {
-      if (!linked.has(key)) this.panels.delete(key);
+      if (linked.has(key)) continue;
+      this.panels.delete(key);
+      this.results.delete(key);
     }
+    this.onChange();
   }
 
   private fillPanel(
@@ -75,8 +90,14 @@ export class WorkflowChecks {
         // It may have been unlinked while it waited for its turn.
         if (!isLinked()) return;
         await this.api.checkWorkflows(installationId, repository).then(
-          (result) => view.showResult(result),
-          (error: unknown) => view.showFailure(error),
+          (result) => {
+            view.showResult(result);
+            if (isLinked()) this.remember(owner, workflowsWithoutPermission(repository, result));
+          },
+          (error: unknown) => {
+            view.showFailure(error);
+            this.remember(owner, []);
+          },
         );
       });
     };
@@ -84,6 +105,14 @@ export class WorkflowChecks {
       this.automaticChecks += 1;
       start();
     }
+  }
+
+  private remember(
+    { installationId, repository }: { installationId: number; repository: string },
+    workflows: CannotAsk[],
+  ): void {
+    this.results.set(panelKey(installationId, repository), workflows);
+    this.onChange();
   }
 
   private enqueue(run: () => Promise<void>): void {
@@ -104,6 +133,16 @@ export class WorkflowChecks {
 }
 
 const panelKey = (installationId: number, repository: string) => `${installationId}:${repository}`;
+
+const workflowsWithoutPermission = (
+  repository: string,
+  { workflows }: RepositoryCheck,
+): CannotAsk[] =>
+  workflows.flatMap(({ name, outcome }) =>
+    ("checked" in outcome ? outcome.checked.problems : [])
+      .filter(({ code }) => code === "no_id_token")
+      .map(({ job }) => ({ repository, file: name, job: job ?? "pick" })),
+  );
 
 class PanelView {
   private readonly state = element("span", "check-state", NOT_CHECKED);

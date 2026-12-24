@@ -1,4 +1,5 @@
 import type { JobDetails } from "../github/workflow-job";
+import type { MoveReason, PickReason } from "../pick/reasons";
 
 /**
  * WebSocket protocol between the worker and a device. All frames are JSON text.
@@ -116,10 +117,21 @@ export interface RunApproval {
 /** A run of one of the device's repositories that `pick` sent to GitHub. */
 export interface RunRefusal {
   runId: number;
+  runAttempt: number;
   repository: string;
-  /** One of `pick`'s refusal reasons. Says nothing about who started the run. */
-  reason: string;
+  /** The name of the workflow's file. Missing for a run that someone else started, or from a fork. */
+  workflowFile?: string;
+  /** Says nothing about who started the run. */
+  reason: PickReason | MoveReason;
+  /** Set if the run was moved: the attempt that was meant for the device. */
+  movedFrom?: number;
 }
+
+/** A refusal can wait for the device for days, so it says when it was. */
+export type RefusalNews = RunRefusal & {
+  /** In ms. */
+  refusedAt: number;
+};
 
 /** The answer to a `pause`. */
 export interface PauseState {
@@ -140,7 +152,8 @@ export const FEATURES = ["run_refused", "job_conclusion", "pause", "deliveries"]
  * News for the device that is kept until the device says that it has it. Another kind of news
  * joins by adding its message here.
  */
-export type KeptMessage = { type: "job_status" } & JobResult;
+export type KeptMessage =
+  ({ type: "job_status" } & JobResult) | ({ type: "run_refused" } & RefusalNews);
 
 /** Names a kept message, so that the device can confirm it with `received`. */
 interface Delivery {
@@ -155,7 +168,6 @@ export type WorkerMessage =
   | ({ type: "job_status" } & JobStatusMessage & Delivery)
   | (KeptMessage & Delivery)
   | ({ type: "prepare" } & RunApproval)
-  | ({ type: "run_refused" } & RunRefusal)
   | ({ type: "pause_state" } & PauseState);
 
 /** What the device signs to answer a challenge. */

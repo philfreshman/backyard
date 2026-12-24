@@ -1,3 +1,4 @@
+import { waitUntil } from "cloudflare:workers";
 import { loadConfig, type SecretsEnv } from "./config";
 import type { DeviceSession } from "./devices/session";
 import { GitHubAppClient } from "./github/app-client";
@@ -67,6 +68,8 @@ function pickDependencies(env: Env): PickDependencies {
     fetchRun: (repository, runId) => app.fetchRun(repository, runId),
     getLink: (installationId) => registry.getLink(installationId),
     device: (deviceId) => env.DEVICES.get(env.DEVICES.idFromName(deviceId)),
+    moveOf: (runId) => env.RUNS.get(env.RUNS.idFromName(String(runId))).move(),
+    inBackground: waitUntil,
   };
 }
 
