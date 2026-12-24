@@ -180,6 +180,8 @@ cd "$work"
 fi
 export RUNNER_ALLOW_RUNASROOT=1
 export ACTIONS_RUNNER_HOOK_JOB_STARTED={HOOK_PATH}
+# Makes the runner name each step and its newest lines in its own trace, for the live log.
+export GITHUB_ACTIONS_RUNNER_TRACE=1
 jit="${JIT_CONFIG_ENV}"
 unset {JIT_CONFIG_ENV}
 exec ./run.sh --jitconfig "$jit"
@@ -702,6 +704,7 @@ mod tests {
         let script = &spec.command[2];
         assert!(script
             .contains("export ACTIONS_RUNNER_HOOK_JOB_STARTED=/tmp/backyard-ci/job-started.sh"));
+        assert!(script.contains("export GITHUB_ACTIONS_RUNNER_TRACE=1"));
         assert!(script.contains("version=2.330.0"));
         assert!(script.contains("exec ./run.sh --jitconfig \"$jit\""));
         assert!(script.contains(&job_started_hook(&expected())));
