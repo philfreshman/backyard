@@ -6,8 +6,6 @@ import { createKey, temporaryFolder, type UpdateKey } from "./support/update-key
 
 const APPLE_SILICON = "Backyard-mac-apple-silicon.app.tar.gz";
 const INTEL = "Backyard-mac-intel.app.tar.gz";
-const WINDOWS = "Backyard-windows-x64-setup.exe";
-const LINUX = "Backyard-linux-x64.AppImage";
 
 let folder: string;
 let key: UpdateKey;
@@ -15,7 +13,7 @@ let key: UpdateKey;
 beforeEach(() => {
   folder = temporaryFolder();
   key = createKey();
-  for (const name of [APPLE_SILICON, INTEL, WINDOWS, LINUX]) {
+  for (const name of [APPLE_SILICON, INTEL]) {
     writeFileSync(join(folder, name), `the app in ${name}`);
     key.sign(join(folder, name), "0.2.0");
   }
@@ -36,7 +34,7 @@ const entry = (name: string) => ({
   signature: readFileSync(join(folder, `${name}.sig`), "utf8"),
 });
 
-it("tells each system where its update is, and how it was signed", () => {
+it("tells each kind of Mac where its update is, and how it was signed", () => {
   expect(build()).toEqual({
     version: "0.2.0",
     notes: "- Faster",
@@ -44,8 +42,6 @@ it("tells each system where its update is, and how it was signed", () => {
     platforms: {
       "darwin-aarch64": entry(APPLE_SILICON),
       "darwin-x86_64": entry(INTEL),
-      "windows-x86_64": entry(WINDOWS),
-      "linux-x86_64": entry(LINUX),
     },
   });
 });
