@@ -3,6 +3,7 @@
 
 use crate::activity::{Activity, InProgress, Work};
 use crate::device_key::DeviceKey;
+use crate::log_events;
 use crate::messages;
 use crate::redact;
 use futures_util::{SinkExt, StreamExt};
@@ -294,9 +295,9 @@ pub async fn run(
 ) {
     let mut retry = settings.first_retry;
     loop {
-        let was_online = connect_once(&url, &key, &settings, &status, &events, &mut outgoing)
-            .await
-            .unwrap_or(false);
+        let end = connect_once(&url, &key, &settings, &status, &events, &mut outgoing).await;
+        log_events::connection_ended(&end);
+        let was_online = end.unwrap_or(false);
         status.send_replace(ConnectionStatus::Offline);
         if was_online {
             retry = settings.first_retry;

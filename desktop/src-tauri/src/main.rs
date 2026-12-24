@@ -8,6 +8,7 @@ mod tray;
 mod updater;
 
 use backyard_core::activity::{Activity, InProgress, Work};
+use backyard_core::app_log;
 use backyard_core::cache::{self, CacheGroup, CacheSizes, Cleared, DockerCaches, WorkspaceLeases};
 use backyard_core::claude::{AcceptedProposals, AskOutcome, Claude, PreviewOutcome};
 use backyard_core::connection::{
@@ -26,11 +27,13 @@ use backyard_core::images::{
 use backyard_core::install::InstallFlow;
 use backyard_core::linking::Linker;
 use backyard_core::links::{LinkedInstallation, LinksFile};
+use backyard_core::log_events;
 use backyard_core::pull_request::{
     Endpoints, PullRequestAccess, PullRequestAnswer, PullRequests, SignInEnd,
 };
 use backyard_core::runner_version::{RunnerVersions, LATEST_RELEASE_URL};
 use backyard_core::settings::{Settings, SettingsFile};
+use backyard_core::system;
 use backyard_core::updates::{self, OffReason, RecordFile, Request, UpdateView, Updates};
 use backyard_core::worker_client::{WorkerClient, DEFAULT_WORKER_URL};
 use backyard_core::workflow::{RepositoryCheck, Starter};
@@ -235,7 +238,7 @@ fn announce_guide(app: &AppHandle) {
         Ok(snapshot) => {
             let _ = app.emit("guide-changed", snapshot);
         }
-        Err(error) => eprintln!("could not update the setup guide: {error}"),
+        Err(error) => app_log::error(format_args!("could not update the setup guide: {error}")),
     }
 }
 
@@ -439,8 +442,27 @@ async fn sign_out_of_pull_requests(state: State<'_, AppState>) -> Result<bool, S
 /// The engines found on this machine, the chosen one, and whether it answers.
 #[tauri::command]
 async fn engine_status(state: State<'_, AppState>) -> Result<EngineStatus, String> {
-    let choice = load_settings(&state)?.engine;
-    Ok(engine::status(choice, detect_engines()).await)
+    current_engine(&state).await
+}
+
+async fn current_engine(state: &AppState) -> Result<EngineStatus, String> {
+    let choice = load_settings(state)?.engine;
+    Ok(logged_status(choice).await)
+}
+
+async fn logged_status(choice: EngineChoice) -> EngineStatus {
+    let status = engine::status(choice, detect_engines()).await;
+    log_events::engine_status(&status);
+    status
+}
+
+/// Notes at the start which engine there is.
+fn log_engine(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = current_engine(&app.state::<AppState>()).await {
+            app_log::error(format_args!("could not check the engine: {error}"));
+        }
+    });
 }
 
 #[tauri::command]
@@ -457,7 +479,7 @@ async fn set_engine(
     }
     // Settings lists the images of the engine in use.
     let _ = app.emit("images-changed", ());
-    Ok(engine::status(choice, detect_engines()).await)
+    Ok(logged_status(choice).await)
 }
 
 /// Sets or clears (`None`) the default image of a linked repository.
@@ -601,6 +623,7 @@ async fn engine_socket(state: &AppState) -> Result<String, String> {
 fn handle_worker_events(app: AppHandle, mut events: mpsc::UnboundedReceiver<WorkerEvent>) {
     tauri::async_runtime::spawn(async move {
         while let Some(event) = events.recv().await {
+            log_events::worker_event(&event);
             app.state::<AppState>().guide.on_event(&event);
             announce_guide(&app);
             // Work counts from here on, not from when its task starts: the next event may be the
@@ -616,10 +639,10 @@ fn handle_worker_events(app: AppHandle, mut events: mpsc::UnboundedReceiver<Work
                     tauri::async_runtime::spawn(async move {
                         let _work = work;
                         if let Err(error) = prepare_image(&app, &approval).await {
-                            eprintln!(
+                            app_log::error(format_args!(
                                 "could not pull the image for run {}: {error}",
                                 approval.run_id
-                            );
+                            ));
                         }
                     });
                 }
@@ -672,7 +695,9 @@ fn record_pulled_image(app: &AppHandle, engine: Result<EngineId, String>, image:
             .map_err(|e| e.to_string())
     });
     if let Err(error) = recorded {
-        eprintln!("could not record the pulled image {image}: {error}");
+        app_log::error(format_args!(
+            "could not record the pulled image {image}: {error}"
+        ));
     }
     let _ = app.emit("images-changed", ());
 }
@@ -689,6 +714,7 @@ async fn run_job(app: &AppHandle, job: JobAssignment, work: InProgress) {
                     .get(&job.repository)
                     .map(String::as_str),
             );
+            log_events::job_starts(job.run_id, job.job_id, &image);
             let runner_version = state
                 .runner_versions
                 .latest()
@@ -717,10 +743,7 @@ async fn run_job(app: &AppHandle, job: JobAssignment, work: InProgress) {
             detail: error,
         },
     };
-    eprintln!(
-        "job {} of run {} ({}): {:?}, {}",
-        job.job_id, job.run_id, job.repository, report.outcome, report.detail
-    );
+    log_events::job_ended(job.run_id, job.job_id, report.outcome, &report.detail);
     state
         .guide
         .job_ended(job.run_id, job.job_id, report.outcome, &report.detail);
@@ -768,6 +791,14 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let handle = app.handle();
+            let data_dir = app.path().app_data_dir()?;
+            // First, so that the log also has why the app couldn't start.
+            app_log::start(&data_dir, &Platform::current().home);
+            app_log::info(format_args!(
+                "Backyard {} started on {}",
+                app.package_info().version,
+                system::name()
+            ));
             let key = Arc::new(device_key::load_or_create(
                 &keychain::Keychain::device_key()?,
             )?);
@@ -778,7 +809,6 @@ fn main() {
                 Endpoints::default(),
                 Arc::new(keychain::Keychain::pull_request_tokens()?),
             );
-            let data_dir = app.path().app_data_dir()?;
             let links = LinksFile::new(data_dir.join("links.json"));
             let settings = SettingsFile::new(data_dir.join("settings.json"));
 
@@ -844,6 +874,7 @@ fn main() {
                 connect_now,
             ));
             handle_worker_events(handle.clone(), events);
+            log_engine(handle.clone());
             let tray = Arc::new(tray::Tray::build(handle)?);
             report_status(handle.clone(), status, tray.clone());
             report_updates(handle.clone(), update_view, tray);
@@ -853,7 +884,9 @@ fn main() {
 
             #[cfg(any(windows, target_os = "linux"))]
             if let Err(error) = register_links(handle) {
-                eprintln!("could not register the backyard-ci:// scheme: {error}");
+                app_log::error(format_args!(
+                    "could not register the backyard-ci:// scheme: {error}"
+                ));
             }
             let deep_links = handle.clone();
             app.deep_link().on_open_url(move |event| {
@@ -931,6 +964,8 @@ fn main() {
                 if let Some(state) = app.try_state::<AppState>() {
                     state.claude.cancel();
                 }
+                app_log::info("Backyard ends");
+                app_log::flush();
             }
         });
 }
@@ -1018,6 +1053,7 @@ fn complete_links(app: &AppHandle, urls: Vec<Url>) {
                     let _ = app.emit("links-changed", links);
                 }
                 Err(error) => {
+                    app_log::warn(format_args!("could not link: {error}"));
                     let _ = app.emit("link-error", error.to_string());
                 }
             }
