@@ -67,9 +67,12 @@ function isResultDue({ state, endedAt }: HistoryJob, now: number): boolean {
   return isOpen && endedAt !== null && now - endedAt < RESULT_WAIT_MS;
 }
 
-/** Whether what the page says about the job changes by itself as time goes by. */
-export const changesWithTime = (job: HistoryJob, now: number): boolean =>
-  jobResult(job, now).group === "running";
+/** Whether time alone may have changed what the page says about the job since `then`. */
+export const isOutdated = (job: HistoryJob, then: number, now: number): boolean =>
+  jobResult(job, then).group === "running" || !isSameDay(then, now);
+
+const isSameDay = (a: number, b: number): boolean =>
+  new Date(a).toDateString() === new Date(b).toDateString();
 
 /** `action_required` → `Action required` */
 function readable(conclusion: string): string {
@@ -109,7 +112,7 @@ const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" })
 /** The time of day, with the date unless it is today. */
 export function startText(startedAt: number, now: number): string {
   const time = TIME.format(startedAt);
-  return DAY.format(startedAt) === DAY.format(now) ? time : `${DAY.format(startedAt)}, ${time}`;
+  return isSameDay(startedAt, now) ? time : `${DAY.format(startedAt)}, ${time}`;
 }
 
 export function countText(shown: number, all: number): string {
