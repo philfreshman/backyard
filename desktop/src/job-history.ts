@@ -32,7 +32,7 @@ export class JobHistoryPage {
   private readonly error = paragraph("", "error");
   private readonly kept = paragraph(LISTED, "hint");
   private readonly unreadable = paragraph(
-    "The earlier list couldn't be read, so a new one began. The old file is still in Backyard's data folder, as jobs.unreadable.json.",
+    "The earlier list couldn't be read, so a new one began, and the saved logs of its jobs were deleted. The old file is still in Backyard's data folder, as jobs.unreadable.json.",
     "hint",
   );
   private readonly repository = element("select", "");

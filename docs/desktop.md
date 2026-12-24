@@ -158,7 +158,8 @@ the window is closed. They are in `jobs.json` in the app's data folder.
 
 Jobs leave the list 90 days after they arrived, and the oldest ones earlier if there are more than 1000. If
 the file can't be read, the app starts a new list, says so on the page, and keeps the old file as
-`jobs.unreadable.json`.
+`jobs.unreadable.json`. The [saved logs](live-log.md#saved-logs) of the jobs in it are deleted, since no row leads to them
+any more. The page says that too.
 
 ### Runs that went to GitHub
 
