@@ -172,6 +172,18 @@ Expected: on the warm run, `setup-node` and `setup-python` report a cache hit ("
 and `npm install` is faster than on the cold run. The first job on a new image also pays for the
 image pull (about 1.3 GB for `act-24.04`). Pull it before you measure by running scenario A once.
 
+## J. Live log (#57)
+
+The tests use the runner's worker without GitHub, so check once that a real job looks the same:
+
+1. Run scenario A with a workflow that has a step which prints a line every second for half a minute, a step that
+   prints a secret of the repository, and a step that fails.
+2. Open **Runs** and choose **Log** while the first step runs.
+   - [ ] The steps have the names, order and states that GitHub shows, and lines appear within a few seconds.
+   - [ ] The secret shows as `***`.
+   - [ ] Scrolling up stops the log from moving, and **Follow the log** goes on.
+   - [ ] When the job is over, the page shows the step that failed, up to its last line.
+
 ## Clean up
 
 - Unlink the installation in the app, or remove `backyard-test` from the App's installation.
