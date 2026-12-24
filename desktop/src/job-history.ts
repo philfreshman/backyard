@@ -97,6 +97,7 @@ export class JobHistoryPage {
     this.isShown = isShown;
     clearInterval(this.timer);
     if (!isShown) {
+      this.toReveal = undefined;
       this.revealed?.setRevealed(false);
       return;
     }

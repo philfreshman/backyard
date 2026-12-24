@@ -422,6 +422,20 @@ describe("a job that was opened from its notification", () => {
     expect(document.activeElement?.textContent).toBe("Open");
   });
 
+  it("no longer takes the focus once the user has left the page without seeing it", async () => {
+    const page = await open(...jobs);
+    history.api.jobHistory.mockRejectedValueOnce("the shell is busy");
+    page.reveal(1);
+    page.setShown(true);
+    await settle();
+    page.setShown(false);
+
+    page.setShown(true);
+    await settle();
+
+    expect(focused()).toBeUndefined();
+  });
+
   it("may have left the list", async () => {
     const page = await open(...jobs);
 
