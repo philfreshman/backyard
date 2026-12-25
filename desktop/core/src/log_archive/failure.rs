@@ -36,7 +36,7 @@ impl Transcript {
         if let Some(step) = shown.map(|step| &self.steps[step]) {
             let label = failed.map_or("Step shown here", |_| "Failed step");
             text.push_str(&format!("{label}: {}\n", clean_name(step.shown_name())));
-            step.write_end(&mut text);
+            step.write_end(&mut text, self.is_complete);
         }
         if !self.is_complete {
             text.push_str("\nLines can be missing, because this log is incomplete.\n");
@@ -67,17 +67,20 @@ impl TranscriptStep {
         self.lines.iter().any(|line| is_error(&line.text))
     }
 
-    fn write_end(&self, text: &mut String) {
+    fn write_end(&self, text: &mut String, is_complete: bool) {
         let mut lines = String::new();
         self.write_plain_lines(&mut lines);
         // Before anything is cut off, because the filter can miss a piece of a secret.
         let lines = redact::without_secrets(&lines);
         let lines: Vec<_> = lines.trim_end().lines().collect();
         let end = last_lines(&lines);
-        let is_whole = self.first == 0 && end.len() == lines.len();
+        let has_all = self.first == 0 && end.len() == lines.len();
         let heading = match end.len() {
+            0 if self.first > 0 => "The lines of this step are missing.".into(),
             0 => "There are no lines of this step.".into(),
-            _ if is_whole => "All lines of this step:".into(),
+            _ if has_all && is_complete => "All lines of this step:".into(),
+            // The end of the text says that some can be missing.
+            _ if has_all => "The lines of this step:".into(),
             1 => "The last line of this step:".into(),
             count => format!("The last {count} lines of this step:"),
         };
@@ -250,7 +253,7 @@ mod tests {
                     Job: test (node 22)\n\
                     Failed step: unknown\n\
                     Step shown here: Test\n\n\
-                    All lines of this step:\n\n\
+                    The lines of this step:\n\n\
                     Error: no\n\n\
                     Lines can be missing, because this log is incomplete.\n"
                     .into(),
@@ -298,6 +301,11 @@ mod tests {
         let text = summary(&transcript(vec![nameless])).text;
         assert!(text
             .ends_with("Failed step: Step without a name\n\nThere are no lines of this step.\n"));
+
+        let mut dropped = step("Test", Failed, &[]);
+        dropped.first = 1200;
+        let text = summary(&transcript(vec![dropped])).text;
+        assert!(text.ends_with("\nThe lines of this step are missing.\n"));
 
         let text = summary(&transcript(vec![])).text;
         assert!(text.ends_with("Failed step: unknown\n"));
