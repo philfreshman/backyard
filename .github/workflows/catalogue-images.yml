@@ -13,8 +13,9 @@ on:
             - desktop/core/src/cache.rs
             - desktop/core/src/runner_version.rs
             - desktop/core/tests/catalogue_image.rs
-            - desktop/core/tests/real_runner/**
-            - desktop/core/tests/support/**
+            - desktop/core/tests/real_runner/job.mjs
+            - desktop/core/tests/support/real_engine.rs
+            - desktop/core/tests/support/real_runner.rs
             - .github/workflows/catalogue-images.yml
 
 permissions:
@@ -34,7 +35,9 @@ jobs:
                     - { processor: Intel, machine: ubuntu-24.04 }
                     - { processor: ARM, machine: ubuntu-24.04-arm }
         runs-on: ${{ matrix.machine }}
-        defaults: { run: { working-directory: desktop } }
+        timeout-minutes: 15
+        # With `bash` named here, a step also fails when the first program of a pipe does.
+        defaults: { run: { working-directory: desktop, shell: bash } }
         steps:
             - uses: actions/checkout@v7
               with: { persist-credentials: false }
