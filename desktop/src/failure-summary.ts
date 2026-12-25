@@ -16,7 +16,7 @@ export interface SummarizedPage {
 const LABEL = "Summary of the failure";
 const STEP_UNKNOWN = "This job failed, but its log doesn't say in which step";
 const EXPLANATION =
-    "The button copies exactly this text. *** and [hidden] stand for secrets that GitHub's runner and Backyard took out. Please read it before you share it: a secret that nobody recognized can still be in it.";
+    "The button copies exactly this text. GitHub's runner writes *** for a secret, and Backyard writes [hidden] for what is or looks like one. Please read it before you share it: a secret that nobody recognized can still be in it.";
 
 /** Says first what went wrong in a job that failed, as text to give to somebody else. */
 export class FailureSummaryCard {
