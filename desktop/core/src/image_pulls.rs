@@ -2,15 +2,19 @@
 //! one, and which images on an engine are the app's own because of them.
 //!
 //! An image becomes the app's own only here, once its download is complete, and a download only
-//! starts for an image that isn't there. In doubt an image is the user's: if a download is cancelled
-//! or the app closes in the very moment it ends, the image can be there without being the app's.
+//! starts for an image that isn't there. It stays the app's only as long as the name stands for the
+//! very image that was downloaded. If a download is cancelled or the app closes in the very moment it
+//! ends, the image can be there without being the app's.
+//!
+//! The engine doesn't tell who else downloads the same image at the same time. If the user does, it
+//! still counts as the app's.
 
 use crate::app_log;
 use crate::engine::EngineId;
 use crate::image_catalogue::{self, Processor};
 use crate::image_download::{ImageDownload, OnProgress, PullProgress};
 use crate::images::{
-    ensure, with_default_tag, Ensured, ImageError, ImageStore, PulledImagesFile, Removal,
+    ensure, with_default_tag, Ensured, ImageError, ImageStore, PulledIds, PulledImagesFile, Removal,
 };
 use crate::json_file::JsonFileError;
 use serde::Serialize;
@@ -132,8 +136,8 @@ impl ImagePulls {
         }
     }
 
-    /// The images that the app downloaded on `engine`.
-    pub fn load_own(&self, engine: &EngineId) -> Result<BTreeSet<String>, JsonFileError> {
+    /// What the app noted about `engine`. See [`AppImages::own_images`] for what still holds.
+    fn load_own(&self, engine: &EngineId) -> Result<PulledIds, JsonFileError> {
         self.own.lock().unwrap().load(engine)
     }
 
@@ -181,6 +185,11 @@ impl ImagePulls {
             size,
             cancelled,
         }
+    }
+
+    /// The image is there now, whoever asked for it.
+    fn clear_failure(&self, image: &ImageOnEngine) {
+        self.pulls.lock().unwrap().failures.remove(image);
     }
 
     fn note_failure(&self, image: ImageOnEngine, error: String) {
@@ -271,25 +280,41 @@ impl<S: ImageStore> AppImages<'_, S> {
         }
     }
 
-    /// The app's own images that are still there. The others are forgotten: if the user downloads
-    /// one of them later, it is theirs.
+    /// The app's own images that are still there. The others are forgotten: one that is gone, and
+    /// one whose name stands for another image now, because the user built or downloaded it.
     pub async fn own_images(&self) -> Result<BTreeSet<String>, ImageError> {
         let Ok(engine) = &self.engine else {
             return Ok(BTreeSet::new());
         };
-        let as_error = |error: JsonFileError| ImageError::new(error.to_string());
-        let mut own = self.pulls.load_own(engine).map_err(as_error)?;
-        let mut gone = BTreeSet::new();
-        for reference in &own {
-            if !self.store.exists(reference).await? {
-                gone.insert(reference.clone());
+        let noted = self.pulls.load_own(engine);
+        let noted = noted.map_err(|error| ImageError::new(error.to_string()))?;
+        let (mut own, mut gone) = (BTreeSet::new(), BTreeSet::new());
+        for (reference, noted_id) in noted {
+            let is_own = match (self.store.id(&reference).await?, noted_id) {
+                (None, _) => false,
+                (Some(id), Some(noted_id)) => id == noted_id,
+                // An earlier version of the app noted only the name.
+                (Some(_), None) => true,
+            };
+            if is_own {
+                own.insert(reference);
+            } else {
+                gone.insert(reference);
             }
         }
-        if !gone.is_empty() {
-            self.pulls.forget(engine, &gone).map_err(as_error)?;
-            own.retain(|reference| !gone.contains(reference));
-        }
+        self.forget(&gone);
         Ok(own)
+    }
+
+    /// If this fails, the images are found to be gone again the next time.
+    fn forget(&self, references: &BTreeSet<String>) {
+        let Ok(engine) = &self.engine else { return };
+        if references.is_empty() {
+            return;
+        }
+        if let Err(error) = self.pulls.forget(engine, references) {
+            app_log::error(format_args!("could not forget images: {error}"));
+        }
     }
 
     fn image(&self, reference: &str) -> ImageOnEngine {
@@ -300,10 +325,10 @@ impl<S: ImageStore> AppImages<'_, S> {
     }
 
     /// If this fails, the image can still be used, and is left to the user.
-    fn note_as_own(&self, reference: &str) {
+    fn note_as_own(&self, reference: &str, id: &str) {
         let noted = self.engine.clone().and_then(|engine| {
             let own = self.pulls.own.lock().unwrap();
-            own.record(&engine, &with_default_tag(reference))
+            own.record(&engine, &with_default_tag(reference), id)
                 .map_err(|error| error.to_string())
         });
         if let Err(error) = noted {
@@ -315,11 +340,14 @@ impl<S: ImageStore> AppImages<'_, S> {
 }
 
 impl<S: ImageStore> ImageStore for AppImages<'_, S> {
-    async fn exists(&self, reference: &str) -> Result<bool, ImageError> {
-        self.store.exists(reference).await
+    async fn id(&self, reference: &str) -> Result<Option<String>, ImageError> {
+        self.store.id(reference).await
     }
 
     async fn pull(&self, reference: &str, on_progress: &OnProgress<'_>) -> Result<(), ImageError> {
+        // It is only pulled if it isn't there. An old note must not outlive a pull that fails, or it
+        // would cover the image that the user gets instead.
+        self.forget(&BTreeSet::from([with_default_tag(reference)]));
         let size =
             image_catalogue::find(reference).map_or(0, |image| image.download_size(self.processor));
         let running = self
@@ -337,12 +365,13 @@ impl<S: ImageStore> ImageStore for AppImages<'_, S> {
             () = running.cancelled.notified() => return Err(ImageError::Cancelled),
         }
         // An engine that stops halfway can end the download without an error.
-        if !self.store.exists(reference).await? {
+        let Some(id) = self.store.id(reference).await? else {
             return Err(ImageError::new(
                 "the download ended before the image was complete",
             ));
-        }
-        self.note_as_own(reference);
+        };
+        self.note_as_own(reference, &id);
+        self.pulls.clear_failure(&self.image(reference));
         Ok(())
     }
 
@@ -360,6 +389,10 @@ mod tests {
 
     const PYTHON: &str = "python:3";
 
+    /// The ID of an image that was downloaded, and of one that the user built.
+    const OF_REGISTRY: &str = "sha256:registry";
+    const OF_USER: &str = "sha256:user";
+
     /// How a download on the [`FakeEngine`] ends.
     #[derive(Clone, Copy, Default, PartialEq)]
     enum Outcome {
@@ -374,7 +407,8 @@ mod tests {
 
     #[derive(Default)]
     struct FakeEngine {
-        images: Mutex<BTreeSet<String>>,
+        /// The ID of each image.
+        images: Mutex<BTreeMap<String, String>>,
         outcome: Mutex<Outcome>,
         may_end: Notify,
         pulls: AtomicUsize,
@@ -392,8 +426,8 @@ mod tests {
     }
 
     impl ImageStore for Arc<FakeEngine> {
-        async fn exists(&self, reference: &str) -> Result<bool, ImageError> {
-            Ok(self.images.lock().unwrap().contains(reference))
+        async fn id(&self, reference: &str) -> Result<Option<String>, ImageError> {
+            Ok(self.images.lock().unwrap().get(reference).cloned())
         }
 
         async fn pull(
@@ -417,7 +451,8 @@ mod tests {
                 Outcome::NetworkFails => return Err(ImageError::new("no route to host")),
                 Outcome::EngineStops => {}
                 Outcome::Complete | Outcome::Waits => {
-                    self.images.lock().unwrap().insert(reference.into());
+                    let mut images = self.images.lock().unwrap();
+                    images.insert(reference.into(), OF_REGISTRY.into());
                 }
             }
             Ok(())
@@ -425,8 +460,8 @@ mod tests {
 
         async fn remove(&self, reference: &str) -> Result<Removal, ImageError> {
             Ok(match self.images.lock().unwrap().remove(reference) {
-                true => Removal::Removed { space_reclaimed: 1 },
-                false => Removal::Missing,
+                Some(_) => Removal::Removed { space_reclaimed: 1 },
+                None => Removal::Missing,
             })
         }
     }
@@ -462,10 +497,16 @@ mod tests {
         }
 
         fn has_images(self, references: &[&str]) -> Self {
-            let mut images = self.engine.images.lock().unwrap();
-            images.extend(references.iter().map(|name| name.to_string()));
-            drop(images);
+            for reference in references {
+                self.gets_by_hand(reference, OF_REGISTRY);
+            }
             self
+        }
+
+        /// The user downloads or builds an image in a terminal.
+        fn gets_by_hand(&self, reference: &str, id: &str) {
+            let mut images = self.engine.images.lock().unwrap();
+            images.insert(reference.into(), id.into());
         }
 
         fn downloads_end_with(&self, outcome: Outcome) {
@@ -522,11 +563,11 @@ mod tests {
 
         /// What "Prune unused" does. Returns what is left on the engine.
         async fn prune(&self) -> Vec<String> {
-            let own = self.pulls.load_own(&engine_id()).unwrap();
+            let own = self.images(PulledFor::User).own_images().await.unwrap();
             let (_, forgotten) = prune(&self.engine, &own).await;
             self.pulls.forget(&engine_id(), &forgotten).unwrap();
             let images = self.engine.images.lock().unwrap();
-            images.iter().cloned().collect()
+            images.keys().cloned().collect()
         }
     }
 
@@ -634,8 +675,7 @@ mod tests {
         let app = App::start();
         app.downloads_end_with(Outcome::Waits);
         let download = app.begins(PYTHON, PulledFor::User).await;
-        // The user runs `docker pull` in a terminal.
-        app.engine.images.lock().unwrap().insert(PYTHON.into());
+        app.gets_by_hand(PYTHON, OF_REGISTRY);
 
         app.pulls.cancel(app.running()[0].0);
         download.await.unwrap().unwrap();
@@ -751,6 +791,91 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_image_that_the_user_put_under_the_same_name_is_theirs() {
+        let app = App::start();
+        app.images(PulledFor::Job).download(PYTHON).await;
+
+        // Nobody looks at Settings in between.
+        app.gets_by_hand(PYTHON, OF_USER);
+
+        assert_eq!(app.prune().await, [PYTHON]);
+        assert_eq!(app.presence(PYTHON).await, Presence::Foreign);
+    }
+
+    #[tokio::test]
+    async fn a_download_that_fails_leaves_no_old_note() {
+        let app = App::start();
+        app.images(PulledFor::Job).download(PYTHON).await;
+        app.engine.images.lock().unwrap().clear();
+        app.downloads_end_with(Outcome::NetworkFails);
+        app.images(PulledFor::Job).download(PYTHON).await;
+
+        app.gets_by_hand(PYTHON, OF_REGISTRY);
+
+        assert_eq!(app.presence(PYTHON).await, Presence::Foreign);
+        assert_eq!(app.prune().await, [PYTHON]);
+    }
+
+    #[tokio::test]
+    async fn an_image_that_an_earlier_version_noted_is_still_the_apps() {
+        let app = App::start().has_images(&[PYTHON]);
+        let file = app.folder.path().join("images.json");
+        std::fs::write(file, r#"{"engines":{"orbstack":["python:3"]}}"#).unwrap();
+
+        assert_eq!(app.presence(PYTHON).await, Presence::Own);
+    }
+
+    #[tokio::test]
+    async fn lists_the_images_although_nobody_knows_whose_they_are() {
+        let app = App::start().has_images(&[PYTHON]);
+        std::fs::write(app.folder.path().join("images.json"), "not JSON").unwrap();
+
+        assert_eq!(app.presence(PYTHON).await, Presence::Foreign);
+        assert_eq!(app.presence("ruby:4").await, Presence::Missing);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn does_not_wait_for_ever_for_an_engine_that_is_silent() {
+        struct Silent;
+        impl ImageStore for Silent {
+            async fn id(&self, _: &str) -> Result<Option<String>, ImageError> {
+                std::future::pending().await
+            }
+            async fn pull(&self, _: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {
+                unreachable!()
+            }
+            async fn remove(&self, _: &str) -> Result<Removal, ImageError> {
+                unreachable!()
+            }
+        }
+        let app = App::start();
+        let images = AppImages {
+            store: Silent,
+            pulls: &app.pulls,
+            engine: Ok(engine_id()),
+            processor: Processor::Arm,
+            pulled_for: PulledFor::User,
+        };
+
+        let error = view(&images, Processor::Arm).await.unwrap_err();
+
+        assert_eq!(error.to_string(), "no answer within 30 s");
+    }
+
+    #[tokio::test]
+    async fn an_old_failure_is_over_once_a_job_got_the_image() {
+        let app = App::start();
+        app.downloads_end_with(Outcome::NetworkFails);
+        app.images(PulledFor::User).download(PYTHON).await;
+
+        app.downloads_end_with(Outcome::Complete);
+        let job = app.images(PulledFor::Job);
+        ensure(&job, PYTHON, &|_| {}).await.unwrap();
+
+        assert!(app.failures().is_empty());
+    }
+
+    #[tokio::test]
     async fn leaves_an_image_to_the_user_if_the_engine_does_not_say_who_it_is() {
         let app = App::start();
         let images = AppImages {
@@ -820,19 +945,37 @@ mod tests {
     /// The engine needs a moment to give up a download after the request is gone.
     const TIME_TO_STOP: std::time::Duration = std::time::Duration::from_secs(5);
 
-    /// Waits until bytes of a download arrive, and returns its id.
-    async fn arriving(pulls: &ImagePulls, pulled_for: PulledFor) -> u64 {
-        loop {
-            let view = pulls.view();
-            let is_wanted = |pull: &&RunningPull| {
-                pull.pulled_for == pulled_for
-                    && pull.progress != ImageDownload::of(PullProgress::START, 0)
-            };
-            if let Some(pull) = view.running.iter().find(is_wanted) {
-                return pull.id;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    /// Long enough for the engine to work on both downloads of an image.
+    const TIME_TO_MEET: std::time::Duration = std::time::Duration::from_millis(300);
+    const TIME_BETWEEN_LOOKS: std::time::Duration = std::time::Duration::from_millis(5);
+
+    /// Waits until the running downloads are as wanted.
+    async fn until(pulls: &ImagePulls, is_wanted: impl Fn(&[RunningPull]) -> bool) {
+        while !is_wanted(&pulls.view().running) {
+            tokio::time::sleep(TIME_BETWEEN_LOOKS).await;
         }
+    }
+
+    /// Cancels the user's `download` at the given moment. `false` if the download was faster.
+    async fn cancel_at(
+        moment: impl std::future::Future<Output = ()>,
+        pulls: &ImagePulls,
+        download: impl std::future::Future<Output = ()>,
+    ) -> bool {
+        let is_cancelled = std::sync::atomic::AtomicBool::new(false);
+        let cancel = async {
+            moment.await;
+            let running = pulls.view().running;
+            let mut of_user = running.iter().filter(|p| p.pulled_for == PulledFor::User);
+            pulls.cancel(of_user.next().unwrap().id);
+            is_cancelled.store(true, Ordering::SeqCst);
+            std::future::pending::<()>().await
+        };
+        tokio::select! {
+            () = download => {}
+            () = cancel => {}
+        }
+        is_cancelled.into_inner()
     }
 
     /// Cancels real downloads. Needs an engine and the internet, and an image of its own that no
@@ -859,20 +1002,27 @@ mod tests {
             pulled_for,
         };
         let (user, job) = (images(PulledFor::User), images(PulledFor::Job));
-        let cancel_once_it_arrives = || async {
-            pulls.cancel(arriving(&pulls, PulledFor::User).await);
-        };
-
-        tokio::join!(user.download(IMAGE), cancel_once_it_arrives());
+        let bytes_arrive = until(&pulls, |running| {
+            let mut progress = running.iter().map(|pull| &pull.progress);
+            progress
+                .any(|p| matches!(p, ImageDownload::Downloading { received, .. } if *received > 0))
+        });
+        if !cancel_at(bytes_arrive, &pulls, user.download(IMAGE)).await {
+            prune(&store, &user.own_images().await.unwrap()).await;
+            panic!("the engine still had the layers of {IMAGE}, so nothing could be cancelled");
+        }
         tokio::time::sleep(TIME_TO_STOP).await;
         assert!(!store.exists(IMAGE).await.unwrap(), "the engine went on");
         assert!(user.own_images().await.unwrap().is_empty());
 
         // A job needs the same image, and the user cancels again.
-        let (_, for_job, ()) = tokio::join!(
-            user.download(IMAGE),
+        let both_run = async {
+            until(&pulls, |running| running.len() == 2).await;
+            tokio::time::sleep(TIME_TO_MEET).await;
+        };
+        let (_, for_job) = tokio::join!(
+            cancel_at(both_run, &pulls, user.download(IMAGE)),
             crate::real_engine::image(&job, IMAGE),
-            cancel_once_it_arrives()
         );
         assert_eq!(for_job, Ensured::Pulled);
         assert_eq!(pulls.view().failures, []);

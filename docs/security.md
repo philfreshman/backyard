@@ -293,7 +293,7 @@ Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
 - In the app's data folder: `links.json` (linked installations and their repositories),
   `settings.json` (engine, default image per repository, whether updates install by themselves,
   which repositories send notifications, for how long logs stay),
-  `update.json` (the update that is being installed, or that failed), `images.json` (images the app downloaded,
+  `update.json` (the update that is being installed, or that failed), `images.json` (images the app downloaded, with their IDs,
   for you or for a job, and on which engine, so [it only ever prunes those](desktop.md#which-images-backyard-may-remove)) and `guide.json` (the [setup guide](setup-guide.md)'s repository,
   and whether a first job ran).
 - In the same folder, `jobs.json`: the [jobs that came to this machine](desktop.md#job-history) in the last 90

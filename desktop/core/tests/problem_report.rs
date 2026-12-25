@@ -120,8 +120,8 @@ impl Containers for TalkativeEngine {
 struct EveryImage;
 
 impl ImageStore for EveryImage {
-    async fn exists(&self, _reference: &str) -> Result<bool, ImageError> {
-        Ok(true)
+    async fn id(&self, _reference: &str) -> Result<Option<String>, ImageError> {
+        Ok(Some("sha256:any".into()))
     }
     async fn pull(&self, _: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {
         Ok(())

@@ -512,12 +512,10 @@ fn set_repository_image(
 #[tauri::command]
 async fn image_cache(state: State<'_, AppState>) -> Result<ImageCache, String> {
     let engine = engine_in_use(&state).await?;
-    let id = engine.id?;
-    let own = state.image_pulls.load_own(&id).map_err(|e| e.to_string())?;
-    DockerImages::new(engine.docker)
-        .cache(&own)
-        .await
-        .map_err(|e| e.to_string())
+    engine.id.clone()?;
+    let images = engine.images(&state, PulledFor::User);
+    let own = images.own_images().await.map_err(|e| e.to_string())?;
+    images.store.cache(&own).await.map_err(|e| e.to_string())
 }
 
 /// The images that the app offers, and which of them are there.
@@ -563,9 +561,10 @@ fn cancel_image_download(state: State<'_, AppState>, id: u64) {
 async fn prune_images(state: State<'_, AppState>) -> Result<Pruned, String> {
     let _work = state.activity.begin(Work::Request);
     let engine = engine_in_use(&state).await?;
-    let id = engine.id?;
-    let own = state.image_pulls.load_own(&id).map_err(|e| e.to_string())?;
-    let (pruned, forgotten) = images::prune(&DockerImages::new(engine.docker), &own).await;
+    let id = engine.id.clone()?;
+    let images = engine.images(&state, PulledFor::User);
+    let own = images.own_images().await.map_err(|e| e.to_string())?;
+    let (pruned, forgotten) = images::prune(&images.store, &own).await;
     state
         .image_pulls
         .forget(&id, &forgotten)

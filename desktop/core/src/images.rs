@@ -83,7 +83,14 @@ impl From<bollard::errors::Error> for ImageError {
 
 /// The engine operations image handling needs.
 pub trait ImageStore: Send + Sync {
-    fn exists(&self, reference: &str) -> impl Future<Output = Result<bool, ImageError>> + Send;
+    /// The ID of the image behind `reference`, which changes with every version. `None` if there is none.
+    fn id(
+        &self,
+        reference: &str,
+    ) -> impl Future<Output = Result<Option<String>, ImageError>> + Send;
+    fn exists(&self, reference: &str) -> impl Future<Output = Result<bool, ImageError>> + Send {
+        async { Ok(self.id(reference).await?.is_some()) }
+    }
     fn pull(
         &self,
         reference: &str,
@@ -215,7 +222,15 @@ pub struct PulledImagesFile {
 struct PulledImages {
     #[serde(default)]
     engines: BTreeMap<EngineId, BTreeSet<String>>,
+    /// Which image each reference stood for. Kept apart, since earlier versions noted only the
+    /// references.
+    #[serde(default)]
+    ids: BTreeMap<EngineId, BTreeMap<String, String>>,
 }
+
+/// The references of the app's images, and the ID of each. `None` if an earlier version of the app
+/// noted the image.
+pub type PulledIds = BTreeMap<String, Option<String>>;
 
 impl PulledImagesFile {
     pub fn new(path: impl Into<PathBuf>) -> Self {
@@ -223,14 +238,29 @@ impl PulledImagesFile {
     }
 
     /// The images the app pulled on `engine`.
-    pub fn load(&self, engine: &EngineId) -> Result<BTreeSet<String>, JsonFileError> {
-        Ok(self.read()?.engines.remove(engine).unwrap_or_default())
+    pub fn load(&self, engine: &EngineId) -> Result<PulledIds, JsonFileError> {
+        let mut images = self.read()?;
+        let mut ids = images.ids.remove(engine).unwrap_or_default();
+        let references = images.engines.remove(engine).unwrap_or_default();
+        let with_id = references.into_iter().map(|reference| {
+            let id = ids.remove(&reference);
+            (reference, id)
+        });
+        Ok(with_id.collect())
     }
 
-    pub fn record(&self, engine: &EngineId, reference: &str) -> Result<(), JsonFileError> {
+    pub fn record(
+        &self,
+        engine: &EngineId,
+        reference: &str,
+        id: &str,
+    ) -> Result<(), JsonFileError> {
         let mut images = self.read()?;
         let pulled = images.engines.entry(engine.clone()).or_default();
-        if pulled.insert(reference.to_string()) {
+        let is_new = pulled.insert(reference.to_string());
+        let ids = images.ids.entry(engine.clone()).or_default();
+        let old_id = ids.insert(reference.to_string(), id.to_string());
+        if is_new || old_id.as_deref() != Some(id) {
             json_file::write(&self.path, &images)?;
         }
         Ok(())
@@ -242,11 +272,18 @@ impl PulledImagesFile {
         references: &BTreeSet<String>,
     ) -> Result<(), JsonFileError> {
         let mut images = self.read()?;
-        if let Some(pulled) = images.engines.get_mut(engine) {
-            pulled.retain(|reference| !references.contains(reference));
-            json_file::write(&self.path, &images)?;
+        let Some(pulled) = images.engines.get_mut(engine) else {
+            return Ok(());
+        };
+        let count = pulled.len();
+        pulled.retain(|reference| !references.contains(reference));
+        if pulled.len() == count {
+            return Ok(());
         }
-        Ok(())
+        if let Some(ids) = images.ids.get_mut(engine) {
+            ids.retain(|reference, _| !references.contains(reference));
+        }
+        json_file::write(&self.path, &images)
     }
 
     fn read(&self) -> Result<PulledImages, JsonFileError> {
@@ -294,7 +331,7 @@ impl DockerImages {
 }
 
 impl ImageStore for DockerImages {
-    async fn exists(&self, reference: &str) -> Result<bool, ImageError> {
+    async fn id(&self, reference: &str) -> Result<Option<String>, ImageError> {
         match self
             .docker
             .inspect_image(
@@ -303,10 +340,13 @@ impl ImageStore for DockerImages {
             )
             .await
         {
-            Ok(_) => Ok(true),
+            Ok(image) => image
+                .id
+                .map(Some)
+                .ok_or_else(|| ImageError::new("the engine doesn't say which image it has")),
             Err(bollard::errors::Error::DockerResponseServerError {
                 status_code: 404, ..
-            }) => Ok(false),
+            }) => Ok(None),
             Err(error) => Err(error.into()),
         }
     }
@@ -426,8 +466,9 @@ mod tests {
     }
 
     impl ImageStore for FakeStore {
-        async fn exists(&self, reference: &str) -> Result<bool, ImageError> {
-            Ok(self.cached.lock().unwrap().contains(reference))
+        async fn id(&self, reference: &str) -> Result<Option<String>, ImageError> {
+            let cached = self.cached.lock().unwrap();
+            Ok(cached.get(reference).map(|name| format!("sha256:{name}")))
         }
 
         async fn pull(&self, reference: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {
@@ -461,6 +502,13 @@ mod tests {
 
     fn references(references: &[&str]) -> BTreeSet<String> {
         references.iter().map(|r| r.to_string()).collect()
+    }
+
+    fn with_ids(images: &[(&str, &str)]) -> PulledIds {
+        let images = images.iter();
+        images
+            .map(|(reference, id)| (reference.to_string(), Some(id.to_string())))
+            .collect()
     }
 
     #[tokio::test]
@@ -516,11 +564,28 @@ mod tests {
         let engine = EngineId("orbstack".into());
         assert!(file.load(&engine).unwrap().is_empty());
 
-        file.record(&engine, "node:22").unwrap();
-        file.record(&engine, "ruby:3").unwrap();
+        file.record(&engine, "node:22", "sha256:a").unwrap();
+        file.record(&engine, "ruby:3", "sha256:b").unwrap();
+        file.record(&engine, "ruby:3", "sha256:c").unwrap();
         file.forget(&engine, &references(&["node:22"])).unwrap();
 
-        assert_eq!(file.load(&engine).unwrap(), references(&["ruby:3"]));
+        let expected = with_ids(&[("ruby:3", "sha256:c")]);
+        assert_eq!(file.load(&engine).unwrap(), expected);
+    }
+
+    #[test]
+    fn still_knows_the_images_that_an_earlier_version_noted() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("images.json");
+        std::fs::write(&path, r#"{"engines":{"orbstack":["node:22"]}}"#).unwrap();
+        let file = PulledImagesFile::new(path);
+        let engine = EngineId("orbstack".into());
+
+        file.record(&engine, "ruby:3", "sha256:b").unwrap();
+
+        let mut expected = with_ids(&[("ruby:3", "sha256:b")]);
+        expected.insert("node:22".into(), None);
+        assert_eq!(file.load(&engine).unwrap(), expected);
     }
 
     #[tokio::test]
@@ -528,22 +593,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = PulledImagesFile::new(dir.path().join("images.json"));
         let (first, second) = (EngineId("orbstack".into()), EngineId("docker".into()));
-        file.record(&first, "node:22").unwrap();
-        file.record(&second, "ruby:3").unwrap();
+        file.record(&first, "node:22", "sha256:a").unwrap();
+        file.record(&second, "ruby:3", "sha256:b").unwrap();
         // The user pulled node:22 on the second engine.
         let store = FakeStore {
             cached: Mutex::new(HashSet::from(["node:22".into(), "ruby:3".into()])),
             ..Default::default()
         };
 
-        let (_, forgotten) = prune(&store, &file.load(&second).unwrap()).await;
+        let own = file.load(&second).unwrap().into_keys().collect();
+        let (_, forgotten) = prune(&store, &own).await;
         file.forget(&second, &forgotten).unwrap();
 
         assert_eq!(
             *store.cached.lock().unwrap(),
             HashSet::from(["node:22".to_string()])
         );
-        assert_eq!(file.load(&first).unwrap(), references(&["node:22"]));
+        let expected = with_ids(&[("node:22", "sha256:a")]);
+        assert_eq!(file.load(&first).unwrap(), expected);
         assert!(file.load(&second).unwrap().is_empty());
     }
 
@@ -556,9 +623,10 @@ mod tests {
         let engine = EngineId("orbstack".into());
 
         assert!(file.load(&engine).unwrap().is_empty());
-        file.record(&engine, "ruby:3").unwrap();
+        file.record(&engine, "ruby:3", "sha256:b").unwrap();
 
-        assert_eq!(file.load(&engine).unwrap(), references(&["ruby:3"]));
+        let expected = with_ids(&[("ruby:3", "sha256:b")]);
+        assert_eq!(file.load(&engine).unwrap(), expected);
     }
 
     #[tokio::test]

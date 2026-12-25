@@ -993,8 +993,8 @@ mod tests {
     }
 
     impl ImageStore for FakeImages {
-        async fn exists(&self, _reference: &str) -> Result<bool, crate::images::ImageError> {
-            Ok(false)
+        async fn id(&self, _reference: &str) -> Result<Option<String>, crate::images::ImageError> {
+            Ok(None)
         }
         async fn pull(
             &self,

@@ -328,8 +328,8 @@ mod tests {
     }
 
     impl ImageStore for FakeStore {
-        async fn exists(&self, _reference: &str) -> Result<bool, ImageError> {
-            Ok(*self.cached.lock().unwrap())
+        async fn id(&self, _reference: &str) -> Result<Option<String>, ImageError> {
+            Ok(self.cached.lock().unwrap().then(|| "sha256:default".into()))
         }
 
         async fn pull(
@@ -484,8 +484,8 @@ mod tests {
         let gate = std::sync::Arc::new(tokio::sync::Notify::new());
         struct Slow(std::sync::Arc<tokio::sync::Notify>);
         impl ImageStore for Slow {
-            async fn exists(&self, _: &str) -> Result<bool, ImageError> {
-                Ok(false)
+            async fn id(&self, _: &str) -> Result<Option<String>, ImageError> {
+                Ok(None)
             }
             async fn pull(&self, _: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {
                 self.0.notified().await;

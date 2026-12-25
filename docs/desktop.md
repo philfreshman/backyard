@@ -107,7 +107,7 @@ name as well.
   layers that were finished. A download for a job or the setup guide is shown, but can't be cancelled here.
   A job asks for its image itself, so it gets it even if you cancel your own download of the same image.
 - **If a download fails**, because the engine stopped, the network is gone or the disk is full, the image says
-  why until you try again. Neither that nor quitting the app starts it again by itself.
+  why until you try again or the image is there. Neither that nor quitting the app starts it again by itself.
 - **Another engine** has its own images. A download goes on when you switch, but is only shown for the engine
   it runs on.
 
@@ -119,9 +119,18 @@ ARM. One that fails is replaced.
 The engine is usually shared with the user's own work, so the app remembers the images it downloaded
 (`images.json` in its data folder) and only ever removes those. An image becomes the app's own when its
 download is complete, and the app only downloads what isn't there. So an image that you already had stays
-yours, and the list says so. In doubt it is yours too: if the app is closed or a download is cancelled just as
-it ends, the image can be there without being noted. An image of the app's that has disappeared is forgotten the next
-time Settings looks, so if you download it yourself after that, it is yours.
+yours, and the list says so. If the app is closed or a download is cancelled just as it ends, the image can be
+there without being noted, and then counts as yours.
+
+The app also notes the ID of the image. If you build or download another version under the same name, it is yours
+from then on. An image of the app's that has disappeared is forgotten the next time Settings looks or a job needs it.
+
+The app can't tell two cases apart, and **Prune unused** then removes the image unless a container uses it:
+
+- you download an image in a terminal while the app is downloading the same one;
+- you remove an image of the app's and get exactly the same version again before the app has noticed.
+
+Images noted by a version of the app that didn't note the ID yet are only known by their name.
 
 It remembers them per engine and only touches those of the engine in use, because you may have pulled
 the same image on another one. A Docker engine is known by the ID it reports. Podman makes up a new ID
