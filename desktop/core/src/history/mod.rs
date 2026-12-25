@@ -8,7 +8,7 @@ mod record;
 mod tests;
 
 pub use github_run::GithubRun;
-pub use record::{JobRecord, JobState};
+pub use record::{JobRecord, JobState, FAILURE, STARTUP_FAILURE, TIMED_OUT};
 
 use crate::app_log;
 use crate::connection::{DeviceMessage, JobOutcome, WorkerEvent};

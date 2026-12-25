@@ -1,7 +1,7 @@
 //! Which results of jobs the user is told about, and with which words. The app shell only shows
 //! them.
 
-use crate::history::{JobHistory, JobRecord, JobState};
+use crate::history::{JobHistory, JobRecord, JobState, FAILURE, STARTUP_FAILURE, TIMED_OUT};
 use crate::settings::{NotifyWhen, Settings};
 
 /// A result that is older when it gets here sends no notification. After days without a
@@ -35,36 +35,16 @@ fn is_news(job: &JobRecord, now: u64) -> bool {
 fn is_wanted(job: &JobRecord, settings: &Settings) -> bool {
     match settings.notify_when(&job.repository) {
         NotifyWhen::Always => true,
-        NotifyWhen::Failures => has_failed(&job.state),
+        NotifyWhen::Failures => job.has_failed(),
         NotifyWhen::Never => false,
     }
 }
 
-const FAILURE: &str = "failure";
-const STARTUP_FAILURE: &str = "startup_failure";
-const TIMED_OUT: &str = "timed_out";
-
-/// What the page with the runs calls failed too (desktop/src/job-history-texts.ts). A job that was
-/// cancelled or moved to GitHub hasn't failed.
-fn has_failed(state: &JobState) -> bool {
-    let JobState::Finished {
-        conclusion: Some(conclusion),
-    } = state
-    else {
-        return false;
-    };
-    [FAILURE, STARTUP_FAILURE, TIMED_OUT].contains(&conclusion.as_str())
-}
-
 fn notification(job: &JobRecord) -> Option<JobNotification> {
     let ending = ending(job)?;
-    let name = job
-        .name
-        .clone()
-        .unwrap_or_else(|| format!("Job {}", job.job_id));
     Some(JobNotification {
         job_id: job.job_id,
-        title: format!("{name} {ending}"),
+        title: format!("{} {ending}", job.shown_name()),
         body: job.repository.clone(),
     })
 }
