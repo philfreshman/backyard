@@ -1,0 +1,80 @@
+name: Catalogue images
+
+# Runs a job of the app in every image that Settings offers, on Intel and on ARM. Start it by hand
+# before a release (docs/releasing-app.md): an image can change behind its name.
+
+on:
+    workflow_dispatch:
+    pull_request:
+        paths:
+            - desktop/core/src/image_catalogue.rs
+            - desktop/core/src/executor.rs
+            - desktop/core/tests/catalogue_image.rs
+            - desktop/core/tests/real_runner/job.mjs
+            - .github/workflows/catalogue-images.yml
+
+permissions:
+    contents: read
+
+concurrency:
+    group: catalogue-images-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    # Once for each processor, instead of twenty times.
+    build:
+        name: build (${{ matrix.processor }})
+        strategy:
+            matrix:
+                include:
+                    - { processor: Intel, machine: ubuntu-24.04 }
+                    - { processor: ARM, machine: ubuntu-24.04-arm }
+        runs-on: ${{ matrix.machine }}
+        defaults: { run: { working-directory: desktop } }
+        steps:
+            - uses: actions/checkout@v7
+              with: { persist-credentials: false }
+            - uses: Swatinem/rust-cache@v2
+              with: { workspaces: desktop }
+            - name: Build the test
+              run: |
+                  cargo test -p backyard-core --test catalogue_image --no-run --message-format=json |
+                    jq -r 'select(.target.name == "catalogue_image") | .executable // empty' |
+                    xargs -I {} cp {} "$RUNNER_TEMP/catalogue-image-test"
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: test-${{ matrix.processor }}
+                  path: ${{ runner.temp }}/catalogue-image-test
+                  if-no-files-found: error
+                  retention-days: 1
+
+    job:
+        name: ${{ matrix.image }} (${{ matrix.processor }})
+        needs: build
+        strategy:
+            fail-fast: false
+            matrix:
+                processor: [Intel, ARM]
+                # The same as CATALOGUE in desktop/core/src/image_catalogue.rs. A test compares them.
+                image:
+                    - ghcr.io/catthehacker/ubuntu:act-24.04
+                    - python:3
+                    - node:lts
+                    - golang:1
+                    - ruby:4
+                    - php:8-cli
+                    - maven:3-eclipse-temurin-25
+                    - rust:1
+                    - mcr.microsoft.com/dotnet/sdk:10.0
+                    - mcr.microsoft.com/playwright:v1.66.1-noble
+        runs-on: ${{ matrix.processor == 'ARM' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+        timeout-minutes: 15
+        steps:
+            - uses: actions/download-artifact@v8
+              with: { name: "test-${{ matrix.processor }}" }
+            - name: Run a job in the image
+              env: { BACKYARD_CI_CATALOGUE_IMAGE: "${{ matrix.image }}" }
+              run: |
+                  chmod +x catalogue-image-test
+                  ./catalogue-image-test --ignored --nocapture --exact runs_a_job_in_a_catalogue_image | tee result.txt
+                  grep -q '^test result: ok. 1 passed' result.txt
