@@ -86,6 +86,8 @@ pub enum GithubLogError {
     LogGone,
     #[error("This job isn't over yet. GitHub hands out its log once it is.")]
     NotFinished,
+    #[error("Backyard stopped this download, because another log was opened or the saved logs were deleted.")]
+    Stopped,
     #[error(transparent)]
     Download(DownloadError),
 }

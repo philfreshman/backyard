@@ -12,9 +12,11 @@ use crate::job_log::{EarlierLines, JobLogView, JobLogs, WantedLines};
 use crate::redact;
 use serde::Serialize;
 use std::collections::BTreeSet;
+use std::future::Future;
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use tokio::sync::watch;
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
@@ -48,16 +50,16 @@ pub struct LogArchive {
 
 #[derive(Default)]
 struct FromGithub {
-    /// The number of the last request.
-    requests: u64,
+    /// The number of the last request. Downloads watch it, to stop once they are outdated.
+    requests: watch::Sender<u64>,
     opened: Option<(GithubLog, Arc<Transcript>)>,
 }
 
 impl FromGithub {
     /// Whatever was asked for before is outdated from now on.
     fn next_request(&mut self) -> u64 {
-        self.requests += 1;
-        self.requests
+        self.requests.send_modify(|request| *request += 1);
+        *self.requests.borrow()
     }
 
     /// Lets go of the log, and of one that is still on its way.
@@ -144,13 +146,31 @@ impl LogArchive {
         GithubLogRequest(lock(&self.from_github).next_request())
     }
 
+    /// Waits for `download`, but stops it as soon as its log would be dropped: each one that goes on
+    /// takes as much memory as a whole log.
+    pub async fn while_wanted<T>(
+        &self,
+        request: GithubLogRequest,
+        download: impl Future<Output = T>,
+    ) -> Option<T> {
+        let mut requests = lock(&self.from_github).requests.subscribe();
+        let outdated = async {
+            // It only fails without an archive, and then nobody wants the log either.
+            let _ = requests.wait_for(|newest| *newest != request.0).await;
+        };
+        tokio::select! {
+            result = download => Some(result),
+            () = outdated => None,
+        }
+    }
+
     /// From now on, the log can be shown like any other. It is never saved. A log that arrives
     /// after a newer one was asked for is dropped, or it would replace what the user reads. So is
     /// one that arrives after a deletion, or it would outlive that.
     pub fn show_from_github(&self, request: GithubLogRequest, mut log: GithubLog) {
         let transcript = Arc::new(without_known_secrets(std::mem::take(&mut log.log)));
         let mut from_github = lock(&self.from_github);
-        if GithubLogRequest(from_github.requests) == request {
+        if GithubLogRequest(*from_github.requests.borrow()) == request {
             from_github.opened = Some((log, transcript));
         }
     }

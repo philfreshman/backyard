@@ -803,3 +803,20 @@ fn a_log_from_github_that_arrives_after_the_deletion_is_dropped() {
     let view = app.archive.view(900, WantedLines::default());
     assert!(matches!(view, Err(LogError::NotKept)));
 }
+
+#[tokio::test]
+async fn a_download_from_github_stops_once_nobody_wants_its_log() {
+    let app = App::new();
+    let endless = std::future::pending::<()>;
+
+    let first = app.archive.begin_github_log();
+    let second = app.archive.begin_github_log();
+    assert_eq!(app.archive.while_wanted(first, endless()).await, None);
+    let download = async { "log" };
+    let log = app.archive.while_wanted(second, download).await;
+    assert_eq!(log, Some("log"));
+
+    let deletion = async { app.archive.delete_saved().unwrap() };
+    let (stopped, ()) = tokio::join!(app.archive.while_wanted(second, endless()), deletion);
+    assert_eq!(stopped, None);
+}

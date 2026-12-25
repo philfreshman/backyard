@@ -4,7 +4,7 @@
 use crate::{copy_text, load_settings, now_ms, save_window, AppState};
 use backyard_core::activity::Work;
 use backyard_core::executor::DockerContainers;
-use backyard_core::github_log::{self, RunAttempt, RunJobs};
+use backyard_core::github_log::{self, GithubLogError, RunAttempt, RunJobs};
 use backyard_core::job_log::{DockerLogs, EarlierLines, Followed, JobLogView, WantedLines};
 use backyard_core::log_archive::{
     FailureSummary, LogError, LogPart, Place, SavedSize, StepHits, MAX_TOTAL_BYTES,
@@ -113,15 +113,16 @@ pub async fn open_github_log(
 ) -> Result<(), String> {
     let _work = state.activity.begin(Work::Request);
     let request = state.logs.begin_github_log();
-    let log = github_log::fetch(
+    let download = github_log::fetch(
         &state.linker,
         &state.log_downloads,
         &repository,
         job_id,
         now_ms,
-    )
-    .await
-    .map_err(|error| error.to_string())?;
+    );
+    let log = state.logs.while_wanted(request, download).await;
+    let log = log.unwrap_or(Err(GithubLogError::Stopped));
+    let log = log.map_err(|error| error.to_string())?;
     // Looking for secrets in a long log takes a while, and the jobs need the threads that wait for
     // nothing.
     spawn_blocking(move || app.state::<AppState>().logs.show_from_github(request, log))

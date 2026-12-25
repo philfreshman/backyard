@@ -96,7 +96,8 @@ opens in the same page as a log of this machine, with the same search, copy, exp
 - **While a job runs**, GitHub doesn't hand out its log. **Refresh** looks again.
 - **The Backyard server has to be new enough.** With an older one, the page says that it is too old.
 - **The same limits apply** as for a log of this machine: 20,000 lines or 8 MB per step, and 24 MB per job. The app
-  doesn't download a log of more than 200 MB, and says so.
+  doesn't download a log of more than 200 MB, and says so. It downloads one log at a time: a new download stops the
+  one before.
 
 GitHub hands out the log as one text that doesn't say which step a line belongs to. It names the steps and when they
 ran, but only to the second. The app gives each line to the step whose time it is from. If a step ends and the
