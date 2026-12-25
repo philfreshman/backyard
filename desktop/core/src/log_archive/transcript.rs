@@ -58,7 +58,7 @@ impl Transcript {
     }
 
     /// The first step that failed, or else the last one that did something.
-    fn step_worth_looking_at(&self) -> Option<usize> {
+    pub(super) fn step_worth_looking_at(&self) -> Option<usize> {
         let steps = &self.steps;
         self.failed_step()
             .or_else(|| steps.iter().rposition(|step| step.started_at.is_some()))
@@ -105,6 +105,11 @@ impl Transcript {
 }
 
 impl TranscriptStep {
+    /// The name that the user sees.
+    pub(super) fn shown_name(&self) -> &str {
+        self.name.as_deref().unwrap_or("Step without a name")
+    }
+
     /// Where the line with this number is, or would be.
     fn index(&self, number: u64) -> usize {
         let index = usize::try_from(number.saturating_sub(self.first));

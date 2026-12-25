@@ -18,8 +18,7 @@ impl Transcript {
             if index > 0 {
                 text.push('\n');
             }
-            let name = step.name.as_deref().unwrap_or("Step without a name");
-            let name = without_controls(name);
+            let name = without_controls(step.shown_name());
             let state = state_text(step.state);
             text.push_str(&format!("==== {}. {name} ({state}) ====\n", index + 1));
             step.write_lines(&mut text);
@@ -43,6 +42,11 @@ impl TranscriptStep {
                 self.first
             ));
         }
+        self.write_plain_lines(text);
+    }
+
+    /// What the window shows of its lines.
+    pub(super) fn write_plain_lines(&self, text: &mut String) {
         for line in self.lines.iter().filter_map(|line| plain_text(&line.text)) {
             text.push_str(&line);
             text.push('\n');

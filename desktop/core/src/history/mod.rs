@@ -142,6 +142,12 @@ impl JobHistory {
         names.into_iter().collect()
     }
 
+    pub fn job(&self, job_id: u64) -> Option<JobRecord> {
+        let state = self.state.lock().unwrap();
+        let mut jobs = state.saved.jobs.iter();
+        jobs.find(|job| job.job_id == job_id).cloned()
+    }
+
     /// When each job ended, or arrived if nobody saw its end. Its log is as old as that.
     pub fn job_times(&self) -> HashMap<u64, u64> {
         let state = self.state.lock().unwrap();

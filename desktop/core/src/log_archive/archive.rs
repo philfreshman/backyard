@@ -1,11 +1,12 @@
 //! Every log the window can show: those of the running jobs, and the saved ones of jobs that are
 //! over. The window doesn't need to know which is which.
 
+use super::failure::FailureSummary;
 use super::saved::{SavedLogError, SavedLogs};
 use super::search::{Place, StepHits};
 use super::transcript::{LogPart, Transcript};
 use crate::app_log;
-use crate::history::JobHistory;
+use crate::history::{JobHistory, JobRecord};
 use crate::job_log::{EarlierLines, JobLogView, JobLogs, WantedLines};
 use crate::redact;
 use serde::Serialize;
@@ -93,6 +94,20 @@ impl LogArchive {
 
     pub fn first_error(&self, job_id: u64) -> Result<Option<Place>, LogError> {
         Ok(self.transcript(job_id)?.first_error())
+    }
+
+    /// What went wrong, or `None` if the job isn't known to have failed.
+    pub fn failure_summary(&self, job: &JobRecord) -> Result<Option<FailureSummary>, LogError> {
+        if job.has_result() && !job.has_failed() {
+            return Ok(None);
+        }
+        let log = self.transcript(job.job_id)?;
+        // GitHub says some seconds after the end how it went, or never. Until then the log counts.
+        if !job.has_failed() && log.failed_step().is_none() {
+            return Ok(None);
+        }
+        let summary = log.failure_summary(&job.repository, &job.shown_name());
+        Ok(Some(summary))
     }
 
     /// The whole log as plain text.
