@@ -167,7 +167,7 @@ fn job_of(path: &Path, extension: &str) -> Option<u64> {
 
 /// The runner hides the secrets of the workflow. It doesn't know those of the app, such as its own
 /// credential, which a step can read from the container.
-fn without_known_secrets(mut log: Transcript) -> Transcript {
+pub(super) fn without_known_secrets(mut log: Transcript) -> Transcript {
     for step in &mut log.steps {
         if let Some(name) = &mut step.name {
             *name = redact::lines_without_known_secrets(name);

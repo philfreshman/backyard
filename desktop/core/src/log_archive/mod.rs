@@ -8,7 +8,7 @@ mod search;
 mod text;
 mod transcript;
 
-pub use archive::{LogArchive, LogError, SavedSize};
+pub use archive::{GithubLogRequest, LogArchive, LogError, SavedSize};
 pub use failure::FailureSummary;
 pub use saved::{SavedFile, SavedLogError, SavedLogs, MAX_TOTAL_BYTES};
 pub use search::{Place, StepHits};

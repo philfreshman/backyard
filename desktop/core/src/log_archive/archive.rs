@@ -2,10 +2,11 @@
 //! over. The window doesn't need to know which is which.
 
 use super::failure::FailureSummary;
-use super::saved::{SavedLogError, SavedLogs};
+use super::saved::{without_known_secrets, SavedLogError, SavedLogs};
 use super::search::{Place, StepHits};
 use super::transcript::{LogPart, Transcript};
 use crate::app_log;
+use crate::github_log::GithubLog;
 use crate::history::{JobHistory, JobRecord};
 use crate::job_log::{EarlierLines, JobLogView, JobLogs, WantedLines};
 use crate::redact;
@@ -41,7 +42,20 @@ pub struct LogArchive {
     changing: Mutex<()>,
     /// The saved log that was read last, because the window asks for it piece by piece.
     opened: Mutex<Option<(u64, Arc<Transcript>)>>,
+    /// The log from GitHub that was asked for last. It is nowhere else, so it stays until the next.
+    from_github: Mutex<FromGithub>,
 }
+
+#[derive(Default)]
+struct FromGithub {
+    /// The number of the last request.
+    requests: u64,
+    opened: Option<(GithubLog, Arc<Transcript>)>,
+}
+
+/// Says which request for a log from GitHub is the newest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GithubLogRequest(u64);
 
 impl LogArchive {
     pub fn new(live: Arc<JobLogs>, folder: impl Into<PathBuf>) -> Self {
@@ -50,6 +64,7 @@ impl LogArchive {
             saved: SavedLogs::new(folder),
             changing: Mutex::default(),
             opened: Mutex::default(),
+            from_github: Mutex::default(),
         }
     }
 
@@ -110,6 +125,30 @@ impl LogArchive {
         Ok(Some(summary))
     }
 
+    /// Call it before a log is downloaded from GitHub, and [`Self::show_from_github`] after.
+    pub fn begin_github_log(&self) -> GithubLogRequest {
+        let mut from_github = lock(&self.from_github);
+        from_github.requests += 1;
+        GithubLogRequest(from_github.requests)
+    }
+
+    /// From now on, the log can be shown like any other. It is never saved. A log that arrives
+    /// after a newer one was asked for is dropped, or it would replace what the user reads.
+    pub fn show_from_github(&self, request: GithubLogRequest, mut log: GithubLog) {
+        let transcript = Arc::new(without_known_secrets(std::mem::take(&mut log.log)));
+        let mut from_github = lock(&self.from_github);
+        if GithubLogRequest(from_github.requests) == request {
+            from_github.opened = Some((log, transcript));
+        }
+    }
+
+    /// Like [`Self::failure_summary`], for the log from GitHub that is shown.
+    pub fn github_failure_summary(&self, job_id: u64) -> Option<FailureSummary> {
+        let (about, log) = lock(&self.from_github).opened.clone()?;
+        let is_wanted = about.job.job_id == job_id && about.job.has_failed();
+        is_wanted.then(|| log.failure_summary(&about.repository, &about.job.shown_name()))
+    }
+
     /// The whole log as plain text.
     pub fn text(&self, job_id: u64) -> Result<String, LogError> {
         let text = self.transcript(job_id)?.text();
@@ -132,6 +171,11 @@ impl LogArchive {
     }
 
     fn read(&self, job_id: u64) -> Result<Arc<Transcript>, LogError> {
+        if let Some((about, log)) = &lock(&self.from_github).opened {
+            if about.job.job_id == job_id {
+                return Ok(log.clone());
+            }
+        }
         let mut opened = lock(&self.opened);
         if let Some((_, log)) = opened.as_ref().filter(|(opened, _)| *opened == job_id) {
             return Ok(log.clone());
@@ -193,6 +237,7 @@ impl LogArchive {
         let _changing = lock(&self.changing);
         let mut opened = lock(&self.opened);
         *opened = None;
+        lock(&self.from_github).opened = None;
         for job_id in self.live.ended() {
             self.live.forget(job_id);
         }
