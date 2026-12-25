@@ -2,8 +2,9 @@
 //! last lines. The user gives it to others, so it goes through the strict filter for secrets, also
 //! where that hides harmless text.
 
-use super::plain::without_controls;
+use super::plain::{is_error, without_controls};
 use super::transcript::{Transcript, TranscriptStep};
+use crate::job_log::StepState;
 use crate::redact;
 use serde::Serialize;
 
@@ -43,15 +44,29 @@ impl Transcript {
         FailureSummary { step: failed, text }
     }
 
-    /// The step to show if none is known to have failed: the first one that marks an error, or else
-    /// the last one that did something.
+    /// The step to show if none is known to have failed. A step that passed isn't it, even if it marks
+    /// an error, because the job went on after that one.
     fn suspected_step(&self) -> Option<usize> {
-        let marked = self.first_error().map(|place| place.step);
-        marked.or_else(|| self.step_worth_looking_at())
+        let steps = &self.steps;
+        steps
+            .iter()
+            .position(|step| step.broke_off() && step.marks_error())
+            .or_else(|| steps.iter().rposition(TranscriptStep::broke_off))
+            .or_else(|| self.step_worth_looking_at())
     }
 }
 
 impl TranscriptStep {
+    /// Whether it began and nobody saw it pass or fail.
+    fn broke_off(&self) -> bool {
+        use StepState::{Cancelled, Running, Unknown};
+        matches!(self.state, Cancelled | Running | Unknown)
+    }
+
+    fn marks_error(&self) -> bool {
+        self.lines.iter().any(|line| is_error(&line.text))
+    }
+
     fn write_end(&self, text: &mut String) {
         let mut lines = String::new();
         self.write_plain_lines(&mut lines);
@@ -93,7 +108,7 @@ fn clean_name(name: &str) -> String {
 mod tests {
     use super::super::transcript::tests::{line, step, transcript};
     use super::*;
-    use crate::job_log::StepState::{Failed, Skipped, Succeeded, Unknown};
+    use crate::job_log::StepState::{Cancelled, Failed, Running, Skipped, Succeeded, Unknown};
 
     fn summary(log: &Transcript) -> FailureSummary {
         log.failure_summary("octo/repo", "test (node 22)")
@@ -244,12 +259,28 @@ mod tests {
     }
 
     #[test]
-    fn shows_the_last_step_if_nothing_marks_an_error() {
+    fn shows_the_step_that_broke_off_and_not_an_error_that_the_job_ignored() {
+        for state in [Unknown, Running, Cancelled] {
+            let log = transcript(vec![
+                step("Lint", Succeeded, &["##[error]ignored"]),
+                step("Test", state, &["testing"]),
+                step("Complete job", Succeeded, &["cleaned"]),
+            ]);
+
+            let FailureSummary { step, text } = summary(&log);
+
+            assert_eq!(step, None);
+            assert!(text.contains("Step shown here: Test\n"), "{text}");
+        }
+    }
+
+    #[test]
+    fn shows_the_last_step_that_did_something_if_all_passed() {
         let mut skipped = step("Later", Skipped, &[]);
         skipped.started_at = None;
         let log = transcript(vec![
             step("Build", Succeeded, &["built"]),
-            step("Test", Unknown, &["testing"]),
+            step("Test", Succeeded, &["testing"]),
             skipped,
         ]);
 

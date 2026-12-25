@@ -30,7 +30,8 @@ The page of a failed job begins with the step that failed and the end of what it
   it nowhere.
 - **If several steps failed**, it is the first one.
 - **If the log doesn't say which step failed**, for example because the app lost touch with the container, the text says
-  so. It then has the first step with a line that is marked as an error, or else the last step that did something.
+  so. It then has a step whose end nobody saw or that was cancelled: the first of them with a line that is marked as an
+  error, or else the last one. If all steps passed, it has the last step that did something.
 - **When it comes:** once the job is over and GitHub says that it failed, or before that if a step in the log failed. If
   GitHub then says that the job passed or was cancelled, the summary goes away.
 
