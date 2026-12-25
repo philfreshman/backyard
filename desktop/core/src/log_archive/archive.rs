@@ -53,6 +53,20 @@ struct FromGithub {
     opened: Option<(GithubLog, Arc<Transcript>)>,
 }
 
+impl FromGithub {
+    /// Whatever was asked for before is outdated from now on.
+    fn next_request(&mut self) -> u64 {
+        self.requests += 1;
+        self.requests
+    }
+
+    /// Lets go of the log, and of one that is still on its way.
+    fn forget(&mut self) {
+        self.opened = None;
+        self.next_request();
+    }
+}
+
 /// Says which request for a log from GitHub is the newest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GithubLogRequest(u64);
@@ -127,13 +141,12 @@ impl LogArchive {
 
     /// Call it before a log is downloaded from GitHub, and [`Self::show_from_github`] after.
     pub fn begin_github_log(&self) -> GithubLogRequest {
-        let mut from_github = lock(&self.from_github);
-        from_github.requests += 1;
-        GithubLogRequest(from_github.requests)
+        GithubLogRequest(lock(&self.from_github).next_request())
     }
 
     /// From now on, the log can be shown like any other. It is never saved. A log that arrives
-    /// after a newer one was asked for is dropped, or it would replace what the user reads.
+    /// after a newer one was asked for is dropped, or it would replace what the user reads. So is
+    /// one that arrives after a deletion, or it would outlive that.
     pub fn show_from_github(&self, request: GithubLogRequest, mut log: GithubLog) {
         let transcript = Arc::new(without_known_secrets(std::mem::take(&mut log.log)));
         let mut from_github = lock(&self.from_github);
@@ -237,7 +250,7 @@ impl LogArchive {
         let _changing = lock(&self.changing);
         let mut opened = lock(&self.opened);
         *opened = None;
-        lock(&self.from_github).opened = None;
+        lock(&self.from_github).forget();
         for job_id in self.live.ended() {
             self.live.forget(job_id);
         }

@@ -790,3 +790,16 @@ fn only_a_job_that_failed_on_github_has_a_summary() {
     assert_eq!(app.archive.github_failure_summary(900), None);
     assert_eq!(app.archive.github_failure_summary(901), None);
 }
+
+#[test]
+fn a_log_from_github_that_arrives_after_the_deletion_is_dropped() {
+    let app = App::new();
+    let request = app.archive.begin_github_log();
+
+    app.archive.delete_saved().unwrap();
+    app.archive
+        .show_from_github(request, github_log(900, "success", "done"));
+
+    let view = app.archive.view(900, WantedLines::default());
+    assert!(matches!(view, Err(LogError::NotKept)));
+}
