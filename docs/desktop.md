@@ -142,7 +142,7 @@ at them once.
 It remembers them per engine and only touches those of the engine in use, because you may have pulled
 the same image on another one. A Docker engine is known by the ID it reports. Podman makes up a new ID
 for every answer, so the app uses its socket and the folder it keeps images in. When an engine doesn't
-say who it is, the image is still used but not remembered. Images that an older version of the app
+say who it is, or before a download which images it has, the image is still used but not remembered. Images that an older version of the app
 noted without an engine are no longer listed or removed; delete those yourself if you don't need them.
 
 **Settings → Downloaded by Backyard** lists the app's own images with their sizes. The total counts layers shared
