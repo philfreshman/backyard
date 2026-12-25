@@ -1,4 +1,4 @@
-import { shortened } from "../text";
+import { detail, timestamp, withoutMissing } from "./optional-fields";
 
 /** `workflow_job` actions backyard-ci reacts to. */
 const HANDLED_ACTIONS = ["queued", "in_progress", "completed"] as const;
@@ -36,8 +36,6 @@ export interface WorkflowJobEvent {
 }
 
 const LABEL_PREFIX = "backyard-";
-/** Longer names are cut: they only inform the user, and must not make a message huge. */
-const MAX_DETAIL_LENGTH = 255;
 
 /** The runner label the `pick` endpoint hands out for a run, e.g. `backyard-42`. */
 const runnerLabelFor = (runId: number) => `${LABEL_PREFIX}${runId}`;
@@ -111,23 +109,6 @@ function timesOf(
         startedAt: hadRunner ? timestamp(job.started_at) : undefined,
         completedAt: timestamp(job.completed_at),
     });
-}
-
-/** These fields only inform the user, so an odd value is left out instead of refused. */
-const detail = (value: unknown): string | undefined =>
-    typeof value === "string" && value !== "" ? shortened(value, MAX_DETAIL_LENGTH) : undefined;
-
-/** The time in ms. A year such as 0001 means "none", and the app can't read a negative number. */
-function timestamp(value: unknown): number | undefined {
-    const ms = typeof value === "string" ? Date.parse(value) : Number.NaN;
-    return ms > 0 ? ms : undefined;
-}
-
-function withoutMissing<T extends object>(fields: {
-    [K in keyof T]: T[K] | undefined;
-}): Partial<T> {
-    const present = Object.entries(fields).filter(([, value]) => value !== undefined);
-    return Object.fromEntries(present) as Partial<T>;
 }
 
 const isHandledAction = (action: unknown): action is WorkflowJobAction =>
