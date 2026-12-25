@@ -30,8 +30,8 @@ export function mountCatalogue(root: HTMLElement, api: CatalogueApi): () => void
 
     const rows = new Map<string, Row>();
     const starting = new Set<string>();
-    /** Why a download couldn't even begin. */
-    const refused = new Map<string, string>();
+    /** Why a download couldn't even begin, and on which engine that was. */
+    const refused = new Map<string, { engine: string | null; error: string }>();
     let catalogue: ImageCatalogue | undefined;
     let pulls: ImagePulls = { running: [], failures: [] };
     let isCatalogueOld = true;
@@ -55,11 +55,12 @@ export function mountCatalogue(root: HTMLElement, api: CatalogueApi): () => void
             const running = pulls.running.filter(isThisOne);
             const pull = running.find((one) => one.pulledFor === "user") ?? running[0];
             const failure = pulls.failures.find(isThisOne)?.error;
+            const refusal = refused.get(image.reference);
             rowOf(image.reference).show({
                 image,
                 pull,
                 isStarting: starting.has(image.reference),
-                error: refused.get(image.reference) ?? failure,
+                error: refusal && isHere(refusal) ? refusal.error : failure,
             });
         }
     };
@@ -106,7 +107,10 @@ export function mountCatalogue(root: HTMLElement, api: CatalogueApi): () => void
         refused.delete(reference);
         show();
         api.downloadImage(reference)
-            .catch((error: unknown) => refused.set(reference, String(error)))
+            .catch((error: unknown) => {
+                const engine = catalogue?.engine ?? null;
+                refused.set(reference, { engine, error: String(error) });
+            })
             .finally(() => {
                 starting.delete(reference);
                 refreshAll();
@@ -157,14 +161,15 @@ class Row {
         this.bar.setAttribute("aria-label", `Download of ${image.title}`);
         this.bar.hidden = !pull;
         if (pull) showProgress(this.bar, pull.progress);
-        const failure = pull || isStarting || !error ? "" : `The download failed: ${error}`;
+        // An old failure says nothing about an image that is there by now.
+        const isOld = pull !== undefined || isStarting || !isMissing(image);
+        const failure = isOld || !error ? "" : `The download failed: ${error}`;
         if (this.error.textContent !== failure) this.error.textContent = failure;
         this.showButton(state);
     }
 
     private showButton({ image, pull, isStarting }: RowState): void {
-        const isMissing = image.presence === "missing" || image.presence === "unknown";
-        const isUseful = pull ? pull.pulledFor === "user" : isMissing;
+        const isUseful = pull ? pull.pulledFor === "user" : isMissing(image);
         if (!isUseful && document.activeElement === this.button) this.node.focus();
         this.button.hidden = !isUseful;
         this.button.textContent = pull ? "Cancel" : "Download";
@@ -181,6 +186,10 @@ class Row {
         };
     }
 }
+
+/** As far as anybody knows. */
+const isMissing = (image: CatalogueImage) =>
+    image.presence === "missing" || image.presence === "unknown";
 
 function stateName({ image, pull, isStarting }: RowState): string {
     return pull || isStarting ? "downloading" : image.presence;

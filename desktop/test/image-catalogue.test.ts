@@ -132,6 +132,21 @@ describe("the images that Backyard offers", () => {
         expect(row("python:3").error).toBe("");
     });
 
+    it("drops an old failure once the image is there", async () => {
+        await start();
+        api.pulls.failures = [
+            { engine: "orbstack", reference: "python:3", error: "no space left on device" },
+        ];
+        await start();
+        expect(row("python:3").error).toBe("The download failed: no space left on device");
+
+        // The user got it in a terminal.
+        api.setPresence("python:3", "foreign");
+        await start();
+
+        expect(row("python:3").error).toBe("");
+    });
+
     it("says so if a download can't even begin", async () => {
         await start();
         row("python:3").button.click();
@@ -140,6 +155,11 @@ describe("the images that Backyard offers", () => {
 
         expect(row("python:3").error).toBe("The download failed: no container engine found");
         expect(row("python:3").button.getAttribute("aria-disabled")).toBe("false");
+
+        // That says nothing about another engine.
+        api.catalogue.engine = "colima";
+        await start();
+        expect(row("python:3").error).toBe("");
     });
 
     it("shows downloads for jobs and the guide without a way to cancel them", async () => {
