@@ -2,6 +2,16 @@ import { signRs256Jwt } from "../jwt";
 import { importAppPrivateKey } from "./private-key";
 import { type ProjectFiles, readablePackageJson, tellingFiles } from "./project-files";
 import {
+    isFinished,
+    type JobLogAddress,
+    type JobPayload,
+    MAX_JOB_PAGES,
+    type NoLog,
+    type RunJobs,
+    toRunJob,
+    toSteps,
+} from "./run-jobs";
+import {
     type DirectoryEntry,
     planReads,
     WORKFLOW_FOLDER,
@@ -22,6 +32,10 @@ const RAW_CONTENT = "application/vnd.github.raw+json";
 /** GitHub's answer to a token request that names a repository the installation doesn't cover. */
 const NOT_COVERED = 422;
 const NOT_FOUND = 404;
+/** GitHub's answer for a log that it has deleted because of its age. */
+const GONE = 410;
+/** GitHub's answer when it names the address of a log. */
+const FOUND = 302;
 
 /** The fields of a workflow run `pick` decides on. */
 export interface WorkflowRun {
@@ -295,6 +309,75 @@ export class GitHubAppClient {
         return new TextDecoder("utf-8", { ignoreBOM: true }).decode(await response.arrayBuffer());
     }
 
+    /**
+     * The jobs of a run, or of its latest attempt if none is given. Nothing if the installation
+     * doesn't cover the repository, and `gone` if GitHub doesn't know the run or the attempt.
+     */
+    async listRunJobs(
+        installationId: number,
+        { repository, runId, attempt }: { repository: string; runId: number; attempt?: number },
+    ): Promise<RunJobs | "gone" | undefined> {
+        assertRepository(repository);
+        const access = await this.repositoryAccess(installationId, repository, { actions: "read" });
+        if (access === undefined) return undefined;
+        const ofAttempt = attempt === undefined ? "" : `/attempts/${attempt}`;
+        const path = `/repos/${repository}/actions/runs/${runId}${ofAttempt}/jobs`;
+        const jobs: JobPayload[] = [];
+        for (let page = 1; ; page++) {
+            const answer = await this.requestIfThere<{ total_count: number; jobs: JobPayload[] }>(
+                access.token,
+                `${path}?per_page=${PAGE_SIZE}&page=${page}`,
+            );
+            if (answer === undefined) return "gone";
+            jobs.push(...answer.jobs);
+            if (answer.jobs.length < PAGE_SIZE || page === MAX_JOB_PAGES) {
+                return { jobs: jobs.map(toRunJob), total: answer.total_count };
+            }
+        }
+    }
+
+    /**
+     * Where the log of a finished job can be downloaded without a login. Asks GitHub only for the
+     * address, never for the log. Nothing if the installation doesn't cover the repository.
+     */
+    async jobLogAddress(
+        installationId: number,
+        { repository, jobId }: { repository: string; jobId: number },
+    ): Promise<JobLogAddress | NoLog | undefined> {
+        assertRepository(repository);
+        const access = await this.repositoryAccess(installationId, repository, { actions: "read" });
+        if (access === undefined) return undefined;
+        const path = `/repos/${repository}/actions/jobs/${jobId}`;
+        const job = await this.requestIfThere<JobPayload>(access.token, path);
+        if (job === undefined) return "gone";
+        if (!isFinished(job)) return "not_finished";
+        // Last, because the address is only valid for a minute.
+        const address = await this.redirectOf(access.token, `${path}/logs`);
+        if (address === undefined) return "gone";
+        return { address, job: toRunJob(job), steps: toSteps(job) };
+    }
+
+    /** Where GitHub sends the reader of `path`, without going there. Nothing if it isn't there. */
+    private async redirectOf(token: string, path: string): Promise<string | undefined> {
+        const response = await this.send(token, "GET", path, { redirect: "manual" });
+        await response.body?.cancel();
+        if (response.status === NOT_FOUND || response.status === GONE) return undefined;
+        const address = response.headers.get("location");
+        if (response.status !== FOUND || !address) {
+            throw new GitHubApiError("GET", path, response.status);
+        }
+        return address;
+    }
+
+    private async requestIfThere<T>(token: string, path: string): Promise<T | undefined> {
+        try {
+            return await this.request<T>(token, "GET", path);
+        } catch (error) {
+            if (error instanceof GitHubApiError && error.status === NOT_FOUND) return undefined;
+            throw error;
+        }
+    }
+
     private runnerAdminToken(installationId: number, repository: string): Promise<string> {
         assertRepository(repository);
         return this.installationToken(installationId, repository, { administration: "write" });
@@ -344,10 +427,15 @@ export class GitHubAppClient {
         token: string,
         method: string,
         path: string,
-        { body, accept = "application/vnd.github+json" }: { body?: unknown; accept?: string } = {},
+        {
+            body,
+            accept = "application/vnd.github+json",
+            redirect = "follow",
+        }: { body?: unknown; accept?: string; redirect?: "follow" | "manual" } = {},
     ): Promise<Response> {
         return this.fetchFn(`${API_URL}${path}`, {
             method,
+            redirect,
             headers: {
                 accept,
                 authorization: `Bearer ${token}`,
