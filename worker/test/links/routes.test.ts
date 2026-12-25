@@ -2,9 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GitHubApiError } from "../../src/github/app-client";
 import { InstallerNotVerifiedError } from "../../src/github/oauth";
 import {
+    jobLogMessage,
     type LinkDependencies,
     linkMessage,
     repositoriesMessage,
+    runJobsMessage,
     unlinkMessage,
     workflowsMessage,
 } from "../../src/links/flow";
@@ -16,6 +18,9 @@ import { MemoryStorage } from "../support/memory-storage";
 const NOW = 1_800_000_000_000;
 /** The random value the desktop app put on the install URL. */
 const STATE = "app-generated-state_123";
+const RUN_JOB = { jobId: 7, name: "test", status: "completed", conclusion: "failure" };
+const ADDRESS = "https://logs.blob.core.windows.net/job-logs.txt?sig=correct-horse";
+const LOG = { address: ADDRESS, job: RUN_JOB, steps: [{ name: "Set up job" }] };
 let deps: LinkDependencies;
 let routes: ReturnType<typeof linkRoutes>;
 
@@ -31,6 +36,10 @@ beforeEach(() => {
             repository === "octo/one"
                 ? { defaultBranch: "trunk", files: [{ name: "ci.yml", text: "on: push" }] }
                 : undefined,
+        listRunJobs: async (_installationId, { repository }) =>
+            repository === "octo/one" ? { jobs: [RUN_JOB], total: 1 } : undefined,
+        jobLogAddress: async (_installationId, { repository }) =>
+            repository === "octo/one" ? LOG : undefined,
         now: () => NOW,
     };
     routes = linkRoutes(deps);
@@ -216,20 +225,21 @@ describe("POST /links/repositories", () => {
     });
 });
 
+type Device = Awaited<ReturnType<typeof createDevice>>;
+
+/** A device that installation 555 is linked to. */
+async function linkedDevice(): Promise<Device> {
+    const device = await createDevice();
+    const nonce = await nonceFromSetup();
+    await post(routes.confirm, {
+        nonce,
+        publicKey: device.publicKeyText,
+        signature: await device.sign(linkMessage(nonce)),
+    });
+    return device;
+}
+
 describe("POST /links/workflows", () => {
-    type Device = Awaited<ReturnType<typeof createDevice>>;
-
-    async function linkedDevice(): Promise<Device> {
-        const device = await createDevice();
-        const nonce = await nonceFromSetup();
-        await post(routes.confirm, {
-            nonce,
-            publicKey: device.publicKeyText,
-            signature: await device.sign(linkMessage(nonce)),
-        });
-        return device;
-    }
-
     const signedRequest = async (device: Device, repository = "octo/one", timestamp = NOW) => ({
         installationId: 555,
         repository,
@@ -340,5 +350,206 @@ describe("POST /links/workflows", () => {
         expect(await response.text()).toMatch(/GitHub/);
         expect(log).toHaveBeenCalledOnce();
         log.mockRestore();
+    });
+});
+
+const RUN = { repository: "octo/one", runId: 42, attempt: 2 };
+const JOB = { repository: "octo/one", jobId: 7 };
+
+describe.each([
+    {
+        path: "/links/run-jobs",
+        handler: () => routes.runJobs,
+        subject: RUN as { repository: string },
+        message: (repository: string, timestamp: number) =>
+            runJobsMessage(555, { ...RUN, repository }, timestamp),
+        answer: { state: "linked", jobs: [RUN_JOB], total: 1 },
+        otherSubject: { runId: 43 },
+        breakGitHub: (error: () => never) => {
+            deps.listRunJobs = async () => error();
+        },
+    },
+    {
+        path: "/links/job-log",
+        handler: () => routes.jobLog,
+        subject: JOB as { repository: string },
+        message: (repository: string, timestamp: number) =>
+            jobLogMessage(555, { ...JOB, repository }, timestamp),
+        answer: { state: "linked", ...LOG },
+        otherSubject: { jobId: 8 },
+        breakGitHub: (error: () => never) => {
+            deps.jobLogAddress = async () => error();
+        },
+    },
+])("POST $path", ({ handler, subject, message, answer, otherSubject, breakGitHub }) => {
+    const signedRequest = async (device: Device, repository = "octo/one", timestamp = NOW) => ({
+        ...subject,
+        repository,
+        installationId: 555,
+        publicKey: device.publicKeyText,
+        timestamp,
+        signature: await device.sign(message(repository, timestamp)),
+    });
+    const ask = async (body: unknown) => post(handler(), body);
+
+    it("answers the linked device", async () => {
+        const response = await ask(await signedRequest(await linkedDevice()));
+
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual(answer);
+    });
+
+    it("stores nothing", async () => {
+        const storage = new MemoryStorage();
+        deps.store = new StorageLinkStore(storage);
+        const device = await linkedDevice();
+        const before = structuredClone([...storage.entries]);
+
+        await ask(await signedRequest(device));
+
+        expect([...storage.entries]).toEqual(before);
+    });
+
+    it("says when the App has no access to the repository", async () => {
+        const response = await ask(await signedRequest(await linkedDevice(), "octo/other"));
+
+        expect(await response.json()).toEqual({ state: "no_access" });
+    });
+
+    describe("without asking GitHub", () => {
+        beforeEach(() => {
+            breakGitHub(() => {
+                throw new Error("must not be called");
+            });
+        });
+
+        it.each(["octo/one", "octo/unknown"])(
+            "tells any other device the same about %s",
+            async (repository) => {
+                await linkedDevice();
+
+                const response = await ask(await signedRequest(await createDevice(), repository));
+
+                expect(response.status).toBe(200);
+                expect(await response.json()).toEqual({ state: "linked_elsewhere" });
+            },
+        );
+
+        it("answers not_linked when the installation isn't linked", async () => {
+            const response = await ask(await signedRequest(await createDevice()));
+
+            expect(await response.json()).toEqual({ state: "not_linked" });
+        });
+
+        it("refuses a signature for something else", async () => {
+            const request = await signedRequest(await linkedDevice());
+
+            expect((await ask({ ...request, ...otherSubject })).status).toBe(401);
+            expect((await ask({ ...request, repository: "octo/two" })).status).toBe(401);
+        });
+
+        it("refuses a stale request", async () => {
+            const request = await signedRequest(await linkedDevice(), "octo/one", NOW - 6 * 60_000);
+
+            expect((await ask(request)).status).toBe(401);
+        });
+
+        it("rejects what isn't a repository or an ID", async () => {
+            const request = await signedRequest(await linkedDevice());
+
+            for (const repository of [undefined, "", "one", "../..", "octo/one?ref=x"]) {
+                expect((await ask({ ...request, repository })).status).toBe(400);
+            }
+            for (const id of [0, -1, 1.5, "7/logs", null]) {
+                const ids = { runId: id, jobId: id };
+                expect((await ask({ ...request, ...ids })).status).toBe(400);
+            }
+        });
+    });
+
+    it("answers 502 when GitHub fails, without its answer", async () => {
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+        breakGitHub(() => {
+            throw new GitHubApiError("GET", "/repos/octo/one/actions", 503);
+        });
+
+        const response = await ask(await signedRequest(await linkedDevice()));
+
+        expect(response.status).toBe(502);
+        expect(await response.text()).toMatch(/^GitHub didn't hand out/);
+        expect(log).toHaveBeenCalledOnce();
+        log.mockRestore();
+    });
+});
+
+describe("the jobs of a run", () => {
+    it("can be asked for without knowing the attempt", async () => {
+        const listRunJobs = vi.fn(async () => ({ jobs: [], total: 0 }));
+        deps.listRunJobs = listRunJobs;
+        const device = await linkedDevice();
+        const run = { repository: "octo/one", runId: 42 };
+
+        const response = await post(routes.runJobs, {
+            ...run,
+            installationId: 555,
+            publicKey: device.publicKeyText,
+            timestamp: NOW,
+            signature: await device.sign(`backyard-ci:run-jobs:555:octo/one:42:latest:${NOW}`),
+        });
+
+        expect(response.status).toBe(200);
+        expect(listRunJobs).toHaveBeenCalledWith(555, run);
+    });
+
+    it("can be gone", async () => {
+        deps.listRunJobs = async () => "gone";
+        const device = await linkedDevice();
+
+        const response = await post(routes.runJobs, {
+            ...RUN,
+            installationId: 555,
+            publicKey: device.publicKeyText,
+            timestamp: NOW,
+            signature: await device.sign(runJobsMessage(555, RUN, NOW)),
+        });
+
+        expect(await response.json()).toEqual({ state: "gone" });
+    });
+});
+
+describe("the log of a job", () => {
+    it.each(["gone", "not_finished"] as const)("can be %s", async (state) => {
+        deps.jobLogAddress = async () => state;
+        const device = await linkedDevice();
+
+        const response = await post(routes.jobLog, {
+            ...JOB,
+            installationId: 555,
+            publicKey: device.publicKeyText,
+            timestamp: NOW,
+            signature: await device.sign(jobLogMessage(555, JOB, NOW)),
+        });
+
+        expect(await response.json()).toEqual({ state });
+    });
+
+    it("never has its address logged", async () => {
+        const written = (["log", "info", "warn", "error"] as const).map((level) =>
+            vi.spyOn(console, level).mockImplementation(() => {}),
+        );
+        const device = await linkedDevice();
+
+        await post(routes.jobLog, {
+            ...JOB,
+            installationId: 555,
+            publicKey: device.publicKeyText,
+            timestamp: NOW,
+            signature: await device.sign(jobLogMessage(555, JOB, NOW)),
+        });
+
+        for (const spy of written) {
+            expect(spy).not.toHaveBeenCalled();
+            spy.mockRestore();
+        }
     });
 });
