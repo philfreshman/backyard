@@ -7,7 +7,7 @@ use crate::app_log;
 use crate::engine::HEALTH_TIMEOUT;
 use crate::image_download::DEFAULT_IMAGE_SIZE;
 use crate::image_pulls::AppImages;
-use crate::images::{ImageError, ImageStore, DEFAULT_IMAGE};
+use crate::images::{short_name, ImageError, ImageStore, DEFAULT_IMAGE};
 use bollard::Docker;
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -118,7 +118,8 @@ pub const CATALOGUE: [CatalogueImage; 10] = [
 ];
 
 pub fn find(reference: &str) -> Option<&'static CatalogueImage> {
-    CATALOGUE.iter().find(|image| image.reference == reference)
+    let name = short_name(reference);
+    CATALOGUE.iter().find(|image| image.reference == name)
 }
 
 /// What the window shows of the catalogue, apart from the downloads that are running.
@@ -176,6 +177,7 @@ async fn ask(
         app_log::error(format_args!("could not tell whose the images are: {error}"));
         BTreeSet::new()
     });
+    let own: BTreeSet<_> = own.iter().map(|reference| short_name(reference)).collect();
     let presences = CATALOGUE.map(|image| async move {
         let is_there = images.exists(image.reference).await?;
         Ok::<_, ImageError>((image.reference, is_there))
@@ -222,7 +224,7 @@ fn rows(processor: Processor, presence: impl Fn(&str) -> Presence) -> Vec<Catalo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::images::{is_valid_reference, with_default_tag};
+    use crate::images::is_valid_reference;
 
     #[test]
     fn has_ten_images_and_begins_with_the_default_one() {
@@ -232,8 +234,8 @@ mod tests {
         assert_eq!(CATALOGUE[0].reference, DEFAULT_IMAGE);
         for reference in references {
             assert!(is_valid_reference(reference), "{reference}");
-            // The app notes images under this name.
-            assert_eq!(with_default_tag(reference), reference);
+            // The app compares images by this name.
+            assert_eq!(short_name(reference), reference);
         }
     }
 

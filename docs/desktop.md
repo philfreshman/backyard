@@ -126,6 +126,9 @@ there without being noted, and then counts as yours.
 The app also notes the ID of the image. If you build or download another version under the same name, it is yours
 from then on. An image of the app's that has disappeared is forgotten the next time Settings looks or a job needs it.
 
+How a repository spells the name makes no difference: `python:3`, `docker.io/python:3` and `docker.io/library/python:3`
+are the same image for Docker and for the app. The same name on another registry is another image.
+
 In some cases the app can't tell that you want to keep an image, and **Prune unused** then removes it unless a
 container uses it:
 

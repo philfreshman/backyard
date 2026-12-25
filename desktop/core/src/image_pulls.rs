@@ -15,7 +15,7 @@ use crate::engine::{EngineId, HEALTH_TIMEOUT};
 use crate::image_catalogue::{self, Processor};
 use crate::image_download::{ImageDownload, OnProgress, PullProgress};
 use crate::images::{
-    self, ensure, with_default_tag, Ensured, ImageError, ImageStore, Pruned, PulledIds,
+    self, ensure, short_name, with_default_tag, Ensured, ImageError, ImageStore, Pruned, PulledIds,
     PulledImagesFile, Removal,
 };
 use crate::json_file::JsonFileError;
@@ -73,6 +73,7 @@ pub struct FailedPull {
 pub struct ImageOnEngine {
     /// `None` if the engine doesn't say who it is.
     engine: Option<String>,
+    /// The [`short_name`], as in the catalogue.
     reference: String,
 }
 
@@ -382,7 +383,7 @@ impl<S: ImageStore> AppImages<'_, S> {
     fn image(&self, reference: &str) -> ImageOnEngine {
         ImageOnEngine {
             engine: self.engine_id().map(|id| id.0),
-            reference: with_default_tag(reference),
+            reference: short_name(reference),
         }
     }
 
@@ -755,6 +756,86 @@ mod tests {
             assert_eq!(app.presence(PYTHON).await, Presence::Foreign);
             assert!(app.prune().await.contains(&other_name.to_string()));
         }
+    }
+
+    #[tokio::test]
+    async fn an_image_is_the_apps_own_however_long_the_name_was() {
+        for long_name in LONG_NAMES_OF_PYTHON {
+            let app = App::start();
+
+            app.images(PulledFor::Job).download(long_name).await;
+
+            assert_eq!(app.presence(PYTHON).await, Presence::Own, "{long_name}");
+            let app = app.restart();
+            assert_eq!(app.presence(PYTHON).await, Presence::Own, "{long_name}");
+            assert!(app.prune().await.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn an_image_that_was_there_is_never_removed_however_long_the_name_is() {
+        for long_name in LONG_NAMES_OF_PYTHON {
+            let app = App::start().has_images(&[PYTHON]);
+
+            app.images(PulledFor::Job).download(long_name).await;
+
+            assert_eq!(app.presence(PYTHON).await, Presence::Foreign);
+            assert_eq!(app.prune().await, [PYTHON]);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_image_of_another_registry_is_another_image() {
+        for other in ["ghcr.io/library/python:3", "localhost/python:3"] {
+            let app = App::start();
+            app.images(PulledFor::Job).download(other).await;
+            assert_eq!(app.presence(PYTHON).await, Presence::Missing);
+
+            // The user has another version than that registry.
+            app.gets_by_hand(PYTHON, OF_USER);
+
+            assert_eq!(app.presence(PYTHON).await, Presence::Foreign, "{other}");
+            assert_eq!(app.prune().await, [PYTHON]);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_image_that_was_noted_under_a_long_name_is_still_the_apps() {
+        for notes in [
+            r#"{"engines":{"orbstack":["docker.io/library/python:3"]}}"#,
+            r#"{"engines":{"orbstack":["docker.io/library/python:3"]},
+                "ids":{"orbstack":{"docker.io/library/python:3":"sha256:registry"}}}"#,
+        ] {
+            let app = App::start().has_images(&[PYTHON]);
+            std::fs::write(app.folder.path().join("images.json"), notes).unwrap();
+
+            assert_eq!(app.presence(PYTHON).await, Presence::Own);
+            assert!(app.prune().await.is_empty());
+
+            // The note went with the image.
+            app.gets_by_hand(PYTHON, OF_REGISTRY);
+            assert_eq!(app.presence(PYTHON).await, Presence::Foreign);
+        }
+    }
+
+    #[tokio::test]
+    async fn shows_a_download_under_a_long_name_at_the_image_that_it_is() {
+        let app = App::start();
+        app.downloads_end_with(Outcome::Waits);
+        let job = app
+            .begins("docker.io/library/python:3", PulledFor::Job)
+            .await;
+
+        let running = &app.pulls.view().running[0];
+        assert_eq!(running.image.reference, PYTHON);
+        assert!(
+            matches!(running.progress, ImageDownload::Downloading { total, .. } if total == 408_600_000)
+        );
+        let images = app.images(PulledFor::User);
+        assert_eq!(images.prepare(PYTHON, &|_| {}).await.unwrap(), None);
+
+        app.engine.may_end.notify_one();
+        job.await.unwrap().unwrap();
     }
 
     #[tokio::test]
