@@ -297,8 +297,12 @@ impl<S: ImageStore> AppImages<'_, S> {
         let (mut own, mut gone) = (BTreeMap::new(), BTreeSet::new());
         for (reference, noted_id) in noted {
             match self.store.id(&reference).await? {
-                // An earlier version of the app noted only the name.
                 Some(id) if noted_id.as_ref().is_none_or(|noted| *noted == id) => {
+                    // An earlier version of the app noted only the name. From now on, another image
+                    // under it is the user's.
+                    if noted_id.is_none() {
+                        self.add_id(engine, &reference, &id);
+                    }
                     own.insert(reference, id);
                 }
                 _ => {
@@ -329,6 +333,16 @@ impl<S: ImageStore> AppImages<'_, S> {
             saved.map_err(|error| ImageError::new(error.to_string()))?;
         }
         Ok(Pruned { space_reclaimed })
+    }
+
+    /// If this fails, the image is known by its name only, as before.
+    fn add_id(&self, engine: &EngineId, reference: &str, id: &str) {
+        let own = self.pulls.own.lock().unwrap();
+        if let Err(error) = own.add_id(engine, reference, id) {
+            app_log::error(format_args!(
+                "could not note the ID of {reference}: {error}"
+            ));
+        }
     }
 
     /// If this fails, the images are found to be gone again the next time.
@@ -901,6 +915,11 @@ mod tests {
         std::fs::write(file, r#"{"engines":{"orbstack":["python:3"]}}"#).unwrap();
 
         assert_eq!(app.presence(PYTHON).await, Presence::Own);
+
+        // Nothing told the app before that it is another image now.
+        app.gets_by_hand(PYTHON, OF_USER);
+        assert_eq!(app.prune().await, [PYTHON]);
+        assert_eq!(app.presence(PYTHON).await, Presence::Foreign);
     }
 
     #[tokio::test]

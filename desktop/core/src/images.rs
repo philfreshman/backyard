@@ -266,6 +266,20 @@ impl PulledImagesFile {
         Ok(())
     }
 
+    /// Adds the ID of an image that an earlier version of the app noted without one.
+    pub fn add_id(
+        &self,
+        engine: &EngineId,
+        reference: &str,
+        id: &str,
+    ) -> Result<(), JsonFileError> {
+        // It may have been forgotten or noted again since the caller looked.
+        match self.load(engine)?.get(reference) {
+            Some(None) => self.record(engine, reference, id),
+            _ => Ok(()),
+        }
+    }
+
     pub fn forget(
         &self,
         engine: &EngineId,
@@ -585,6 +599,14 @@ mod tests {
 
         let mut expected = with_ids(&[("ruby:3", "sha256:b")]);
         expected.insert("node:22".into(), None);
+        assert_eq!(file.load(&engine).unwrap(), expected);
+
+        file.add_id(&engine, "node:22", "sha256:a").unwrap();
+        // One that is known, and one that the app didn't note.
+        file.add_id(&engine, "ruby:3", "sha256:other").unwrap();
+        file.add_id(&engine, "my-own:dev", "sha256:c").unwrap();
+
+        let expected = with_ids(&[("node:22", "sha256:a"), ("ruby:3", "sha256:b")]);
         assert_eq!(file.load(&engine).unwrap(), expected);
     }
 
