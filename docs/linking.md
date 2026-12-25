@@ -88,6 +88,35 @@ A worker that doesn't have this route yet answers `404`; the app then says that 
 be updated. What the app does with the files: [workflow check](workflow-check.md) and
 [starter workflow](starter-workflow.md).
 
+## Logs of runs on GitHub
+
+The app has no access to GitHub. So it asks the worker which jobs a run has there and where the log of a job is, and
+then [downloads the log from GitHub itself](live-log.md#logs-of-runs-on-github). Both bodies also have
+`installationId`, `repository`, `publicKey`, `timestamp` and `signature`, as above.
+
+| Route                  | Also in the body   | Signed over                                                                        |
+| ---------------------- | ------------------ | ---------------------------------------------------------------------------------- |
+| `POST /links/run-jobs` | `runId`, `attempt` | `backyard-ci:run-jobs:<installationId>:<repository>:<runId>:<attempt>:<timestamp>` |
+| `POST /links/job-log`  | `jobId`            | `backyard-ci:job-log:<installationId>:<repository>:<jobId>:<timestamp>`            |
+
+If the app doesn't know the attempt, it leaves `attempt` out and signs `latest` in its place. The answer is `200` with
+one of:
+
+- `{"state": "linked", "jobs": [{"jobId", "name", "status", "conclusion", "startedAt", "completedAt"}], "total": 3}` for
+  the jobs of a run. The worker reads at most 500 jobs, and `total` counts all of them.
+- `{"state": "linked", "address": "https://…", "job": {…}, "steps": [{"name", "conclusion", "startedAt", "completedAt"}]}`
+  for a log. GitHub gives out this address for about a minute, and it works without a login.
+- `{"state": "not_finished"}`: the job isn't over, so GitHub has no log to hand out yet
+- `{"state": "gone"}`: GitHub doesn't know the run or the job, or has deleted the log
+- `{"state": "no_access"}`, `{"state": "not_linked"}` and `{"state": "linked_elsewhere"}`, as above
+
+What GitHub doesn't say is missing, times are in milliseconds, and names are cut to 255 characters.
+
+The worker checks the link first and asks GitHub only for the linked device, with an installation token limited to this
+repository and to `actions: read`. So a device learns nothing about a repository that isn't linked to it, not even
+whether it exists. The worker neither stores nor logs the address and never opens it. If GitHub fails, the answer is
+`502`. As with the workflows, `404` means that the worker doesn't have these routes yet.
+
 ## Devices
 
 A device ID is the base64url SHA-256 of the device's raw Ed25519 public key, so an ID can't be
@@ -105,4 +134,4 @@ In the `LinkRegistry` Durable Object (one instance, so every nonce is spent atom
 | `pending:<nonce>`   | installation ID, owner user ID, expiry (until confirmed or expired) |
 
 A Durable Object alarm deletes pending links once they expire. No logins, tokens, emails or
-repository contents are stored, including the workflow files the worker passes on.
+repository contents are stored, including the workflow files and the addresses of logs that the worker passes on.

@@ -154,7 +154,8 @@ the window is closed. They are in `jobs.json` in the app's data folder.
 - **If the app quit during a job**, the job no longer counts as running at the next start. It takes its result
   from the worker. If there is none, or the job was cancelled, the row says that Backyard was closed.
 - **If a job didn't start here**, or this machine was lost while it had the job, the worker moves the run to
-  GitHub. The row of the job says so and why. The new attempt on GitHub gets no row of its own.
+  GitHub. The row of the job says so and why. The new attempt on GitHub gets no row of its own, but
+  **GitHub logs** in this row shows [its jobs and their logs](live-log.md#logs-of-runs-on-github).
 - **A re-run** gets rows of its own, with the number of the attempt.
 
 Jobs leave the list 90 days after they arrived, and the oldest ones earlier if there are more than 1000. If
@@ -165,8 +166,9 @@ any more. The page says that too.
 ### Runs that went to GitHub
 
 A run that asked Backyard and went to GitHub is in the same list, with the reason and what helps. The filter
-**Went to GitHub** shows these runs and the jobs that were moved there. The app doesn't know how such a run ended.
-**Open** shows it on GitHub.
+**Went to GitHub** shows these runs and the jobs that were moved there. The list doesn't say how such a run ended.
+**GitHub logs** asks for its jobs on GitHub, their results and [their logs](live-log.md#logs-of-runs-on-github), and **Open**
+shows it on GitHub.
 
 - **If this machine was off**, the runs appear once the app is back. The worker keeps the reasons for up to 7
   days ([kept messages](device-connection.md#kept-messages)).

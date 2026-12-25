@@ -25,7 +25,8 @@ Two parts prove the whole path:
 - [ ] The worker is deployed from the code you want to test: the newest `development`, or `main` before you
       tag a release (`npx wrangler deploy` in `worker/`).
       Changes since your last deploy need it: `/links/repositories` (#10), `jobId` and
-      `triggeringActor` in job messages, `job_finished` (#13), and the names and kept results of jobs (#55).
+      `triggeringActor` in job messages, `job_finished` (#13), the names and kept results of jobs (#55), and
+      `/links/run-jobs` and `/links/job-log` (#61).
 - [ ] The GitHub App exists with the permissions in [GitHub App](github-app.md), and its
       secrets are set.
 - [ ] The desktop app is built from the same commit (`bun run build:desktop`) and running.
@@ -237,6 +238,28 @@ Needs the failed job of scenario J, with a step that prints a secret of the repo
    - [ ] Once **Runs** shows the job as passed, its page has no summary of a failure.
 4. Start a job that runs for a minute, cancel it on GitHub, and open its log.
    - [ ] Once **Runs** shows the job as cancelled, its page has no summary of a failure.
+
+## N. Logs of runs that went to GitHub (#61)
+
+Needs a run of scenario B, one of scenario F, and the deployed worker with `/links/run-jobs` and `/links/job-log`. One job
+of these should have failed, with a step that prints a secret of the repository.
+
+1. Before you deploy the worker: open **Runs** and choose **GitHub logs** of the run of scenario B.
+   - [ ] The page says that the worker is too old. After you deployed it, **Refresh** lists the jobs.
+2. Compare the list with the run on GitHub, and choose **Log** of the failed job.
+   - [ ] The jobs and their results are the same. The log opens with its steps, and the lines are in the same steps as on
+         GitHub. The page begins with what went wrong. The secret shows as `***`.
+   - [ ] The search, **First error**, **Copy this step** and **Export all steps** work.
+3. Choose **GitHub logs** of the job of scenario F.
+   - [ ] It lists the jobs of the second attempt, the one on GitHub.
+4. Start a run that goes to GitHub and takes a minute, and choose **GitHub logs** while it runs.
+   - [ ] The running job has no **Log** button. Once it is over, **Refresh** brings it.
+5. On GitHub, delete the logs of one of these runs (**⋯** › **Delete all logs**), and choose **Log** of one of its jobs.
+   - [ ] The page says that GitHub has no log of this job.
+6. Save a [problem report](desktop.md#problem-report) and look into `backyard.log`, and into the worker's log on Cloudflare.
+   - [ ] None of them has an address with `blob.core.windows.net` or a line of a log.
+7. Quit Backyard, and look into the folder `logs` of its data folder.
+   - [ ] It has no file for a job that ran on GitHub.
 
 ## Clean up
 

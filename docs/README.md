@@ -17,7 +17,7 @@ overview.
 - [Starter workflow](starter-workflow.md): the workflow that the app suggests for a repository without one
 - [Opening the pull request](pull-request.md): how the app can open the pull request for you, which access that takes, and why it is a second GitHub App
 - [Desktop app](desktop.md): device key, linking from the dashboard, online status, tray, engine, images, jobs, job history, caches, the app's log and problem reports
-- [Live log and saved logs](live-log.md): the log of a job while it runs and afterwards, search and export, how long logs stay, where the lines come from, and why it can't slow the job
+- [Live log and saved logs](live-log.md): the log of a job while it runs and afterwards, search and export, how long logs stay, the logs of runs that went to GitHub, where the lines come from, and why it can't slow the job
 - [Updates](updates.md): how the app updates itself, when it does, and how it checks an update
 - [Releasing the action](releasing-action.md): how `action/` gets to the `backyard-ci` repository and the Marketplace
 - [Installing the app](installing.md): the systems it runs on, the warning from Windows, and how to check a download

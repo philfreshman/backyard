@@ -13,7 +13,7 @@ they can reach once they do, and what the worker keeps about you.
 - Each job runs in its own container, which is removed afterwards. It gets no Docker socket and no
   folder of your machine. It can write only to its own repository's cache volumes.
 - The worker stores IDs, your device's public key and short-lived run bookkeeping. It never stores
-  tokens, runner credentials, code, logs or secrets. Workflow files only pass through it.
+  tokens, runner credentials, code, logs or secrets. Workflow files only pass through it, and logs don't even do that.
 
 ## Which runs reach your machine
 
@@ -138,6 +138,29 @@ Like every request to the worker, the files are readable to the worker while it 
 so to whoever runs it. The App's Contents permission itself covers all files of the repositories
 it is installed on.
 
+## Logs of runs on GitHub
+
+The app can show the [logs of runs that went to GitHub](live-log.md#logs-of-runs-on-github). It has no access to GitHub, so
+it asks the worker where a log is, and downloads it from there itself.
+
+- **Only the device the repository is linked to can ask**, with a request signed for that one run or job. The
+  worker checks this before it asks GitHub, and its answer doesn't tell others whether the repository exists.
+- **The token the worker uses** is limited to that repository and to reading runs.
+- **The log never goes through the worker.** The worker passes on the names, results and times of the jobs and their
+  steps, and the address of the log. It stores and logs none of it.
+- **The address works like a password for this one log.** Whoever has it can read the log without a login while it is
+  valid: a minute according to GitHub, and about ten minutes in the addresses that we saw. So whoever runs the worker could read a
+  log with it, as the App's Actions permission would let them anyway. The app never shows or saves the address. The part that
+  gives access counts as [a secret that the app knows](#the-apps-log-and-problem-reports).
+- **The app opens only GitHub's addresses:** encrypted ones on `*.blob.core.windows.net` or
+  `*.actions.githubusercontent.com`, the servers that
+  [GitHub names for logs](https://docs.github.com/en/actions/reference/runners/self-hosted-runners#accessible-domains-by-function).
+  The first are Microsoft's storage servers, where others can have files too. So a worker that somebody took over could show
+  you a false log, but can't make the app reach into your network. The app follows no redirects, sends
+  the server nothing but the address, and stops after 200 MB or five minutes.
+- **The log stays in memory** and is gone when you quit, unless you export it. The app hides the same secrets
+  in it as in a [saved log](#what-the-app-stores-on-your-machine), and shows it as plain text.
+
 ## If you ask Claude for a change
 
 This is optional, and only happens after a click that follows a full view of what is sent
@@ -202,7 +225,7 @@ through it once more:
 
 - **What the app knows is secret** is remembered at the moment the app gets it, and replaced wherever it
   turns up: the device key in every usual spelling, the runner credential of each job, the tokens for
-  pull requests, and the codes of a sign-in and of a link. This also works if one is cut off, broken into
+  pull requests, the codes of a sign-in and of a link, and what gives access in the address of a log on GitHub. This also works if one is cut off, broken into
   lines or escaped, as long as fifteen of its letters and digits follow each other. Up to three characters
   can stay at each end of such a piece.
 - **What looks like a secret** is replaced too: tokens of GitHub, Docker and GitLab, long codes, private keys,
@@ -255,7 +278,7 @@ secret, and with `~` for your home folder. It may still name an image, or a fold
 uses only the IDs and whether the job started. It neither stores nor logs the sentence.
 
 The worker **never stores**: OIDC tokens or installation tokens (used for one request), JIT
-runner configs, your email, repository contents, workflow logs, or secrets. The only login it
+runner configs, your email, repository contents, workflow logs or their addresses, or secrets. The only login it
 stores is the triggering actor's, which the device needs for its own check. Errors go to the
 worker's Cloudflare log with the run ID, job ID or repository and the error message.
 
