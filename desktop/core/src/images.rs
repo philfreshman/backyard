@@ -61,6 +61,42 @@ pub fn with_default_tag(reference: &str) -> String {
     }
 }
 
+/// Docker Hub, which is meant when a name doesn't begin with a registry.
+const DOCKER_HUB: [&str; 2] = ["docker.io/", "index.docker.io/"];
+/// Where Docker Hub keeps the images that have no owner in their name.
+const OFFICIAL_IMAGES: &str = "library/";
+
+/// The one name for all spellings of an image, for comparing: `python:3` is also
+/// `docker.io/library/python:3`. It is the name under which Docker lists the image and the catalogue
+/// has it.
+pub fn short_name(reference: &str) -> String {
+    let reference = with_default_tag(reference);
+    let on_docker_hub = DOCKER_HUB
+        .iter()
+        .find_map(|registry| reference.strip_prefix(registry))
+        .unwrap_or(&reference);
+    let short = match on_docker_hub.strip_prefix(OFFICIAL_IMAGES) {
+        Some(official) if !official.contains('/') => official,
+        _ => on_docker_hub,
+    };
+    // Without `docker.io/`, this would be the name of an image on another registry.
+    if begins_with_registry(short) {
+        return reference;
+    }
+    short.to_string()
+}
+
+/// How Docker tells a registry from the owner of an image.
+fn begins_with_registry(reference: &str) -> bool {
+    reference
+        .split_once('/')
+        .is_some_and(|(first, _)| first.contains(['.', ':']) || first == "localhost")
+}
+
+fn short_names(references: &BTreeSet<String>) -> BTreeSet<String> {
+    references.iter().map(|name| short_name(name)).collect()
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ImageError {
     #[error("the download was cancelled")]
@@ -162,6 +198,7 @@ pub struct ImageCache {
 impl ImageCache {
     /// The images among `images` that the app pulled (`pulled` holds their references).
     pub fn of(images: Vec<CachedImage>, pulled: &BTreeSet<String>) -> Self {
+        let pulled = short_names(pulled);
         let mut images: Vec<CachedImage> = images
             .into_iter()
             .filter(|image| {
@@ -169,7 +206,7 @@ impl ImageCache {
                     .tags
                     .iter()
                     .chain(&image.digests)
-                    .any(|reference| pulled.contains(reference))
+                    .any(|reference| pulled.contains(&short_name(reference)))
             })
             .collect();
         images.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.tags.cmp(&b.tags)));
@@ -281,6 +318,7 @@ impl PulledImagesFile {
         }
     }
 
+    /// Forgets them under every spelling, since a note that stays could cover an image of the user.
     pub fn forget(
         &self,
         engine: &EngineId,
@@ -290,13 +328,14 @@ impl PulledImagesFile {
         let Some(pulled) = images.engines.get_mut(engine) else {
             return Ok(());
         };
+        let forgotten = short_names(references);
         let count = pulled.len();
-        pulled.retain(|reference| !references.contains(reference));
+        pulled.retain(|reference| !forgotten.contains(&short_name(reference)));
         if pulled.len() == count {
             return Ok(());
         }
         if let Some(ids) = images.ids.get_mut(engine) {
-            ids.retain(|reference, _| !references.contains(reference));
+            ids.retain(|reference, _| !forgotten.contains(&short_name(reference)));
         }
         json_file::write(&self.path, &images)
     }
@@ -482,6 +521,63 @@ mod tests {
         assert_eq!(with_default_tag("app@sha256:abc"), "app@sha256:abc");
     }
 
+    #[test]
+    fn has_one_short_name_for_all_spellings_of_an_image() {
+        for (short, spellings) in [
+            (
+                "python:3",
+                vec![
+                    "python:3",
+                    "library/python:3",
+                    "docker.io/python:3",
+                    "docker.io/library/python:3",
+                    "index.docker.io/python:3",
+                    "index.docker.io/library/python:3",
+                ],
+            ),
+            (
+                "python:latest",
+                vec![
+                    "python",
+                    "docker.io/library/python",
+                    "library/python:latest",
+                ],
+            ),
+            (
+                "octo/ci:1",
+                vec![
+                    "octo/ci:1",
+                    "docker.io/octo/ci:1",
+                    "index.docker.io/octo/ci:1",
+                ],
+            ),
+            (
+                "python@sha256:abc",
+                vec!["python@sha256:abc", "docker.io/library/python@sha256:abc"],
+            ),
+        ] {
+            for spelling in spellings {
+                assert_eq!(short_name(spelling), short, "{spelling}");
+            }
+        }
+    }
+
+    #[test]
+    fn keeps_the_name_of_an_image_that_is_another_one() {
+        for other in [
+            "ghcr.io/library/python:3",
+            "quay.io/python:3",
+            "localhost/python:3",
+            "localhost:5000/library/python:3",
+            "docker.io.example.com/library/python:3",
+            "octo/library/python:3",
+            "library/octo/python:3",
+            "docker.io/localhost/python:3",
+        ] {
+            assert_eq!(short_name(other), other);
+        }
+    }
+
     /// An engine that knows `cached` images; pulls are counted and add the image.
     #[derive(Default)]
     struct FakeStore {
@@ -586,6 +682,25 @@ mod tests {
 
         assert_eq!(cache.images.len(), 2);
         assert_eq!(cache.total_size, 2);
+    }
+
+    #[test]
+    fn lists_an_image_whichever_name_the_engine_and_the_app_have_for_it() {
+        const DOCKER_LISTS: &str = "node:22";
+        const PODMAN_LISTS: &str = "docker.io/library/node:22";
+        for listed in [DOCKER_LISTS, PODMAN_LISTS] {
+            for noted in [DOCKER_LISTS, PODMAN_LISTS] {
+                let image = CachedImage {
+                    id: "sha256:a".into(),
+                    tags: vec![listed.into()],
+                    digests: vec![],
+                    size: 1,
+                    containers: None,
+                };
+                let cache = ImageCache::of(vec![image], &references(&[noted]));
+                assert_eq!(cache.images.len(), 1, "{noted} is listed as {listed}");
+            }
+        }
     }
 
     #[test]
@@ -819,6 +934,15 @@ mod tests {
             .images
             .iter()
             .any(|image| image.tags.contains(&IMAGE.to_string())));
+        // The engine takes the same names for one image as the app.
+        let id = images.id(IMAGE).await.unwrap();
+        for registry in ["", "docker.io/", "index.docker.io/"] {
+            for folder in ["", OFFICIAL_IMAGES] {
+                let name = format!("{registry}{folder}{IMAGE}");
+                assert_eq!(images.id(&name).await.unwrap(), id, "{name}");
+                assert_eq!(short_name(&name), IMAGE);
+            }
+        }
         let (pruned, forgotten) = prune(&images, &references(&[IMAGE])).await;
         assert_eq!(forgotten, references(&[IMAGE]));
         println!("pruned: {pruned:?}");

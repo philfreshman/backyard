@@ -462,6 +462,21 @@ mod tests {
 
     const PYTHON: &str = "python:3";
     const PYTHON_BY_DIGEST: &str = "python@sha256:abc";
+    /// Docker takes all of these for `python:3`, and lists the image under that name.
+    const LONG_NAMES_OF_PYTHON: [&str; 5] = [
+        "library/python:3",
+        "docker.io/python:3",
+        "docker.io/library/python:3",
+        "index.docker.io/python:3",
+        "index.docker.io/library/python:3",
+    ];
+
+    fn as_docker_lists_it(reference: &str) -> &str {
+        if LONG_NAMES_OF_PYTHON.contains(&reference) {
+            return PYTHON;
+        }
+        reference
+    }
 
     /// The ID of an image that was downloaded, and of one that the user built.
     const OF_REGISTRY: &str = "sha256:registry";
@@ -507,7 +522,8 @@ mod tests {
 
     impl ImageStore for Arc<FakeEngine> {
         async fn id(&self, reference: &str) -> Result<Option<String>, ImageError> {
-            Ok(self.images.lock().unwrap().get(reference).cloned())
+            let images = self.images.lock().unwrap();
+            Ok(images.get(as_docker_lists_it(reference)).cloned())
         }
 
         async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
@@ -539,7 +555,7 @@ mod tests {
                 Outcome::EngineStops => {}
                 Outcome::Complete | Outcome::Waits => {
                     let mut images = self.images.lock().unwrap();
-                    images.insert(reference.into(), OF_REGISTRY.into());
+                    images.insert(as_docker_lists_it(reference).into(), OF_REGISTRY.into());
                 }
             }
             Ok(())
@@ -550,6 +566,7 @@ mod tests {
                 std::future::pending::<()>().await;
             }
             self.removals.fetch_add(1, Ordering::SeqCst);
+            let reference = as_docker_lists_it(reference);
             let mut images = self.images.lock().unwrap();
             let removed = images.remove(reference);
             // With the last tag, Docker also removes what the user downloaded by digest.
@@ -1009,17 +1026,19 @@ mod tests {
 
     #[tokio::test]
     async fn a_download_that_fails_leaves_no_old_note() {
-        let app = App::start();
-        app.images(PulledFor::Job).download(PYTHON).await;
-        app.engine.images.lock().unwrap().clear();
-        app.engine.lists_no_images.store(true, Ordering::SeqCst);
-        app.downloads_end_with(Outcome::NetworkFails);
-        app.images(PulledFor::Job).download(PYTHON).await;
+        for name_before in [PYTHON, "docker.io/library/python:3"] {
+            let app = App::start();
+            app.images(PulledFor::Job).download(name_before).await;
+            app.engine.images.lock().unwrap().clear();
+            app.engine.lists_no_images.store(true, Ordering::SeqCst);
+            app.downloads_end_with(Outcome::NetworkFails);
+            app.images(PulledFor::Job).download(PYTHON).await;
 
-        app.gets_by_hand(PYTHON, OF_REGISTRY);
+            app.gets_by_hand(PYTHON, OF_REGISTRY);
 
-        assert_eq!(app.presence(PYTHON).await, Presence::Foreign);
-        assert_eq!(app.prune().await, [PYTHON]);
+            assert_eq!(app.presence(PYTHON).await, Presence::Foreign);
+            assert_eq!(app.prune().await, [PYTHON], "{name_before}");
+        }
     }
 
     #[tokio::test]
