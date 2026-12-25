@@ -14,7 +14,8 @@ use crate::engine::EngineId;
 use crate::image_catalogue::{self, Processor};
 use crate::image_download::{ImageDownload, OnProgress, PullProgress};
 use crate::images::{
-    ensure, with_default_tag, Ensured, ImageError, ImageStore, PulledIds, PulledImagesFile, Removal,
+    self, ensure, with_default_tag, Ensured, ImageError, ImageStore, Pruned, PulledIds,
+    PulledImagesFile, Removal,
 };
 use crate::json_file::JsonFileError;
 use serde::Serialize;
@@ -141,7 +142,7 @@ impl ImagePulls {
         self.own.lock().unwrap().load(engine)
     }
 
-    pub fn forget(
+    fn forget(
         &self,
         engine: &EngineId,
         references: &BTreeSet<String>,
@@ -283,27 +284,51 @@ impl<S: ImageStore> AppImages<'_, S> {
     /// The app's own images that are still there. The others are forgotten: one that is gone, and
     /// one whose name stands for another image now, because the user built or downloaded it.
     pub async fn own_images(&self) -> Result<BTreeSet<String>, ImageError> {
+        Ok(self.own_ids().await?.into_keys().collect())
+    }
+
+    /// The [`Self::own_images`] with the ID that each has now.
+    async fn own_ids(&self) -> Result<BTreeMap<String, String>, ImageError> {
         let Ok(engine) = &self.engine else {
-            return Ok(BTreeSet::new());
+            return Ok(BTreeMap::new());
         };
         let noted = self.pulls.load_own(engine);
         let noted = noted.map_err(|error| ImageError::new(error.to_string()))?;
-        let (mut own, mut gone) = (BTreeSet::new(), BTreeSet::new());
+        let (mut own, mut gone) = (BTreeMap::new(), BTreeSet::new());
         for (reference, noted_id) in noted {
-            let is_own = match (self.store.id(&reference).await?, noted_id) {
-                (None, _) => false,
-                (Some(id), Some(noted_id)) => id == noted_id,
+            match self.store.id(&reference).await? {
                 // An earlier version of the app noted only the name.
-                (Some(_), None) => true,
-            };
-            if is_own {
-                own.insert(reference);
-            } else {
-                gone.insert(reference);
+                Some(id) if noted_id.as_ref().is_none_or(|noted| *noted == id) => {
+                    own.insert(reference, id);
+                }
+                _ => {
+                    gone.insert(reference);
+                }
             }
         }
         self.forget(&gone);
         Ok(own)
+    }
+
+    /// Removes the app's own images that no container uses.
+    pub async fn prune(&self) -> Result<Pruned, ImageError> {
+        let engine = self.engine.clone().map_err(ImageError::new)?;
+        let mut space_reclaimed = 0;
+        for (reference, id) in self.own_ids().await? {
+            // Removing the ones before it takes time, in which the user can put another image under
+            // this name.
+            if !matches!(self.store.id(&reference).await, Ok(Some(now)) if now == id) {
+                continue;
+            }
+            let one = BTreeSet::from([reference]);
+            let (pruned, forgotten) = images::prune(&self.store, &one).await;
+            space_reclaimed += pruned.space_reclaimed;
+            // Not after the last one: if the app is closed before that, the note would cover what the
+            // user gets under this name.
+            let saved = self.pulls.forget(&engine, &forgotten);
+            saved.map_err(|error| ImageError::new(error.to_string()))?;
+        }
+        Ok(Pruned { space_reclaimed })
     }
 
     /// If this fails, the images are found to be gone again the next time.
@@ -384,7 +409,7 @@ impl<S: ImageStore> ImageStore for AppImages<'_, S> {
 mod tests {
     use super::*;
     use crate::image_catalogue::{view, Presence};
-    use crate::images::{prune, DockerImages, DEFAULT_IMAGE};
+    use crate::images::{DockerImages, DEFAULT_IMAGE};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     const PYTHON: &str = "python:3";
@@ -414,6 +439,11 @@ mod tests {
         pulls: AtomicUsize,
         /// Downloads that were given up before they ended.
         dropped: AtomicUsize,
+        /// What the user puts under a name while the first image is being removed.
+        put_during_removal: Mutex<Option<(String, String)>>,
+        /// Removes one image and then never answers again.
+        hangs_after_removal: bool,
+        removals: AtomicUsize,
     }
 
     struct CountsIfDropped<'a>(&'a AtomicUsize, bool);
@@ -459,7 +489,14 @@ mod tests {
         }
 
         async fn remove(&self, reference: &str) -> Result<Removal, ImageError> {
-            Ok(match self.images.lock().unwrap().remove(reference) {
+            if self.hangs_after_removal && self.removals.load(Ordering::SeqCst) > 0 {
+                std::future::pending::<()>().await;
+            }
+            self.removals.fetch_add(1, Ordering::SeqCst);
+            let mut images = self.images.lock().unwrap();
+            let removed = images.remove(reference);
+            images.extend(self.put_during_removal.lock().unwrap().take());
+            Ok(match removed {
                 Some(_) => Removal::Removed { space_reclaimed: 1 },
                 None => Removal::Missing,
             })
@@ -563,9 +600,11 @@ mod tests {
 
         /// What "Prune unused" does. Returns what is left on the engine.
         async fn prune(&self) -> Vec<String> {
-            let own = self.images(PulledFor::User).own_images().await.unwrap();
-            let (_, forgotten) = prune(&self.engine, &own).await;
-            self.pulls.forget(&engine_id(), &forgotten).unwrap();
+            self.images(PulledFor::User).prune().await.unwrap();
+            self.on_engine()
+        }
+
+        fn on_engine(&self) -> Vec<String> {
             let images = self.engine.images.lock().unwrap();
             images.keys().cloned().collect()
         }
@@ -803,6 +842,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_image_that_the_user_replaces_during_a_prune_is_theirs() {
+        let app = App::start();
+        for reference in [PYTHON, "ruby:4"] {
+            app.images(PulledFor::User).download(reference).await;
+        }
+
+        // `python:3` is removed first, which can take a while.
+        let of_user = ("ruby:4".to_string(), OF_USER.to_string());
+        *app.engine.put_during_removal.lock().unwrap() = Some(of_user);
+
+        assert_eq!(app.prune().await, ["ruby:4"]);
+        assert_eq!(app.presence("ruby:4").await, Presence::Foreign);
+    }
+
+    #[tokio::test]
+    async fn quitting_during_a_prune_leaves_no_note_of_a_removed_image() {
+        let engine = FakeEngine {
+            hangs_after_removal: true,
+            ..Default::default()
+        };
+        let app = App::start_in(Arc::new(tempfile::tempdir().unwrap()), Arc::new(engine));
+        for reference in [PYTHON, "ruby:4"] {
+            app.images(PulledFor::User).download(reference).await;
+        }
+        let images = app.images(PulledFor::User);
+        tokio::select! {
+            biased;
+            _ = images.prune() => panic!("the engine answered"),
+            () = tokio::task::yield_now() => {}
+        }
+        assert_eq!(app.on_engine(), ["ruby:4"]);
+
+        let app = app.restart();
+        app.gets_by_hand(PYTHON, OF_REGISTRY);
+
+        assert_eq!(app.presence(PYTHON).await, Presence::Foreign);
+    }
+
+    #[tokio::test]
     async fn a_download_that_fails_leaves_no_old_note() {
         let app = App::start();
         app.images(PulledFor::Job).download(PYTHON).await;
@@ -1008,7 +1086,7 @@ mod tests {
                 .any(|p| matches!(p, ImageDownload::Downloading { received, .. } if *received > 0))
         });
         if !cancel_at(bytes_arrive, &pulls, user.download(IMAGE)).await {
-            prune(&store, &user.own_images().await.unwrap()).await;
+            user.prune().await.unwrap();
             panic!("the engine still had the layers of {IMAGE}, so nothing could be cancelled");
         }
         tokio::time::sleep(TIME_TO_STOP).await;
@@ -1029,7 +1107,7 @@ mod tests {
         let own = user.own_images().await.unwrap();
         assert_eq!(own, BTreeSet::from([IMAGE.to_string()]));
 
-        let (pruned, _) = prune(&store, &own).await;
+        let pruned = user.prune().await.unwrap();
         println!("pruned: {pruned:?}");
         assert!(!store.exists(IMAGE).await.unwrap());
     }

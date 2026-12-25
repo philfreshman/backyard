@@ -561,15 +561,8 @@ fn cancel_image_download(state: State<'_, AppState>, id: u64) {
 async fn prune_images(state: State<'_, AppState>) -> Result<Pruned, String> {
     let _work = state.activity.begin(Work::Request);
     let engine = engine_in_use(&state).await?;
-    let id = engine.id.clone()?;
     let images = engine.images(&state, PulledFor::User);
-    let own = images.own_images().await.map_err(|e| e.to_string())?;
-    let (pruned, forgotten) = images::prune(&images.store, &own).await;
-    state
-        .image_pulls
-        .forget(&id, &forgotten)
-        .map_err(|e| e.to_string())?;
-    Ok(pruned)
+    images.prune().await.map_err(|e| e.to_string())
 }
 
 /// Disk use of the repositories' cache volumes.
