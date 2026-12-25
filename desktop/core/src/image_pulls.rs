@@ -194,7 +194,8 @@ impl ImagePulls {
         self.pulls.lock().unwrap().failures.remove(image);
     }
 
-    fn note_failure(&self, image: ImageOnEngine, error: String) {
+    fn note_failure(&self, image: ImageOnEngine, error: &str) {
+        let error = app_log::shortened(error);
         self.pulls.lock().unwrap().failures.insert(image, error);
         (self.changed)(Change::Ended);
     }
@@ -277,7 +278,7 @@ impl<S: ImageStore> AppImages<'_, S> {
             Err(error) => {
                 app_log::error(format_args!("could not download {reference}: {error}"));
                 self.pulls
-                    .note_failure(self.image(reference), error.to_string());
+                    .note_failure(self.image(reference), &error.to_string());
             }
         }
     }
@@ -883,6 +884,19 @@ mod tests {
         app.images(PulledFor::User).download(PYTHON).await;
         assert!(app.failures().is_empty());
         assert_eq!(app.presence(PYTHON).await, Presence::Own);
+    }
+
+    #[tokio::test]
+    async fn keeps_only_the_start_of_a_very_long_error() {
+        let app = App::start();
+        let web_page = "<p>Bad gateway</p>".repeat(100_000);
+
+        let image = app.images(PulledFor::User).image(PYTHON);
+        app.pulls.note_failure(image, &web_page);
+
+        let failure = &app.failures()[0];
+        assert!(failure.starts_with("<p>Bad gateway</p>"));
+        assert!(failure.len() < 10_000, "{}", failure.len());
     }
 
     #[tokio::test]

@@ -287,7 +287,7 @@ fn one_line(message: &str) -> String {
     words.collect::<Vec<_>>().join(" ")
 }
 
-fn shortened(message: &str) -> String {
+pub(crate) fn shortened(message: &str) -> String {
     match message.char_indices().nth(MAX_MESSAGE_LENGTH) {
         Some((end, _)) => format!("{}…", &message[..end]),
         None => message.to_string(),
