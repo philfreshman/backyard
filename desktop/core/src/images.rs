@@ -6,23 +6,29 @@
 //! That is noted per engine: the user may have pulled the same image on another one.
 
 use crate::engine::EngineId;
+use crate::image_catalogue::CATALOGUE;
 use crate::image_download::{Layers, OnProgress, PullProgress};
 use crate::json_file::{self, JsonFileError};
 use bollard::query_parameters::{CreateImageOptions, ListImagesOptions, RemoveImageOptions};
 use bollard::Docker;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::Mutex;
 
 /// What `ubuntu-latest` jobs get unless the repository or the `pick` step says otherwise:
 /// an Ubuntu 24.04 image with the tools GitHub's runners have and the runner's dependencies.
 pub const DEFAULT_IMAGE: &str = "ghcr.io/catthehacker/ubuntu:act-24.04";
 
+/// The same with far more tools. Too large for the catalogue, but worth a suggestion.
+const FULL_IMAGE: &str = "ghcr.io/catthehacker/ubuntu:full-24.04";
+
 /// Images to suggest for a repository's default.
-pub const SUGGESTED_IMAGES: [&str; 2] = [DEFAULT_IMAGE, "ghcr.io/catthehacker/ubuntu:full-24.04"];
+pub fn suggested_images() -> Vec<&'static str> {
+    let offered = CATALOGUE.iter().map(|image| image.reference);
+    offered.chain([FULL_IMAGE]).collect()
+}
 
 /// A plain image reference, as the worker accepts it from `pick` (docs/pick.md).
 pub fn is_valid_reference(reference: &str) -> bool {
@@ -56,18 +62,22 @@ pub fn with_default_tag(reference: &str) -> String {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-pub struct ImageError(String);
+pub enum ImageError {
+    #[error("the download was cancelled")]
+    Cancelled,
+    #[error("{0}")]
+    Failed(String),
+}
 
 impl ImageError {
     pub fn new(message: impl Into<String>) -> Self {
-        Self(message.into())
+        Self::Failed(message.into())
     }
 }
 
 impl From<bollard::errors::Error> for ImageError {
     fn from(error: bollard::errors::Error) -> Self {
-        Self(error.to_string())
+        Self::new(error.to_string())
     }
 }
 
@@ -114,30 +124,6 @@ pub async fn ensure(
     on_progress(PullProgress::START);
     store.pull(&reference, on_progress).await?;
     Ok(Ensured::Pulled)
-}
-
-/// Pulls images for approved runs, at most one pull per image at a time.
-#[derive(Default)]
-pub struct Prefetcher {
-    pulling: Mutex<HashSet<String>>,
-}
-
-impl Prefetcher {
-    /// Ensures `reference` is on disk; `None` if another prepare is already pulling it.
-    pub async fn prepare(
-        &self,
-        store: &impl ImageStore,
-        reference: &str,
-        on_progress: &OnProgress<'_>,
-    ) -> Result<Option<Ensured>, ImageError> {
-        let key = with_default_tag(reference);
-        if !self.pulling.lock().unwrap().insert(key.clone()) {
-            return Ok(None);
-        }
-        let result = ensure(store, &key, on_progress).await;
-        self.pulling.lock().unwrap().remove(&key);
-        result.map(Some)
-    }
 }
 
 /// An image in the engine's cache.
@@ -385,8 +371,9 @@ impl ImageStore for DockerImages {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
+    use std::sync::Mutex;
 
     #[test]
     fn accepts_plain_image_references_only() {
@@ -433,7 +420,6 @@ mod tests {
     struct FakeStore {
         cached: Mutex<HashSet<String>>,
         pulls: AtomicUsize,
-        pull_gate: Option<Arc<tokio::sync::Notify>>,
         /// So many pulls fail before one works.
         failing_pulls: usize,
         in_use: HashSet<String>,
@@ -446,14 +432,11 @@ mod tests {
 
         async fn pull(&self, reference: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {
             let earlier_pulls = self.pulls.fetch_add(1, Ordering::SeqCst);
-            if let Some(gate) = &self.pull_gate {
-                gate.notified().await;
-            }
             if reference.starts_with("missing") {
-                return Err(ImageError("manifest unknown".into()));
+                return Err(ImageError::new("manifest unknown"));
             }
             if earlier_pulls < self.failing_pulls {
-                return Err(ImageError("registry unavailable".into()));
+                return Err(ImageError::new("registry unavailable"));
             }
             self.cached.lock().unwrap().insert(reference.to_string());
             Ok(())
@@ -461,7 +444,7 @@ mod tests {
 
         async fn remove(&self, reference: &str) -> Result<Removal, ImageError> {
             if reference.starts_with("broken") {
-                return Err(ImageError("engine error".into()));
+                return Err(ImageError::new("engine error"));
             }
             if self.in_use.contains(reference) {
                 return Ok(Removal::InUse);
@@ -609,47 +592,6 @@ mod tests {
         let store = FakeStore::default();
 
         assert!(ensure(&store, "missing:1", &|_| {}).await.is_err());
-    }
-
-    #[tokio::test]
-    async fn pulls_an_image_only_once_while_runs_are_approved_together() {
-        let gate = Arc::new(tokio::sync::Notify::new());
-        let store = Arc::new(FakeStore {
-            pull_gate: Some(gate.clone()),
-            ..Default::default()
-        });
-        let prefetcher = Arc::new(Prefetcher::default());
-        let first = tokio::spawn({
-            let (prefetcher, store) = (prefetcher.clone(), store.clone());
-            async move {
-                prefetcher
-                    .prepare(&*store, "node:22", &|_| {})
-                    .await
-                    .unwrap()
-            }
-        });
-        while store.pulls.load(Ordering::SeqCst) == 0 {
-            tokio::task::yield_now().await;
-        }
-
-        assert_eq!(
-            prefetcher
-                .prepare(&*store, "node:22", &|_| {})
-                .await
-                .unwrap(),
-            None
-        );
-
-        gate.notify_one();
-        assert_eq!(first.await.unwrap(), Some(Ensured::Pulled));
-        assert_eq!(
-            prefetcher
-                .prepare(&*store, "node:22", &|_| {})
-                .await
-                .unwrap(),
-            Some(Ensured::Cached)
-        );
-        assert_eq!(store.pulls.load(Ordering::SeqCst), 1);
     }
 
     #[test]
