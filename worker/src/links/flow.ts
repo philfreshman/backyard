@@ -108,13 +108,11 @@ export type LinkStatus =
 /** Lists the repositories of an installation, for the device it is linked to. */
 export async function listRepositories(
     request: SignedInstallationRequest,
-    { store, listRepositories, now }: LinkDependencies,
+    deps: LinkDependencies,
 ): Promise<LinkStatus> {
-    const deviceId = await signingDevice(request, repositoriesMessage, now);
-    const link = await store.getLink(request.installationId);
-    if (!link) return { state: "not_linked" };
-    if (link.deviceId !== deviceId) return { state: "linked_elsewhere" };
-    return { state: "linked", repositories: await listRepositories(request.installationId) };
+    const state = await linkState(request, repositoriesMessage, deps);
+    if (state !== "linked") return { state };
+    return { state, repositories: await deps.listRepositories(request.installationId) };
 }
 
 export type WorkflowFiles =
@@ -128,24 +126,42 @@ export type WorkflowFiles =
 export async function readWorkflows(
     request: SignedInstallationRequest,
     repository: string,
-    { store, readWorkflows, now }: LinkDependencies,
+    deps: LinkDependencies,
 ): Promise<WorkflowFiles> {
     const message = (installationId: number, timestamp: number) =>
         workflowsMessage(installationId, repository, timestamp);
+    const state = await linkState(request, message, deps);
+    if (state !== "linked") return { state };
+    const folder = await fromGitHub(
+        "the workflow files",
+        deps.readWorkflows(request.installationId, repository),
+    );
+    return folder ? { state, ...folder } : { state: "no_access" };
+}
+
+/**
+ * How the installation is linked, as far as the device that signed the request may know. Only when
+ * it is `linked` may GitHub be asked: every other answer has to be the same for any repository.
+ */
+async function linkState(
+    request: SignedInstallationRequest,
+    message: (installationId: number, timestamp: number) => string,
+    { store, now }: LinkDependencies,
+): Promise<"linked" | "not_linked" | "linked_elsewhere"> {
     const deviceId = await signingDevice(request, message, now);
     const link = await store.getLink(request.installationId);
-    if (!link) return { state: "not_linked" };
-    if (link.deviceId !== deviceId) return { state: "linked_elsewhere" };
-    const folder = await readWorkflows(request.installationId, repository).catch(
-        (error: unknown) => {
-            console.error("reading workflow files failed", error);
-            throw new LinkError(
-                502,
-                "GitHub didn't hand out the workflow files, please try again later",
-            );
-        },
-    );
-    return folder ? { state: "linked", ...folder } : { state: "no_access" };
+    if (!link) return "not_linked";
+    return link.deviceId === deviceId ? "linked" : "linked_elsewhere";
+}
+
+/** What GitHub answered, or an error for the app that doesn't repeat GitHub's. */
+async function fromGitHub<T>(what: string, answer: Promise<T>): Promise<T> {
+    try {
+        return await answer;
+    } catch (error) {
+        console.error(`asking GitHub for ${what} failed`, error);
+        throw new LinkError(502, `GitHub didn't hand out ${what}, please try again later`);
+    }
 }
 
 /** Checks a fresh signed request and returns the ID of the device that signed it. */
