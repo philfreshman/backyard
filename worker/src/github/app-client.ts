@@ -218,7 +218,9 @@ export class GitHubAppClient {
         repository: string,
     ): Promise<WorkflowFolder | undefined> {
         assertRepository(repository);
-        const access = await this.contentsAccess(installationId, repository);
+        const access = await this.repositoryAccess(installationId, repository, {
+            contents: "read",
+        });
         if (access === undefined) return undefined;
         const { token, defaultBranch } = access;
         const files = await Promise.all(
@@ -245,18 +247,19 @@ export class GitHubAppClient {
     }
 
     /**
-     * A token that can only read this repository's files, and the repository's default branch, which
-     * GitHub names along with it. Nothing if the installation lacks the repository.
+     * A token for this repository alone with the given permissions, and the repository's default
+     * branch, which GitHub names along with it. Nothing if the installation lacks the repository.
      */
-    private async contentsAccess(
+    private async repositoryAccess(
         installationId: number,
         repository: string,
+        permissions: Permissions,
     ): Promise<{ token: string; defaultBranch?: string } | undefined> {
         try {
             const { token, repositories } = await this.createInstallationToken(
                 installationId,
                 repository,
-                { contents: "read" },
+                permissions,
             );
             // GitHub was only given the name, which another owner's repository can have too.
             const isOther = repositories?.some(
