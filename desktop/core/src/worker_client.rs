@@ -16,7 +16,7 @@ pub const DEFAULT_WORKER_URL: &str = "https://backyard-ci.philipswiezak.workers.
 /// The worker asks GitHub for up to 40 files; without a limit a lost answer would look like a
 /// check that never ends.
 const WORKFLOW_FILES_TIMEOUT: Duration = Duration::from_secs(30);
-/// The worker asks GitHub up to seven times for these.
+/// The worker asks GitHub up to six times for these.
 const GITHUB_LOG_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, thiserror::Error)]
