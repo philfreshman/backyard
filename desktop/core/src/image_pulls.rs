@@ -458,7 +458,7 @@ mod tests {
     use super::*;
     use crate::image_catalogue::{view, Presence};
     use crate::images::{DockerImages, DEFAULT_IMAGE};
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     const PYTHON: &str = "python:3";
     const PYTHON_BY_DIGEST: &str = "python@sha256:abc";
@@ -493,7 +493,7 @@ mod tests {
         /// Removes one image and then never answers again.
         hangs_after_removal: bool,
         removals: AtomicUsize,
-        lists_no_images: bool,
+        lists_no_images: AtomicBool,
     }
 
     struct CountsIfDropped<'a>(&'a AtomicUsize, bool);
@@ -511,7 +511,7 @@ mod tests {
         }
 
         async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
-            if self.lists_no_images {
+            if self.lists_no_images.load(Ordering::SeqCst) {
                 return Err(ImageError::new("server error"));
             }
             Ok(self.images.lock().unwrap().values().cloned().collect())
@@ -743,7 +743,7 @@ mod tests {
     #[tokio::test]
     async fn a_job_gets_its_image_although_the_engine_does_not_list_the_others() {
         let engine = FakeEngine {
-            lists_no_images: true,
+            lists_no_images: true.into(),
             ..Default::default()
         };
         let app = App::start_in(Arc::new(tempfile::tempdir().unwrap()), Arc::new(engine));
@@ -790,6 +790,19 @@ mod tests {
 
         app.downloads_end_with(Outcome::Complete);
         app.images(PulledFor::User).download(PYTHON).await;
+        assert_eq!(app.presence(PYTHON).await, Presence::Own);
+    }
+
+    #[tokio::test]
+    async fn a_download_that_ends_as_the_user_cancels_it_is_complete() {
+        let app = App::start();
+        app.downloads_end_with(Outcome::Waits);
+        let download = app.begins(PYTHON, PulledFor::User).await;
+
+        app.pulls.cancel(app.running()[0].0);
+        app.engine.may_end.notify_one();
+        download.await.unwrap().unwrap();
+
         assert_eq!(app.presence(PYTHON).await, Presence::Own);
     }
 
@@ -999,6 +1012,7 @@ mod tests {
         let app = App::start();
         app.images(PulledFor::Job).download(PYTHON).await;
         app.engine.images.lock().unwrap().clear();
+        app.engine.lists_no_images.store(true, Ordering::SeqCst);
         app.downloads_end_with(Outcome::NetworkFails);
         app.images(PulledFor::Job).download(PYTHON).await;
 
@@ -1164,7 +1178,7 @@ mod tests {
         pulls: &ImagePulls,
         download: impl std::future::Future<Output = ()>,
     ) -> bool {
-        let is_cancelled = std::sync::atomic::AtomicBool::new(false);
+        let is_cancelled = AtomicBool::new(false);
         let cancel = async {
             moment.await;
             let running = pulls.view().running;
