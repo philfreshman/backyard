@@ -3,11 +3,18 @@
 //! `.github/workflows/catalogue-images.yml` runs a job in each of them, on Intel and on ARM. Run it
 //! before a release (docs/releasing-app.md): the names stay the same, but what is behind them doesn't.
 
+use crate::app_log;
+use crate::engine::HEALTH_TIMEOUT;
 use crate::image_download::DEFAULT_IMAGE_SIZE;
 use crate::image_pulls::AppImages;
 use crate::images::{ImageError, ImageStore, DEFAULT_IMAGE};
 use bollard::Docker;
 use serde::Serialize;
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+/// An engine that unpacks an image can be slow, but the window can't wait for ever.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The processor that an engine runs containers for. The same image has another size on each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,7 +40,8 @@ impl Processor {
 
     /// An engine in a virtual machine can have another one than the machine.
     pub async fn of_engine(docker: &Docker) -> Self {
-        let version = docker.version().await.ok();
+        let version = tokio::time::timeout(HEALTH_TIMEOUT, docker.version()).await;
+        let version = version.ok().and_then(Result::ok);
         version
             .and_then(|version| version.arch)
             .map_or_else(Self::of_this_machine, |arch| Self::named(&arch))
@@ -151,7 +159,23 @@ pub async fn view(
     images: &AppImages<'_, impl ImageStore>,
     processor: Processor,
 ) -> Result<CatalogueView, ImageError> {
-    let own = images.own_images().await?;
+    let view = tokio::time::timeout(ANSWER_TIMEOUT, ask(images, processor)).await;
+    view.unwrap_or_else(|_| {
+        let seconds = ANSWER_TIMEOUT.as_secs();
+        Err(ImageError::new(format!("no answer within {seconds} s")))
+    })
+}
+
+async fn ask(
+    images: &AppImages<'_, impl ImageStore>,
+    processor: Processor,
+) -> Result<CatalogueView, ImageError> {
+    // Without the app's notes every image counts as the user's. If the engine is the trouble, the
+    // questions below fail too.
+    let own = images.own_images().await.unwrap_or_else(|error| {
+        app_log::error(format_args!("could not tell whose the images are: {error}"));
+        BTreeSet::new()
+    });
     let presences = CATALOGUE.map(|image| async move {
         let is_there = images.exists(image.reference).await?;
         Ok::<_, ImageError>((image.reference, is_there))
@@ -199,7 +223,6 @@ fn rows(processor: Processor, presence: impl Fn(&str) -> Presence) -> Vec<Catalo
 mod tests {
     use super::*;
     use crate::images::{is_valid_reference, with_default_tag};
-    use std::collections::BTreeSet;
 
     #[test]
     fn has_ten_images_and_begins_with_the_default_one() {
