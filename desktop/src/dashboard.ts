@@ -2,6 +2,7 @@ import type {
     DashboardState,
     DesktopApi,
     EngineApi,
+    GithubLogApi,
     GuideApi,
     GuideSnapshot,
     JobHistoryApi,
@@ -33,6 +34,7 @@ export async function mountDashboard(
         UpdateApi &
         JobHistoryApi &
         JobLogApi &
+        GithubLogApi &
         NotificationApi &
         ProblemReportApi &
         SavedLogsApi,

@@ -1371,17 +1371,60 @@ select {
 .history-list[hidden],
 .job-log[hidden],
 .job-log-panes[hidden],
+.github-run[hidden],
 .log-search-steps[hidden] {
     display: none;
 }
 
-/* The page lays out the parts of the list itself. */
+/* The page lays out the parts of these itself. */
+.github-run,
 .history-list {
     display: contents;
 }
 
-.history [data-cell="github"] button:not([hidden]) + button {
+.history [data-cell="github"] button:not([hidden]) ~ button {
     margin-left: 6px;
+}
+
+.github-jobs {
+    margin: 0;
+    padding: 0;
+    border: 1px solid #2c2e33;
+    border-radius: 12px;
+    list-style: none;
+}
+
+.github-jobs:empty {
+    display: none;
+}
+
+.github-jobs li {
+    display: grid;
+    grid-template-columns: 1fr 90px 100px auto;
+    align-items: center;
+    gap: 4px 16px;
+    padding: 10px 14px;
+}
+
+.github-jobs li + li {
+    border-top: 1px solid #2c2e33;
+}
+
+.github-job-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+    min-width: 140px;
+}
+
+@container (width < 560px) {
+    .github-jobs li {
+        grid-template-columns: auto 1fr auto;
+    }
+
+    .github-jobs .history-name {
+        grid-column: 1 / -1;
+    }
 }
 
 .job-log,

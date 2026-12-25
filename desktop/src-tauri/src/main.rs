@@ -24,6 +24,7 @@ use backyard_core::device_key;
 use backyard_core::engine::{self, EngineChoice, EngineId, EngineKind, EngineStatus, Platform};
 use backyard_core::engine_start::{self, EngineOption};
 use backyard_core::executor::{self, Engine};
+use backyard_core::github_log::Downloads;
 use backyard_core::github_page::{AccessPage, RepositoryPage};
 use backyard_core::guide::{ChosenRepository, Guide, GuideSnapshot, GuideView};
 use backyard_core::history::JobHistory;
@@ -91,6 +92,7 @@ struct AppState {
     /// The logs of the running jobs. The window reads them from `logs`.
     job_logs: Arc<JobLogs>,
     logs: LogArchive,
+    log_downloads: Downloads,
     runner_versions: RunnerVersions,
     /// Which repositories' work folder volumes a running job uses.
     workspaces: WorkspaceLeases,
@@ -878,6 +880,7 @@ fn main() {
                 guide,
                 history: JobHistory::load(data_dir.join("jobs.json"), now_ms()),
                 logs: LogArchive::new(job_logs.clone(), data_dir.join("logs")),
+                log_downloads: Downloads::default(),
                 job_logs,
                 runner_versions: RunnerVersions::new(Url::parse(LATEST_RELEASE_URL)?),
                 workspaces: WorkspaceLeases::default(),
@@ -975,6 +978,8 @@ fn main() {
             job_log::search_log,
             job_log::first_log_error,
             job_log::failure_summary,
+            job_log::github_run_jobs,
+            job_log::open_github_log,
             job_log::copy_failure_summary,
             job_log::copy_log_step,
             job_log::export_log,

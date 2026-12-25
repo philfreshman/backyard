@@ -13,7 +13,8 @@ with their states and times, and the lines of one step.
 - **If the log can't be read**, the page says so. **Open on GitHub** is always there.
 
 Once a job is over, the app saves its log on your machine, so the button stays and also works
-[without an internet connection](#saved-logs).
+[without an internet connection](#saved-logs). Jobs that ran on GitHub instead have
+[their logs there](#logs-of-runs-on-github), and the app can show those too.
 
 There is no button to run a job again. Backyard only takes runs that the owner starts, and a run that the GitHub App
 starts doesn't count as that, so it would go to GitHub.
@@ -79,6 +80,33 @@ and renamed once it is complete, so a crash leaves no half log. The name has onl
 from GitHub. If a log can't be saved, for example because the disk is full, it stays in memory and the app tries again
 after the next job and once an hour. It keeps the last five of these logs until it quits.
 
+## Logs of runs on GitHub
+
+A [run that went to GitHub](desktop.md#runs-that-went-to-github), and a job whose run was moved there, has a
+**GitHub logs** button. It lists the jobs of that run on GitHub with their results. The log of each job that is over
+opens in the same page as a log of this machine, with the same search, copy, export and summary of a failure.
+
+- **The log comes straight from GitHub.** The app has no access to GitHub, so the Backyard server asks for the address
+  of the log and passes on only that ([linking](linking.md#logs-of-runs-on-github)). The server never sees the log.
+- **It isn't saved.** The app keeps the last one that you opened in memory, until you open another one from GitHub, delete
+  the saved logs or quit. **Export all steps** saves it where you want it.
+- **If GitHub has no log any more**, the page says so. GitHub deletes logs after 90 days, unless the repository
+  [has another limit](https://docs.github.com/en/organizations/managing-organization-settings/configuring-the-retention-period-for-github-actions-artifacts-and-logs-in-your-organization),
+  and anybody who can write to the repository can delete them earlier.
+- **While a job runs**, GitHub doesn't hand out its log. **Refresh** looks again.
+- **The Backyard server has to be new enough.** With an older one, the page says that it is too old.
+- **The same limits apply** as for a log of this machine: 20,000 lines or 8 MB per step, and 24 MB per job. The app
+  doesn't download a log of more than 200 MB, and says so. It downloads one log at a time: a new download stops the
+  one before.
+
+GitHub hands out the log as one text that doesn't say which step a line belongs to. It names the steps and when they
+ran, but only to the second. The app gives each line to the step whose time it is from. If a step ends and the
+next one begins within the same second, it goes by the line that the runner prints first for a step, such as
+`##[group]Run …`. An action that is made of several steps prints such lines too, so a few lines around such a moment can
+be shown one step too early or too late. No line gets lost by this.
+
+What the app does to protect the address and the log is in the [security model](security.md#logs-of-runs-on-github).
+
 ## Where the lines come from
 
 The runner (`actions/runner`) writes two kinds of files to its `_diag` folder. Neither is documented, and the app
@@ -143,10 +171,14 @@ and `store.rs` keeps the logs of running jobs.
 
 `desktop/core/src/log_archive`: a `Transcript` (`transcript.rs`) is a whole log, wherever it comes from. `search.rs`,
 `text.rs` and `failure.rs`, the summary of a failure, only know transcripts. `saved.rs` keeps them in files, and
-`archive.rs` is what the window asks: it takes the log from memory while the job runs and from its file afterwards.
+`archive.rs` is what the window asks: it takes the log from memory while the job runs and from its file afterwards. It
+also has the log from GitHub that was opened last.
+
+`desktop/core/src/github_log` gets a log from GitHub: `address.rs` decides which addresses the app opens, and
+`download.rs` loads the log. `job_log/downloaded.rs` cuts it into steps while it arrives.
 
 In the window, `log-view.ts` shows lines and knows nothing of jobs, `log-search.ts` is the search,
-`failure-summary.ts` is the summary, and `job-log.ts` is the page.
+`failure-summary.ts` is the summary, and `job-log.ts` is the page. `github-run.ts` lists the jobs of a run on GitHub.
 
 [`tests/job_log.rs`](../desktop/core/tests/job_log.rs) checks this against what the real runner wrote. When the runner has
 changed, run it with a container engine. It gives a job to the runner's worker, without GitHub, and can renew the

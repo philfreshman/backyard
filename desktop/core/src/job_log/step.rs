@@ -4,6 +4,7 @@
 //! little would look as if it hung. The trace has each line at once, but leaves lines out when
 //! there are very many. So the pages say what the log is, and the trace only adds what is newer.
 
+use super::downloaded::KnownStep;
 use super::kept_lines::KeptLines;
 use super::lines::LineSplitter;
 use super::page_progress::PageProgress;
@@ -72,6 +73,19 @@ impl StepLog {
             progress: PageProgress::default(),
             may_lack_lines: false,
         }
+    }
+
+    /// A step that is over, whose lines are still to be added.
+    pub(super) fn known(step: KnownStep) -> Self {
+        Self {
+            started_at: step.started_at,
+            ended_at: step.ended_at,
+            ..Self::new(None, step.name, step.state)
+        }
+    }
+
+    pub(super) fn add_line(&mut self, line: LogLine) {
+        self.lines.add(line);
     }
 
     pub(super) fn start(&mut self, at: u64) {

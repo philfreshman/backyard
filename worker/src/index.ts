@@ -52,6 +52,8 @@ function linkDependencies(env: Env): LinkDependencies {
         listRepositories: (installationId) => app.listRepositories(installationId),
         readWorkflows: (installationId, repository) =>
             app.readWorkflows(installationId, repository),
+        listRunJobs: (installationId, run) => app.listRunJobs(installationId, run),
+        jobLogAddress: (installationId, job) => app.jobLogAddress(installationId, job),
         now: Date.now,
     };
 }
@@ -107,6 +109,12 @@ const routes: Record<string, Partial<Record<string, Handler>>> = {
     },
     "/links/workflows": {
         POST: (request, env) => linkRoutes(linkDependencies(env)).workflows(request),
+    },
+    "/links/run-jobs": {
+        POST: (request, env) => linkRoutes(linkDependencies(env)).runJobs(request),
+    },
+    "/links/job-log": {
+        POST: (request, env) => linkRoutes(linkDependencies(env)).jobLog(request),
     },
     "/devices/connect": { GET: connectDevice },
     "/pick": { POST: (request, env) => handlePick(request, pickDependencies(env)) },

@@ -45,7 +45,7 @@ export function jobResult(job: HistoryJob, now: number): JobResult {
             if (isResultDue(job, now)) return { group: "running", label: "Waiting for result" };
             return state.conclusion === null
                 ? unknownResult(job)
-                : { ...knownResult(state.conclusion), ...circumstances(job) };
+                : { ...conclusionResult(state.conclusion), ...circumstances(job) };
     }
 }
 
@@ -67,7 +67,8 @@ function movedNote({ movedBecause, interrupted }: HistoryJob): Pick<JobResult, "
     return { note: interrupted ? `${INTERRUPTED} ${why}` : why, fix };
 }
 
-const knownResult = (conclusion: string): JobResult =>
+/** GitHub's word for how a job ended, in ours. */
+export const conclusionResult = (conclusion: string): JobResult =>
     CONCLUSIONS[conclusion] ?? { group: "other", label: readable(conclusion) };
 
 const INTERRUPTED = "Backyard was closed before this job ended.";

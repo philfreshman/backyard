@@ -7,6 +7,7 @@
 //!
 //! Nothing here is written to disk, sent anywhere, or put into the app's log.
 
+mod downloaded;
 mod follow;
 mod frames;
 mod job;
@@ -17,6 +18,7 @@ mod step;
 mod store;
 mod trace;
 
+pub use downloaded::{DownloadedLog, KnownStep};
 pub use follow::{DockerLogs, Followed, LogOutputStream, LogSource, LogSourceError};
 pub use frames::{Frame, FrameError, FrameReader};
 pub use job::JobLog;

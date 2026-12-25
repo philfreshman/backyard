@@ -2,9 +2,11 @@ import { isRepositoryName } from "../github/app-client";
 import { InstallerNotVerifiedError } from "../github/oauth";
 import {
     confirmLink,
+    findJobLog,
     type LinkDependencies,
     LinkError,
     listRepositories,
+    listRunJobs,
     readWorkflows,
     type SignedInstallationRequest,
     startLink,
@@ -91,23 +93,46 @@ export function linkRoutes(deps: LinkDependencies) {
         workflows: (request: Request) =>
             respond(async () => {
                 const body = await jsonBody(request);
-                const repository = requiredString(body.repository, "repository");
-                if (!isRepositoryName(repository)) throw new BadRequest("invalid repository");
                 return Response.json(
-                    await readWorkflows(signedInstallationRequest(body), repository, deps),
+                    await readWorkflows(
+                        signedInstallationRequest(body),
+                        requiredRepository(body),
+                        deps,
+                    ),
                 );
+            }),
+
+        /** The desktop app shows the jobs of a run that went to GitHub. */
+        runJobs: (request: Request) =>
+            respond(async () => {
+                const body = await jsonBody(request);
+                const run = {
+                    repository: requiredRepository(body),
+                    runId: requiredNumber(body.runId, "runId"),
+                    ...(body.attempt === undefined
+                        ? {}
+                        : { attempt: requiredNumber(body.attempt, "attempt") }),
+                };
+                return Response.json(await listRunJobs(signedInstallationRequest(body), run, deps));
+            }),
+
+        /** The desktop app downloads the log of such a job, from the address it gets here. */
+        jobLog: (request: Request) =>
+            respond(async () => {
+                const body = await jsonBody(request);
+                const job = {
+                    repository: requiredRepository(body),
+                    jobId: requiredNumber(body.jobId, "jobId"),
+                };
+                return Response.json(await findJobLog(signedInstallationRequest(body), job, deps));
             }),
     };
 }
 
 function signedInstallationRequest(body: Record<string, unknown>): SignedInstallationRequest {
-    const installationId = positiveInteger(body.installationId);
-    const timestamp = positiveInteger(body.timestamp);
-    if (installationId === undefined) throw new BadRequest("invalid installationId");
-    if (timestamp === undefined) throw new BadRequest("invalid timestamp");
     return {
-        installationId,
-        timestamp,
+        installationId: requiredNumber(body.installationId, "installationId"),
+        timestamp: requiredNumber(body.timestamp, "timestamp"),
         publicKey: requiredString(body.publicKey, "publicKey"),
         signature: requiredString(body.signature, "signature"),
     };
@@ -137,6 +162,18 @@ async function jsonBody(request: Request): Promise<Record<string, unknown>> {
 function requiredString(value: unknown, field: string): string {
     if (typeof value !== "string" || value === "") throw new BadRequest(`invalid ${field}`);
     return value;
+}
+
+function requiredRepository({ repository: name }: Record<string, unknown>): string {
+    const repository = requiredString(name, "repository");
+    if (!isRepositoryName(repository)) throw new BadRequest("invalid repository");
+    return repository;
+}
+
+function requiredNumber(value: unknown, field: string): number {
+    const number = positiveInteger(value);
+    if (number === undefined) throw new BadRequest(`invalid ${field}`);
+    return number;
 }
 
 function positiveInteger(value: unknown): number | undefined {

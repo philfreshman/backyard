@@ -279,7 +279,7 @@ impl StepView {
 
 impl TranscriptStep {
     /// A step that hasn't ended counts as one whose end nobody saw.
-    fn of(step: &StepLog) -> Self {
+    pub(super) fn of(step: &StepLog) -> Self {
         let lines = step.lines();
         Self {
             name: step.name.clone(),

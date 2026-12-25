@@ -1,12 +1,13 @@
-import type { GuideApi, JobHistory, JobHistoryApi, JobLogApi } from "./api";
+import type { GithubLogApi, GuideApi, JobHistory, JobHistoryApi, JobLogApi } from "./api";
 import { type CannotAsk, CannotAskNotice } from "./cannot-ask";
 import { element } from "./dom";
+import { GithubRunPage } from "./github-run";
 import { actionButton, paragraph } from "./guide-parts";
 import { type HistoryRow, historyRows, jobKey } from "./job-history-rows";
 import { countText, type JobResult, type ResultGroup, startText } from "./job-history-texts";
-import { JobLogPage } from "./job-log";
+import { JobLogPage, LOCAL_LOGS } from "./job-log";
 
-type HistoryPageApi = JobHistoryApi & JobLogApi & Pick<GuideApi, "openOnGithub">;
+type HistoryPageApi = JobHistoryApi & JobLogApi & GithubLogApi & Pick<GuideApi, "openOnGithub">;
 
 /** The value of a filter that lets everything through. */
 const ALL = "";
@@ -56,6 +57,9 @@ export class JobHistoryPage {
     private readonly log: JobLogPage;
     /** The row whose log is open. */
     private openedKey: string | undefined;
+    private readonly githubRun: GithubRunPage;
+    /** The row whose jobs on GitHub are open. */
+    private openedRunKey: string | undefined;
     private drawnAt = 0;
     private isShown = false;
     /** Counts the requests, so that a slow answer can't replace a newer one. */
@@ -71,7 +75,9 @@ export class JobHistoryPage {
         onShowWorkflows: () => void,
     ) {
         this.cannotAsk = new CannotAskNotice(onShowWorkflows);
-        this.log = new JobLogPage(api, () => this.closeLog());
+        this.log = new JobLogPage(api, () => this.closeLog(), LOCAL_LOGS);
+        this.githubRun = new GithubRunPage(api, () => this.closeGithubRun());
+        this.githubRun.element.hidden = true;
         this.log.element.hidden = true;
         this.error.setAttribute("role", "alert");
         this.error.hidden = true;
@@ -92,7 +98,7 @@ export class JobHistoryPage {
             this.nothingYet,
             this.noMatch,
         );
-        page.replaceChildren(this.list, this.log.element);
+        page.replaceChildren(this.list, this.log.element, this.githubRun.element);
         this.draw();
         this.nothingYet.hidden = true;
     }
@@ -107,6 +113,7 @@ export class JobHistoryPage {
         this.isShown = isShown;
         clearInterval(this.timer);
         this.log.setShown(isShown && this.openedKey !== undefined);
+        this.githubRun.setShown(isShown && this.openedRunKey !== undefined);
         if (!isShown) {
             this.toReveal = undefined;
             this.revealed?.setRevealed(false);
@@ -122,6 +129,7 @@ export class JobHistoryPage {
         this.result.value = ALL;
         this.toReveal = jobKey(jobId);
         if (this.openedKey !== undefined) this.closeLog();
+        if (this.openedRunKey !== undefined) this.closeGithubRun();
     }
 
     /** Shows the workflows whose runs never get into this list. */
@@ -180,14 +188,42 @@ export class JobHistoryPage {
     }
 
     private closeLog(): void {
-        const view = this.openedKey === undefined ? undefined : this.views.get(this.openedKey);
+        const view = this.viewOf(this.openedKey);
         this.openedKey = undefined;
         this.log.setShown(false);
         this.log.element.hidden = true;
         this.list.hidden = false;
-        if (view?.element.isConnected) view.focus();
-        // The row is gone.
-        else this.list.querySelector("h1")?.focus();
+        if (view) view.focus();
+        else this.focusTitle();
+    }
+
+    private openGithubRun(row: HistoryRow): void {
+        if (row.onGithub === null) return;
+        this.openedRunKey = row.key;
+        this.list.hidden = true;
+        this.githubRun.element.hidden = false;
+        this.githubRun.open(row.onGithub);
+        this.githubRun.setShown(true);
+    }
+
+    private closeGithubRun(): void {
+        const view = this.viewOf(this.openedRunKey);
+        this.openedRunKey = undefined;
+        this.githubRun.close();
+        this.githubRun.element.hidden = true;
+        this.list.hidden = false;
+        if (view) view.focusGithubLogs();
+        else this.focusTitle();
+    }
+
+    /** The row with this key, unless it is gone. */
+    private viewOf(key: string | undefined): RowView | undefined {
+        const view = key === undefined ? undefined : this.views.get(key);
+        return view?.element.isConnected ? view : undefined;
+    }
+
+    private focusTitle(): void {
+        this.list.querySelector("h1")?.focus();
     }
 
     private draw(): void {
@@ -235,7 +271,11 @@ export class JobHistoryPage {
                 .openOnGithub(repository, page)
                 .catch((failure: unknown) => this.showError(failure));
         };
-        return new RowView(openOnGithub, (row) => this.openLog(row));
+        return new RowView({
+            openOnGithub,
+            openLog: (row) => this.openLog(row),
+            openGithubLogs: (row) => this.openGithubRun(row),
+        });
     }
 
     /** Keeps the time of running jobs going. Ticks can come late, as when the machine slept. */
@@ -311,6 +351,13 @@ export class JobHistoryPage {
     }
 }
 
+/** What the buttons of a row do. */
+interface RowActions {
+    openOnGithub(row: HistoryRow): void;
+    openLog(row: HistoryRow): void;
+    openGithubLogs(row: HistoryRow): void;
+}
+
 /** One row of the list. */
 class RowView {
     readonly element = element("tr", "");
@@ -328,15 +375,19 @@ class RowView {
     private readonly time = element("span", "history-time");
     private readonly open: HTMLButtonElement;
     private readonly log: HTMLButtonElement;
+    private readonly githubLogs: HTMLButtonElement;
     private row: HistoryRow | undefined;
     private shownAt = 0;
 
-    constructor(openRow: (row: HistoryRow) => void, openLog: (row: HistoryRow) => void) {
+    constructor(actions: RowActions) {
         this.open = actionButton("Open", () => {
-            if (this.row) openRow(this.row);
+            if (this.row) actions.openOnGithub(this.row);
         });
         this.log = actionButton("Log", () => {
-            if (this.row) openLog(this.row);
+            if (this.row) actions.openLog(this.row);
+        });
+        this.githubLogs = actionButton("GitHub logs", () => {
+            if (this.row) actions.openGithubLogs(this.row);
         });
         this.log.hidden = true;
         this.advice.append(this.fixTitle, this.fix);
@@ -349,7 +400,7 @@ class RowView {
             this.result,
             cell("td", "started", this.started),
             cell("td", "time", this.time),
-            cell("td", "github", this.log, this.open),
+            cell("td", "github", this.log, this.githubLogs, this.open),
         );
     }
 
@@ -381,6 +432,8 @@ class RowView {
         this.time.textContent = row.time(now);
         this.open.setAttribute("aria-label", `Open ${row.name} on GitHub`);
         this.log.setAttribute("aria-label", `Log of ${row.name}`);
+        this.githubLogs.hidden = row.onGithub === null;
+        this.githubLogs.setAttribute("aria-label", `Logs of ${row.name} on GitHub`);
         this.fixTitle.setAttribute("aria-label", `What you can do about ${row.name}`);
     }
 
@@ -390,6 +443,10 @@ class RowView {
 
     focus(): void {
         (this.log.hidden ? this.open : this.log).focus();
+    }
+
+    focusGithubLogs(): void {
+        this.githubLogs.focus();
     }
 
     private showResult({ group, label, note, fix }: JobResult): void {

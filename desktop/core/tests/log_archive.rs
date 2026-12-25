@@ -3,9 +3,13 @@
 use backyard_core::connection::{
     JobAction, JobAssignment, JobDetails, JobOutcome, JobStatus, WorkerEvent,
 };
+use backyard_core::github_log::{GithubLog, RunJob};
 use backyard_core::history::JobHistory;
-use backyard_core::job_log::{Frame, JobLogs, LogState, StepState, WantedLines};
-use backyard_core::log_archive::{FailureSummary, LogArchive, LogError, Place, SavedSize};
+use backyard_core::job_log::{Frame, JobLogs, LogLine, LogState, StepState, WantedLines};
+use backyard_core::log_archive::{
+    FailureSummary, LogArchive, LogError, Place, SavedSize, Transcript, TranscriptStep,
+};
+use backyard_core::redact;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -670,4 +674,149 @@ fn how_long_a_very_long_log_takes() {
     took("whole text", &|| drop(app.archive.text(415).unwrap()));
     app.github_says(415, "failure");
     took("failure summary", &|| drop(app.failure(415).unwrap()));
+}
+
+/// The log of a job that ran on GitHub, with one step.
+fn github_log(job_id: u64, conclusion: &str, line: &str) -> GithubLog {
+    GithubLog {
+        repository: "octo/repo".into(),
+        job: RunJob {
+            job_id,
+            name: Some("deploy".into()),
+            status: Some("completed".into()),
+            conclusion: Some(conclusion.into()),
+            started_at: None,
+            completed_at: None,
+        },
+        log: Transcript {
+            is_complete: true,
+            steps: vec![TranscriptStep {
+                name: Some("Upload".into()),
+                state: StepState::Failed,
+                started_at: Some(NOW),
+                ended_at: Some(NOW),
+                first: 0,
+                lines: vec![LogLine {
+                    at: None,
+                    text: line.into(),
+                }],
+            }],
+        },
+    }
+}
+
+#[test]
+fn a_log_from_github_is_shown_and_searched_like_a_saved_one() {
+    let app = App::new();
+    let request = app.archive.begin_github_log();
+    app.archive
+        .show_from_github(request, github_log(900, "failure", "##[error]no room"));
+
+    assert_eq!(app.lines(900), ["##[error]no room"]);
+    assert_eq!(app.archive.search(900, "ROOM").unwrap()[0].lines, [0]);
+    let error = app.archive.first_error(900).unwrap();
+    assert_eq!(error, Some(Place { step: 0, line: 0 }));
+    assert_eq!(app.archive.step_text(900, 0).unwrap(), "Error: no room\n");
+    let summary = app.archive.github_failure_summary(900).unwrap();
+    assert_eq!(summary.step, Some(0));
+    assert!(summary.text.contains("Job: deploy"), "{}", summary.text);
+}
+
+#[test]
+fn a_log_from_github_is_never_saved() {
+    let app = App::new();
+    let request = app.archive.begin_github_log();
+    app.archive
+        .show_from_github(request, github_log(900, "success", "done"));
+
+    app.archive.keep_all();
+    app.archive.tidy(&app.history, DAYS, NOW);
+
+    assert_eq!(app.lines(900), ["done"], "it can still be read");
+    assert_eq!(app.archive.job_ids(), [0; 0]);
+    assert_eq!(app.archive.saved_size().unwrap(), SavedSize::default());
+    let app = app.restart(NOW);
+    let view = app.archive.view(900, WantedLines::default());
+    assert!(matches!(view, Err(LogError::NotKept)));
+}
+
+#[test]
+fn a_log_from_github_goes_away_with_the_saved_ones() {
+    let app = App::new();
+    let request = app.archive.begin_github_log();
+    app.archive
+        .show_from_github(request, github_log(900, "success", "done"));
+
+    app.archive.delete_saved().unwrap();
+
+    let view = app.archive.view(900, WantedLines::default());
+    assert!(matches!(view, Err(LogError::NotKept)));
+}
+
+#[test]
+fn a_log_from_github_that_comes_late_does_not_replace_a_newer_one() {
+    let app = App::new();
+    let slow = app.archive.begin_github_log();
+    let quick = app.archive.begin_github_log();
+
+    app.archive
+        .show_from_github(quick, github_log(901, "success", "quick"));
+    app.archive
+        .show_from_github(slow, github_log(900, "success", "slow"));
+
+    assert_eq!(app.lines(901), ["quick"]);
+}
+
+#[test]
+fn a_log_from_github_hides_the_secrets_of_the_app() {
+    let app = App::new();
+    redact::remember("correct-horse/batteries+again");
+    let request = app.archive.begin_github_log();
+    app.archive.show_from_github(
+        request,
+        github_log(900, "failure", "env: correct-horse/batteries+again"),
+    );
+
+    assert_eq!(app.lines(900), ["env: [hidden]"]);
+}
+
+#[test]
+fn only_a_job_that_failed_on_github_has_a_summary() {
+    let app = App::new();
+    let request = app.archive.begin_github_log();
+    app.archive
+        .show_from_github(request, github_log(900, "success", "done"));
+
+    assert_eq!(app.archive.github_failure_summary(900), None);
+    assert_eq!(app.archive.github_failure_summary(901), None);
+}
+
+#[test]
+fn a_log_from_github_that_arrives_after_the_deletion_is_dropped() {
+    let app = App::new();
+    let request = app.archive.begin_github_log();
+
+    app.archive.delete_saved().unwrap();
+    app.archive
+        .show_from_github(request, github_log(900, "success", "done"));
+
+    let view = app.archive.view(900, WantedLines::default());
+    assert!(matches!(view, Err(LogError::NotKept)));
+}
+
+#[tokio::test]
+async fn a_download_from_github_stops_once_nobody_wants_its_log() {
+    let app = App::new();
+    let endless = std::future::pending::<()>;
+
+    let first = app.archive.begin_github_log();
+    let second = app.archive.begin_github_log();
+    assert_eq!(app.archive.while_wanted(first, endless()).await, None);
+    let download = async { "log" };
+    let log = app.archive.while_wanted(second, download).await;
+    assert_eq!(log, Some("log"));
+
+    let deletion = async { app.archive.delete_saved().unwrap() };
+    let (stopped, ()) = tokio::join!(app.archive.while_wanted(second, endless()), deletion);
+    assert_eq!(stopped, None);
 }

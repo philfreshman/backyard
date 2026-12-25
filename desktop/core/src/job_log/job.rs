@@ -47,7 +47,7 @@ impl JobLog {
         for event in self.trace.push(bytes) {
             self.on_event(event);
         }
-        self.keep_within_limit();
+        keep_within_limit(&mut self.steps);
     }
 
     /// Takes in a piece of a page file. `name` is the name of the file.
@@ -58,7 +58,7 @@ impl JobLog {
         if let Some(step) = self.step_of_page(name) {
             step.go_to_page(number_of_page(name));
             step.add_page(bytes);
-            self.keep_within_limit();
+            keep_within_limit(&mut self.steps);
         }
     }
 
@@ -129,7 +129,7 @@ impl JobLog {
             if lines.clone().next().is_some() {
                 step.add_from_job_page(lines);
                 // Made-up steps can claim the same time, and each gets a copy of the lines.
-                self.keep_within_limit();
+                keep_within_limit(&mut self.steps);
             }
         }
     }
@@ -273,14 +273,15 @@ impl JobLog {
         self.steps.push(step);
         Some(self.steps.len() - 1)
     }
+}
 
-    fn keep_within_limit(&mut self) {
-        let bytes: usize = self.steps.iter().map(StepLog::bytes).sum();
-        let surplus = bytes.saturating_sub(MAX_JOB_BYTES);
-        let longest = self.steps.iter_mut().max_by_key(|step| step.bytes());
-        if let Some(step) = longest.filter(|_| surplus > 0) {
-            step.drop_oldest_bytes(surplus);
-        }
+/// Lets go of the oldest lines of the longest step if the whole log takes too much memory.
+pub(super) fn keep_within_limit(steps: &mut [StepLog]) {
+    let bytes: usize = steps.iter().map(StepLog::bytes).sum();
+    let surplus = bytes.saturating_sub(MAX_JOB_BYTES);
+    let longest = steps.iter_mut().max_by_key(|step| step.bytes());
+    if let Some(step) = longest.filter(|_| surplus > 0) {
+        step.drop_oldest_bytes(surplus);
     }
 }
 

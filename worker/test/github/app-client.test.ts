@@ -619,3 +619,202 @@ describe("GitHubAppClient.readWorkflows", () => {
         );
     });
 });
+
+describe("GitHubAppClient and runs on GitHub", () => {
+    const TOKENS = "POST /app/installations/555/access_tokens";
+    const ATTEMPT = "GET /repos/octo/repo/actions/runs/42/attempts/2/jobs";
+    const JOB = "GET /repos/octo/repo/actions/jobs/7";
+    const LOGS = `${JOB}/logs`;
+    const ADDRESS = "https://logs.blob.core.windows.net/job-logs.txt?sig=correct-horse";
+    const job = {
+        id: 7,
+        name: "test",
+        status: "completed",
+        conclusion: "failure",
+        started_at: "2027-01-15T08:00:00Z",
+        completed_at: "2027-01-15T08:01:00Z",
+        runner_name: "GitHub Actions 3",
+        steps: [
+            {
+                number: 1,
+                name: "Set up job",
+                status: "completed",
+                conclusion: "success",
+                started_at: "2027-01-15T08:00:00Z",
+                completed_at: "2027-01-15T08:00:02Z",
+            },
+            { number: 2, name: "Deploy", status: "completed", conclusion: "skipped" },
+        ],
+    };
+    const runJob = {
+        jobId: 7,
+        name: "test",
+        status: "completed",
+        conclusion: "failure",
+        startedAt: NOW,
+        completedAt: NOW + 60_000,
+    };
+    const redirect = (headers: HeadersInit = { location: ADDRESS }) =>
+        new Response(null, { status: 302, headers });
+
+    const listJobs = (fetchFn: typeof fetch, attempt?: number) =>
+        client(fetchFn).listRunJobs(555, { repository: "octo/repo", runId: 42, attempt });
+    const findLog = (fetchFn: typeof fetch) =>
+        client(fetchFn).jobLogAddress(555, { repository: "octo/repo", jobId: 7 });
+
+    describe("listing the jobs", () => {
+        it("reads what the user needs to choose one", async () => {
+            const github = fakeGitHub({
+                [ATTEMPT]: Response.json({ total_count: 1, jobs: [job] }),
+            });
+
+            expect(await listJobs(github.fetchFn, 2)).toEqual({ jobs: [runJob], total: 1 });
+        });
+
+        it("leaves out what a job that hasn't started doesn't have", async () => {
+            const waiting = { id: 8, name: "later", status: "queued", conclusion: null };
+            const github = fakeGitHub({
+                "GET /repos/octo/repo/actions/runs/42/jobs": Response.json({
+                    total_count: 1,
+                    jobs: [waiting],
+                }),
+            });
+
+            expect(await listJobs(github.fetchFn)).toEqual({
+                jobs: [{ jobId: 8, name: "later", status: "queued" }],
+                total: 1,
+            });
+        });
+
+        it("reads at most five pages", async () => {
+            const github = fakeGitHub();
+            const full = { total_count: 900, jobs: Array.from({ length: 100 }, () => job) };
+            const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+                new URL(new Request(input, init).url).pathname.endsWith("/jobs")
+                    ? Response.json(full)
+                    : github.fetchFn(input, init),
+            );
+
+            const answer = await listJobs(fetchFn, 2);
+
+            expect(answer).toMatchObject({ total: 900 });
+            expect(answer).toHaveProperty("jobs.length", 500);
+            expect(fetchFn).toHaveBeenCalledTimes(6); // the token and five pages
+        });
+
+        it("says when GitHub doesn't know the attempt", async () => {
+            const github = fakeGitHub({ [ATTEMPT]: new Response("no", { status: 404 }) });
+
+            expect(await listJobs(github.fetchFn, 2)).toBe("gone");
+        });
+    });
+
+    describe("finding a log", () => {
+        it("returns the address, the job and its steps", async () => {
+            const github = fakeGitHub({ [JOB]: Response.json(job), [LOGS]: redirect() });
+
+            expect(await findLog(github.fetchFn)).toEqual({
+                address: ADDRESS,
+                job: runJob,
+                steps: [
+                    {
+                        name: "Set up job",
+                        conclusion: "success",
+                        startedAt: NOW,
+                        completedAt: NOW + 2000,
+                    },
+                    { name: "Deploy", conclusion: "skipped" },
+                ],
+            });
+        });
+
+        it("doesn't go to the address itself", async () => {
+            const github = fakeGitHub({ [JOB]: Response.json(job), [LOGS]: redirect() });
+
+            await findLog(github.fetchFn);
+
+            const last = github.requests.at(-1);
+            expect(last?.redirect).toBe("manual");
+            expect(last?.url).toBe("https://api.github.com/repos/octo/repo/actions/jobs/7/logs");
+        });
+
+        it.each([404, 410])("says that the log is gone after a %i", async (status) => {
+            const github = fakeGitHub({
+                [JOB]: Response.json(job),
+                [LOGS]: new Response("no", { status }),
+            });
+
+            expect(await findLog(github.fetchFn)).toBe("gone");
+        });
+
+        it("says that the job is gone", async () => {
+            const github = fakeGitHub({ [JOB]: new Response("no", { status: 404 }) });
+
+            expect(await findLog(github.fetchFn)).toBe("gone");
+        });
+
+        it("doesn't ask for the log of a job that is still running", async () => {
+            const github = fakeGitHub({
+                [JOB]: Response.json({ ...job, status: "in_progress", conclusion: null }),
+            });
+
+            expect(await findLog(github.fetchFn)).toBe("not_finished");
+            expect(github.requests).toHaveLength(2);
+        });
+
+        it.each([
+            ["refuses", new Response("secret text", { status: 503 })],
+            ["names no address", redirect({})],
+            ["sends the log itself", new Response("secret text")],
+        ])("fails when GitHub %s", async (_case, response) => {
+            const github = fakeGitHub({ [JOB]: Response.json(job), [LOGS]: response });
+
+            const error = await findLog(github.fetchFn).catch((e: unknown) => e);
+
+            expect(error).toBeInstanceOf(GitHubApiError);
+            expect(String(error)).not.toContain("secret text");
+        });
+    });
+
+    describe.each([
+        ["listing jobs", (fetchFn: typeof fetch) => listJobs(fetchFn, 2)],
+        ["finding a log", findLog],
+    ])("%s", (_case, ask) => {
+        it("uses a token that can only read the runs of this repository", async () => {
+            const github = fakeGitHub({
+                [ATTEMPT]: Response.json({ total_count: 0, jobs: [] }),
+                [JOB]: Response.json(job),
+                [LOGS]: redirect(),
+            });
+
+            await ask(github.fetchFn);
+
+            expect(await github.requests[0]?.json()).toEqual({
+                repositories: ["repo"],
+                permissions: { actions: "read" },
+            });
+        });
+
+        it("reports a repository the installation doesn't cover, without asking for it", async () => {
+            const refused = fakeGitHub({ [TOKENS]: new Response("no", { status: 422 }) });
+            const otherOwner = fakeGitHub({
+                [TOKENS]: Response.json({
+                    token: "t",
+                    repositories: [{ full_name: "other/repo" }],
+                }),
+            });
+
+            expect(await ask(refused.fetchFn)).toBeUndefined();
+            expect(await ask(otherOwner.fetchFn)).toBeUndefined();
+            expect(refused.requests).toHaveLength(1);
+            expect(otherOwner.requests).toHaveLength(1);
+        });
+    });
+
+    it("rejects a repository name that isn't owner/name", async () => {
+        const app = client(fakeGitHub().fetchFn);
+
+        await expect(app.listRunJobs(555, { repository: "../x", runId: 1 })).rejects.toThrow();
+        await expect(app.jobLogAddress(555, { repository: "../x", jobId: 1 })).rejects.toThrow();
+    });
+});
