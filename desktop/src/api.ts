@@ -719,6 +719,14 @@ export interface StepHits {
     lines: number[];
 }
 
+/** What went wrong in a job that failed. */
+export interface FailureSummary {
+    /** The position of the step that failed, or null if the log doesn't say which one did. */
+    step: number | null;
+    /** The step and its last lines, as text that makes sense without the app. */
+    text: string;
+}
+
 /** The logs of the running jobs and the saved ones of jobs that are over. */
 export interface JobLogApi {
     /** The jobs that have a log. */
@@ -730,6 +738,10 @@ export interface JobLogApi {
     searchLog(jobId: number, text: string): Promise<StepHits[]>;
     /** Null if the log marks no error. */
     firstLogError(jobId: number): Promise<LogPlace | null>;
+    /** Null if the job isn't known to have failed. */
+    failureSummary(jobId: number): Promise<FailureSummary | null>;
+    /** Copies the text of a summary as the user sees it. */
+    copyFailureSummary(text: string): Promise<void>;
     /** Copies all lines of a step, also those that the window doesn't have. */
     copyLogStep(jobId: number, step: number): Promise<void>;
     /** Asks where to save all steps as a text file. Null if the user cancelled. */
@@ -854,6 +866,8 @@ export const tauriApi: DesktopApi &
     logLinesFrom: (jobId, step, from) => invoke("log_lines_from", { jobId, step, from }),
     searchLog: (jobId, text) => invoke("search_log", { jobId, text }),
     firstLogError: (jobId) => invoke("first_log_error", { jobId }),
+    failureSummary: (jobId) => invoke("failure_summary", { jobId }),
+    copyFailureSummary: (text) => invoke("copy_failure_summary", { text }),
     copyLogStep: (jobId, step) => invoke("copy_log_step", { jobId, step }),
     exportLog: (jobId) => invoke("export_log", { jobId }),
     savedLogs: () => invoke("saved_logs"),

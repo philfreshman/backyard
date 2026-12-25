@@ -8,7 +8,7 @@ mod record;
 mod tests;
 
 pub use github_run::GithubRun;
-pub use record::{JobRecord, JobState};
+pub use record::{JobRecord, JobState, FAILURE, STARTUP_FAILURE, TIMED_OUT};
 
 use crate::app_log;
 use crate::connection::{DeviceMessage, JobOutcome, WorkerEvent};
@@ -140,6 +140,12 @@ impl JobHistory {
         let of_runs = state.saved.github_runs.iter().map(|run| &run.repository);
         let names: BTreeSet<_> = of_jobs.chain(of_runs).cloned().collect();
         names.into_iter().collect()
+    }
+
+    pub fn job(&self, job_id: u64) -> Option<JobRecord> {
+        let state = self.state.lock().unwrap();
+        let mut jobs = state.saved.jobs.iter();
+        jobs.find(|job| job.job_id == job_id).cloned()
     }
 
     /// When each job ended, or arrived if nobody saw its end. Its log is as old as that.

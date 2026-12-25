@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { JobLog, JobLogApi, LogLine, LogPlace, LogStep } from "../../src/api";
+import type { FailureSummary, JobLog, JobLogApi, LogLine, LogPlace, LogStep } from "../../src/api";
 
 const MAX_LINES_AT_ONCE = 2000;
 
@@ -20,6 +20,7 @@ export class FakeJobLogs {
     steps: FakeStep[] = [];
     current: number | null = null;
     firstError: LogPlace | null = null;
+    failure: FailureSummary | null = null;
 
     /** A step begins, and becomes the current one. */
     start(name: string | null, lines: string[] = []): FakeStep {
@@ -82,6 +83,8 @@ export class FakeJobLogs {
                 .filter((hits) => hits.lines.length > 0),
         ),
         firstLogError: vi.fn<JobLogApi["firstLogError"]>(async () => this.firstError),
+        failureSummary: vi.fn<JobLogApi["failureSummary"]>(async () => this.failure),
+        copyFailureSummary: vi.fn<JobLogApi["copyFailureSummary"]>(async () => {}),
         copyLogStep: vi.fn<JobLogApi["copyLogStep"]>(async () => {}),
         exportLog: vi.fn<JobLogApi["exportLog"]>(async () => "backyard-log-9001.txt"),
     };

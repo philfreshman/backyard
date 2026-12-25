@@ -133,7 +133,8 @@ runner exits:
    run on GitHub right away.
 
 While the job runs, **Log** in its row under **Runs** shows its steps and what they print. The
-app then [saves the log](live-log.md#saved-logs), so you can read and search it later.
+app then [saves the log](live-log.md#saved-logs), so you can read and search it later. If the job failed, its
+page begins with [what went wrong](live-log.md#summary-of-a-failure).
 
 ## Job history
 

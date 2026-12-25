@@ -225,6 +225,19 @@ Needs the jobs of scenario J, and one job that ended more than 24 hours before.
 4. Start a job, and choose **Delete all saved logs** while it runs.
    - [ ] Backyard asks first. Then there are no saved logs, and the log of the running job goes on.
 
+## M. Failure summary (#59)
+
+Needs the failed job of scenario J, with a step that prints a secret of the repository right before it fails.
+
+1. Open **Runs** and choose **Log** of this job.
+   - [ ] The page begins with the step that GitHub shows as failed, and with its last lines. The secret shows as `***`.
+2. Choose **Copy for an AI assistant** and paste into a text editor.
+   - [ ] It is the same text as in the window. It has the repository, the job, the step and the lines, and no secret.
+3. Run a workflow in which one step fails with `continue-on-error: true` and the job passes, and open its log.
+   - [ ] Once **Runs** shows the job as passed, its page has no summary of a failure.
+4. Start a job that runs for a minute, cancel it on GitHub, and open its log.
+   - [ ] Once **Runs** shows the job as cancelled, its page has no summary of a failure.
+
 ## Clean up
 
 - Unlink the installation in the app, or remove `backyard-test` from the App's installation.

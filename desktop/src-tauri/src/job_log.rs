@@ -5,7 +5,9 @@ use crate::{copy_text, load_settings, now_ms, save_window, AppState};
 use backyard_core::activity::Work;
 use backyard_core::executor::DockerContainers;
 use backyard_core::job_log::{DockerLogs, EarlierLines, Followed, JobLogView, WantedLines};
-use backyard_core::log_archive::{LogError, LogPart, Place, SavedSize, StepHits, MAX_TOTAL_BYTES};
+use backyard_core::log_archive::{
+    FailureSummary, LogError, LogPart, Place, SavedSize, StepHits, MAX_TOTAL_BYTES,
+};
 use backyard_core::settings::LOG_DAYS_CHOICES;
 use bollard::Docker;
 use serde::Serialize;
@@ -69,6 +71,30 @@ pub fn search_log(
 #[tauri::command(async)]
 pub fn first_log_error(state: State<'_, AppState>, job_id: u64) -> Result<Option<Place>, String> {
     state.logs.first_error(job_id).map_err(to_text)
+}
+
+/// What went wrong in a job, or nothing if it isn't known to have failed.
+#[tauri::command]
+pub async fn failure_summary(
+    app: AppHandle,
+    job_id: u64,
+) -> Result<Option<FailureSummary>, String> {
+    // Looking for secrets in a long step takes a while, and the jobs need the threads that wait for
+    // nothing.
+    let summary = spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let Some(job) = state.history.job(job_id) else {
+            return Ok(None);
+        };
+        state.logs.failure_summary(&job)
+    });
+    summary.await.map_err(|e| e.to_string())?.map_err(to_text)
+}
+
+/// Copies the summary as the window shows it, so that nothing else can end up in the clipboard.
+#[tauri::command(async)]
+pub fn copy_failure_summary(app: AppHandle, text: String) -> Result<(), String> {
+    copy_text(&app, text).map_err(|error| format!("The summary couldn't be copied: {error}"))
 }
 
 /// Copies all lines of one step as plain text.

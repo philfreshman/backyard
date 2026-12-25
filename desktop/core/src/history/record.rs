@@ -4,6 +4,11 @@ use crate::connection::{JobAction, JobAssignment, JobDetails, JobOutcome, JobSta
 use crate::redact;
 use serde::{Deserialize, Serialize};
 
+/// GitHub's words for a job that failed.
+pub const FAILURE: &str = "failure";
+pub const STARTUP_FAILURE: &str = "startup_failure";
+pub const TIMED_OUT: &str = "timed_out";
+
 /// How far a job got. There is no "succeeded" by itself: GitHub's runner exits with 0 even when
 /// the job failed, so only GitHub can say it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,8 +76,26 @@ impl JobRecord {
         matches!(self.state, JobState::Preparing | JobState::Running)
     }
 
+    /// What the page with the runs calls failed too (desktop/src/job-history-texts.ts). A job that was
+    /// cancelled or moved to GitHub hasn't failed.
+    pub fn has_failed(&self) -> bool {
+        let JobState::Finished {
+            conclusion: Some(conclusion),
+        } = &self.state
+        else {
+            return false;
+        };
+        [FAILURE, STARTUP_FAILURE, TIMED_OUT].contains(&conclusion.as_str())
+    }
+
+    /// The name that the user sees, also if GitHub didn't say one.
+    pub fn shown_name(&self) -> String {
+        let name = self.name.clone();
+        name.unwrap_or_else(|| format!("Job {}", self.job_id))
+    }
+
     /// Whether it is known how the job ended, which doesn't change any more.
-    pub(super) fn has_result(&self) -> bool {
+    pub fn has_result(&self) -> bool {
         match &self.state {
             JobState::Finished { conclusion } => conclusion.is_some(),
             JobState::NotStarted { .. } => true,

@@ -1,7 +1,9 @@
 import type { GuideApi, JobLog, JobLogApi, LogPlace, LogStep } from "./api";
 import { element } from "./dom";
+import { FailureSummaryCard } from "./failure-summary";
 import { actionButton, paragraph } from "./guide-parts";
 import type { HistoryRow } from "./job-history-rows";
+import type { ResultGroup } from "./job-history-texts";
 import {
     logNote,
     missingLinesText,
@@ -49,6 +51,7 @@ export class JobLogPage {
     private readonly outcome = paragraph("", "hint");
     private readonly view = new LogView(() => this.onFollow());
     private readonly search: LogSearch;
+    private readonly failure: FailureSummaryCard;
     private readonly poller = new Poller(() => this.refresh(), { delays: [POLL_MS] });
     private stepViews: StepView[] = [];
     private row: HistoryRow | undefined;
@@ -86,8 +89,19 @@ export class JobLogPage {
             mark: (pattern) => this.view.mark(pattern),
             showError: (failure) => this.showError(failure),
         });
+        this.failure = new FailureSummaryCard(api, {
+            attempt: (action) => this.attempt(action),
+            showError: (failure) => this.showError(failure),
+        });
         this.panes.append(this.search.element, this.steps, this.logPane());
-        this.element.append(this.header(), this.error, this.outcome, this.note, this.panes);
+        this.element.append(
+            this.header(),
+            this.error,
+            this.outcome,
+            this.note,
+            this.failure.element,
+            this.panes,
+        );
         document.addEventListener("keydown", (event) => this.onKey(event));
     }
 
@@ -109,6 +123,7 @@ export class JobLogPage {
         this.jumps += 1;
         this.outcome.textContent = "";
         this.search.open(jobId);
+        this.failure.open(jobId);
         this.showRow(row, Date.now());
         this.title.focus();
     }
@@ -122,6 +137,12 @@ export class JobLogPage {
         this.result.textContent = label;
         this.result.dataset.result = group;
         this.time.textContent = row.time(now);
+        this.refreshFailure(group);
+    }
+
+    /** While the job runs, its log is what matters. */
+    private refreshFailure(result: ResultGroup): void {
+        if (this.log?.state === "ended") void this.failure.refresh(this.log, result);
     }
 
     setShown(isShown: boolean): void {
@@ -163,6 +184,7 @@ export class JobLogPage {
             if (step) this.view.explainEmpty(noLinesText(step));
         }
         this.draw();
+        if (this.row) this.refreshFailure(this.row.result(Date.now()).group);
         if (mayHaveChanged) void this.search.refresh();
         const isElsewhere = log.current !== null && log.current !== this.shownStep;
         if (this.isFollowing && isElsewhere) return this.goTo(log.current);

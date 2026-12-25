@@ -1,9 +1,11 @@
 //! Logs of jobs from the end of the job until they are deleted (docs/live-log.md).
 
-use backyard_core::connection::{JobAssignment, JobDetails, JobOutcome, WorkerEvent};
+use backyard_core::connection::{
+    JobAction, JobAssignment, JobDetails, JobOutcome, JobStatus, WorkerEvent,
+};
 use backyard_core::history::JobHistory;
 use backyard_core::job_log::{Frame, JobLogs, LogState, StepState, WantedLines};
-use backyard_core::log_archive::{LogArchive, LogError, Place, SavedSize};
+use backyard_core::log_archive::{FailureSummary, LogArchive, LogError, Place, SavedSize};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -74,6 +76,31 @@ impl App {
         self.history
             .job_ended(job_id, JobOutcome::Succeeded, "", now);
         self.archive.keep(job_id);
+    }
+
+    /// The step that runs fails.
+    fn step_fails(&self, job_id: u64) {
+        let result = "Update job result with current step result 'Failed'.";
+        self.says(job_id, "StepsRunner", result);
+    }
+
+    fn github_says(&self, job_id: u64, conclusion: &str) {
+        let status = WorkerEvent::JobStatus(JobStatus {
+            run_id: 1,
+            job_id,
+            action: JobAction::Completed,
+            conclusion: Some(conclusion.into()),
+            started_at: None,
+            completed_at: Some(NOW),
+            delivery: None,
+            details: JobDetails::default(),
+        });
+        self.history.on_event(&status, NOW);
+    }
+
+    fn failure(&self, job_id: u64) -> Option<FailureSummary> {
+        let job = self.history.job(job_id).unwrap();
+        self.archive.failure_summary(&job).unwrap()
     }
 
     /// A whole job that printed one line.
@@ -161,6 +188,82 @@ fn text_that_leaves_the_app_has_none_of_its_secrets_even_while_the_job_runs() {
 
     assert!(whole.ends_with("\ngot [hidden]\n"), "{whole}");
     assert_eq!(step, "got [hidden]\n");
+}
+
+#[test]
+fn a_failed_job_has_a_summary_also_after_a_restart() {
+    let app = App::new();
+    app.begins(415, NOW);
+    app.prints(415, "1 failed");
+    app.step_fails(415);
+    app.ends(415, NOW);
+
+    let before_github_says_so = app.failure(415);
+    app.github_says(415, "failure");
+    let app = app.restart(NOW + DAY);
+
+    let summary = app.failure(415).unwrap();
+    assert_eq!(summary.step, Some(0));
+    assert_eq!(
+        summary.text,
+        "This GitHub Actions job failed.\n\nRepository: octo/repo\nJob: Job 415\n\
+        Failed step: Build\n\nAll lines of this step:\n\n1 failed\n"
+    );
+    assert_eq!(before_github_says_so, Some(summary));
+}
+
+#[test]
+fn a_failed_job_has_a_summary_also_if_nobody_saw_the_step_fail() {
+    let app = App::new();
+    app.begins(415, NOW);
+    app.prints(415, "halfway");
+    app.archive.keep_all();
+    let app = app.restart(NOW + 1);
+    assert_eq!(app.failure(415), None, "nobody knows yet that it failed");
+
+    app.github_says(415, "failure");
+
+    let summary = app.failure(415).unwrap();
+    assert_eq!(summary.step, None);
+    assert!(summary
+        .text
+        .contains("Failed step: unknown\nStep shown here: Build\n"));
+    assert!(summary.text.contains("\nhalfway\n"));
+    assert!(summary.text.contains("this log is incomplete"));
+}
+
+#[test]
+fn a_job_that_did_not_fail_has_no_summary() {
+    for conclusion in ["success", "cancelled"] {
+        let app = App::new();
+        app.begins(415, NOW);
+        app.step_fails(415);
+        app.ends(415, NOW);
+
+        app.github_says(415, conclusion);
+
+        assert_eq!(app.failure(415), None, "{conclusion}");
+    }
+}
+
+#[test]
+fn a_summary_has_no_secret_of_a_log_that_could_not_be_saved() {
+    let app = App::new();
+    // A file where the folder should be, so the log in memory is the one with the secret.
+    std::fs::write(app.dir.path().join("logs"), "").unwrap();
+    backyard_core::redact::remember("copper-lantern/meadow+rain");
+    app.begins(415, NOW);
+    app.prints(415, "got copper-lantern/meadow+rain");
+    app.prints(415, "and https://mira:correct-horse@registry.example/v2/");
+    app.step_fails(415);
+    app.ends(415, NOW);
+
+    let text = app.failure(415).unwrap().text;
+
+    assert!(
+        text.ends_with("\n\ngot [hidden]\nand https://[hidden]@registry.example/v2/\n"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -565,4 +668,6 @@ fn how_long_a_very_long_log_takes() {
     took("search with a hit in each line", &|| search("e"));
     took("search without a hit", &|| search("missing"));
     took("whole text", &|| drop(app.archive.text(415).unwrap()));
+    app.github_says(415, "failure");
+    took("failure summary", &|| drop(app.failure(415).unwrap()));
 }
