@@ -1094,7 +1094,8 @@ mod tests {
                     "progress": {
                         "name": "downloading",
                         "received": 100_000_000,
-                        "total": 408_600_000
+                        "total": 408_600_000,
+                        "isEstimate": true
                     }
                 }],
                 "failures": []
@@ -1119,7 +1120,8 @@ mod tests {
             app.pulls.view().running[0].progress,
             ImageDownload::Downloading {
                 received: 100_000_000,
-                total: 200_000_000
+                total: 200_000_000,
+                is_estimate: true
             }
         );
         app.engine.may_end.notify_one();

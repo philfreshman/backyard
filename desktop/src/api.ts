@@ -399,7 +399,8 @@ export interface RunView {
 
 export type ImageDownload =
     | { name: "notStarted" }
-    | { name: "downloading"; received: number; total: number }
+    /** `isEstimate`: the engine hasn't said the whole size yet, so the total can still change. */
+    | { name: "downloading"; received: number; total: number; isEstimate: boolean }
     | { name: "unpacking" }
     | { name: "ready" }
     | { name: "failed"; error: string };

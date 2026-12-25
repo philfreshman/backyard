@@ -1,7 +1,7 @@
 import type { ImageDownload } from "./api";
 import { element } from "./dom";
 import { paragraph } from "./guide-parts";
-import { megabytes, showProgress } from "./image-progress";
+import { downloaded, showProgress } from "./image-progress";
 
 const IMAGE_USE =
     "Jobs run in an Ubuntu image with the usual tools. Backyard downloads it once, about 590 MB, and it takes more space once unpacked.";
@@ -30,7 +30,7 @@ function imageText(image: ImageDownload): string {
         case "notStarted":
             return `${IMAGE_USE} The download starts as soon as a container engine answers.`;
         case "downloading":
-            return `${IMAGE_USE} You can go on meanwhile. Downloaded: ${megabytes(image.received)} of ${megabytes(image.total)}.`;
+            return `${IMAGE_USE} You can go on meanwhile. Downloaded: ${downloaded(image)}.`;
         case "unpacking":
             return "The image is downloaded and is being unpacked.";
         case "ready":

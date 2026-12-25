@@ -50,7 +50,12 @@ export class FakeImages {
             engine: "orbstack",
             reference: "python:3",
             pulledFor: "user",
-            progress: { name: "downloading", received: 100_000_000, total: 408_600_000 },
+            progress: {
+                name: "downloading",
+                received: 100_000_000,
+                total: 408_600_000,
+                isEstimate: true,
+            },
             ...pull,
         };
         const others = this.pulls.running.filter((one) => one.id !== running.id);

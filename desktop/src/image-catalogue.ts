@@ -1,6 +1,6 @@
 import type { CatalogueImage, EngineApi, ImageCatalogue, ImagePull, ImagePulls } from "./api";
 import { element } from "./dom";
-import { megabytes, showProgress } from "./image-progress";
+import { aboutSize, downloaded, showProgress } from "./image-progress";
 import { oneAtATime } from "./one-at-a-time";
 
 type CatalogueApi = Pick<
@@ -195,11 +195,6 @@ function stateName({ image, pull, isStarting }: RowState): string {
     return pull || isStarting ? "downloading" : image.presence;
 }
 
-/** Sizes change with every new version of an image, so they are only shown roughly. */
-const SIZE_STEP = 10_000_000;
-const aboutSize = (bytes: number) =>
-    `about ${megabytes(Math.round(bytes / SIZE_STEP) * SIZE_STEP)}`;
-
 const PULLED_FOR = {
     user: "Downloading",
     job: "Downloading for a job",
@@ -209,10 +204,7 @@ const PULLED_FOR = {
 function stateText({ image, pull, isStarting }: RowState): string {
     if (pull) {
         const { progress } = pull;
-        const step =
-            progress.name === "downloading"
-                ? `${megabytes(progress.received)} of ${megabytes(progress.total)}`
-                : "unpacking";
+        const step = progress.name === "downloading" ? downloaded(progress) : "unpacking";
         return `${PULLED_FOR[pull.pulledFor]} · ${step}`;
     }
     const size = aboutSize(image.downloadSize);

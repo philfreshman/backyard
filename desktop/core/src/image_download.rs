@@ -99,9 +99,13 @@ impl Layers {
 pub enum ImageDownload {
     #[default]
     NotStarted,
+    #[serde(rename_all = "camelCase")]
     Downloading {
         received: u64,
         total: u64,
+        /// The engine hasn't said the size of every layer yet. The total can still change a lot, since
+        /// it doesn't download layers that it has from another image.
+        is_estimate: bool,
     },
     Unpacking,
     Ready,
@@ -129,6 +133,7 @@ impl ImageDownload {
                 Self::Downloading {
                     received: received.min(total),
                     total,
+                    is_estimate: !all_layers,
                 }
             }
         }
@@ -142,9 +147,14 @@ impl ImageDownload {
         }
     }
 
-    fn percent(&self) -> Option<u64> {
+    /// With whether it is an estimate.
+    fn percent(&self) -> Option<(u64, bool)> {
         match self {
-            Self::Downloading { received, total } => Some(received * 100 / total.max(&1)),
+            Self::Downloading {
+                received,
+                total,
+                is_estimate,
+            } => Some((received * 100 / total.max(&1), *is_estimate)),
             _ => None,
         }
     }
@@ -294,6 +304,32 @@ mod tests {
     }
 
     #[test]
+    fn counts_only_the_layers_that_the_engine_does_not_have() {
+        const WHOLE_IMAGE: u64 = 400;
+        let lines = [
+            line("a", "Already exists", None),
+            line("b", "Pulling fs layer", None),
+            line("c", "Pulling fs layer", None),
+            line("b", "Downloading", Some((10, 50))),
+            line("c", "Downloading", Some((5, 25))),
+        ];
+        let shown = |lines| ImageDownload::of(after(lines), WHOLE_IMAGE);
+
+        let early = ImageDownload::Downloading {
+            received: 10,
+            total: WHOLE_IMAGE,
+            is_estimate: true,
+        };
+        assert_eq!(shown(&lines[..4]), early);
+        let later = ImageDownload::Downloading {
+            received: 15,
+            total: 75,
+            is_estimate: false,
+        };
+        assert_eq!(shown(&lines), later);
+    }
+
+    #[test]
     fn knows_no_progress_from_an_engine_that_words_it_differently() {
         assert_eq!(
             after(&[line("", "Copying blob sha256:abc", None)]),
@@ -414,16 +450,19 @@ mod tests {
             [
                 ImageDownload::Downloading {
                     received: 0,
-                    total: DEFAULT_IMAGE_SIZE
+                    total: DEFAULT_IMAGE_SIZE,
+                    is_estimate: true
                 },
                 // Not all layers are known yet, so the whole size is the better total.
                 ImageDownload::Downloading {
                     received: half,
-                    total: DEFAULT_IMAGE_SIZE
+                    total: DEFAULT_IMAGE_SIZE,
+                    is_estimate: true
                 },
                 ImageDownload::Downloading {
                     received: DEFAULT_IMAGE_SIZE,
-                    total: DEFAULT_IMAGE_SIZE
+                    total: DEFAULT_IMAGE_SIZE,
+                    is_estimate: false
                 },
                 ImageDownload::Unpacking,
                 ImageDownload::Ready,
@@ -531,10 +570,11 @@ mod tests {
         assert_eq!(
             serde_json::to_value(ImageDownload::Downloading {
                 received: 1,
-                total: 2
+                total: 2,
+                is_estimate: true
             })
             .unwrap(),
-            serde_json::json!({ "name": "downloading", "received": 1, "total": 2 })
+            serde_json::json!({ "name": "downloading", "received": 1, "total": 2, "isEstimate": true })
         );
     }
 }

@@ -72,11 +72,17 @@ describe("the images that Backyard offers", () => {
         api.progress();
         await flush();
 
-        expect(row("python:3").state).toBe("Downloading · 100 MB of 409 MB");
+        expect(row("python:3").state).toBe("Downloading · 100 MB of about 410 MB");
         expect(row("python:3").bar.hidden).toBe(false);
         expect(row("python:3").bar.value).toBe(100_000_000);
         expect(row("python:3").bar.getAttribute("aria-label")).toBe("Download of Python");
         expect(document.activeElement).toBe(button);
+
+        // The engine has some of the layers from another image.
+        const known = { received: 110_000_000, total: 174_600_000, isEstimate: false };
+        api.progress({ progress: { name: "downloading", ...known } });
+        await flush();
+        expect(row("python:3").state).toBe("Downloading · 110 MB of 175 MB");
 
         api.progress({ progress: { name: "unpacking" } });
         await flush();
@@ -167,7 +173,7 @@ describe("the images that Backyard offers", () => {
 
         api.progress({ pulledFor: "job" });
         await flush();
-        expect(row("python:3").state).toBe("Downloading for a job · 100 MB of 409 MB");
+        expect(row("python:3").state).toBe("Downloading for a job · 100 MB of about 410 MB");
         expect(row("python:3").button.hidden).toBe(true);
 
         api.progress({ pulledFor: "guide" });
