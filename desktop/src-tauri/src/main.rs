@@ -974,6 +974,8 @@ fn main() {
             job_log::log_lines_from,
             job_log::search_log,
             job_log::first_log_error,
+            job_log::failure_summary,
+            job_log::copy_failure_summary,
             job_log::copy_log_step,
             job_log::export_log,
             job_log::saved_logs,
