@@ -10,6 +10,8 @@ import type {
     ImageCache,
 } from "./api";
 import { element, required } from "./dom";
+import { mountCatalogue } from "./image-catalogue";
+import { oneAtATime } from "./one-at-a-time";
 
 /** Renders the container engine settings into `root`. */
 export async function mountEngineSettings(root: HTMLElement, api: EngineApi): Promise<void> {
@@ -21,6 +23,7 @@ export async function mountEngineSettings(root: HTMLElement, api: EngineApi): Pr
     const socketPath = required(root, "[data-socket-path]") as HTMLInputElement;
     const error = required(root, "[data-settings-error]");
 
+    const refreshImages = mountImages(root, api);
     const show = (status: EngineStatus) => {
         error.hidden = true;
         options.replaceChildren(...engineOptions(status, choose));
@@ -29,6 +32,8 @@ export async function mountEngineSettings(root: HTMLElement, api: EngineApi): Pr
         const health = required(root, "[data-engine-health]");
         health.textContent = healthLabel(status.health);
         health.dataset.state = status.health.state;
+        // Every engine has its own images.
+        refreshImages();
     };
     const showError = (message: unknown) => {
         error.textContent = String(message);
@@ -46,12 +51,22 @@ export async function mountEngineSettings(root: HTMLElement, api: EngineApi): Pr
         api.engineStatus().then(show, showError);
     });
     show(initial);
-    await mountImages(root, api);
+    await api.onImagesChanged(refreshImages);
     await mountCaches(root, api);
 }
 
-/** The engine's image cache: what is cached, how much space it takes, and pruning. */
-async function mountImages(root: HTMLElement, api: EngineApi): Promise<void> {
+/** The images to choose from, and those that take up space. Returns how to look at the engine again. */
+function mountImages(root: HTMLElement, api: EngineApi): () => void {
+    const refreshCatalogue = mountCatalogue(required(root, "[data-catalogue]"), api);
+    const refreshDownloaded = mountDownloadedImages(root, api, () => refreshCatalogue());
+    return () => {
+        refreshCatalogue();
+        refreshDownloaded();
+    };
+}
+
+/** What Backyard downloaded, how much space it takes, and pruning. */
+function mountDownloadedImages(root: HTMLElement, api: EngineApi, pruned: () => void): () => void {
     const list = required(root, "[data-images]");
     const total = required(root, "[data-images-total]");
     const note = required(root, "[data-images-note]");
@@ -60,30 +75,34 @@ async function mountImages(root: HTMLElement, api: EngineApi): Promise<void> {
         list.replaceChildren(...cache.images.map(imageRow));
         total.textContent =
             cache.images.length === 0
-                ? "No images cached"
+                ? "Nothing downloaded"
                 : `${cache.images.length} ${cache.images.length === 1 ? "image" : "images"} · up to ${formatBytes(cache.totalSize)} on disk`;
     };
-    const refresh = () =>
-        api.imageCache().then(show, (error: unknown) => {
-            list.replaceChildren();
-            total.textContent = `Could not read images: ${String(error)}`;
-        });
+    const showError = (error: unknown) => {
+        list.replaceChildren();
+        total.textContent = `Could not read images: ${String(error)}`;
+    };
+    // An outdated answer can be about another engine.
+    const refresh = oneAtATime((isOutdated) =>
+        api.imageCache().then(
+            (cache) => isOutdated() || show(cache),
+            (error: unknown) => isOutdated() || showError(error),
+        ),
+    );
 
     required(root, "[data-prune-images]").addEventListener("click", () => {
         api.pruneImages().then(
             ({ spaceReclaimed }) => {
                 note.textContent = `Freed ${formatBytes(spaceReclaimed)}`;
-                return refresh();
+                refresh();
+                pruned();
             },
             (error: unknown) => {
                 note.textContent = `Could not prune: ${String(error)}`;
             },
         );
     });
-    await api.onImagesChanged(() => {
-        refresh();
-    });
-    refresh();
+    return refresh;
 }
 
 /** The repositories' cache volumes: their size, and clearing them. */
@@ -182,7 +201,12 @@ function layout(): DocumentFragment {
     </section>
     <section class="card">
       <h2>Images</h2>
-      <p class="hint">Images Backyard pulled for jobs on this engine. Your own images are not listed or pruned.</p>
+      <p class="hint">A job runs in an image: a small Linux system with tools. Jobs use the first one unless you choose another. An image is downloaded once, and takes more space once it is unpacked.</p>
+      <div class="catalogue" data-catalogue></div>
+    </section>
+    <section class="card">
+      <h2>Downloaded by Backyard</h2>
+      <p class="hint">Every image that Backyard downloaded on this engine, also for jobs. Your own images are not listed, and Backyard never removes them.</p>
       <p class="hint" data-images-total></p>
       <ul class="images" data-images></ul>
       <div class="actions">

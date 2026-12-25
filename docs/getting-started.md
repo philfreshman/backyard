@@ -101,8 +101,9 @@ can't start, the worker cancels the run and starts it again, and the new attempt
 - The tray icon shows whether the machine is online: its bar is filled when online and hollow when
   offline. Closing the window keeps the app running. `device_paused` means that the app is about to
   [update](updates.md) and finishes its jobs first.
-- Settings › Container engine picks the engine. Settings › Images and Settings › Cache show the
-  disk space jobs use and free it.
+- Settings › Container engine picks the engine. Settings › Images offers
+  [images for several languages](desktop.md#images-to-choose-from) and downloads them. Settings › Downloaded by
+  Backyard and Settings › Cache show the disk space jobs use and free it.
 - To stop running on your machine, choose **Unlink** next to the installation on the dashboard
   (this covers all of its repositories), or remove single repositories from the App's
   installation on GitHub. Their runs then go to `ubuntu-latest`.

@@ -399,10 +399,48 @@ export interface RunView {
 
 export type ImageDownload =
     | { name: "notStarted" }
-    | { name: "downloading"; received: number; total: number }
+    /** `isEstimate`: the engine hasn't said the whole size yet, so the total can still change. */
+    | { name: "downloading"; received: number; total: number; isEstimate: boolean }
     | { name: "unpacking" }
     | { name: "ready" }
     | { name: "failed"; error: string };
+
+/** `foreign`: it is there, but the app didn't download it, so it never removes it. */
+export type ImagePresence = "unknown" | "missing" | "own" | "foreign";
+
+/** An image that the app offers from the start. */
+export interface CatalogueImage {
+    /** What it is for. */
+    title: string;
+    reference: string;
+    /** About how many bytes the download has, for the engine's kind of processor. */
+    downloadSize: number;
+    presence: ImagePresence;
+}
+
+export interface ImageCatalogue {
+    images: CatalogueImage[];
+    /** The engine that the images are on, if it says who it is. */
+    engine: string | null;
+    /** Why nobody knows which images are there. */
+    problem: string | null;
+}
+
+export interface ImagePull {
+    /** For cancelling this very download. */
+    id: number;
+    engine: string | null;
+    reference: string;
+    /** Only a download for the user can be cancelled. */
+    pulledFor: "user" | "job" | "guide";
+    progress: ImageDownload;
+}
+
+/** The downloads that are running, and why the last ones that the user started failed. */
+export interface ImagePulls {
+    running: ImagePull[];
+    failures: { engine: string | null; reference: string; error: string }[];
+}
 
 export interface GuideSnapshot {
     /** Higher is newer. */
@@ -431,10 +469,18 @@ export interface EngineApi {
     engineStatus(): Promise<EngineStatus>;
     setEngine(choice: EngineChoice): Promise<EngineStatus>;
     imageCache(): Promise<ImageCache>;
-    /** Removes every image no container uses. */
+    /** Removes the images that the app downloaded and no container uses. */
     pruneImages(): Promise<{ spaceReclaimed: number }>;
-    /** An approved run pulled an image. */
+    /** A download of an image ended, whoever started it. */
     onImagesChanged(listener: () => void): Promise<void>;
+    imageCatalogue(): Promise<ImageCatalogue>;
+    /** Answers at once, also while the engine is busy. */
+    imagePulls(): Promise<ImagePulls>;
+    /** Ends with the download. `imagePulls` tells whether it failed. */
+    downloadImage(reference: string): Promise<void>;
+    cancelImageDownload(id: number): Promise<void>;
+    /** A download of an image began or got further. */
+    onImageProgress(listener: () => void): Promise<void>;
     cacheSizes(): Promise<CacheSizes>;
     /** Removes the group's cache volumes of every repository, except those a job uses. */
     clearCache(group: CacheGroup): Promise<ClearedCaches>;
@@ -864,6 +910,11 @@ export const tauriApi: DesktopApi &
     imageCache: () => invoke("image_cache"),
     pruneImages: () => invoke("prune_images"),
     onImagesChanged: (listener) => on("images-changed", listener),
+    imageCatalogue: () => invoke("image_catalogue"),
+    imagePulls: () => invoke("image_pulls"),
+    downloadImage: (reference) => invoke("download_image", { reference }),
+    cancelImageDownload: (id) => invoke("cancel_image_download", { id }),
+    onImageProgress: (listener) => on("image-progress", listener),
     cacheSizes: () => invoke("cache_sizes"),
     clearCache: (group) => invoke("clear_cache", { group }),
     onCachesChanged: (listener) => on("caches-changed", listener),

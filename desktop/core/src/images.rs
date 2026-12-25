@@ -6,23 +6,29 @@
 //! That is noted per engine: the user may have pulled the same image on another one.
 
 use crate::engine::EngineId;
+use crate::image_catalogue::CATALOGUE;
 use crate::image_download::{Layers, OnProgress, PullProgress};
 use crate::json_file::{self, JsonFileError};
 use bollard::query_parameters::{CreateImageOptions, ListImagesOptions, RemoveImageOptions};
 use bollard::Docker;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::Mutex;
 
 /// What `ubuntu-latest` jobs get unless the repository or the `pick` step says otherwise:
 /// an Ubuntu 24.04 image with the tools GitHub's runners have and the runner's dependencies.
 pub const DEFAULT_IMAGE: &str = "ghcr.io/catthehacker/ubuntu:act-24.04";
 
+/// The same with far more tools. Too large for the catalogue, but worth a suggestion.
+const FULL_IMAGE: &str = "ghcr.io/catthehacker/ubuntu:full-24.04";
+
 /// Images to suggest for a repository's default.
-pub const SUGGESTED_IMAGES: [&str; 2] = [DEFAULT_IMAGE, "ghcr.io/catthehacker/ubuntu:full-24.04"];
+pub fn suggested_images() -> Vec<&'static str> {
+    let offered = CATALOGUE.iter().map(|image| image.reference);
+    offered.chain([FULL_IMAGE]).collect()
+}
 
 /// A plain image reference, as the worker accepts it from `pick` (docs/pick.md).
 pub fn is_valid_reference(reference: &str) -> bool {
@@ -55,25 +61,74 @@ pub fn with_default_tag(reference: &str) -> String {
     }
 }
 
+/// Docker Hub, which is meant when a name doesn't begin with a registry.
+const DOCKER_HUB: [&str; 2] = ["docker.io/", "index.docker.io/"];
+/// Where Docker Hub keeps the images that have no owner in their name.
+const OFFICIAL_IMAGES: &str = "library/";
+
+/// The one name for all spellings of an image, for comparing: `python:3` is also
+/// `docker.io/library/python:3`. It is the name under which Docker lists the image and the catalogue
+/// has it.
+pub fn short_name(reference: &str) -> String {
+    let reference = with_default_tag(reference);
+    let on_docker_hub = DOCKER_HUB
+        .iter()
+        .find_map(|registry| reference.strip_prefix(registry))
+        .unwrap_or(&reference);
+    let short = match on_docker_hub.strip_prefix(OFFICIAL_IMAGES) {
+        Some(official) if !official.contains('/') => official,
+        _ => on_docker_hub,
+    };
+    // Without `docker.io/`, this would be the name of an image on another registry.
+    if begins_with_registry(short) {
+        return reference;
+    }
+    short.to_string()
+}
+
+/// How Docker tells a registry from the owner of an image.
+fn begins_with_registry(reference: &str) -> bool {
+    reference
+        .split_once('/')
+        .is_some_and(|(first, _)| first.contains(['.', ':']) || first == "localhost")
+}
+
+fn short_names(references: &BTreeSet<String>) -> BTreeSet<String> {
+    references.iter().map(|name| short_name(name)).collect()
+}
+
 #[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-pub struct ImageError(String);
+pub enum ImageError {
+    #[error("the download was cancelled")]
+    Cancelled,
+    #[error("{0}")]
+    Failed(String),
+}
 
 impl ImageError {
     pub fn new(message: impl Into<String>) -> Self {
-        Self(message.into())
+        Self::Failed(message.into())
     }
 }
 
 impl From<bollard::errors::Error> for ImageError {
     fn from(error: bollard::errors::Error) -> Self {
-        Self(error.to_string())
+        Self::new(error.to_string())
     }
 }
 
 /// The engine operations image handling needs.
 pub trait ImageStore: Send + Sync {
-    fn exists(&self, reference: &str) -> impl Future<Output = Result<bool, ImageError>> + Send;
+    /// The ID of the image behind `reference`, which changes with every version. `None` if there is none.
+    fn id(
+        &self,
+        reference: &str,
+    ) -> impl Future<Output = Result<Option<String>, ImageError>> + Send;
+    fn exists(&self, reference: &str) -> impl Future<Output = Result<bool, ImageError>> + Send {
+        async { Ok(self.id(reference).await?.is_some()) }
+    }
+    /// The ID of every image, also of those without a name.
+    fn ids(&self) -> impl Future<Output = Result<BTreeSet<String>, ImageError>> + Send;
     fn pull(
         &self,
         reference: &str,
@@ -86,9 +141,8 @@ pub trait ImageStore: Send + Sync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Removal {
     /// `space_reclaimed` is 0 when only a tag was removed and the image stays under another one.
-    Removed {
-        space_reclaimed: u64,
-    },
+    Removed { space_reclaimed: u64 },
+    /// A container uses the image, or it got a tag that would go with it.
     InUse,
     /// Not on the engine (any more).
     Missing,
@@ -114,30 +168,6 @@ pub async fn ensure(
     on_progress(PullProgress::START);
     store.pull(&reference, on_progress).await?;
     Ok(Ensured::Pulled)
-}
-
-/// Pulls images for approved runs, at most one pull per image at a time.
-#[derive(Default)]
-pub struct Prefetcher {
-    pulling: Mutex<HashSet<String>>,
-}
-
-impl Prefetcher {
-    /// Ensures `reference` is on disk; `None` if another prepare is already pulling it.
-    pub async fn prepare(
-        &self,
-        store: &impl ImageStore,
-        reference: &str,
-        on_progress: &OnProgress<'_>,
-    ) -> Result<Option<Ensured>, ImageError> {
-        let key = with_default_tag(reference);
-        if !self.pulling.lock().unwrap().insert(key.clone()) {
-            return Ok(None);
-        }
-        let result = ensure(store, &key, on_progress).await;
-        self.pulling.lock().unwrap().remove(&key);
-        result.map(Some)
-    }
 }
 
 /// An image in the engine's cache.
@@ -168,6 +198,7 @@ pub struct ImageCache {
 impl ImageCache {
     /// The images among `images` that the app pulled (`pulled` holds their references).
     pub fn of(images: Vec<CachedImage>, pulled: &BTreeSet<String>) -> Self {
+        let pulled = short_names(pulled);
         let mut images: Vec<CachedImage> = images
             .into_iter()
             .filter(|image| {
@@ -175,7 +206,7 @@ impl ImageCache {
                     .tags
                     .iter()
                     .chain(&image.digests)
-                    .any(|reference| pulled.contains(reference))
+                    .any(|reference| pulled.contains(&short_name(reference)))
             })
             .collect();
         images.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.tags.cmp(&b.tags)));
@@ -229,7 +260,15 @@ pub struct PulledImagesFile {
 struct PulledImages {
     #[serde(default)]
     engines: BTreeMap<EngineId, BTreeSet<String>>,
+    /// Which image each reference stood for. Kept apart, since earlier versions noted only the
+    /// references.
+    #[serde(default)]
+    ids: BTreeMap<EngineId, BTreeMap<String, String>>,
 }
+
+/// The references of the app's images, and the ID of each. `None` if an earlier version of the app
+/// noted the image.
+pub type PulledIds = BTreeMap<String, Option<String>>;
 
 impl PulledImagesFile {
     pub fn new(path: impl Into<PathBuf>) -> Self {
@@ -237,30 +276,68 @@ impl PulledImagesFile {
     }
 
     /// The images the app pulled on `engine`.
-    pub fn load(&self, engine: &EngineId) -> Result<BTreeSet<String>, JsonFileError> {
-        Ok(self.read()?.engines.remove(engine).unwrap_or_default())
+    pub fn load(&self, engine: &EngineId) -> Result<PulledIds, JsonFileError> {
+        let mut images = self.read()?;
+        let mut ids = images.ids.remove(engine).unwrap_or_default();
+        let references = images.engines.remove(engine).unwrap_or_default();
+        let with_id = references.into_iter().map(|reference| {
+            let id = ids.remove(&reference);
+            (reference, id)
+        });
+        Ok(with_id.collect())
     }
 
-    pub fn record(&self, engine: &EngineId, reference: &str) -> Result<(), JsonFileError> {
+    pub fn record(
+        &self,
+        engine: &EngineId,
+        reference: &str,
+        id: &str,
+    ) -> Result<(), JsonFileError> {
         let mut images = self.read()?;
         let pulled = images.engines.entry(engine.clone()).or_default();
-        if pulled.insert(reference.to_string()) {
+        let is_new = pulled.insert(reference.to_string());
+        let ids = images.ids.entry(engine.clone()).or_default();
+        let old_id = ids.insert(reference.to_string(), id.to_string());
+        if is_new || old_id.as_deref() != Some(id) {
             json_file::write(&self.path, &images)?;
         }
         Ok(())
     }
 
+    /// Adds the ID of an image that an earlier version of the app noted without one.
+    pub fn add_id(
+        &self,
+        engine: &EngineId,
+        reference: &str,
+        id: &str,
+    ) -> Result<(), JsonFileError> {
+        // It may have been forgotten or noted again since the caller looked.
+        match self.load(engine)?.get(reference) {
+            Some(None) => self.record(engine, reference, id),
+            _ => Ok(()),
+        }
+    }
+
+    /// Forgets them under every spelling, since a note that stays could cover an image of the user.
     pub fn forget(
         &self,
         engine: &EngineId,
         references: &BTreeSet<String>,
     ) -> Result<(), JsonFileError> {
         let mut images = self.read()?;
-        if let Some(pulled) = images.engines.get_mut(engine) {
-            pulled.retain(|reference| !references.contains(reference));
-            json_file::write(&self.path, &images)?;
+        let Some(pulled) = images.engines.get_mut(engine) else {
+            return Ok(());
+        };
+        let forgotten = short_names(references);
+        let count = pulled.len();
+        pulled.retain(|reference| !forgotten.contains(&short_name(reference)));
+        if pulled.len() == count {
+            return Ok(());
         }
-        Ok(())
+        if let Some(ids) = images.ids.get_mut(engine) {
+            ids.retain(|reference, _| !forgotten.contains(&short_name(reference)));
+        }
+        json_file::write(&self.path, &images)
     }
 
     fn read(&self) -> Result<PulledImages, JsonFileError> {
@@ -308,7 +385,7 @@ impl DockerImages {
 }
 
 impl ImageStore for DockerImages {
-    async fn exists(&self, reference: &str) -> Result<bool, ImageError> {
+    async fn id(&self, reference: &str) -> Result<Option<String>, ImageError> {
         match self
             .docker
             .inspect_image(
@@ -317,12 +394,20 @@ impl ImageStore for DockerImages {
             )
             .await
         {
-            Ok(_) => Ok(true),
+            Ok(image) => image
+                .id
+                .map(Some)
+                .ok_or_else(|| ImageError::new("the engine doesn't say which image it has")),
             Err(bollard::errors::Error::DockerResponseServerError {
                 status_code: 404, ..
-            }) => Ok(false),
+            }) => Ok(None),
             Err(error) => Err(error.into()),
         }
+    }
+
+    async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
+        let summaries = self.docker.list_images(None::<ListImagesOptions>).await?;
+        Ok(summaries.into_iter().map(|image| image.id).collect())
     }
 
     async fn pull(&self, reference: &str, on_progress: &OnProgress<'_>) -> Result<(), ImageError> {
@@ -344,7 +429,7 @@ impl ImageStore for DockerImages {
             noprune: false,
             ..Default::default()
         };
-        let size = match self
+        let image = match self
             .docker
             .inspect_image(
                 reference,
@@ -352,12 +437,19 @@ impl ImageStore for DockerImages {
             )
             .await
         {
-            Ok(image) => image.size.unwrap_or(0).max(0) as u64,
+            Ok(image) => image,
             Err(bollard::errors::Error::DockerResponseServerError {
                 status_code: 404, ..
             }) => return Ok(Removal::Missing),
             Err(error) => return Err(error.into()),
         };
+        // Asked to remove a digest, Docker can also remove the tags that the user gave the image. The
+        // app's own tags are pruned before, as they are sorted in front of the digests.
+        let has_tags = image.repo_tags.is_some_and(|tags| !tags.is_empty());
+        if reference.contains('@') && has_tags {
+            return Ok(Removal::InUse);
+        }
+        let size = image.size.unwrap_or(0).max(0) as u64;
         match self
             .docker
             .remove_image(reference, Some(options), None)
@@ -385,8 +477,9 @@ impl ImageStore for DockerImages {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
+    use std::sync::Mutex;
 
     #[test]
     fn accepts_plain_image_references_only() {
@@ -428,32 +521,90 @@ mod tests {
         assert_eq!(with_default_tag("app@sha256:abc"), "app@sha256:abc");
     }
 
+    #[test]
+    fn has_one_short_name_for_all_spellings_of_an_image() {
+        for (short, spellings) in [
+            (
+                "python:3",
+                vec![
+                    "python:3",
+                    "library/python:3",
+                    "docker.io/python:3",
+                    "docker.io/library/python:3",
+                    "index.docker.io/python:3",
+                    "index.docker.io/library/python:3",
+                ],
+            ),
+            (
+                "python:latest",
+                vec![
+                    "python",
+                    "docker.io/library/python",
+                    "library/python:latest",
+                ],
+            ),
+            (
+                "octo/ci:1",
+                vec![
+                    "octo/ci:1",
+                    "docker.io/octo/ci:1",
+                    "index.docker.io/octo/ci:1",
+                ],
+            ),
+            (
+                "python@sha256:abc",
+                vec!["python@sha256:abc", "docker.io/library/python@sha256:abc"],
+            ),
+        ] {
+            for spelling in spellings {
+                assert_eq!(short_name(spelling), short, "{spelling}");
+            }
+        }
+    }
+
+    #[test]
+    fn keeps_the_name_of_an_image_that_is_another_one() {
+        for other in [
+            "ghcr.io/library/python:3",
+            "quay.io/python:3",
+            "localhost/python:3",
+            "localhost:5000/library/python:3",
+            "docker.io.example.com/library/python:3",
+            "octo/library/python:3",
+            "library/octo/python:3",
+            "docker.io/localhost/python:3",
+        ] {
+            assert_eq!(short_name(other), other);
+        }
+    }
+
     /// An engine that knows `cached` images; pulls are counted and add the image.
     #[derive(Default)]
     struct FakeStore {
         cached: Mutex<HashSet<String>>,
         pulls: AtomicUsize,
-        pull_gate: Option<Arc<tokio::sync::Notify>>,
         /// So many pulls fail before one works.
         failing_pulls: usize,
         in_use: HashSet<String>,
     }
 
     impl ImageStore for FakeStore {
-        async fn exists(&self, reference: &str) -> Result<bool, ImageError> {
-            Ok(self.cached.lock().unwrap().contains(reference))
+        async fn id(&self, reference: &str) -> Result<Option<String>, ImageError> {
+            let cached = self.cached.lock().unwrap();
+            Ok(cached.get(reference).map(|name| format!("sha256:{name}")))
+        }
+
+        async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
+            unreachable!("only a download that is noted asks for them")
         }
 
         async fn pull(&self, reference: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {
             let earlier_pulls = self.pulls.fetch_add(1, Ordering::SeqCst);
-            if let Some(gate) = &self.pull_gate {
-                gate.notified().await;
-            }
             if reference.starts_with("missing") {
-                return Err(ImageError("manifest unknown".into()));
+                return Err(ImageError::new("manifest unknown"));
             }
             if earlier_pulls < self.failing_pulls {
-                return Err(ImageError("registry unavailable".into()));
+                return Err(ImageError::new("registry unavailable"));
             }
             self.cached.lock().unwrap().insert(reference.to_string());
             Ok(())
@@ -461,7 +612,7 @@ mod tests {
 
         async fn remove(&self, reference: &str) -> Result<Removal, ImageError> {
             if reference.starts_with("broken") {
-                return Err(ImageError("engine error".into()));
+                return Err(ImageError::new("engine error"));
             }
             if self.in_use.contains(reference) {
                 return Ok(Removal::InUse);
@@ -478,6 +629,13 @@ mod tests {
 
     fn references(references: &[&str]) -> BTreeSet<String> {
         references.iter().map(|r| r.to_string()).collect()
+    }
+
+    fn with_ids(images: &[(&str, &str)]) -> PulledIds {
+        let images = images.iter();
+        images
+            .map(|(reference, id)| (reference.to_string(), Some(id.to_string())))
+            .collect()
     }
 
     #[tokio::test]
@@ -527,17 +685,61 @@ mod tests {
     }
 
     #[test]
+    fn lists_an_image_whichever_name_the_engine_and_the_app_have_for_it() {
+        const DOCKER_LISTS: &str = "node:22";
+        const PODMAN_LISTS: &str = "docker.io/library/node:22";
+        for listed in [DOCKER_LISTS, PODMAN_LISTS] {
+            for noted in [DOCKER_LISTS, PODMAN_LISTS] {
+                let image = CachedImage {
+                    id: "sha256:a".into(),
+                    tags: vec![listed.into()],
+                    digests: vec![],
+                    size: 1,
+                    containers: None,
+                };
+                let cache = ImageCache::of(vec![image], &references(&[noted]));
+                assert_eq!(cache.images.len(), 1, "{noted} is listed as {listed}");
+            }
+        }
+    }
+
+    #[test]
     fn remembers_the_images_it_pulled() {
         let dir = tempfile::tempdir().unwrap();
         let file = PulledImagesFile::new(dir.path().join("images.json"));
         let engine = EngineId("orbstack".into());
         assert!(file.load(&engine).unwrap().is_empty());
 
-        file.record(&engine, "node:22").unwrap();
-        file.record(&engine, "ruby:3").unwrap();
+        file.record(&engine, "node:22", "sha256:a").unwrap();
+        file.record(&engine, "ruby:3", "sha256:b").unwrap();
+        file.record(&engine, "ruby:3", "sha256:c").unwrap();
         file.forget(&engine, &references(&["node:22"])).unwrap();
 
-        assert_eq!(file.load(&engine).unwrap(), references(&["ruby:3"]));
+        let expected = with_ids(&[("ruby:3", "sha256:c")]);
+        assert_eq!(file.load(&engine).unwrap(), expected);
+    }
+
+    #[test]
+    fn still_knows_the_images_that_an_earlier_version_noted() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("images.json");
+        std::fs::write(&path, r#"{"engines":{"orbstack":["node:22"]}}"#).unwrap();
+        let file = PulledImagesFile::new(path);
+        let engine = EngineId("orbstack".into());
+
+        file.record(&engine, "ruby:3", "sha256:b").unwrap();
+
+        let mut expected = with_ids(&[("ruby:3", "sha256:b")]);
+        expected.insert("node:22".into(), None);
+        assert_eq!(file.load(&engine).unwrap(), expected);
+
+        file.add_id(&engine, "node:22", "sha256:a").unwrap();
+        // One that is known, and one that the app didn't note.
+        file.add_id(&engine, "ruby:3", "sha256:other").unwrap();
+        file.add_id(&engine, "my-own:dev", "sha256:c").unwrap();
+
+        let expected = with_ids(&[("node:22", "sha256:a"), ("ruby:3", "sha256:b")]);
+        assert_eq!(file.load(&engine).unwrap(), expected);
     }
 
     #[tokio::test]
@@ -545,22 +747,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = PulledImagesFile::new(dir.path().join("images.json"));
         let (first, second) = (EngineId("orbstack".into()), EngineId("docker".into()));
-        file.record(&first, "node:22").unwrap();
-        file.record(&second, "ruby:3").unwrap();
+        file.record(&first, "node:22", "sha256:a").unwrap();
+        file.record(&second, "ruby:3", "sha256:b").unwrap();
         // The user pulled node:22 on the second engine.
         let store = FakeStore {
             cached: Mutex::new(HashSet::from(["node:22".into(), "ruby:3".into()])),
             ..Default::default()
         };
 
-        let (_, forgotten) = prune(&store, &file.load(&second).unwrap()).await;
+        let own = file.load(&second).unwrap().into_keys().collect();
+        let (_, forgotten) = prune(&store, &own).await;
         file.forget(&second, &forgotten).unwrap();
 
         assert_eq!(
             *store.cached.lock().unwrap(),
             HashSet::from(["node:22".to_string()])
         );
-        assert_eq!(file.load(&first).unwrap(), references(&["node:22"]));
+        let expected = with_ids(&[("node:22", "sha256:a")]);
+        assert_eq!(file.load(&first).unwrap(), expected);
         assert!(file.load(&second).unwrap().is_empty());
     }
 
@@ -573,9 +777,10 @@ mod tests {
         let engine = EngineId("orbstack".into());
 
         assert!(file.load(&engine).unwrap().is_empty());
-        file.record(&engine, "ruby:3").unwrap();
+        file.record(&engine, "ruby:3", "sha256:b").unwrap();
 
-        assert_eq!(file.load(&engine).unwrap(), references(&["ruby:3"]));
+        let expected = with_ids(&[("ruby:3", "sha256:b")]);
+        assert_eq!(file.load(&engine).unwrap(), expected);
     }
 
     #[tokio::test]
@@ -609,47 +814,6 @@ mod tests {
         let store = FakeStore::default();
 
         assert!(ensure(&store, "missing:1", &|_| {}).await.is_err());
-    }
-
-    #[tokio::test]
-    async fn pulls_an_image_only_once_while_runs_are_approved_together() {
-        let gate = Arc::new(tokio::sync::Notify::new());
-        let store = Arc::new(FakeStore {
-            pull_gate: Some(gate.clone()),
-            ..Default::default()
-        });
-        let prefetcher = Arc::new(Prefetcher::default());
-        let first = tokio::spawn({
-            let (prefetcher, store) = (prefetcher.clone(), store.clone());
-            async move {
-                prefetcher
-                    .prepare(&*store, "node:22", &|_| {})
-                    .await
-                    .unwrap()
-            }
-        });
-        while store.pulls.load(Ordering::SeqCst) == 0 {
-            tokio::task::yield_now().await;
-        }
-
-        assert_eq!(
-            prefetcher
-                .prepare(&*store, "node:22", &|_| {})
-                .await
-                .unwrap(),
-            None
-        );
-
-        gate.notify_one();
-        assert_eq!(first.await.unwrap(), Some(Ensured::Pulled));
-        assert_eq!(
-            prefetcher
-                .prepare(&*store, "node:22", &|_| {})
-                .await
-                .unwrap(),
-            Some(Ensured::Cached)
-        );
-        assert_eq!(store.pulls.load(Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -770,6 +934,15 @@ mod tests {
             .images
             .iter()
             .any(|image| image.tags.contains(&IMAGE.to_string())));
+        // The engine takes the same names for one image as the app.
+        let id = images.id(IMAGE).await.unwrap();
+        for registry in ["", "docker.io/", "index.docker.io/"] {
+            for folder in ["", OFFICIAL_IMAGES] {
+                let name = format!("{registry}{folder}{IMAGE}");
+                assert_eq!(images.id(&name).await.unwrap(), id, "{name}");
+                assert_eq!(short_name(&name), IMAGE);
+            }
+        }
         let (pruned, forgotten) = prune(&images, &references(&[IMAGE])).await;
         assert_eq!(forgotten, references(&[IMAGE]));
         println!("pruned: {pruned:?}");

@@ -33,7 +33,23 @@ release only the Mac app". That restores the jobs, the published files, their up
    [Its rules](https://code.claude.com/docs/en/legal-and-compliance) allow running the unmodified program
    with the user's own login, but don't mention this case. Then try one real proposal with a Claude
    plan, as no test does that.
-4. Tag the commit you tested with the same version and push the tag:
+4. Check that a job runs in each of the [ten images in Settings](desktop.md#images-to-choose-from), because what is
+   behind their names changes. The workflow **Catalogue images** does it on Intel and on ARM:
+
+   ```sh
+   gh workflow run catalogue-images.yml --ref main
+   ```
+
+   It runs the app's own containers and the real `actions/runner`, but the job is made up. If an image fails, replace
+   it in `desktop/core/src/image_catalogue.rs`, or take the last version that worked. To try one image on your own machine,
+   which downloads it and leaves it there:
+
+   ```sh
+   cd desktop
+   BACKYARD_CI_CATALOGUE_IMAGE=python:3 cargo test -p backyard-core --test catalogue_image -- --ignored --nocapture
+   ```
+
+5. Tag the commit you tested with the same version and push the tag:
 
    ```sh
    git switch main
@@ -41,9 +57,9 @@ release only the Mac app". That restores the jobs, the published files, their up
    git push origin v0.1.0
    ```
 
-5. Watch the **Release** run in the Actions tab. Most of the time goes into the builds and into
+6. Watch the **Release** run in the Actions tab. Most of the time goes into the builds and into
    waiting for Apple. The first check of a new app can take Apple much longer than later ones.
-6. After the first normal release only: [switch the website to its downloads](website.md#after-the-first-release).
+7. After the first normal release only: [switch the website to its downloads](website.md#after-the-first-release).
 
 To try a release first, use a version like `0.1.0-beta.1` (tag `v0.1.0-beta.1`). It is published
 as a pre-release, so the download links in [getting started](getting-started.md) don't change and

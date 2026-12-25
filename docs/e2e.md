@@ -150,8 +150,8 @@ Do this once with **Docker Desktop** and once with **OrbStack**:
 4. Stop the chosen engine and choose **Check again**.
    - [ ] Health shows "Not reachable" with a reason. The app keeps running.
 5. With each engine, run scenario A once.
-   - [ ] The job passes. Settings › Images lists `ghcr.io/catthehacker/ubuntu:act-24.04`, and
-         Settings › Cache shows sizes, if the engine speaks Docker API 1.52 or
+   - [ ] The job passes. Settings › Images shows `ghcr.io/catthehacker/ubuntu:act-24.04`
+         as ready to use, and Settings › Cache shows sizes, if the engine speaks Docker API 1.52 or
          later (Docker Engine 29). Otherwise it shows "Size unknown". Note which.
 
 ## I. Cache speed-up (#14)
@@ -261,7 +261,31 @@ of these should have failed, with a step that prints a secret of the repository.
 7. Quit Backyard, and look into the folder `logs` of its data folder.
    - [ ] It has no file for a job that ran on GitHub.
 
+## O. Images to choose from (#63)
+
+Needs an engine without most of the ten images. Don't remove images of your own for this. Look at the engine with
+`docker images`.
+
+1. Open **Settings** and look at **Images**.
+   - [ ] It lists ten images. Those that you already had say that they are yours. The others say **Not downloaded**, with
+         a size.
+2. Choose **Download** for one that isn't there, and **Cancel** halfway.
+   - [ ] It says **Not downloaded** again, and `docker images` doesn't list it.
+3. Choose **Download** for it again, and quit Backyard halfway. Start it again.
+   - [ ] It says **Not downloaded**. After another **Download** it is ready to use, and also listed under **Downloaded by
+         Backyard**.
+4. Start another download, and stop the engine halfway.
+   - [ ] The image says why the download failed. After you started the engine again and chose **Check again**, you can
+         start it again.
+5. Choose **Prune unused** under **Downloaded by Backyard**.
+   - [ ] The image from step 3 is gone. Every image that you had before is still there.
+6. Before a release: for each of the ten images, set it as `image` in `pick`, push, and let the run come to this machine.
+   Let the job check out the repository and use the language's tools. Do it on a Mac with Apple silicon and on a
+   machine with an Intel or AMD processor.
+   - [ ] Each job passes. The [workflow for this](releasing-app.md#make-a-release) does the same with a made-up job, so
+         only this shows that GitHub's own job runs, and that `actions/checkout` works: one image has no Git.
+
 ## Clean up
 
 - Unlink the installation in the app, or remove `backyard-test` from the App's installation.
-- Settings › Cache › **Clear**, and Settings › Images › **Prune unused**.
+- Settings › Cache › **Clear**, and Settings › Downloaded by Backyard › **Prune unused**.

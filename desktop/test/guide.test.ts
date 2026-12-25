@@ -372,13 +372,18 @@ describe("default image", () => {
         await openLinked();
 
         await shell.change({
-            image: { name: "downloading", received: 295_000_000, total: 590_000_000 },
+            image: {
+                name: "downloading",
+                received: 295_000_000,
+                total: 590_000_000,
+                isEstimate: true,
+            },
         });
 
         const bar = page.querySelector("progress");
         expect(bar?.value).toBe(295_000_000);
         expect(bar?.max).toBe(590_000_000);
-        expect(text()).toMatch(/295 MB of 590 MB/);
+        expect(text()).toMatch(/295 MB of about 590 MB/);
         await shell.change({ image: { name: "unpacking" } });
         expect(bar?.hasAttribute("value")).toBe(false);
         await shell.change({ image: { name: "ready" } });

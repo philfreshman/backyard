@@ -20,6 +20,7 @@ import type {
     UpdateApi,
 } from "../src/api";
 import { mountDashboard } from "../src/dashboard";
+import { FakeImages } from "./support/images";
 import { FakeJobHistory, pastJob } from "./support/job-history";
 import { FakeJobLogs } from "./support/job-log";
 import { FakeNotifications } from "./support/notifications";
@@ -41,6 +42,12 @@ class FakeApi extends FakePullRequests implements DesktopApi, EngineApi, GuideAp
     imageCache = vi.fn(async () => ({ images: [], totalSize: 0 }));
     pruneImages = vi.fn(async () => ({ spaceReclaimed: 0 }));
     async onImagesChanged() {}
+    private readonly images = new FakeImages();
+    imageCatalogue = this.images.imageCatalogue;
+    imagePulls = this.images.imagePulls;
+    downloadImage = this.images.downloadImage;
+    cancelImageDownload = this.images.cancelImageDownload;
+    async onImageProgress() {}
     cacheSizes = vi.fn(async () => ({
         tools: { volumes: 0, size: 0 },
         gitAndPackages: { volumes: 0, size: 0 },

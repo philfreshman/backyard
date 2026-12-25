@@ -3,6 +3,8 @@
 
 #[path = "support/real_engine.rs"]
 mod real_engine;
+#[path = "support/real_runner.rs"]
+mod real_runner;
 
 use backyard_core::cache::{CacheStore, DockerCaches};
 use backyard_core::connection::{JobAssignment, JobDetails, JobOutcome};
@@ -171,22 +173,14 @@ curl -fsSL --retry 3 -o /tmp/runner.tar.gz \
 tar -xzf /tmp/runner.tar.gz -C "$release"
 "#;
 
-/// The runner's own Node.js. On Intel and AMD it brings another one for Alpine, `node24_alpine`.
-const NODE: &str = "externals/node[0-9][0-9]/bin/node";
-
-/// How long the container stays after the job. The script in it is behind the runner, and more so on a
-/// busy machine. If the container ended together with the job, the end of the log would be missing now
-/// and then. That is so in the app as well: these tests don't show how much of a log is lost there.
-const TIME_TO_CATCH_UP: Duration = Duration::from_secs(5);
-
 /// The container of a job as the app makes it, up to the last command: instead of the listener,
 /// which needs GitHub, `job.mjs` starts the runner's worker.
 fn real_job(name: &str, steps: &serde_json::Value) -> ContainerSpec {
     let job = JobAssignment {
-        run_id: 42,
+        run_id: real_runner::RUN_ID,
         job_id: JOB_ID,
-        repository: "octo/live-log-test".into(),
-        triggering_actor: Some("octocat".into()),
+        repository: real_runner::REPOSITORY.into(),
+        triggering_actor: Some(real_runner::ACTOR.into()),
         labels: vec!["backyard-42".into()],
         image: None,
         jit_config: Some("unused".into()),
@@ -196,25 +190,10 @@ fn real_job(name: &str, steps: &serde_json::Value) -> ContainerSpec {
     // This test leaves no volumes behind.
     spec.caches.clear();
     spec.name = name.into();
-    spec.env = vec![
-        format!(
-            "JOB={}",
-            serde_json::json!({
-                "secret": SECRET,
-                "steps": steps,
-                "staysForMs": TIME_TO_CATCH_UP.as_millis() as u64,
-            })
-        ),
-        format!("JOB_SCRIPT={}", include_str!("real_runner/job.mjs")),
-    ];
-    let script = &spec.command[2];
-    let (setup, _listener) = script.split_once("jit=").unwrap();
-    let setup = setup.replace("work=$(mktemp", &format!("{DOWNLOAD}work=$(mktemp"));
-    spec.command[2] = format!(
-        "{setup}echo \"$JOB_SCRIPT\" >/tmp/job.mjs\n\
-         set -- {NODE}\n\
-         exec \"$1\" /tmp/job.mjs \"$work\" \"$JOB\"\n"
-    );
+    spec.env.clear();
+    let with_download = format!("{DOWNLOAD}work=$(mktemp");
+    spec.command[2] = spec.command[2].replace("work=$(mktemp", &with_download);
+    real_runner::replace_listener(&mut spec, "", steps, SECRET);
     spec
 }
 

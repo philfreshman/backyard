@@ -277,7 +277,7 @@ pub enum EngineHealth {
 /// What the engine says it runs on when its containers are Windows ones.
 const WINDOWS_CONTAINERS: &str = "windows";
 
-const HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Connects to the engine's Docker API and reads its version.
 pub async fn check_health(socket: &str) -> EngineHealth {

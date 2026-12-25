@@ -9,6 +9,7 @@ import type {
     ImageCache,
 } from "../src/api";
 import { cacheSizeLabel, clearedLabel, formatBytes, mountEngineSettings } from "../src/settings";
+import { FakeImages } from "./support/images";
 
 const engines: EngineStatus["engines"] = [
     { kind: "orbstack", label: "OrbStack", socket: "/Users/me/.orbstack/run/docker.sock" },
@@ -37,7 +38,7 @@ function statusFor(choice: EngineChoice): EngineStatus {
     };
 }
 
-class FakeEngineApi implements EngineApi {
+class FakeEngineApi extends FakeImages implements EngineApi {
     choice: EngineChoice = { mode: "auto" };
     engineStatus = vi.fn(async () => statusFor(this.choice));
     setEngine = vi.fn(async (choice: EngineChoice) => {
@@ -208,7 +209,7 @@ describe("engine settings", () => {
             await flush();
 
             expect(api.pruneImages).toHaveBeenCalledOnce();
-            expect(text("[data-images-total]")).toBe("No images cached");
+            expect(text("[data-images-total]")).toBe("Nothing downloaded");
             expect(text("[data-images-note]")).toBe("Freed 1.3 GB");
         });
 
@@ -220,7 +221,56 @@ describe("engine settings", () => {
             api.imagesListener?.();
             await flush();
 
-            expect(text("[data-images-total]")).toBe("No images cached");
+            expect(text("[data-images-total]")).toBe("Nothing downloaded");
+        });
+
+        it("looks at the images of the engine that was picked", async () => {
+            await mountEngineSettings(root, api);
+            await flush();
+            const python = () => text('[data-catalogue-image="python:3"] .hint');
+            expect(python()).toBe("Not downloaded · about 410 MB");
+
+            api.setPresence("python:3", "foreign");
+            api.cache = { images: [], totalSize: 0 };
+            radio("docker-desktop")?.click();
+            await flush();
+
+            expect(python()).toMatch(/^Ready to use/);
+            expect(text("[data-images-total]")).toBe("Nothing downloaded");
+        });
+
+        it("does not show the images of the engine before", async () => {
+            await mountEngineSettings(root, api);
+            await flush();
+            const total = text("[data-images-total]");
+            let answer = (_: ImageCache) => {};
+            api.imageCache.mockImplementationOnce(
+                () => new Promise((resolve) => (answer = resolve)),
+            );
+            api.imagesListener?.();
+            await flush();
+
+            // The user picks another engine, which takes its time.
+            api.imageCache.mockImplementationOnce(() => new Promise(() => {}));
+            radio("docker-desktop")?.click();
+            await flush();
+            answer({ images: [], totalSize: 0 });
+            await flush();
+
+            expect(text("[data-images-total]")).toBe(total);
+        });
+
+        it("offers a pruned image for download again", async () => {
+            await mountEngineSettings(root, api);
+            await flush();
+
+            api.setPresence("ghcr.io/catthehacker/ubuntu:act-24.04", "missing");
+            root.querySelector<HTMLButtonElement>("[data-prune-images]")?.click();
+            await flush();
+
+            expect(
+                text('[data-catalogue-image="ghcr.io/catthehacker/ubuntu:act-24.04"] .hint'),
+            ).toBe("Not downloaded · about 570 MB");
         });
 
         it("explains when the images can't be read", async () => {

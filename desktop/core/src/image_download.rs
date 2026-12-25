@@ -1,7 +1,8 @@
 //! The progress of an image download, and the setup guide's download of the default image.
 
 use crate::app_log;
-use crate::images::{Ensured, ImageStore, Prefetcher, DEFAULT_IMAGE};
+use crate::image_pulls::AppImages;
+use crate::images::{Ensured, ImageStore, DEFAULT_IMAGE};
 use bollard::models::CreateImageInfo;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -92,15 +93,19 @@ impl Layers {
     }
 }
 
-/// Where the guide's download of the default image is.
+/// Where the download of an image is.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(tag = "name", rename_all = "camelCase")]
 pub enum ImageDownload {
     #[default]
     NotStarted,
+    #[serde(rename_all = "camelCase")]
     Downloading {
         received: u64,
         total: u64,
+        /// The engine hasn't said the size of every layer yet. The total can still change a lot, since
+        /// it doesn't download layers that it has from another image.
+        is_estimate: bool,
     },
     Unpacking,
     Ready,
@@ -109,8 +114,10 @@ pub enum ImageDownload {
     },
 }
 
-impl From<PullProgress> for ImageDownload {
-    fn from(progress: PullProgress) -> Self {
+impl ImageDownload {
+    /// `expected_size` is what the image weighs as a download, for as long as the engine hasn't said
+    /// it. 0 if nobody knows.
+    pub fn of(progress: PullProgress, expected_size: u64) -> Self {
         match progress {
             PullProgress::Unpacking => Self::Unpacking,
             PullProgress::Downloading {
@@ -121,29 +128,33 @@ impl From<PullProgress> for ImageDownload {
                 let total = if all_layers {
                     total
                 } else {
-                    total.max(DEFAULT_IMAGE_SIZE)
+                    total.max(expected_size)
                 };
                 Self::Downloading {
                     received: received.min(total),
                     total,
+                    is_estimate: !all_layers,
                 }
             }
         }
     }
-}
 
-impl ImageDownload {
     /// Whether the two would look the same: the engine reports many times per percent.
-    fn looks_like(&self, other: &Self) -> bool {
+    pub fn looks_like(&self, other: &Self) -> bool {
         match (self.percent(), other.percent()) {
             (Some(one), Some(two)) => one == two,
             _ => self == other,
         }
     }
 
-    fn percent(&self) -> Option<u64> {
+    /// With whether it is an estimate.
+    fn percent(&self) -> Option<(u64, bool)> {
         match self {
-            Self::Downloading { received, total } => Some(received * 100 / total.max(&1)),
+            Self::Downloading {
+                received,
+                total,
+                is_estimate,
+            } => Some((received * 100 / total.max(&1), *is_estimate)),
             _ => None,
         }
     }
@@ -165,8 +176,7 @@ impl DefaultImage {
     /// Returns `None` if it isn't there, or if someone else is downloading it: ask again later.
     pub async fn fetch(
         &self,
-        prefetcher: &Prefetcher,
-        store: &impl ImageStore,
+        images: &AppImages<'_, impl ImageStore>,
         changed: &(dyn Fn() + Send + Sync),
     ) -> Option<Ensured> {
         let show = |state: ImageDownload| {
@@ -174,17 +184,13 @@ impl DefaultImage {
                 changed();
             }
         };
-        let result = prefetcher
-            .prepare(store, DEFAULT_IMAGE, &|progress| show(progress.into()))
+        let result = images
+            .prepare(DEFAULT_IMAGE, &|progress| {
+                show(ImageDownload::of(progress, DEFAULT_IMAGE_SIZE));
+            })
             .await;
         match result {
             Ok(None) => None,
-            Ok(Some(Ensured::Pulled)) if !is_there(store).await => {
-                show(ImageDownload::Failed {
-                    error: "the download ended before the image was complete".into(),
-                });
-                None
-            }
             Ok(ensured) => {
                 show(ImageDownload::Ready);
                 ensured
@@ -210,16 +216,16 @@ impl DefaultImage {
     }
 }
 
-/// An engine that stops halfway can end the download without an error.
-async fn is_there(store: &impl ImageStore) -> bool {
-    store.exists(DEFAULT_IMAGE).await.unwrap_or(false)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::images::{ImageError, Removal};
+    use crate::engine::EngineId;
+    use crate::image_catalogue::Processor;
+    use crate::image_pulls::{ImagePulls, PulledFor};
+    use crate::images::{ImageError, PulledImagesFile, Removal};
+    use std::collections::BTreeSet;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
 
     /// What Docker sends for one line of `docker pull`.
     fn line(id: &str, status: &str, progress: Option<(i64, i64)>) -> CreateImageInfo {
@@ -298,6 +304,32 @@ mod tests {
     }
 
     #[test]
+    fn counts_only_the_layers_that_the_engine_does_not_have() {
+        const WHOLE_IMAGE: u64 = 400;
+        let lines = [
+            line("a", "Already exists", None),
+            line("b", "Pulling fs layer", None),
+            line("c", "Pulling fs layer", None),
+            line("b", "Downloading", Some((10, 50))),
+            line("c", "Downloading", Some((5, 25))),
+        ];
+        let shown = |lines| ImageDownload::of(after(lines), WHOLE_IMAGE);
+
+        let early = ImageDownload::Downloading {
+            received: 10,
+            total: WHOLE_IMAGE,
+            is_estimate: true,
+        };
+        assert_eq!(shown(&lines[..4]), early);
+        let later = ImageDownload::Downloading {
+            received: 15,
+            total: 75,
+            is_estimate: false,
+        };
+        assert_eq!(shown(&lines), later);
+    }
+
+    #[test]
     fn knows_no_progress_from_an_engine_that_words_it_differently() {
         assert_eq!(
             after(&[line("", "Copying blob sha256:abc", None)]),
@@ -310,7 +342,7 @@ mod tests {
         cached: Mutex<bool>,
         progress: Vec<PullProgress>,
         outcome: Outcome,
-        pulls: AtomicUsize,
+        pulls: Arc<AtomicUsize>,
     }
 
     #[derive(Clone, Copy, PartialEq)]
@@ -327,14 +359,18 @@ mod tests {
                 cached: Mutex::new(false),
                 progress,
                 outcome,
-                pulls: AtomicUsize::new(0),
+                pulls: Arc::default(),
             }
         }
     }
 
     impl ImageStore for FakeStore {
-        async fn exists(&self, _reference: &str) -> Result<bool, ImageError> {
-            Ok(*self.cached.lock().unwrap())
+        async fn id(&self, _reference: &str) -> Result<Option<String>, ImageError> {
+            Ok(self.cached.lock().unwrap().then(|| "sha256:default".into()))
+        }
+
+        async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
+            Ok(BTreeSet::new())
         }
 
         async fn pull(
@@ -360,14 +396,32 @@ mod tests {
         }
     }
 
+    fn images<S>(store: S, pulls: &ImagePulls) -> AppImages<'_, S> {
+        AppImages {
+            store,
+            pulls,
+            engine: Ok(EngineId("orbstack".into())),
+            processor: Processor::Arm,
+            pulled_for: PulledFor::Guide,
+        }
+    }
+
+    fn pulls_in(dir: &tempfile::TempDir) -> ImagePulls {
+        ImagePulls::new(
+            PulledImagesFile::new(dir.path().join("images.json")),
+            |_| {},
+        )
+    }
+
     /// Downloads the image and returns the answer with every state that was announced.
     async fn fetch(
         image: &DefaultImage,
-        store: &FakeStore,
+        store: FakeStore,
     ) -> (Option<Ensured>, Vec<ImageDownload>) {
+        let dir = tempfile::tempdir().unwrap();
         let seen = Mutex::new(vec![]);
         let ensured = image
-            .fetch(&Prefetcher::default(), store, &|| {
+            .fetch(&images(store, &pulls_in(&dir)), &|| {
                 seen.lock().unwrap().push(image.state());
             })
             .await;
@@ -388,7 +442,7 @@ mod tests {
         let image = DefaultImage::default();
         assert_eq!(image.state(), ImageDownload::NotStarted);
 
-        let (ensured, seen) = fetch(&image, &store).await;
+        let (ensured, seen) = fetch(&image, store).await;
 
         assert_eq!(ensured, Some(Ensured::Pulled));
         assert_eq!(
@@ -396,16 +450,19 @@ mod tests {
             [
                 ImageDownload::Downloading {
                     received: 0,
-                    total: DEFAULT_IMAGE_SIZE
+                    total: DEFAULT_IMAGE_SIZE,
+                    is_estimate: true
                 },
                 // Not all layers are known yet, so the whole size is the better total.
                 ImageDownload::Downloading {
                     received: half,
-                    total: DEFAULT_IMAGE_SIZE
+                    total: DEFAULT_IMAGE_SIZE,
+                    is_estimate: true
                 },
                 ImageDownload::Downloading {
                     received: DEFAULT_IMAGE_SIZE,
-                    total: DEFAULT_IMAGE_SIZE
+                    total: DEFAULT_IMAGE_SIZE,
+                    is_estimate: false
                 },
                 ImageDownload::Unpacking,
                 ImageDownload::Ready,
@@ -421,7 +478,7 @@ mod tests {
             .collect();
         let store = FakeStore::new(steps, Outcome::Pulled);
 
-        let (_, seen) = fetch(&DefaultImage::default(), &store).await;
+        let (_, seen) = fetch(&DefaultImage::default(), store).await;
 
         assert!((100..=103).contains(&seen.len()), "{}", seen.len());
     }
@@ -430,20 +487,21 @@ mod tests {
     async fn has_nothing_to_do_when_the_image_is_there() {
         let store = FakeStore::new(vec![], Outcome::Pulled);
         *store.cached.lock().unwrap() = true;
+        let pulls = store.pulls.clone();
         let image = DefaultImage::default();
 
-        let (ensured, _) = fetch(&image, &store).await;
+        let (ensured, _) = fetch(&image, store).await;
 
         assert_eq!(ensured, Some(Ensured::Cached));
         assert_eq!(image.state(), ImageDownload::Ready);
-        assert_eq!(store.pulls.load(Ordering::SeqCst), 0);
+        assert_eq!(pulls.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]
     async fn says_why_a_download_failed_and_starts_again_when_asked() {
         let image = DefaultImage::default();
 
-        fetch(&image, &FakeStore::new(vec![], Outcome::Fails)).await;
+        fetch(&image, FakeStore::new(vec![], Outcome::Fails)).await;
         assert_eq!(
             image.state(),
             ImageDownload::Failed {
@@ -451,7 +509,7 @@ mod tests {
             }
         );
 
-        fetch(&image, &FakeStore::new(vec![], Outcome::Pulled)).await;
+        fetch(&image, FakeStore::new(vec![], Outcome::Pulled)).await;
         assert_eq!(image.state(), ImageDownload::Ready);
     }
 
@@ -459,7 +517,7 @@ mod tests {
     async fn notices_a_download_that_ended_early() {
         let image = DefaultImage::default();
 
-        let (ensured, _) = fetch(&image, &FakeStore::new(vec![], Outcome::EndsEarly)).await;
+        let (ensured, _) = fetch(&image, FakeStore::new(vec![], Outcome::EndsEarly)).await;
 
         assert_eq!(ensured, None);
         assert!(matches!(image.state(), ImageDownload::Failed { .. }));
@@ -470,8 +528,11 @@ mod tests {
         let gate = std::sync::Arc::new(tokio::sync::Notify::new());
         struct Slow(std::sync::Arc<tokio::sync::Notify>);
         impl ImageStore for Slow {
-            async fn exists(&self, _: &str) -> Result<bool, ImageError> {
-                Ok(false)
+            async fn id(&self, _: &str) -> Result<Option<String>, ImageError> {
+                Ok(None)
+            }
+            async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
+                Ok(BTreeSet::new())
             }
             async fn pull(&self, _: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {
                 self.0.notified().await;
@@ -481,25 +542,27 @@ mod tests {
                 unreachable!()
             }
         }
-        let prefetcher = std::sync::Arc::new(Prefetcher::default());
+        let dir = tempfile::tempdir().unwrap();
+        let pulls = std::sync::Arc::new(pulls_in(&dir));
         let run = tokio::spawn({
-            let (prefetcher, gate) = (prefetcher.clone(), gate.clone());
+            let (pulls, gate) = (pulls.clone(), gate.clone());
             async move {
-                prefetcher
-                    .prepare(&Slow(gate), DEFAULT_IMAGE, &|_| {})
+                images(Slow(gate), &pulls)
+                    .prepare(DEFAULT_IMAGE, &|_| {})
                     .await
             }
         });
         tokio::task::yield_now().await;
         let image = DefaultImage::default();
 
-        let ensured = image.fetch(&prefetcher, &Slow(gate.clone()), &|| {}).await;
+        let same_image = images(Slow(gate.clone()), &pulls);
+        let ensured = image.fetch(&same_image, &|| {}).await;
 
         // Asking again later finds the image or pulls it.
         assert_eq!(ensured, None);
         assert_eq!(image.state(), ImageDownload::NotStarted);
         gate.notify_one();
-        run.await.unwrap().unwrap();
+        let _ = run.await.unwrap();
     }
 
     #[test]
@@ -507,10 +570,11 @@ mod tests {
         assert_eq!(
             serde_json::to_value(ImageDownload::Downloading {
                 received: 1,
-                total: 2
+                total: 2,
+                is_estimate: true
             })
             .unwrap(),
-            serde_json::json!({ "name": "downloading", "received": 1, "total": 2 })
+            serde_json::json!({ "name": "downloading", "received": 1, "total": 2, "isEstimate": true })
         );
     }
 }

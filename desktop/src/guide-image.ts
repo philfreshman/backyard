@@ -1,12 +1,10 @@
 import type { ImageDownload } from "./api";
 import { element } from "./dom";
 import { paragraph } from "./guide-parts";
+import { downloaded, showProgress } from "./image-progress";
 
 const IMAGE_USE =
     "Jobs run in an Ubuntu image with the usual tools. Backyard downloads it once, about 590 MB, and it takes more space once unpacked.";
-const BYTES_PER_MEGABYTE = 1_000_000;
-
-const megabytes = (bytes: number) => `${Math.round(bytes / BYTES_PER_MEGABYTE)} MB`;
 
 /** The default image's download, which goes on while the user is busy with the steps. */
 export class ImageProgress {
@@ -21,12 +19,7 @@ export class ImageProgress {
 
     show(image: ImageDownload): void {
         this.text.textContent = imageText(image);
-        if (image.name === "downloading") {
-            this.bar.max = image.total;
-            this.bar.value = image.received;
-        } else {
-            this.bar.removeAttribute("value");
-        }
+        showProgress(this.bar, image);
         if (image.name === "downloading" || image.name === "unpacking") this.node.append(this.bar);
         else this.bar.remove();
     }
@@ -37,7 +30,7 @@ function imageText(image: ImageDownload): string {
         case "notStarted":
             return `${IMAGE_USE} The download starts as soon as a container engine answers.`;
         case "downloading":
-            return `${IMAGE_USE} You can go on meanwhile. Downloaded: ${megabytes(image.received)} of ${megabytes(image.total)}.`;
+            return `${IMAGE_USE} You can go on meanwhile. Downloaded: ${downloaded(image)}.`;
         case "unpacking":
             return "The image is downloaded and is being unpacked.";
         case "ready":

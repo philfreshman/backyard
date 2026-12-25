@@ -87,22 +87,68 @@ Each job runs in a container image, chosen in this order:
    jobs usually expect (`ghcr.io/catthehacker/ubuntu:full-24.04` is suggested for more).
 
 When `pick` approves a run the worker sends `prepare`, and the app pulls that image right away,
-so the job doesn't wait for it. An image already on disk is not pulled again, and the same image
-is never pulled twice at once. A reference without tag or digest means `:latest`.
+so the job doesn't wait for it. An image already on disk is not pulled again, and an approved run starts
+no second download of an image that is already on its way. A reference without tag or digest means `:latest`.
 
 The [setup guide](setup-guide.md#the-default-image) downloads the third one before the first run.
 
-The engine is usually shared with the user's own work, so the app remembers the images it pulled
-(`images.json` in its data folder) and only ever lists and removes those. An image that was
-already on disk when a run needed it is not the app's and stays.
+### Images to choose from
+
+**Settings → Images** lists ten images from the start: the default one, and one each for Python, Node.js, Go,
+Ruby, PHP, Java, Rust, .NET and browser tests. They are in `desktop/core/src/image_catalogue.rs`. Each is
+**Not downloaded**, **Downloading** or **Ready to use**. To let jobs run in one, set it as the repository's
+default image or in the workflow, as above. The dashboard suggests the same ten there, and takes any other
+name as well.
+
+- **The size** is shown before the download. It is what has to be downloaded, for the kind of processor that
+  the engine has, and only roughly: it changes with every new version of the image. Layers that are already
+  on disk aren't downloaded again. Unpacked, an image takes more space.
+- **Cancel** stops a download that you started. You can start it again at any time; most engines keep the
+  layers that were finished. A download for a job or the setup guide is shown, but can't be cancelled here.
+  A job asks for its image itself, so it gets it even if you cancel your own download of the same image.
+- **If a download fails**, because the engine stopped, the network is gone or the disk is full, the image says
+  why until you try again or the image is there. Neither that nor quitting the app starts it again by itself.
+- **Another engine** has its own images. A download goes on when you switch, but is only shown for the engine
+  it runs on.
+
+Before a release, [every one of them has to run a real job](releasing-app.md#make-a-release) on Intel and on
+ARM. One that fails is replaced.
+
+### Which images Backyard may remove
+
+The engine is usually shared with the user's own work, so the app remembers the images it downloaded
+(`images.json` in its data folder) and only ever removes those. An image becomes the app's own when its
+download is complete, and the app only downloads what isn't there. So an image that you already had stays
+yours, and the list says so. That is also so if you had the very same image under another name, or by its digest:
+the download then only adds a name to your image, and **Prune unused** leaves both. If the app is closed or a download is cancelled just as it ends, the image can be
+there without being noted, and then counts as yours.
+
+The app also notes the ID of the image. If you build or download another version under the same name, it is yours
+from then on. An image of the app's that has disappeared is forgotten the next time Settings looks or a job needs it.
+
+How a repository spells the name makes no difference: `python:3`, `docker.io/python:3` and `docker.io/library/python:3`
+are the same image for Docker and for the app. The same name on another registry is another image.
+
+In some cases the app can't tell that you want to keep an image, and **Prune unused** then removes it unless a
+container uses it:
+
+- you download an image in a terminal while the app is downloading the same one;
+- you download exactly the version that the app already downloaded, by the same name or by its digest. The engine has
+  nothing to do then, and doesn't report it. To keep such an image, give it a name of your own with `docker tag`;
+- you remove an image of the app's and get exactly the same version again before the app has noticed;
+- the socket of the engine leads to another engine from one moment to the next, during a download or while the app
+  prunes, and that one has exactly the same version of the image.
+
+Images noted by a version of the app that didn't note the ID yet are known by their name, until this version has looked
+at them once.
 
 It remembers them per engine and only touches those of the engine in use, because you may have pulled
 the same image on another one. A Docker engine is known by the ID it reports. Podman makes up a new ID
 for every answer, so the app uses its socket and the folder it keeps images in. When an engine doesn't
-say who it is, the image is still used but not remembered. Images that an older version of the app
+say who it is, or before a download which images it has, the image is still used but not remembered. Images that an older version of the app
 noted without an engine are no longer listed or removed; delete those yourself if you don't need them.
 
-**Settings → Images** lists those images with their sizes. The total counts layers shared
+**Settings → Downloaded by Backyard** lists the app's own images with their sizes. The total counts layers shared
 between images once per image, so the space on disk is at most that. **Prune unused** removes
 the ones no container uses; they are pulled again when needed.
 
@@ -117,7 +163,7 @@ runner exits:
    from the same image downloads the release into the `backyard-ci-runners` volume, once per
    version and architecture. Only that container can write the volume; job containers mount it
    read-only, so a job can't replace the runner later jobs start. The image needs `curl` and
-   `tar`, which the catthehacker images have.
+   `tar`, which the ten images in Settings have.
 3. `ACTIONS_RUNNER_HOOK_JOB_STARTED` points at a check script that compares `GITHUB_RUN_ID`,
    `GITHUB_REPOSITORY` and `GITHUB_TRIGGERING_ACTOR` with the values the worker approved. On a
    mismatch it exits 1, so the job fails before any step runs. A job without those values is
