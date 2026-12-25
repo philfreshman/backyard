@@ -4,6 +4,7 @@
 use crate::{copy_text, load_settings, now_ms, save_window, AppState};
 use backyard_core::activity::Work;
 use backyard_core::executor::DockerContainers;
+use backyard_core::github_log::{self, RunAttempt, RunJobs};
 use backyard_core::job_log::{DockerLogs, EarlierLines, Followed, JobLogView, WantedLines};
 use backyard_core::log_archive::{
     FailureSummary, LogError, LogPart, Place, SavedSize, StepHits, MAX_TOTAL_BYTES,
@@ -84,11 +85,48 @@ pub async fn failure_summary(
     let summary = spawn_blocking(move || {
         let state = app.state::<AppState>();
         let Some(job) = state.history.job(job_id) else {
-            return Ok(None);
+            // Its log can only be one from GitHub.
+            return Ok(state.logs.github_failure_summary(job_id));
         };
         state.logs.failure_summary(&job)
     });
     summary.await.map_err(|e| e.to_string())?.map_err(to_text)
+}
+
+/// The jobs of a run that went to GitHub.
+#[tauri::command]
+pub async fn github_run_jobs(
+    state: State<'_, AppState>,
+    run: RunAttempt,
+) -> Result<RunJobs, String> {
+    let jobs = state.linker.run_jobs(&run, now_ms()).await;
+    jobs.map_err(|error| error.to_string())
+}
+
+/// Downloads the log of a job that ran on GitHub. The other commands can show it from then on.
+#[tauri::command]
+pub async fn open_github_log(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    repository: String,
+    job_id: u64,
+) -> Result<(), String> {
+    let _work = state.activity.begin(Work::Request);
+    let request = state.logs.begin_github_log();
+    let log = github_log::fetch(
+        &state.linker,
+        &state.log_downloads,
+        &repository,
+        job_id,
+        now_ms,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    // Looking for secrets in a long log takes a while, and the jobs need the threads that wait for
+    // nothing.
+    spawn_blocking(move || app.state::<AppState>().logs.show_from_github(request, log))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// Copies the summary as the window shows it, so that nothing else can end up in the clipboard.
