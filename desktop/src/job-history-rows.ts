@@ -1,4 +1,4 @@
-import type { GithubRun, HistoryJob, JobHistory, RepositoryPage } from "./api";
+import type { GithubAttempt, GithubRun, HistoryJob, JobHistory, RepositoryPage } from "./api";
 import {
     durationText,
     githubRunResult,
@@ -13,6 +13,13 @@ import {
     shortCommit,
 } from "./job-history-texts";
 
+/** A run whose jobs ran on GitHub, or are still running there. */
+export interface RunOnGithub {
+    attempt: GithubAttempt;
+    name: string;
+    origin: string;
+}
+
 /** What the page shows of a job or of a run that went to GitHub. */
 export interface HistoryRow {
     /** Stays the same while the entry changes. */
@@ -26,6 +33,8 @@ export interface HistoryRow {
     commit: string;
     /** Where it is on GitHub. */
     page: RepositoryPage;
+    /** Null for a job that stayed on this machine. */
+    onGithub: RunOnGithub | null;
     startedAt: number;
     /** What the list is sorted by, in ms. */
     listedAt: number;
@@ -53,11 +62,29 @@ const jobRow = (job: HistoryJob): HistoryRow => ({
     branch: job.branch ?? NOTHING,
     commit: shortCommit(job.commit),
     page: { name: "job", runId: job.runId, jobId: job.jobId },
+    onGithub: job.movedBecause === null ? null : movedRun(job),
     startedAt: job.startedAt ?? job.arrivedAt,
     listedAt: job.arrivedAt,
     result: (now) => jobResult(job, now),
     time: (now) => durationText(job, now),
     isOutdated: (then, now) => isOutdated(job, then, now),
+});
+
+/** The server moves a run by starting it again, so it goes on as the next attempt. */
+function movedRun({ repository, runId, runAttempt, workflow }: HistoryJob): RunOnGithub {
+    const attempt = runAttempt === null ? null : runAttempt + 1;
+    return runOnGithub(repository, runId, attempt, workflow ?? `Run ${runId}`);
+}
+
+const runOnGithub = (
+    repository: string,
+    runId: number,
+    attempt: number | null,
+    name: string,
+): RunOnGithub => ({
+    attempt: { repository, runId, attempt },
+    name,
+    origin: originText(repository, null, attempt),
 });
 
 const githubRunRow = (run: GithubRun): HistoryRow => ({
@@ -69,6 +96,7 @@ const githubRunRow = (run: GithubRun): HistoryRow => ({
     branch: NOTHING,
     commit: "",
     page: { name: "run", runId: run.runId },
+    onGithub: runOnGithub(run.repository, run.runId, run.runAttempt, runName(run)),
     startedAt: run.refusedAt,
     listedAt: run.refusedAt,
     result: () => githubRunResult(run),

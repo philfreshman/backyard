@@ -6,6 +6,7 @@ import type {
     DesktopApi,
     EngineApi,
     EngineStatus,
+    GithubLogApi,
     GuideApi,
     GuideSnapshot,
     GuideView,
@@ -129,6 +130,7 @@ let api: FakeApi &
     UpdateApi &
     JobHistoryApi &
     JobLogApi &
+    GithubLogApi &
     NotificationApi &
     ProblemReportApi &
     SavedLogsApi;

@@ -18,6 +18,20 @@ import { LogSearch } from "./log-search";
 import { LogView } from "./log-view";
 import { Poller } from "./polling";
 
+/** What the page shows of the job around its log. */
+export type LoggedJob = Pick<
+    HistoryRow,
+    "name" | "origin" | "repository" | "page" | "result" | "time"
+>;
+
+/** What depends on where the logs of a page come from. */
+export interface LogSource {
+    /** Names the page that the user came from. */
+    backLabel: string;
+    /** Says where the log is kept. */
+    note: string;
+}
+
 type LogPageApi = JobLogApi & Pick<GuideApi, "openOnGithub">;
 
 const POLL_MS = 1000;
@@ -26,8 +40,11 @@ const POLL_MS = 1000;
 const LINES_BEFORE = 1000;
 
 const SECRETS_NOTE = "Secrets show as ***, hidden by the runner in the same way as on GitHub.";
-const KEPT_NOTE =
-    "Backyard keeps logs only on this machine. Settings › Saved logs says for how long.";
+
+export const LOCAL_LOGS: LogSource = {
+    backLabel: "All runs",
+    note: "Backyard keeps logs only on this machine. Settings › Saved logs says for how long.",
+};
 
 /** Shows the steps of a job and the log of one of them, while the job runs and for a while after. */
 export class JobLogPage {
@@ -54,7 +71,7 @@ export class JobLogPage {
     private readonly failure: FailureSummaryCard;
     private readonly poller = new Poller(() => this.refresh(), { delays: [POLL_MS] });
     private stepViews: StepView[] = [];
-    private row: HistoryRow | undefined;
+    private row: LoggedJob | undefined;
     private jobId = 0;
     private log: JobLog | undefined;
     private shownStep: number | null = null;
@@ -73,6 +90,7 @@ export class JobLogPage {
     constructor(
         private readonly api: LogPageApi,
         private readonly onBack: () => void,
+        private readonly source: LogSource,
     ) {
         this.error.setAttribute("role", "alert");
         // WebKit drops the list role of lists without bullets.
@@ -106,7 +124,7 @@ export class JobLogPage {
     }
 
     /** Opens the log of the job in this row. */
-    open(row: HistoryRow, jobId: number): void {
+    open(row: LoggedJob, jobId: number): void {
         this.jobId = jobId;
         // An answer about the job before may still be on its way.
         this.requests += 1;
@@ -129,7 +147,7 @@ export class JobLogPage {
     }
 
     /** The job may have ended since. */
-    showRow(row: HistoryRow, now: number): void {
+    showRow(row: LoggedJob, now: number): void {
         this.row = row;
         const { group, label } = row.result(now);
         this.title.textContent = row.name;
@@ -389,7 +407,7 @@ export class JobLogPage {
         header.append(text, actions);
         const top = element("div", "job-log-top");
         top.append(
-            actionButton("All runs", () => this.onBack()),
+            actionButton(this.source.backLabel, () => this.onBack()),
             header,
         );
         return top;
@@ -405,7 +423,7 @@ export class JobLogPage {
             this.missing,
             this.view.element,
             this.later,
-            paragraph(`${SECRETS_NOTE} ${KEPT_NOTE}`, "hint"),
+            paragraph(`${SECRETS_NOTE} ${this.source.note}`, "hint"),
         );
         return pane;
     }

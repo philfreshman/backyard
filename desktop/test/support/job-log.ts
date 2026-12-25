@@ -1,5 +1,15 @@
 import { vi } from "vitest";
-import type { FailureSummary, JobLog, JobLogApi, LogLine, LogPlace, LogStep } from "../../src/api";
+import type {
+    FailureSummary,
+    GithubJob,
+    GithubJobs,
+    GithubLogApi,
+    JobLog,
+    JobLogApi,
+    LogLine,
+    LogPlace,
+    LogStep,
+} from "../../src/api";
 
 const MAX_LINES_AT_ONCE = 2000;
 
@@ -12,6 +22,20 @@ interface FakeStep extends LogStep {
 
 const toLines = (lines: string[]): LogLine[] => lines.map((text) => ({ at: null, text }));
 
+/** A job that failed on GitHub yesterday. */
+export function githubJob(jobId: number, change: Partial<GithubJob> = {}): GithubJob {
+    const startedAt = Date.parse("2026-12-23T22:42:00");
+    return {
+        jobId,
+        name: `job ${jobId}`,
+        status: "completed",
+        conclusion: "failure",
+        startedAt,
+        completedAt: startedAt + 65_000,
+        ...change,
+    };
+}
+
 /** The part of the app shell that keeps the logs of jobs; it answers as desktop/core/src/job_log/store.rs. */
 export class FakeJobLogs {
     jobIds: number[] = [];
@@ -21,6 +45,7 @@ export class FakeJobLogs {
     current: number | null = null;
     firstError: LogPlace | null = null;
     failure: FailureSummary | null = null;
+    onGithub: GithubJobs = { jobs: [], total: 0 };
 
     /** A step begins, and becomes the current one. */
     start(name: string | null, lines: string[] = []): FakeStep {
@@ -84,6 +109,8 @@ export class FakeJobLogs {
         ),
         firstLogError: vi.fn<JobLogApi["firstLogError"]>(async () => this.firstError),
         failureSummary: vi.fn<JobLogApi["failureSummary"]>(async () => this.failure),
+        githubRunJobs: vi.fn<GithubLogApi["githubRunJobs"]>(async () => this.onGithub),
+        openGithubLog: vi.fn<GithubLogApi["openGithubLog"]>(async () => {}),
         copyFailureSummary: vi.fn<JobLogApi["copyFailureSummary"]>(async () => {}),
         copyLogStep: vi.fn<JobLogApi["copyLogStep"]>(async () => {}),
         exportLog: vi.fn<JobLogApi["exportLog"]>(async () => "backyard-log-9001.txt"),
