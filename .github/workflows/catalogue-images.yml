@@ -8,9 +8,13 @@ on:
     pull_request:
         paths:
             - desktop/core/src/image_catalogue.rs
+            - desktop/core/src/images.rs
             - desktop/core/src/executor.rs
+            - desktop/core/src/cache.rs
+            - desktop/core/src/runner_version.rs
             - desktop/core/tests/catalogue_image.rs
-            - desktop/core/tests/real_runner/job.mjs
+            - desktop/core/tests/real_runner/**
+            - desktop/core/tests/support/**
             - .github/workflows/catalogue-images.yml
 
 permissions:
