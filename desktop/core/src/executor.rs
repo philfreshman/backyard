@@ -551,6 +551,7 @@ impl Containers for DockerContainers {
 mod tests {
     use super::*;
     use crate::connection::JobDetails;
+    use std::collections::BTreeSet;
     use std::process::Command;
     use std::sync::Mutex;
 
@@ -995,6 +996,9 @@ mod tests {
     impl ImageStore for FakeImages {
         async fn id(&self, _reference: &str) -> Result<Option<String>, crate::images::ImageError> {
             Ok(None)
+        }
+        async fn ids(&self) -> Result<BTreeSet<String>, crate::images::ImageError> {
+            Ok(BTreeSet::new())
         }
         async fn pull(
             &self,

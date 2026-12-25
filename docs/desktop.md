@@ -119,18 +119,25 @@ ARM. One that fails is replaced.
 The engine is usually shared with the user's own work, so the app remembers the images it downloaded
 (`images.json` in its data folder) and only ever removes those. An image becomes the app's own when its
 download is complete, and the app only downloads what isn't there. So an image that you already had stays
-yours, and the list says so. If the app is closed or a download is cancelled just as it ends, the image can be
+yours, and the list says so. That is also so if you had the very same image under another name, or by its digest:
+the download then only adds a name to your image, and **Prune unused** leaves both. If the app is closed or a download is cancelled just as it ends, the image can be
 there without being noted, and then counts as yours.
 
 The app also notes the ID of the image. If you build or download another version under the same name, it is yours
 from then on. An image of the app's that has disappeared is forgotten the next time Settings looks or a job needs it.
 
-The app can't tell two cases apart, and **Prune unused** then removes the image unless a container uses it:
+In some cases the app can't tell that you want to keep an image, and **Prune unused** then removes it unless a
+container uses it:
 
 - you download an image in a terminal while the app is downloading the same one;
-- you remove an image of the app's and get exactly the same version again before the app has noticed.
+- you download exactly the version that the app already downloaded, by the same name or by its digest. The engine has
+  nothing to do then, and doesn't report it. To keep such an image, give it a name of your own with `docker tag`;
+- you remove an image of the app's and get exactly the same version again before the app has noticed;
+- the socket of the engine leads to another engine from one moment to the next, during a download or while the app
+  prunes, and that one has exactly the same version of the image.
 
-Images noted by a version of the app that didn't note the ID yet are only known by their name.
+Images noted by a version of the app that didn't note the ID yet are known by their name, until this version has looked
+at them once.
 
 It remembers them per engine and only touches those of the engine in use, because you may have pulled
 the same image on another one. A Docker engine is known by the ID it reports. Podman makes up a new ID

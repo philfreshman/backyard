@@ -91,6 +91,8 @@ pub trait ImageStore: Send + Sync {
     fn exists(&self, reference: &str) -> impl Future<Output = Result<bool, ImageError>> + Send {
         async { Ok(self.id(reference).await?.is_some()) }
     }
+    /// The ID of every image, also of those without a name.
+    fn ids(&self) -> impl Future<Output = Result<BTreeSet<String>, ImageError>> + Send;
     fn pull(
         &self,
         reference: &str,
@@ -103,9 +105,8 @@ pub trait ImageStore: Send + Sync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Removal {
     /// `space_reclaimed` is 0 when only a tag was removed and the image stays under another one.
-    Removed {
-        space_reclaimed: u64,
-    },
+    Removed { space_reclaimed: u64 },
+    /// A container uses the image, or it got a tag that would go with it.
     InUse,
     /// Not on the engine (any more).
     Missing,
@@ -365,6 +366,11 @@ impl ImageStore for DockerImages {
         }
     }
 
+    async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
+        let summaries = self.docker.list_images(None::<ListImagesOptions>).await?;
+        Ok(summaries.into_iter().map(|image| image.id).collect())
+    }
+
     async fn pull(&self, reference: &str, on_progress: &OnProgress<'_>) -> Result<(), ImageError> {
         let options = CreateImageOptions {
             from_image: Some(reference.to_string()),
@@ -384,7 +390,7 @@ impl ImageStore for DockerImages {
             noprune: false,
             ..Default::default()
         };
-        let size = match self
+        let image = match self
             .docker
             .inspect_image(
                 reference,
@@ -392,12 +398,19 @@ impl ImageStore for DockerImages {
             )
             .await
         {
-            Ok(image) => image.size.unwrap_or(0).max(0) as u64,
+            Ok(image) => image,
             Err(bollard::errors::Error::DockerResponseServerError {
                 status_code: 404, ..
             }) => return Ok(Removal::Missing),
             Err(error) => return Err(error.into()),
         };
+        // Asked to remove a digest, Docker can also remove the tags that the user gave the image. The
+        // app's own tags are pruned before, as they are sorted in front of the digests.
+        let has_tags = image.repo_tags.is_some_and(|tags| !tags.is_empty());
+        if reference.contains('@') && has_tags {
+            return Ok(Removal::InUse);
+        }
+        let size = image.size.unwrap_or(0).max(0) as u64;
         match self
             .docker
             .remove_image(reference, Some(options), None)
@@ -483,6 +496,10 @@ mod tests {
         async fn id(&self, reference: &str) -> Result<Option<String>, ImageError> {
             let cached = self.cached.lock().unwrap();
             Ok(cached.get(reference).map(|name| format!("sha256:{name}")))
+        }
+
+        async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
+            unreachable!("only a download that is noted asks for them")
         }
 
         async fn pull(&self, reference: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {

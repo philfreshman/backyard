@@ -2,7 +2,8 @@
 //! one, and which images on an engine are the app's own because of them.
 //!
 //! An image becomes the app's own only here, once its download is complete, and a download only
-//! starts for an image that isn't there. It stays the app's only as long as the name stands for the
+//! starts for an image that isn't there. If the engine had the very same image under another name or
+//! without one, it stays the user's. An image stays the app's only as long as the name stands for the
 //! very image that was downloaded. If a download is cancelled or the app closes in the very moment it
 //! ends, the image can be there without being the app's.
 //!
@@ -10,7 +11,7 @@
 //! still counts as the app's.
 
 use crate::app_log;
-use crate::engine::EngineId;
+use crate::engine::{EngineId, HEALTH_TIMEOUT};
 use crate::image_catalogue::{self, Processor};
 use crate::image_download::{ImageDownload, OnProgress, PullProgress};
 use crate::images::{
@@ -314,6 +315,27 @@ impl<S: ImageStore> AppImages<'_, S> {
         Ok(own)
     }
 
+    /// The images on the engine that aren't the app's, also those without a name. An engine that
+    /// removes the last tag of an image takes away the digests by which the user downloaded it too.
+    /// `None` if that can't be told, which must not keep a job from its image.
+    async fn ids_of_user(&self) -> Option<BTreeSet<String>> {
+        let ids = async {
+            let mut ids = self.store.ids().await?;
+            for id in self.own_ids().await?.values() {
+                ids.remove(id);
+            }
+            Ok::<_, ImageError>(ids)
+        };
+        let ids = tokio::time::timeout(HEALTH_TIMEOUT, ids).await;
+        let ids = ids.unwrap_or_else(|_| Err(ImageError::new("the engine took too long")));
+        ids.inspect_err(|error| {
+            app_log::error(format_args!(
+                "could not tell which images are the user's: {error}"
+            ));
+        })
+        .ok()
+    }
+
     /// Removes the app's own images that no container uses.
     pub async fn prune(&self) -> Result<Pruned, ImageError> {
         let engine = self.engine.clone().map_err(ImageError::new)?;
@@ -383,6 +405,10 @@ impl<S: ImageStore> ImageStore for AppImages<'_, S> {
         self.store.id(reference).await
     }
 
+    async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
+        self.store.ids().await
+    }
+
     async fn pull(&self, reference: &str, on_progress: &OnProgress<'_>) -> Result<(), ImageError> {
         // It is only pulled if it isn't there. An old note must not outlive a pull that fails, or it
         // would cover the image that the user gets instead.
@@ -396,20 +422,27 @@ impl<S: ImageStore> ImageStore for AppImages<'_, S> {
             running.show(progress);
             on_progress(progress);
         };
-        tokio::select! {
+        let download = async {
+            let ids_of_user = self.ids_of_user().await;
+            self.store.pull(reference, &show).await?;
+            Ok::<_, ImageError>(ids_of_user)
+        };
+        let ids_of_user = tokio::select! {
             // A download that is complete isn't cancelled any more.
             biased;
-            pulled = self.store.pull(reference, &show) => pulled?,
+            downloaded = download => downloaded?,
             // Dropping the request makes the engine stop.
             () = running.cancelled.notified() => return Err(ImageError::Cancelled),
-        }
+        };
         // An engine that stops halfway can end the download without an error.
         let Some(id) = self.store.id(reference).await? else {
             return Err(ImageError::new(
                 "the download ended before the image was complete",
             ));
         };
-        self.note_as_own(reference, &id);
+        if ids_of_user.is_some_and(|ids| !ids.contains(&id)) {
+            self.note_as_own(reference, &id);
+        }
         self.pulls.clear_failure(&self.image(reference));
         Ok(())
     }
@@ -427,6 +460,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     const PYTHON: &str = "python:3";
+    const PYTHON_BY_DIGEST: &str = "python@sha256:abc";
 
     /// The ID of an image that was downloaded, and of one that the user built.
     const OF_REGISTRY: &str = "sha256:registry";
@@ -458,6 +492,7 @@ mod tests {
         /// Removes one image and then never answers again.
         hangs_after_removal: bool,
         removals: AtomicUsize,
+        lists_no_images: bool,
     }
 
     struct CountsIfDropped<'a>(&'a AtomicUsize, bool);
@@ -472,6 +507,13 @@ mod tests {
     impl ImageStore for Arc<FakeEngine> {
         async fn id(&self, reference: &str) -> Result<Option<String>, ImageError> {
             Ok(self.images.lock().unwrap().get(reference).cloned())
+        }
+
+        async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
+            if self.lists_no_images {
+                return Err(ImageError::new("server error"));
+            }
+            Ok(self.images.lock().unwrap().values().cloned().collect())
         }
 
         async fn pull(
@@ -509,6 +551,12 @@ mod tests {
             self.removals.fetch_add(1, Ordering::SeqCst);
             let mut images = self.images.lock().unwrap();
             let removed = images.remove(reference);
+            // With the last tag, Docker also removes what the user downloaded by digest.
+            let repository = reference.split(':').next().unwrap();
+            let is_tag = |name: &str| name.starts_with(&format!("{repository}:"));
+            if !images.keys().any(|name| is_tag(name)) {
+                images.retain(|name, _| !name.starts_with(&format!("{repository}@")));
+            }
             images.extend(self.put_during_removal.lock().unwrap().take());
             Ok(match removed {
                 Some(_) => Removal::Removed { space_reclaimed: 1 },
@@ -680,8 +728,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_image_that_was_there_under_another_name_is_never_removed() {
+        for other_name in [PYTHON_BY_DIGEST, "python:3.14", "my-own:dev"] {
+            let app = App::start().has_images(&[other_name]);
+
+            app.images(PulledFor::Job).download(PYTHON).await;
+
+            assert_eq!(app.presence(PYTHON).await, Presence::Foreign);
+            assert!(app.prune().await.contains(&other_name.to_string()));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_job_gets_its_image_although_the_engine_does_not_list_the_others() {
+        let engine = FakeEngine {
+            lists_no_images: true,
+            ..Default::default()
+        };
+        let app = App::start_in(Arc::new(tempfile::tempdir().unwrap()), Arc::new(engine));
+
+        let ensured = ensure(&app.images(PulledFor::Job), PYTHON, &|_| {}).await;
+
+        assert_eq!(ensured.unwrap(), Ensured::Pulled);
+        assert_eq!(app.presence(PYTHON).await, Presence::Foreign);
+    }
+
+    #[tokio::test]
+    async fn an_image_that_the_app_has_under_another_name_is_its_own() {
+        let app = App::start();
+        app.images(PulledFor::Job).download("python:3.14").await;
+
+        app.images(PulledFor::User).download(PYTHON).await;
+
+        assert_eq!(app.presence(PYTHON).await, Presence::Own);
+        assert!(app.prune().await.is_empty());
+    }
+
+    #[tokio::test]
     async fn a_cancelled_download_can_be_started_again() {
-        let app = App::start().has_images(&["my-own:dev"]);
+        let app = App::start();
+        app.gets_by_hand("my-own:dev", OF_USER);
         app.downloads_end_with(Outcome::Waits);
         let download = app.begins(PYTHON, PulledFor::User).await;
         let [(id, PulledFor::User)] = app.running()[..] else {
@@ -938,6 +1024,9 @@ mod tests {
             async fn id(&self, _: &str) -> Result<Option<String>, ImageError> {
                 std::future::pending().await
             }
+            async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
+                unreachable!()
+            }
             async fn pull(&self, _: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {
                 unreachable!()
             }
@@ -1129,5 +1218,53 @@ mod tests {
         let pruned = user.prune().await.unwrap();
         println!("pruned: {pruned:?}");
         assert!(!store.exists(IMAGE).await.unwrap());
+    }
+
+    /// What Docker does to the other names of an image when one is removed. Needs an engine and the
+    /// internet, and an image of its own, as above.
+    #[tokio::test]
+    #[ignore = "needs a running container engine"]
+    async fn real_engine_leaves_the_user_the_same_image_under_another_name() {
+        const TAG: &str = "busybox:1.36.1-uclibc";
+        let socket = crate::real_engine::socket().await;
+        let docker = crate::engine::connect(&socket).unwrap();
+        let about = docker.inspect_registry_image(TAG, None).await.unwrap();
+        let digest = format!("busybox@{}", about.descriptor.digest.unwrap());
+        let of_user = DockerImages::new(docker.clone());
+        for name in [TAG, &digest] {
+            assert!(
+                !of_user.exists(name).await.unwrap(),
+                "{name} was already there. If you don't need it, remove it and run this again"
+            );
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let own = PulledImagesFile::new(folder.path().join("images.json"));
+        let pulls = ImagePulls::new(own, |_| {});
+        let of_app = AppImages {
+            store: DockerImages::new(docker),
+            pulls: &pulls,
+            engine: Ok(engine_id()),
+            processor: Processor::of_this_machine(),
+            pulled_for: PulledFor::Job,
+        };
+
+        // The user has it by its digest, and the app downloads the tag.
+        crate::real_engine::image(&of_user, &digest).await;
+        crate::real_engine::image(&of_app, TAG).await;
+        of_app.prune().await.unwrap();
+        assert!(of_user.exists(&digest).await.unwrap());
+        for name in [TAG, &digest] {
+            of_user.remove(name).await.unwrap();
+        }
+        assert!(!of_user.exists(&digest).await.unwrap());
+
+        // The app has it by its digest, and the user downloads the tag later.
+        crate::real_engine::image(&of_app, &digest).await;
+        of_user.pull(TAG, &|_| {}).await.unwrap();
+        of_app.prune().await.unwrap();
+        assert!(of_user.exists(TAG).await.unwrap());
+        for name in [TAG, &digest] {
+            of_user.remove(name).await.unwrap();
+        }
     }
 }

@@ -213,6 +213,7 @@ mod tests {
     use crate::image_catalogue::Processor;
     use crate::image_pulls::{ImagePulls, PulledFor};
     use crate::images::{ImageError, PulledImagesFile, Removal};
+    use std::collections::BTreeSet;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
@@ -330,6 +331,10 @@ mod tests {
     impl ImageStore for FakeStore {
         async fn id(&self, _reference: &str) -> Result<Option<String>, ImageError> {
             Ok(self.cached.lock().unwrap().then(|| "sha256:default".into()))
+        }
+
+        async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
+            Ok(BTreeSet::new())
         }
 
         async fn pull(
@@ -486,6 +491,9 @@ mod tests {
         impl ImageStore for Slow {
             async fn id(&self, _: &str) -> Result<Option<String>, ImageError> {
                 Ok(None)
+            }
+            async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
+                Ok(BTreeSet::new())
             }
             async fn pull(&self, _: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {
                 self.0.notified().await;
