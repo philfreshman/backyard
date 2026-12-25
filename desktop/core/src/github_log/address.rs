@@ -84,6 +84,7 @@ mod tests {
             "https://results-receiver.actions.githubusercontent.com/log?x=1"
         ));
         assert!(is_trusted("https://a.blob.core.windows.net:443/log"));
+        assert!(is_trusted("HTTPS://A.Blob.Core.Windows.NET/log"));
         for other in [
             "http://a.blob.core.windows.net/log",
             "https://a.blob.core.windows.net:8443/log",
@@ -94,6 +95,9 @@ mod tests {
             "https://blob.core.windows.net/log",
             "https://example.com/a.blob.core.windows.net",
             "https://example.com#.blob.core.windows.net",
+            "https://example.com\\.blob.core.windows.net",
+            "https://a.blob.core.windows.net@example.com/log",
+            "https://a.blob.core.windows.net./log",
             "https://raw.githubusercontent.com/log",
             "https://127.0.0.1/log",
             "https://localhost/log",
