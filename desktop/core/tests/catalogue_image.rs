@@ -47,7 +47,8 @@ fn program(image: &str) -> &'static str {
         }
         "node:lts" => {
             "npm init -y
-             npm pkg set scripts.test='node -p \"`the answer is ${6 * 7}`\"'
+             echo 'console.log(`the answer is ${6 * 7}`)' > answer.js
+             npm pkg set scripts.test='node answer.js'
              npm test"
         }
         "golang:1" => {
