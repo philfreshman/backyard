@@ -3,9 +3,12 @@
 
 use crate::claude::{self, Accepted, AcceptedProposals, AskOutcome, Claude, PreviewOutcome};
 use crate::device_key::DeviceKey;
+use crate::github_log::{GithubLogError, JobLogSource, RunAttempt, RunJobs};
 use crate::install::{DeepLinkError, InstallFlow};
 use crate::links::{LinkedInstallation, LinksError, LinksFile};
-use crate::worker_client::{LinkState, WorkerClient, WorkerError, WorkflowFiles};
+use crate::worker_client::{
+    JobLogAnswer, LinkState, RunJobsAnswer, WorkerClient, WorkerError, WorkflowFiles,
+};
 use crate::workflow::{
     check_repository, suggest_starter, FileContent, RepositoryCheck, WorkflowFile,
 };
@@ -229,6 +232,56 @@ impl Linker {
         })
     }
 
+    /// The jobs of a run that went to GitHub.
+    pub async fn run_jobs(&self, run: &RunAttempt, now_ms: u64) -> Result<RunJobs, GithubLogError> {
+        let installation_id = self.installation_of(&run.repository, now_ms).await?;
+        let answer = self
+            .worker
+            .run_jobs(&self.key, installation_id, run, now_ms)
+            .await
+            .map_err(LinkingError::from)?;
+        match answer {
+            RunJobsAnswer::Linked(jobs) => Ok(jobs),
+            RunJobsAnswer::Gone => Err(GithubLogError::RunGone),
+            RunJobsAnswer::NoAccess => Err(LinkingError::NoAccess.into()),
+            RunJobsAnswer::NotLinked => Err(LinkingError::NotLinked.into()),
+            RunJobsAnswer::LinkedElsewhere => Err(LinkingError::LinkedElsewhere.into()),
+        }
+    }
+
+    /// Where the log of a job on GitHub is.
+    pub async fn job_log(
+        &self,
+        repository: &str,
+        job_id: u64,
+        now_ms: u64,
+    ) -> Result<JobLogSource, GithubLogError> {
+        let installation_id = self.installation_of(repository, now_ms).await?;
+        let answer = self
+            .worker
+            .job_log(&self.key, installation_id, repository, job_id, now_ms)
+            .await
+            .map_err(LinkingError::from)?;
+        match answer {
+            JobLogAnswer::Linked(source) => Ok(source),
+            JobLogAnswer::NotFinished => Err(GithubLogError::NotFinished),
+            JobLogAnswer::Gone => Err(GithubLogError::LogGone),
+            JobLogAnswer::NoAccess => Err(LinkingError::NoAccess.into()),
+            JobLogAnswer::NotLinked => Err(LinkingError::NotLinked.into()),
+            JobLogAnswer::LinkedElsewhere => Err(LinkingError::LinkedElsewhere.into()),
+        }
+    }
+
+    /// The installation that covers a repository. The history only knows the repository's name.
+    async fn installation_of(&self, repository: &str, now_ms: u64) -> Result<u64, LinkingError> {
+        if let Some(installation_id) = installation_with(&self.links()?, repository) {
+            return Ok(installation_id);
+        }
+        // It may have been added since, or its name wasn't known yet when it was linked.
+        let links = self.refresh(now_ms).await?;
+        installation_with(&links, repository).ok_or(LinkingError::NotLinked)
+    }
+
     /// Refuses a repository that isn't linked to this device. Whatever writes to GitHub asks this
     /// first, as the window names the repository.
     pub fn require_linked(&self, choice: &WorkflowChoice) -> Result<(), LinkingError> {
@@ -284,6 +337,16 @@ impl Linker {
             WorkflowFiles::LinkedElsewhere => Err(LinkingError::LinkedElsewhere),
         }
     }
+}
+
+fn installation_with(links: &[LinkedInstallation], repository: &str) -> Option<u64> {
+    let mut links = links.iter();
+    let link = links.find(|link| {
+        link.repositories
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(repository))
+    });
+    link.map(|link| link.installation_id)
 }
 
 #[cfg(test)]
@@ -344,6 +407,14 @@ mod tests {
             installation_id,
             repositories: repositories.iter().map(|r| r.to_string()).collect(),
         }
+    }
+
+    #[test]
+    fn finds_the_installation_of_a_repository_however_its_name_is_written() {
+        let links = [link(7, &["octo/one"]), link(8, &["octo/two"])];
+
+        assert_eq!(installation_with(&links, "Octo/Two"), Some(8));
+        assert_eq!(installation_with(&links, "octo/three"), None);
     }
 
     fn deep_link_for(install_url: &str) -> String {

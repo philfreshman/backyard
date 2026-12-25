@@ -1,8 +1,10 @@
 //! HTTP calls from the device to the worker's linking endpoints (docs/linking.md).
 
 use crate::device_key::DeviceKey;
+use crate::github_log::{JobLogSource, RunAttempt, RunJobs};
 use crate::messages;
 use crate::workflow::{ProjectFiles, WorkflowFile};
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::json;
 use std::time::Duration;
@@ -14,6 +16,8 @@ pub const DEFAULT_WORKER_URL: &str = "https://backyard-ci.philipswiezak.workers.
 /// The worker asks GitHub for up to 40 files; without a limit a lost answer would look like a
 /// check that never ends.
 const WORKFLOW_FILES_TIMEOUT: Duration = Duration::from_secs(30);
+/// The worker asks GitHub up to seven times for these.
+const GITHUB_LOG_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, thiserror::Error)]
 pub enum WorkerError {
@@ -61,6 +65,32 @@ pub enum WorkflowFiles {
         project: Option<ProjectFiles>,
     },
     /// The App isn't installed on this repository (anymore).
+    NoAccess,
+    NotLinked,
+    LinkedElsewhere,
+}
+
+/// What the worker says when asked for the jobs of a run on GitHub.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum RunJobsAnswer {
+    Linked(RunJobs),
+    /// GitHub doesn't know the run, or not this attempt of it.
+    Gone,
+    NoAccess,
+    NotLinked,
+    LinkedElsewhere,
+}
+
+/// What the worker says when asked where the log of a job is.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum JobLogAnswer {
+    Linked(JobLogSource),
+    /// The job isn't over, so GitHub has no log to hand out yet.
+    NotFinished,
+    /// GitHub has no such job or log, or deleted it.
+    Gone,
     NoAccess,
     NotLinked,
     LinkedElsewhere,
@@ -163,12 +193,53 @@ impl WorkerClient {
         let message = messages::workflows(installation_id, repository, now_ms);
         let mut body = signed(key, installation_id, now_ms, &message);
         body["repository"] = repository.into();
-        let response = self
-            .request("links/workflows", body)
-            .timeout(WORKFLOW_FILES_TIMEOUT)
-            .send()
-            .await?;
-        // This route never answers 404 itself, so the worker doesn't have it yet.
+        self.ask("links/workflows", body, WORKFLOW_FILES_TIMEOUT)
+            .await
+    }
+
+    /// The jobs of a run on GitHub.
+    pub async fn run_jobs(
+        &self,
+        key: &DeviceKey,
+        installation_id: u64,
+        run: &RunAttempt,
+        now_ms: u64,
+    ) -> Result<RunJobsAnswer, WorkerError> {
+        let message = messages::run_jobs(installation_id, run, now_ms);
+        let mut body = signed(key, installation_id, now_ms, &message);
+        body["repository"] = run.repository.as_str().into();
+        body["runId"] = run.run_id.into();
+        if let Some(attempt) = run.attempt {
+            body["attempt"] = attempt.into();
+        }
+        self.ask("links/run-jobs", body, GITHUB_LOG_TIMEOUT).await
+    }
+
+    /// Where the log of a job on GitHub is. The log itself doesn't come through the worker.
+    pub async fn job_log(
+        &self,
+        key: &DeviceKey,
+        installation_id: u64,
+        repository: &str,
+        job_id: u64,
+        now_ms: u64,
+    ) -> Result<JobLogAnswer, WorkerError> {
+        let message = messages::job_log(installation_id, repository, job_id, now_ms);
+        let mut body = signed(key, installation_id, now_ms, &message);
+        body["repository"] = repository.into();
+        body["jobId"] = job_id.into();
+        self.ask("links/job-log", body, GITHUB_LOG_TIMEOUT).await
+    }
+
+    /// Asks on a route that not every worker has. Such a route never answers 404 itself, so a
+    /// worker that does is one that doesn't have it yet.
+    async fn ask<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: serde_json::Value,
+        timeout: Duration,
+    ) -> Result<T, WorkerError> {
+        let response = self.request(path, body).timeout(timeout).send().await?;
         if response.status() == reqwest::StatusCode::NOT_FOUND {
             return Err(WorkerError::Outdated);
         }
