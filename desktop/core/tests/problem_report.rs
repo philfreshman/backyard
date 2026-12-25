@@ -12,6 +12,7 @@ use backyard_core::connection::{ConnectionStatus, WorkerEvent, WorkerMessage};
 use backyard_core::device_key::{self, DeviceKey, SecretStore};
 use backyard_core::engine::{EngineChoice, EngineHealth, EngineStatus};
 use backyard_core::executor::{execute, ContainerError, ContainerSpec, Containers, Engine};
+use backyard_core::github_log::JobLogSource;
 use backyard_core::image_download::OnProgress;
 use backyard_core::images::{ImageError, ImageStore, Removal};
 use backyard_core::log_events;
@@ -200,6 +201,23 @@ async fn sign_in() -> Vec<String> {
     vec![access, refresh, code]
 }
 
+/// The worker says where a log on GitHub is, and an error repeats it. Returns what proves the right
+/// to read the log.
+fn find_a_log() -> String {
+    let signature = STANDARD.encode(noise("log address", 32));
+    let address = format!(
+        "https://logs.blob.core.windows.net/job-logs.txt?se=2026-12-25&sig={}",
+        in_an_address(&signature)
+    );
+    let source = json!({ "address": address, "job": { "jobId": 7 }, "steps": [] });
+    let source: JobLogSource = serde_json::from_value(source).unwrap();
+    log_events::command_failed(
+        "open_github_log",
+        &format!("bad address {address}, {signature} and {source:?} (end of the address)"),
+    );
+    signature
+}
+
 fn key_spellings(key: &DeviceKey) -> Vec<String> {
     let secret = key.secret();
     let hex: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -237,6 +255,7 @@ async fn never_has_the_device_key_a_runner_credential_or_a_token() {
     let credential = runner_credential();
     let key = load_the_device_key();
     let tokens = sign_in().await;
+    let log_signature = find_a_log();
     run_a_job(&credential).await;
     let crash = format!("{:?}", key.secret());
     let _ = std::thread::spawn(move || panic!("bad key {crash}")).join();
@@ -291,6 +310,8 @@ async fn never_has_the_device_key_a_runner_credential_or_a_token() {
         "dashboard failed: bad entry [hidden]",
         "open_pull_request failed: GitHub refused [hidden]",
         "job 2 of run 1: not started, could not create the container: Docker responded",
+        "open_github_log failed: bad address https://logs.blob.core.windows.net/job-logs.txt?[hidden]",
+        "(end of the address)",
         // The end of the engine's error, so nothing in it was only cut off.
         "[hidden]\"} (end)",
         "crash: panicked at",
@@ -301,6 +322,8 @@ async fn never_has_the_device_key_a_runner_credential_or_a_token() {
     }
     let mut secrets = key_spellings(&key);
     secrets.extend(tokens);
+    secrets.push(in_an_address(&log_signature));
+    secrets.push(log_signature);
     secrets.push(credential.jit_config);
     secrets.extend(credential.rsa_numbers);
     for text in [&log_file, &shown, &hidden] {
