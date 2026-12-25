@@ -84,7 +84,10 @@ export function mountCatalogue(root: HTMLElement, api: CatalogueApi): () => void
             );
             if (isOver || isCatalogueOld) {
                 isCatalogueOld = false;
-                catalogue = await api.imageCatalogue();
+                const answer = await api.imageCatalogue();
+                // Asked for again meanwhile, for example for another engine.
+                if (isCatalogueOld) return;
+                catalogue = answer;
             }
             pulls = next;
             // From now on the download itself tells how it goes, and on which engine.

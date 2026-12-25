@@ -1,8 +1,8 @@
 /**
  * Runs `task` one at a time. Asked for while it runs, it runs once more afterwards, so what it shows
- * in the end is never older than the last request.
+ * in the end is never older than the last request. `isOutdated` tells it that this is the case.
  */
-export function oneAtATime(task: () => Promise<unknown>): () => void {
+export function oneAtATime(task: (isOutdated: () => boolean) => Promise<unknown>): () => void {
     let isRunning = false;
     let isWantedAgain = false;
 
@@ -15,7 +15,7 @@ export function oneAtATime(task: () => Promise<unknown>): () => void {
         do {
             isWantedAgain = false;
             // The task shows its own failures.
-            await task().catch(() => {});
+            await task(() => isWantedAgain).catch(() => {});
         } while (isWantedAgain);
         isRunning = false;
     };

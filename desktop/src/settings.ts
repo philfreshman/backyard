@@ -78,11 +78,16 @@ function mountDownloadedImages(root: HTMLElement, api: EngineApi, pruned: () => 
                 ? "Nothing downloaded"
                 : `${cache.images.length} ${cache.images.length === 1 ? "image" : "images"} · up to ${formatBytes(cache.totalSize)} on disk`;
     };
-    const refresh = oneAtATime(() =>
-        api.imageCache().then(show, (error: unknown) => {
-            list.replaceChildren();
-            total.textContent = `Could not read images: ${String(error)}`;
-        }),
+    const showError = (error: unknown) => {
+        list.replaceChildren();
+        total.textContent = `Could not read images: ${String(error)}`;
+    };
+    // An outdated answer can be about another engine.
+    const refresh = oneAtATime((isOutdated) =>
+        api.imageCache().then(
+            (cache) => isOutdated() || show(cache),
+            (error: unknown) => isOutdated() || showError(error),
+        ),
     );
 
     required(root, "[data-prune-images]").addEventListener("click", () => {

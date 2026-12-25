@@ -254,9 +254,16 @@ describe("the images that Backyard offers", () => {
         await start();
         expect(api.imageCatalogue).toHaveBeenCalledTimes(1);
 
+        let answerNew = () => {};
+        api.imageCatalogue.mockImplementationOnce(
+            () => new Promise((resolve) => (answerNew = () => resolve(api.catalogue))),
+        );
         answer(old);
         await flush();
+        expect(root.querySelectorAll("li"), "the images of the first engine").toHaveLength(0);
 
+        answerNew();
+        await flush();
         expect(row("python:3").state).toMatch(/^Ready to use/);
     });
 

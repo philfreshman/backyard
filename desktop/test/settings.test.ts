@@ -239,6 +239,27 @@ describe("engine settings", () => {
             expect(text("[data-images-total]")).toBe("Nothing downloaded");
         });
 
+        it("does not show the images of the engine before", async () => {
+            await mountEngineSettings(root, api);
+            await flush();
+            const total = text("[data-images-total]");
+            let answer = (_: ImageCache) => {};
+            api.imageCache.mockImplementationOnce(
+                () => new Promise((resolve) => (answer = resolve)),
+            );
+            api.imagesListener?.();
+            await flush();
+
+            // The user picks another engine, which takes its time.
+            api.imageCache.mockImplementationOnce(() => new Promise(() => {}));
+            radio("docker-desktop")?.click();
+            await flush();
+            answer({ images: [], totalSize: 0 });
+            await flush();
+
+            expect(text("[data-images-total]")).toBe(total);
+        });
+
         it("offers a pruned image for download again", async () => {
             await mountEngineSettings(root, api);
             await flush();
