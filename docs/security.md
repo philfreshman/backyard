@@ -288,6 +288,11 @@ Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
   contain them, also after the app has deleted them.
 - A log that you **export** goes through the same filter. The file is where you save it, only your user can read it, and
   the app never deletes it.
+- The [summary of a failure](live-log.md#summary-of-a-failure) isn't stored, only copied to the clipboard when you
+  press its button. It is meant for others, so it goes through the filter of the
+  [app's log](#the-apps-log-and-problem-reports), which also hides what only looks like a secret. The window shows the
+  text that is copied. The filter can't know a secret of your workflow that looks like an ordinary word and that the
+  runner hasn't replaced, so read the text before you share it. The app doesn't send it to an AI assistant or anyone else.
 - [Notifications](desktop.md#notifications) are handed to your operating system, which can show them on a locked
   screen and keeps them in its notification center. They have the job's name, how it ended and the repository,
   never anything from a log. Nothing is sent over the network for them.

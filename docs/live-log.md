@@ -6,6 +6,8 @@ with their states and times, and the lines of one step.
 - **It follows the job.** The page stays at the newest line and goes on from step to step. Scroll up or choose
   another step, and it stays there and says how many lines are new. **Follow the log**, or scrolling back down
   to the end, follows the job again. Once the job is over, the page goes to the step that failed.
+- **A failed job says first what went wrong:** its page begins with the [failed step and its last
+  lines](#summary-of-a-failure).
 - **Secrets show as `***`**, because GitHub's runner hides them before it writes a line.
 - **Very long logs** start with their last 2000 lines, and **Show earlier lines** gets the ones before.
 - **If the log can't be read**, the page says so. **Open on GitHub** is always there.
@@ -15,6 +17,22 @@ Once a job is over, the app saves its log on your machine, so the button stays a
 
 There is no button to run a job again. Backyard only takes runs that the owner starts, and a run that the GitHub App
 starts doesn't count as that, so it would go to GitHub.
+
+## Summary of a failure
+
+The page of a failed job begins with the step that failed and the end of what it printed. The whole log is below.
+**Copy for an AI assistant** copies this text, so that you can ask somebody who has neither the app nor the log.
+
+- **You see exactly the text that is copied:** the repository, the job, the step and its last 50 lines. If the lines are
+  long, there are fewer, so that they stay under 16 KB. Only a last line that is longer than that is there anyway.
+- **What is or looks like a secret shows as `[hidden]`**, and this can hide harmless text too
+  ([what it can miss](security.md#what-the-app-stores-on-your-machine)). Read the text before you share it. The app sends
+  it nowhere.
+- **If several steps failed**, it is the first one.
+- **If the log doesn't say which step failed**, for example because the app lost touch with the container, the text says
+  so. It then has the first step with a line that is marked as an error, or else the last step that did something.
+- **When it comes:** once the job is over and GitHub says that it failed, or before that if a step in the log failed. If
+  GitHub then says that the job passed or was cancelled, the summary goes away.
 
 ## Search, copy and export
 
@@ -27,7 +45,7 @@ starts doesn't count as that, so it would go to GitHub.
   you want it. Both give plain text without color codes, and say so where lines are missing.
 
 A log with 200,000 lines (22 MB) takes about 80 ms to search in the app, on a Mac with Apple Silicon. An ignored test
-measures it:
+measures it, and the summary of a failure in such a log, which takes about 100 ms:
 
 ```sh
 cd desktop
@@ -122,12 +140,12 @@ and can add a step or end one. It can't reach the log of another job, and the wi
 `page_progress.rs` notices missing pages, `trace.rs` and `lines.rs` read them, `job.rs` and `step.rs` put them together,
 and `store.rs` keeps the logs of running jobs.
 
-`desktop/core/src/log_archive`: a `Transcript` (`transcript.rs`) is a whole log, wherever it comes from. `search.rs` and
-`text.rs` only know transcripts. `saved.rs` keeps them in files, and `archive.rs` is what the window asks: it takes
-the log from memory while the job runs and from its file afterwards.
+`desktop/core/src/log_archive`: a `Transcript` (`transcript.rs`) is a whole log, wherever it comes from. `search.rs`,
+`text.rs` and `failure.rs`, the summary of a failure, only know transcripts. `saved.rs` keeps them in files, and
+`archive.rs` is what the window asks: it takes the log from memory while the job runs and from its file afterwards.
 
-In the window, `log-view.ts` shows lines and knows nothing of jobs, `log-search.ts` is the search, and `job-log.ts` is
-the page.
+In the window, `log-view.ts` shows lines and knows nothing of jobs, `log-search.ts` is the search,
+`failure-summary.ts` is the summary, and `job-log.ts` is the page.
 
 [`tests/job_log.rs`](../desktop/core/tests/job_log.rs) checks this against what the real runner wrote. When the runner has
 changed, run it with a container engine. It gives a job to the runner's worker, without GitHub, and can renew the
