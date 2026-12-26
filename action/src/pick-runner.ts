@@ -1,7 +1,7 @@
 /** Runner label used whenever the job must not (or cannot) run on the local device. */
 export const FALLBACK_RUNNER = "ubuntu-latest";
 /** The audience the worker accepts OIDC tokens for. */
-export const AUDIENCE = "backyard-ci";
+const AUDIENCE = "backyard-ci";
 
 export interface PickOptions {
     workerUrl: string;

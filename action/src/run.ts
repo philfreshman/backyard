@@ -1,6 +1,6 @@
 import { FALLBACK_RUNNER, type PickResult } from "./pick-runner";
 
-export interface ActionIO {
+interface ActionIO {
     setOutput(name: string, value: string): void;
     info(message: string): void;
     warning(message: string): void;
