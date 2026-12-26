@@ -153,14 +153,17 @@ afterEach(() => {
 });
 
 async function open() {
-    guide = new SetupGuide(page, shell.api, {
-        guide: shell.snapshot,
-        links: shell.links,
-        status: shell.status,
-        onLeave: leave,
-        onLinks: tellLinks,
-        onProgress: () => {},
-    });
+    const { snapshot, links, status } = shell;
+    guide = new SetupGuide(
+        page,
+        shell.api,
+        { guide: snapshot, links, status },
+        {
+            onLeave: leave,
+            onLinks: tellLinks,
+            onProgress: () => {},
+        },
+    );
     await guide.listen();
     guide.setShown(true);
     await settle();

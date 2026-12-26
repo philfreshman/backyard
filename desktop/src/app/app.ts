@@ -49,14 +49,16 @@ export async function mountApp(root: HTMLElement, api: AppApi): Promise<void> {
     const offerGuide = () => dashboard.offerGuide(guide?.isUnfinished ?? false);
     const guide =
         guideSnapshot &&
-        new SetupGuide(frame.page("guide"), api, {
-            guide: guideSnapshot,
-            links: initial.links,
-            status: initial.status,
-            onLeave: openDashboard,
-            onLinks: (links) => dashboard.takeLinks(links),
-            onProgress: offerGuide,
-        });
+        new SetupGuide(
+            frame.page("guide"),
+            api,
+            { ...initial, guide: guideSnapshot },
+            {
+                onLeave: openDashboard,
+                onLinks: (links) => dashboard.takeLinks(links),
+                onProgress: offerGuide,
+            },
+        );
 
     navigation.add("dashboard", dashboard);
     navigation.add("runs", {

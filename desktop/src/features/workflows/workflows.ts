@@ -1,9 +1,4 @@
-import type {
-    LinkedInstallation,
-    RepositoryCheck,
-    SetupState,
-    WorkflowApi,
-} from "../../api";
+import type { LinkedInstallation, RepositoryCheck, SetupState, WorkflowApi } from "../../api";
 import { element } from "../../shared/dom";
 import { fileDetails } from "./file-details";
 import { type StarterApi, starterView } from "./starter-workflow";
