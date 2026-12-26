@@ -6,7 +6,7 @@ import {
     type WorkflowJobEvent,
 } from "./workflow-job";
 
-export interface WebhookDependencies {
+interface WebhookDependencies {
     /** The App's webhook secret. */
     secret: string;
     /** Hands a backyard job event to the linked device. */

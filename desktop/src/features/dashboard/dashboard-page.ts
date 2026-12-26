@@ -15,14 +15,14 @@ import { UpdateBanner } from "../updates/updates";
 import { type CannotAsk, WorkflowChecks } from "../workflows/workflows";
 import { type ImageControls, imageSuggestions, linkList } from "./link-list";
 
-export type DashboardApi = Pick<DeviceApi, "startLink" | "unlink" | "setRepositoryImage"> &
+type DashboardApi = Pick<DeviceApi, "startLink" | "unlink" | "setRepositoryImage"> &
     WorkflowApi &
     GithubPagesApi &
     PullRequestApi &
     ClaudeApi;
 
 /** What the page leads to, or finds out for other pages. */
-export interface DashboardEvents {
+interface DashboardEvents {
     /** An installation was unlinked, and these are left. */
     onLinks(links: LinkedInstallation[]): void;
     /** What the checks say about workflows that can't ask Backyard may have changed. */

@@ -7,7 +7,7 @@ import { stepName } from "./job-log-texts";
 type SummaryApi = Pick<JobLogApi, "failureSummary" | "copyFailureSummary">;
 
 /** What the summary needs of the page around it. */
-export interface SummarizedPage {
+interface SummarizedPage {
     /** Does something and shows the text that it returns, or why it failed. */
     attempt(action: () => Promise<string>): Promise<void>;
     showError(failure: unknown): void;

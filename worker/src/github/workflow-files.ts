@@ -8,10 +8,10 @@ const MAX_FILES = 40;
 const MAX_FILE_BYTES = 256 * 1024;
 const MAX_TOTAL_BYTES = 2 * 1024 * 1024;
 
-export type SkipReason = "too_large" | "too_many_files";
+type SkipReason = "too_large" | "too_many_files";
 
 /** A workflow file as the desktop app gets it: its text, or why that was left out. */
-export type WorkflowFile = { name: string; text: string } | { name: string; skipped: SkipReason };
+type WorkflowFile = { name: string; text: string } | { name: string; skipped: SkipReason };
 
 /** What the app gets to know about a repository's workflows. */
 export interface WorkflowFolder {
@@ -31,7 +31,7 @@ export interface DirectoryEntry {
 }
 
 /** What to do with a file: read its blob, or tell the app why not. */
-export type PlannedFile = { name: string; sha: string } | { name: string; skipped: SkipReason };
+type PlannedFile = { name: string; sha: string } | { name: string; skipped: SkipReason };
 
 /** Picks the workflow files out of a listing, up to the limits. */
 export function planReads(entries: DirectoryEntry[]): PlannedFile[] {

@@ -11,7 +11,7 @@ const UPDATE_FILES = {
     "darwin-x86_64": "Backyard-mac-intel.app.tar.gz",
 };
 
-export interface UpdateRelease {
+interface UpdateRelease {
     /** `plugins.updater.pubkey` in tauri.conf.json. */
     publicKey: string;
     version: string;

@@ -1,7 +1,7 @@
 import { vi } from "vitest";
 import type { CatalogueImage, ImageCatalogue, ImagePull, ImagePulls } from "../../src/api";
 
-export const image = (
+const image = (
     title: string,
     reference: string,
     downloadSize: number,

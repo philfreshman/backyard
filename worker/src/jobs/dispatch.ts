@@ -6,7 +6,7 @@ import type { TrackedJob } from "./active-jobs";
 import type { RecoveryRequest } from "./recovery";
 
 /** What happened to a job event. */
-export type DispatchOutcome =
+type DispatchOutcome =
     "not_linked" | "status_forwarded" | "not_approved" | "device_offline" | "failed" | "dispatched";
 
 export interface DispatchDependencies {

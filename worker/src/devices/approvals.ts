@@ -1,9 +1,9 @@
 import type { RunApproval } from "./protocol";
 
 /** Approvals outlive the longest a job can wait in GitHub's queue. */
-export const APPROVAL_TTL_MS = 24 * 60 * 60_000;
+const APPROVAL_TTL_MS = 24 * 60 * 60_000;
 /** The image is only needed to pre-pull and start the first job. */
-export const IMAGE_TTL_MS = 10 * 60_000;
+const IMAGE_TTL_MS = 10 * 60_000;
 
 /**
  * How many runs are looked up on GitHub at once. Each takes three requests, and Cloudflare limits
@@ -20,7 +20,7 @@ interface StoredApproval extends RunApproval {
 }
 
 /** Whether GitHub has finished a run, so that no job of it is still to come. */
-export type IsRunOver = (repository: string, runId: number) => Promise<boolean>;
+type IsRunOver = (repository: string, runId: number) => Promise<boolean>;
 
 /** Runs `pick` approved for one device, in that device's Durable Object storage. */
 export class RunApprovals {

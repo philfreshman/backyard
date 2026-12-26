@@ -32,7 +32,7 @@ export type SetupGuideApi = GuideProgressApi &
     PullRequestApi &
     ClaudeApi;
 
-export interface GuideEvents extends Pick<GuideProgressEvents, "onLinks" | "onProgress"> {
+interface GuideEvents extends Pick<GuideProgressEvents, "onLinks" | "onProgress"> {
     /** The user wants to see the dashboard instead. */
     onLeave(): void;
 }

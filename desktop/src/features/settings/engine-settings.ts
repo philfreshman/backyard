@@ -56,7 +56,7 @@ function mountImages(root: HTMLElement, api: EngineApi): () => void {
     };
 }
 
-export function healthLabel(health: EngineHealth): string {
+function healthLabel(health: EngineHealth): string {
     return health.state === "healthy"
         ? `Connected · ${health.product} ${health.version} (API ${health.apiVersion})`
         : `Not reachable: ${health.error}`;

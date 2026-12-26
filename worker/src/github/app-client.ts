@@ -79,7 +79,7 @@ export interface RunnerRef {
     runnerId: number;
 }
 
-export interface AppCredentials {
+interface AppCredentials {
     appId: string;
     privateKey: string;
 }

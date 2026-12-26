@@ -1,4 +1,4 @@
-export interface RefusalText {
+interface RefusalText {
     /** One sentence that can follow "The run went to GitHub." */
     why: string;
     /** What helps, if anything does. */

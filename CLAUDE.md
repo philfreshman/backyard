@@ -24,8 +24,8 @@ The app and the worker are released separately, so each meets older and newer ve
 - Build and check for macOS. Windows and Linux are on hold until the first public release: keep their code, and
   keep it compiling on Ubuntu, where CI builds the app. Jobs still run in Linux containers.
 - An app you start shares the data folder and the keychain entry with an installed Backyard. Test the core with
-  temporary folders and fakes, and look at the window through Vite (`bun run dev` in `desktop/`) with faked Tauri
-  calls.
+  temporary folders and fakes, and look at the window on its
+  [page with made-up data](docs/window.md#look-at-the-window), which `bun run dev` in `desktop/` serves.
 
 ## Commits and PRs
 

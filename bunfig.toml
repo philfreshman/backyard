@@ -10,6 +10,8 @@ denyWarnings = true
 typeAware = false
 ignorePatterns = [
     "dist/",
+    # Everyone's own Claude Code files. They aren't in the repository, so CI never sees them.
+    ".claude/",
     # Mockups, exported from a design tool.
     "/design/",
 ]
@@ -101,6 +103,8 @@ tabWidth = 4
 sortImports = { newlinesBetween = false }
 ignorePatterns = [
     "dist/",
+    # Everyone's own Claude Code files. They aren't in the repository, so CI never sees them.
+    ".claude/",
     "/design/",
     "*.toml",
     "/desktop/src-tauri/gen/",

@@ -5,7 +5,7 @@ import type { PickReason } from "./reasons";
 export const FALLBACK_RUNNER = "ubuntu-latest";
 
 /** Why a run is refused by who started it, what it is, and whether the device is there. */
-export type RefusalReason = Extract<
+type RefusalReason = Extract<
     PickReason,
     | "not_linked"
     | "run_mismatch"
@@ -15,7 +15,7 @@ export type RefusalReason = Extract<
     | "device_offline"
 >;
 
-export type Decision =
+type Decision =
     | { approved: true; runner: string }
     | { approved: false; runner: typeof FALLBACK_RUNNER; reason: RefusalReason };
 

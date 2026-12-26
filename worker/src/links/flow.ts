@@ -38,14 +38,14 @@ export interface LinkDependencies {
     now: () => number;
 }
 
-export interface RunAttempt {
+interface RunAttempt {
     repository: string;
     runId: number;
     /** The latest one if it is missing. */
     attempt?: number;
 }
 
-export interface JobOnGitHub {
+interface JobOnGitHub {
     repository: string;
     jobId: number;
 }
@@ -135,7 +135,7 @@ export async function unlink(
  * Where one of the device's links stands. Sent as a 200 answer, not as 404/403, so the device
  * can't mistake an error (e.g. a worker without this route) for a removed link.
  */
-export type LinkStatus =
+type LinkStatus =
     | { state: "linked"; repositories: string[] }
     | { state: "not_linked" }
     | { state: "linked_elsewhere" };
@@ -151,11 +151,11 @@ export async function listRepositories(
 }
 
 /** Why a device doesn't get what it asked about a repository. */
-export type NoAnswer =
+type NoAnswer =
     /** The App may not read this repository (anymore), or there is none of that name. */
     { state: "no_access" } | { state: "not_linked" } | { state: "linked_elsewhere" };
 
-export type WorkflowFiles = ({ state: "linked" } & WorkflowFolder) | NoAnswer;
+type WorkflowFiles = ({ state: "linked" } & WorkflowFolder) | NoAnswer;
 
 /** Passes on a repository's workflow files to the device it is linked to, without keeping them. */
 export async function readWorkflows(
@@ -174,7 +174,7 @@ export async function readWorkflows(
     return folder ? { state, ...folder } : { state: "no_access" };
 }
 
-export type RunJobsAnswer = ({ state: "linked" } & RunJobs) | { state: "gone" } | NoAnswer;
+type RunJobsAnswer = ({ state: "linked" } & RunJobs) | { state: "gone" } | NoAnswer;
 
 /** Names the jobs of a run that went to GitHub to the device its repository is linked to. */
 export async function listRunJobs(
@@ -194,7 +194,7 @@ export async function listRunJobs(
     return jobs === "gone" ? { state: "gone" } : { state, ...jobs };
 }
 
-export type JobLogAnswer = ({ state: "linked" } & JobLogAddress) | { state: NoLog } | NoAnswer;
+type JobLogAnswer = ({ state: "linked" } & JobLogAddress) | { state: NoLog } | NoAnswer;
 
 /** Passes on where a job's log is to the device its repository is linked to. */
 export async function findJobLog(

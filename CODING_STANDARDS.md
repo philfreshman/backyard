@@ -74,6 +74,19 @@ Hold each sentence in the window, the docs and the PR description against the co
 
 - **Why:** a notice gave advice that could break a workflow file, and docs named steps that GitHub doesn't offer.
 
+## Tests
+
+### A test notices each broken connection between moved parts
+
+When code moves or is split, break each connection between the parts once, one at a time, and run the tests. A
+connection is any place where one part reaches another: a call, a callback that it gets, or a listener that is
+passed on. Take it out, see a test fail, and put it back. If no test fails, add one that does.
+
+- **Why:** all 526 tests passed after the window was split into parts. A reviewer then broke 44 connections, one at a
+  time, and for 19 of them no test failed. Those 19 worked, but a later change could have broken them unnoticed.
+- **Existing pattern:** in `desktop/test/dashboard.test.ts`, the test `follows the connection status` and the block
+  `as time goes by`. Each test there fails without one of the connections in `desktop/src/app/`.
+
 ## Places to keep in step by hand
 
 - **Repository names:** whatever stores them is added to `all_repositories` in `desktop/core/src/problem_report.rs`,

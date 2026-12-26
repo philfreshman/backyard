@@ -6,7 +6,7 @@ export function searchPattern(text: string): RegExp | null {
     return new RegExp(text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&"), "giu");
 }
 
-export interface MarkedPiece extends LinePiece {
+interface MarkedPiece extends LinePiece {
     isHit: boolean;
 }
 

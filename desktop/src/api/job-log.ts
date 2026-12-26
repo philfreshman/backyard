@@ -36,7 +36,7 @@ export interface LogLines {
     lines: LogLine[];
 }
 
-export interface ShownLogLines extends LogLines {
+interface ShownLogLines extends LogLines {
     step: number;
     /** The lines after `lines`. They may still change, so they come again each time. */
     newest: LogLine[];
@@ -53,7 +53,7 @@ export interface JobLog {
     shown: ShownLogLines | null;
 }
 
-export interface WantedLogLines {
+interface WantedLogLines {
     /** Null for the current one. */
     step: number | null;
     /** The first line that is missing, or null to get the last ones. */

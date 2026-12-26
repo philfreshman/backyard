@@ -11,7 +11,7 @@ import { shortened } from "../text";
  */
 
 /** How often the device sends `ping`. */
-export const HEARTBEAT_INTERVAL_MS = 20_000;
+const HEARTBEAT_INTERVAL_MS = 20_000;
 /** A device that sent nothing for this long is offline. */
 export const OFFLINE_AFTER_MS = 3 * HEARTBEAT_INTERVAL_MS;
 /** A socket must authenticate within this time. */
@@ -35,7 +35,7 @@ export const CloseCode = {
  * How a job ended on the device. `not_started` means the runner never came up (e.g. the image
  * couldn't be pulled), so the job is still waiting on GitHub; the worker re-runs it there.
  */
-export type JobOutcome = "succeeded" | "failed" | "not_started";
+type JobOutcome = "succeeded" | "failed" | "not_started";
 const JOB_OUTCOMES: readonly string[] = ["succeeded", "failed", "not_started"];
 /** Longer texts are cut. An older app sends the whole error of a job that didn't start. */
 const MAX_DETAIL_LENGTH = 1000;
@@ -60,7 +60,7 @@ export interface PauseMessage {
 }
 
 /** The device has saved what a message with this `delivery` said, so the worker can forget it. */
-export interface ReceivedMessage {
+interface ReceivedMessage {
     delivery: string;
 }
 
@@ -130,13 +130,13 @@ export interface RunRefusal {
 }
 
 /** A refusal can wait for the device for days, so it says when it was. */
-export type RefusalNews = RunRefusal & {
+type RefusalNews = RunRefusal & {
     /** In ms. */
     refusedAt: number;
 };
 
 /** The answer to a `pause`. */
-export interface PauseState {
+interface PauseState {
     id: number;
     paused: boolean;
     /** Approved runs that may still send jobs to the device. */

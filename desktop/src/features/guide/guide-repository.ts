@@ -2,13 +2,13 @@ import type { ChosenRepository, LinkedInstallation } from "../../api";
 import { actionButton, paragraph, plainList } from "../../shared/controls";
 import { element } from "../../shared/dom";
 
-export interface GithubStepState {
+interface GithubStepState {
     /** GitHub was opened, and the user is expected to finish there. */
     isWaiting: boolean;
     error: string | null;
 }
 
-export const connectGithub = "Connect GitHub";
+const connectGithub = "Connect GitHub";
 
 /** Links the first repository by installing the GitHub App. */
 export function githubStep({ isWaiting, error }: GithubStepState, connect: () => void) {
@@ -28,12 +28,12 @@ export function githubStep({ isWaiting, error }: GithubStepState, connect: () =>
     ];
 }
 
-export interface RepositoryStepState {
+interface RepositoryStepState {
     links: LinkedInstallation[];
     error: string | null;
 }
 
-export interface RepositoryStepActions {
+interface RepositoryStepActions {
     choose(repository: ChosenRepository): void;
     connect(): void;
 }

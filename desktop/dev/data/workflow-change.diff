@@ -1,0 +1,48 @@
+ name: CI
+
+ on:
+   push:
+     branches: [main]
+   pull_request:
+
+ permissions:
+   contents: read
+
+ jobs:
++  pick:
++    runs-on: ubuntu-latest
++    permissions:
++      id-token: write # lets the action prove which run is asking
++    outputs:
++      runner: ${{ steps.pick.outputs.runner }}
++    steps:
++      - id: pick
++        uses: philfreshman/backyard-ci@v1
++
+   test:
++    needs: pick
+-    runs-on: ubuntu-24.04
++    runs-on: ${{ needs.pick.outputs.runner }}
+     steps:
+       - uses: actions/checkout@v7
+       - uses: actions/setup-node@v7
+         with:
+           node-version: lts/*
+       - run: npm ci
+       - run: npm test
+
+   browsers:
+     strategy:
+       matrix:
+         os: [ubuntu-latest, macos-latest]
+     runs-on: ${{ matrix.os }}
+     steps:
+       - uses: actions/checkout@v7
+       - run: npm run test:browsers
+
+   app-store:
+     needs: [test, browsers]
+     runs-on: macos-latest
+     steps:
+       - uses: actions/checkout@v7
+       - run: npm run upload

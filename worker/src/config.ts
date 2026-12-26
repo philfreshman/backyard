@@ -11,7 +11,7 @@ type SecretName = (typeof SECRETS)[number];
 
 export type SecretsEnv = Partial<Record<SecretName, string | undefined>>;
 
-export interface Config {
+interface Config {
     github: {
         appId: string;
         privateKey: string;

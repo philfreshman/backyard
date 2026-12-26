@@ -2,7 +2,7 @@ import { decodeJwt, RS256 } from "../jwt";
 import type { Jwk } from "./jwks";
 
 const ISSUER = "https://token.actions.githubusercontent.com";
-export const AUDIENCE = "backyard-ci";
+const AUDIENCE = "backyard-ci";
 
 /** The token is not a valid GitHub Actions OIDC token for backyard-ci. */
 export class InvalidTokenError extends Error {}
@@ -14,7 +14,7 @@ export interface ActionsTokenClaims {
     repositoryId: number;
 }
 
-export interface VerifyOptions {
+interface VerifyOptions {
     /** GitHub's signing keys; called with the token's `kid`. */
     keys: (kid?: string) => Promise<Jwk[]>;
     now: () => number;
