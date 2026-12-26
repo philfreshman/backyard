@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { statusLabel } from "../src/status";
+import { statusLabel } from "../src/app/status";
 
 describe("statusLabel", () => {
     it("shows Online when the device is connected", () => {

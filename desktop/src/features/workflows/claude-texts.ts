@@ -1,4 +1,4 @@
-import type { ClaudeFailure, ClaudeProposal } from "./api";
+import type { ClaudeFailure, ClaudeProposal } from "../../api";
 
 export const OFFER =
     "Claude can read the file and propose a change. For this, Backyard starts the Claude Code on this computer. You see everything it would get before anything is sent.";

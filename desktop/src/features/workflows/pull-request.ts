@@ -7,9 +7,9 @@ import type {
     SetupAnswer,
     SignInEnd,
     WorkflowChoice,
-} from "./api";
-import { element } from "./dom";
-import { actionButton, paragraph } from "./guide-parts";
+} from "../../api";
+import { actionButton, paragraph } from "../../shared/controls";
+import { element } from "../../shared/dom";
 import {
     ACCESS,
     CODE_STEPS,

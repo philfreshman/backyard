@@ -1,4 +1,4 @@
-import type { GithubJob, GithubJobs } from "./api";
+import type { GithubJob, GithubJobs } from "../../api";
 import { conclusionResult, type JobResult, NOTHING, timeBetween } from "./job-history-texts";
 
 const COMPLETED = "completed";

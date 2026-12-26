@@ -1,5 +1,5 @@
+import type { Step } from "../features/guide/guide-steps";
 import { element } from "./dom";
-import type { Step } from "./guide-steps";
 
 export const STEP_TITLES: Record<Step, string> = {
     engine: "Container engine",

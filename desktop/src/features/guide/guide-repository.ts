@@ -1,6 +1,6 @@
-import type { ChosenRepository, LinkedInstallation } from "./api";
-import { element } from "./dom";
-import { actionButton, paragraph, plainList } from "./guide-parts";
+import type { ChosenRepository, LinkedInstallation } from "../../api";
+import { actionButton, paragraph, plainList } from "../../shared/controls";
+import { element } from "../../shared/dom";
 
 export interface GithubStepState {
     /** GitHub was opened, and the user is expected to finish there. */

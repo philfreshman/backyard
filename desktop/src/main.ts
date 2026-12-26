@@ -1,6 +1,6 @@
 import { tauriApi } from "./api";
-import { mountDashboard } from "./dashboard";
-import "./style.css";
+import { mountDashboard } from "./app/app";
+import "./styles/index.css";
 
 const root = document.querySelector<HTMLElement>("#app");
 if (root) {

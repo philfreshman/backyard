@@ -1,6 +1,6 @@
-import type { ProblemReport, ProblemReportApi, ReportPart } from "./api";
-import { element } from "./dom";
-import { actionButton, paragraph } from "./guide-parts";
+import type { ProblemReport, ProblemReportApi, ReportPart } from "../../api";
+import { actionButton, paragraph } from "../../shared/controls";
+import { element } from "../../shared/dom";
 
 const INTRODUCTION =
     "If something goes wrong, save a report and attach it to your bug report. It tells what Backyard did and what it runs on.";

@@ -14,11 +14,12 @@ import type {
     PullRequestApi,
     RepositoryCheck,
     RepositoryPage,
-} from "./api";
-import { element } from "./dom";
+} from "../../api";
+import { actionButton, paragraph, STEP_TITLES } from "../../shared/controls";
+import { element } from "../../shared/dom";
+import { Poller } from "../../shared/polling";
 import { type EngineStart, engineStep } from "./guide-engine";
 import { ImageProgress } from "./guide-image";
-import { actionButton, paragraph, STEP_TITLES } from "./guide-parts";
 import { githubStep, repositoryStep } from "./guide-repository";
 import { runStep, type RunStepState, runText } from "./guide-run";
 import {
@@ -30,7 +31,6 @@ import {
     STEPS,
 } from "./guide-steps";
 import { workflowStep } from "./guide-workflow";
-import { Poller } from "./polling";
 
 export type SetupGuideApi = GuideApi &
     Pick<EngineApi, "engineStatus" | "setEngine"> &

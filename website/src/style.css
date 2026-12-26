@@ -1,4 +1,4 @@
-/* The dark colors are those of the app (desktop/src/style.css), the light ones their counterparts. */
+/* The dark colors are those of the app (desktop/src/styles/), the light ones their counterparts. */
 :root {
     color-scheme: light dark;
     --background: light-dark(#f7f8f9, #131416);

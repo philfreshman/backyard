@@ -1,6 +1,6 @@
-import type { FailureSummary, JobLog, JobLogApi } from "./api";
-import { element } from "./dom";
-import { actionButton, paragraph } from "./guide-parts";
+import type { FailureSummary, JobLog, JobLogApi } from "../../api";
+import { actionButton, paragraph } from "../../shared/controls";
+import { element } from "../../shared/dom";
 import type { ResultGroup } from "./job-history-texts";
 import { stepName } from "./job-log-texts";
 

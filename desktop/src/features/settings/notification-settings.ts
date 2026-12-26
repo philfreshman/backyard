@@ -1,6 +1,6 @@
-import type { NotificationApi, NotificationSettings, NotifyWhen } from "./api";
-import { element } from "./dom";
-import { actionButton, paragraph, plainList } from "./guide-parts";
+import type { NotificationApi, NotificationSettings, NotifyWhen } from "../../api";
+import { actionButton, paragraph, plainList } from "../../shared/controls";
+import { element } from "../../shared/dom";
 
 type SettingsApi = Pick<
     NotificationApi,

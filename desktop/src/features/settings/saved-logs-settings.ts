@@ -1,7 +1,7 @@
-import type { SavedLogs, SavedLogsApi } from "./api";
-import { element } from "./dom";
-import { actionButton, paragraph } from "./guide-parts";
-import { formatBytes } from "./settings";
+import type { SavedLogs, SavedLogsApi } from "../../api";
+import { actionButton, paragraph } from "../../shared/controls";
+import { element } from "../../shared/dom";
+import { formatBytes } from "./engine-settings";
 
 const INTRODUCTION =
     "Backyard keeps the log of each job on this machine, so you can read and search it later, also without an internet connection. Logs are never sent to the Backyard server.";

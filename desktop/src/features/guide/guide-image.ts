@@ -1,7 +1,7 @@
-import type { ImageDownload } from "./api";
-import { element } from "./dom";
-import { paragraph } from "./guide-parts";
-import { downloaded, showProgress } from "./image-progress";
+import type { ImageDownload } from "../../api";
+import { paragraph } from "../../shared/controls";
+import { element } from "../../shared/dom";
+import { downloaded, showProgress } from "../../shared/image-progress";
 
 const IMAGE_USE =
     "Jobs run in an Ubuntu image with the usual tools. Backyard downloads it once, about 590 MB, and it takes more space once unpacked.";

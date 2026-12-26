@@ -1,6 +1,6 @@
-import type { EngineChoice, EngineKind, EngineOption, EngineStatus } from "./api";
-import { element } from "./dom";
-import { actionButton, paragraph, plainList } from "./guide-parts";
+import type { EngineChoice, EngineKind, EngineOption, EngineStatus } from "../../api";
+import { actionButton, paragraph, plainList } from "../../shared/controls";
+import { element } from "../../shared/dom";
 
 /** The engine that the user asked to start. */
 export interface EngineStart {

@@ -1,5 +1,5 @@
-import type { LogLine, LogLines, LogPart } from "./api";
-import { element } from "./dom";
+import type { LogLine, LogLines, LogPart } from "../../api";
+import { element } from "../../shared/dom";
 import { markPieces } from "./log-marks";
 import { readLine } from "./log-text";
 

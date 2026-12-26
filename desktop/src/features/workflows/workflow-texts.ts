@@ -10,7 +10,7 @@ import type {
     SetupState,
     SkipReason,
     WorkflowProblem,
-} from "./api";
+} from "../../api";
 
 export const NOT_CHECKED = "Not checked";
 

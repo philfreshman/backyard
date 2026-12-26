@@ -1,6 +1,6 @@
-import type { Creation, DesktopApi, Language, Starter } from "./api";
-import { element } from "./dom";
-import { actionButton, paragraph } from "./guide-parts";
+import type { Creation, DesktopApi, Language, Starter } from "../../api";
+import { actionButton, paragraph } from "../../shared/controls";
+import { element } from "../../shared/dom";
 import { type AfterHandover, CHECK_AGAIN } from "./workflow-setup";
 
 export type StarterApi = Pick<DesktopApi, "createWorkflowOnGithub">;

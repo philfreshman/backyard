@@ -12,7 +12,7 @@ import type {
     SetupAnswer,
     Starter,
 } from "../src/api";
-import { SetupGuide, type SetupGuideApi } from "../src/guide";
+import { SetupGuide, type SetupGuideApi } from "../src/features/guide/guide";
 import { claudeApi } from "./support/claude";
 import { pullRequestApi } from "./support/pull-requests";
 

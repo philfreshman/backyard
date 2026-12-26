@@ -54,7 +54,7 @@ impl TranscriptStep {
     }
 }
 
-/// The words of the window (`src/job-log-texts.ts`), in the middle of a sentence.
+/// The words of the window (`src/features/runs/job-log-texts.ts`), in the middle of a sentence.
 fn state_text(state: StepState) -> &'static str {
     match state {
         StepState::Pending => "waiting",

@@ -1,5 +1,5 @@
-import type { ComparedRow, LineChange } from "./api";
-import { element } from "./dom";
+import type { ComparedRow, LineChange } from "../../api";
+import { element } from "../../shared/dom";
 
 /** Unchanged lines shown around each change. */
 const CONTEXT_LINES = 3;

@@ -1,4 +1,4 @@
-import type { ImageDownload } from "./api";
+import type { ImageDownload } from "../api";
 
 const BYTES_PER_MEGABYTE = 1_000_000;
 

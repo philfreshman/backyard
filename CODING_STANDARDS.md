@@ -12,8 +12,8 @@ An answer, or an error, is shown only if the window still wants it: the same job
 when it was asked for.
 
 - **Why:** a slow answer showed the log of one job under the name of another.
-- **Existing pattern:** the `requests` counter in `desktop/src/log-search.ts` and `desktop/src/job-log.ts`, and
-  `isCurrent` in `desktop/src/workflow-setup.ts`.
+- **Existing pattern:** the `requests` counter in `log-search.ts` and `job-log.ts` of `desktop/src/features/runs/`, and
+  `isCurrent` in `desktop/src/features/workflows/workflow-setup.ts`.
 
 ### The only copy stays until the next one is safe
 
@@ -85,4 +85,4 @@ Hold each sentence in the window, the docs and the PR description against the co
   [examples](worker/test/devices/example-messages.json). The tests don't notice a new field, limit or odd value that
   no example has, so the change adds one. They also don't know the versions that are already installed or deployed. The
   worker closes the connection over a message it refuses, and the app drops one it can't read, so a job may never start.
-- **Window and Rust:** the types in `desktop/src/api.ts` match what the Rust side serializes. No check compares them.
+- **Window and Rust:** the types in `desktop/src/api/` match what the Rust side serializes. No check compares them.

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, expect, it } from "vitest";
-import { PullRequestSettings } from "../src/pull-request-settings";
+import { PullRequestSettings } from "../src/features/settings/pull-request-settings";
 import { pullRequestApi } from "./support/pull-requests";
 
 let api: ReturnType<typeof pullRequestApi>;

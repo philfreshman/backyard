@@ -12,18 +12,18 @@ import type {
     ProblemReportApi,
     SavedLogsApi,
     UpdateApi,
-} from "./api";
-import { element, required } from "./dom";
-import { type GuideStart, SetupGuide } from "./guide";
-import { JobHistoryPage } from "./job-history";
-import { NotificationSettingsCard } from "./notification-settings";
-import { ProblemReportCard } from "./problem-report";
-import { PullRequestSettings } from "./pull-request-settings";
-import { SavedLogsCard } from "./saved-logs-settings";
-import { mountEngineSettings } from "./settings";
+} from "../api";
+import { type GuideStart, SetupGuide } from "../features/guide/guide";
+import { JobHistoryPage } from "../features/runs/job-history";
+import { mountEngineSettings } from "../features/settings/engine-settings";
+import { NotificationSettingsCard } from "../features/settings/notification-settings";
+import { ProblemReportCard } from "../features/settings/problem-report";
+import { PullRequestSettings } from "../features/settings/pull-request-settings";
+import { SavedLogsCard } from "../features/settings/saved-logs-settings";
+import { followUpdates } from "../features/updates/updates";
+import { WorkflowChecks } from "../features/workflows/workflows";
+import { element, required } from "../shared/dom";
 import { statusLabel } from "./status";
-import { followUpdates } from "./updates";
-import { WorkflowChecks } from "./workflows";
 
 /** Renders the app (dashboard, runs, setup guide and settings) into `root` and keeps it up to date. */
 export async function mountDashboard(

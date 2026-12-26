@@ -8,10 +8,10 @@ import type {
     EngineHealth,
     EngineStatus,
     ImageCache,
-} from "./api";
-import { element, required } from "./dom";
+} from "../../api";
+import { element, required } from "../../shared/dom";
+import { oneAtATime } from "../../shared/one-at-a-time";
 import { mountCatalogue } from "./image-catalogue";
-import { oneAtATime } from "./one-at-a-time";
 
 /** Renders the container engine settings into `root`. */
 export async function mountEngineSettings(root: HTMLElement, api: EngineApi): Promise<void> {

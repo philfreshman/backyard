@@ -19,7 +19,7 @@ import type {
     SavedLogsApi,
     UpdateApi,
 } from "../src/api";
-import { mountDashboard } from "../src/dashboard";
+import { mountDashboard } from "../src/app/app";
 import { FakeImages } from "./support/images";
 import { FakeJobHistory, pastJob } from "./support/job-history";
 import { FakeJobLogs } from "./support/job-log";

@@ -1,4 +1,4 @@
-import type { UpdatePhase, UpdatePlace, UpdateProblem, UpdateView } from "./api";
+import type { UpdatePhase, UpdatePlace, UpdateProblem, UpdateView } from "../../api";
 
 export type UpdateAction = "install" | "retry" | "keepTakingRuns" | "notNow" | "check" | "download";
 

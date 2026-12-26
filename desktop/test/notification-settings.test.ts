@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, expect, it } from "vitest";
-import { NotificationSettingsCard } from "../src/notification-settings";
+import { NotificationSettingsCard } from "../src/features/settings/notification-settings";
 import { FakeNotifications } from "./support/notifications";
 
 let notifications: FakeNotifications;

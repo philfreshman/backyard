@@ -1,6 +1,6 @@
-import type { UpdateApi, UpdateView } from "./api";
-import { element, required } from "./dom";
-import { actionButton, paragraph } from "./guide-parts";
+import type { UpdateApi, UpdateView } from "../../api";
+import { actionButton, paragraph } from "../../shared/controls";
+import { element, required } from "../../shared/dom";
 import {
     bannerText,
     problemText,

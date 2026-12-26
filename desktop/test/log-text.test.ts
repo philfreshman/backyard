@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readLine } from "../src/log-text";
+import { readLine } from "../src/features/runs/log-text";
 import examples from "./support/log-lines.json";
 
 const ESC = "\u001b";

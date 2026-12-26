@@ -1,4 +1,4 @@
-import type { JobLog, LogStep, LogStepState } from "./api";
+import type { JobLog, LogStep, LogStepState } from "../../api";
 import { NOTHING, type ResultGroup, timeBetween } from "./job-history-texts";
 import { withoutControls } from "./log-text";
 

@@ -82,7 +82,7 @@ rules = { "@typescript-eslint/no-non-null-assertion" = "off" }
 
 [[lint.overrides]]
 files = ["desktop/**"]
-excludeFiles = ["desktop/src/invoke.ts", "desktop/test/invoke.test.ts"]
+excludeFiles = ["desktop/src/api/invoke.ts", "desktop/test/invoke.test.ts"]
 
 [lint.overrides.rules]
 "no-restricted-imports" = [
@@ -90,8 +90,8 @@ excludeFiles = ["desktop/src/invoke.ts", "desktop/test/invoke.test.ts"]
     { paths = [
         { name = "@tauri-apps/api/core", importNames = [
             "invoke",
-        ], message = "Import `invoke` from `src/invoke.ts` instead: it also writes errors to the app's log." },
-        { name = "@tauri-apps/api", message = "Import `invoke` from `src/invoke.ts`, and anything else from its own part, such as `@tauri-apps/api/event`." },
+        ], message = "Import `invoke` from `src/api/invoke.ts` instead: it also writes errors to the app's log." },
+        { name = "@tauri-apps/api", message = "Import `invoke` from `src/api/invoke.ts`, and anything else from its own part, such as `@tauri-apps/api/event`." },
     ] },
 ]
 

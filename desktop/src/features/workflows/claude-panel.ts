@@ -5,7 +5,9 @@ import type {
     Handover,
     SetupAnswer,
     WorkflowChoice,
-} from "./api";
+} from "../../api";
+import { actionButton, paragraph } from "../../shared/controls";
+import { element } from "../../shared/dom";
 import { beforeAfterView } from "./before-after";
 import {
     CHANGED_BEFORE_SENDING,
@@ -20,8 +22,6 @@ import {
     warnings,
     WHERE_IT_GOES,
 } from "./claude-texts";
-import { element } from "./dom";
-import { actionButton, paragraph } from "./guide-parts";
 import { noteText } from "./workflow-texts";
 
 const MAX_NOTE = 1000;

@@ -1,4 +1,4 @@
-import type { GithubAttempt, GithubRun, HistoryJob, JobHistory, RepositoryPage } from "./api";
+import type { GithubAttempt, GithubRun, HistoryJob, JobHistory, RepositoryPage } from "../../api";
 import {
     durationText,
     githubRunResult,

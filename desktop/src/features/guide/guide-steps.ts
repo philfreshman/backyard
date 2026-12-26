@@ -1,4 +1,4 @@
-import type { EngineStatus, GuideSnapshot, LinkedInstallation, RepositoryCheck } from "./api";
+import type { EngineStatus, GuideSnapshot, LinkedInstallation, RepositoryCheck } from "../../api";
 
 export const STEPS = ["engine", "github", "repository", "workflow", "firstRun"] as const;
 export type Step = (typeof STEPS)[number];

@@ -9,10 +9,10 @@ import type {
     SetupAnswer,
     WorkflowChoice,
     WorkflowFileCheck,
-} from "./api";
+} from "../../api";
+import { element } from "../../shared/dom";
 import { beforeAfterView } from "./before-after";
 import { type ClaudeHost, ClaudePanel } from "./claude-panel";
-import { element } from "./dom";
 import { type PullRequestHost, PullRequestPanel, type PullRequestPanelApi } from "./pull-request";
 import { OUTDATED as NOT_OPENED } from "./pull-request-texts";
 import { count, noteText, problemText, refusalText } from "./workflow-texts";

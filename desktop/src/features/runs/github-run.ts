@@ -1,5 +1,6 @@
-import type { GithubJob, GithubLogApi, GuideApi, JobLogApi, RepositoryPage } from "./api";
-import { element } from "./dom";
+import type { GithubJob, GithubLogApi, GuideApi, JobLogApi, RepositoryPage } from "../../api";
+import { actionButton, paragraph } from "../../shared/controls";
+import { element } from "../../shared/dom";
 import {
     githubJobName,
     githubJobResult,
@@ -7,7 +8,6 @@ import {
     jobsNote,
     mayHaveLog,
 } from "./github-run-texts";
-import { actionButton, paragraph } from "./guide-parts";
 import type { RunOnGithub } from "./job-history-rows";
 import { JobLogPage, type LoggedJob } from "./job-log";
 

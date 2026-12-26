@@ -1,5 +1,5 @@
-import type { GithubRun, HistoryJob } from "./api";
-import { refusalText } from "./refusal-texts";
+import type { GithubRun, HistoryJob } from "../../api";
+import { refusalText } from "../../shared/refusal-texts";
 
 /** What the page can filter by. `other` has everything that fits none of the rest. */
 export type ResultGroup = "running" | "passed" | "failed" | "cancelled" | "github" | "other";

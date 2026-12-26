@@ -9,7 +9,7 @@ import type {
     SetupOptions,
     WorkflowFileCheck,
 } from "../src/api";
-import { type SetupApi, setupView } from "../src/workflow-setup";
+import { type SetupApi, setupView } from "../src/features/workflows/workflow-setup";
 import { claudeApi } from "./support/claude";
 import { pullRequestApi } from "./support/pull-requests";
 

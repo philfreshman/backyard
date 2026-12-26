@@ -1,7 +1,8 @@
-import type { GuideApi, JobLog, JobLogApi, LogPlace, LogStep } from "./api";
-import { element } from "./dom";
+import type { GuideApi, JobLog, JobLogApi, LogPlace, LogStep } from "../../api";
+import { actionButton, paragraph } from "../../shared/controls";
+import { element } from "../../shared/dom";
+import { Poller } from "../../shared/polling";
 import { FailureSummaryCard } from "./failure-summary";
-import { actionButton, paragraph } from "./guide-parts";
 import type { HistoryRow } from "./job-history-rows";
 import type { ResultGroup } from "./job-history-texts";
 import {
@@ -16,7 +17,6 @@ import {
 } from "./job-log-texts";
 import { LogSearch } from "./log-search";
 import { LogView } from "./log-view";
-import { Poller } from "./polling";
 
 /** What the page shows of the job around its log. */
 export type LoggedJob = Pick<

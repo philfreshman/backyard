@@ -1,9 +1,9 @@
-import type { ChosenRepository, RepositoryCheck, WorkflowFileCheck } from "./api";
-import { actionButton, paragraph } from "./guide-parts";
-import { type StarterApi, starterView } from "./starter-workflow";
-import { canBeTicked, type SetupApi, setupView } from "./workflow-setup";
-import { summaryText } from "./workflow-texts";
-import { fileDetails } from "./workflows";
+import type { ChosenRepository, RepositoryCheck, WorkflowFileCheck } from "../../api";
+import { actionButton, paragraph } from "../../shared/controls";
+import { type StarterApi, starterView } from "../workflows/starter-workflow";
+import { canBeTicked, type SetupApi, setupView } from "../workflows/workflow-setup";
+import { summaryText } from "../workflows/workflow-texts";
+import { fileDetails } from "../workflows/workflows";
 
 export interface WorkflowStepState {
     repository: ChosenRepository;

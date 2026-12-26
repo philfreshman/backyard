@@ -1,6 +1,6 @@
-import type { PullRequestAccess, PullRequestApi } from "./api";
-import { element } from "./dom";
-import { actionButton, paragraph } from "./guide-parts";
+import type { PullRequestAccess, PullRequestApi } from "../../api";
+import { actionButton, paragraph } from "../../shared/controls";
+import { element } from "../../shared/dom";
 
 const SIGNED_OUT =
     "You are not signed in. Backyard explains what GitHub will ask when you open the first pull request.";

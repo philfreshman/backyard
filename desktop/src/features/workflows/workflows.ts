@@ -6,9 +6,9 @@ import type {
     SetupState,
     WorkflowFileCheck,
     WorkflowProblem,
-} from "./api";
-import type { CannotAsk } from "./cannot-ask";
-import { element } from "./dom";
+} from "../../api";
+import { element } from "../../shared/dom";
+import type { CannotAsk } from "../runs/cannot-ask";
 import { type StarterApi, starterView } from "./starter-workflow";
 import { type SetupApi, setupView } from "./workflow-setup";
 import {

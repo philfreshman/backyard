@@ -1,7 +1,7 @@
-import type { ConnectionStatus, GuideSnapshot, RepositoryPage, RunState } from "./api";
-import { element } from "./dom";
-import { actionButton, paragraph } from "./guide-parts";
-import { refusalText } from "./refusal-texts";
+import type { ConnectionStatus, GuideSnapshot, RepositoryPage, RunState } from "../../api";
+import { actionButton, paragraph } from "../../shared/controls";
+import { element } from "../../shared/dom";
+import { refusalText } from "../../shared/refusal-texts";
 
 export interface RunStepState {
     guide: Pick<GuideSnapshot, "run" | "worker" | "firstJobRan">;

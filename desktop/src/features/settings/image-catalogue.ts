@@ -1,7 +1,7 @@
-import type { CatalogueImage, EngineApi, ImageCatalogue, ImagePull, ImagePulls } from "./api";
-import { element } from "./dom";
-import { aboutSize, downloaded, showProgress } from "./image-progress";
-import { oneAtATime } from "./one-at-a-time";
+import type { CatalogueImage, EngineApi, ImageCatalogue, ImagePull, ImagePulls } from "../../api";
+import { element } from "../../shared/dom";
+import { aboutSize, downloaded, showProgress } from "../../shared/image-progress";
+import { oneAtATime } from "../../shared/one-at-a-time";
 
 type CatalogueApi = Pick<
     EngineApi,

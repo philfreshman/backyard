@@ -1,5 +1,5 @@
-import { element } from "./dom";
-import { actionButton, paragraph, plainList } from "./guide-parts";
+import { actionButton, paragraph, plainList } from "../../shared/controls";
+import { element } from "../../shared/dom";
 
 /** A workflow whose pick job lacks the permission to ask Backyard. */
 export interface CannotAsk {

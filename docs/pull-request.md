@@ -122,7 +122,7 @@ never needs it.
   for a refusal. `PullRequests` in `mod.rs` puts them together and does one pull request at a time.
 - The tests in `desktop/core/tests/pull_request_*.rs` run against a made-up GitHub. Nothing there has
   a real token.
-- [`desktop/src/pull-request.ts`](../desktop/src/pull-request.ts) is the part of the window,
+- [`pull-request.ts`](../desktop/src/features/workflows/pull-request.ts) is the part of the window,
   `pull-request-settings.ts` the card in the settings.
 - To try another App, set `BACKYARD_CI_PULL_REQUEST_CLIENT_ID` and `BACKYARD_CI_PULL_REQUEST_APP_SLUG`
   ([desktop app](desktop.md#development-settings)).

@@ -8,7 +8,12 @@ import type {
     EngineStatus,
     ImageCache,
 } from "../src/api";
-import { cacheSizeLabel, clearedLabel, formatBytes, mountEngineSettings } from "../src/settings";
+import {
+    cacheSizeLabel,
+    clearedLabel,
+    formatBytes,
+    mountEngineSettings,
+} from "../src/features/settings/engine-settings";
 import { FakeImages } from "./support/images";
 
 const engines: EngineStatus["engines"] = [

@@ -102,9 +102,9 @@ whether a first job ran. Runs themselves are not saved.
 
 ## For developers
 
-- [`desktop/src/guide-steps.ts`](../desktop/src/guide-steps.ts) works out the current step, and
-  [`polling.ts`](../desktop/src/polling.ts) repeats requests. The page is in
-  [`guide.ts`](../desktop/src/guide.ts), with one file per step next to it.
+- [`guide-steps.ts`](../desktop/src/features/guide/guide-steps.ts) works out the current step, and
+  [`polling.ts`](../desktop/src/shared/polling.ts) repeats requests. The page is in
+  [`guide.ts`](../desktop/src/features/guide/guide.ts), with one file per step next to it.
 - [`desktop/core/src/guide.rs`](../desktop/core/src/guide.rs) keeps what is saved.
   [`runs.rs`](../desktop/core/src/runs.rs) follows the latest runs in memory; a job history can build
   on it.

@@ -1,6 +1,6 @@
-import type { JobLogApi, LogPlace, StepHits } from "./api";
-import { element } from "./dom";
-import { actionButton } from "./guide-parts";
+import type { JobLogApi, LogPlace, StepHits } from "../../api";
+import { actionButton } from "../../shared/controls";
+import { element } from "../../shared/dom";
 import { searchPattern } from "./log-marks";
 
 type SearchApi = Pick<JobLogApi, "searchLog" | "firstLogError">;
