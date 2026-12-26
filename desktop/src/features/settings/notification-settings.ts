@@ -1,6 +1,7 @@
 import type { NotificationApi, NotificationSettings, NotifyWhen } from "../../api";
 import { actionButton, paragraph, plainList } from "../../shared/controls";
-import { element } from "../../shared/dom";
+import { element, setText } from "../../shared/dom";
+import { ErrorLine } from "../../shared/error-line";
 
 type SettingsApi = Pick<
     NotificationApi,
@@ -29,11 +30,11 @@ export class NotificationSettingsCard {
     private readonly title = element("h2", "", "Notifications");
     private readonly permission = paragraph("", "hint");
     private readonly openSystemSettings = actionButton("Open notification settings", () => {
-        this.api.openNotificationSettings().catch((error: unknown) => this.showError(error));
+        this.api.openNotificationSettings().catch((error: unknown) => this.error.show(error));
     });
     private readonly actions = element("div", "actions");
     private readonly choices = element("div", "");
-    private readonly error = paragraph("", "error");
+    private readonly error = new ErrorLine();
     private isShown = false;
 
     constructor(
@@ -46,8 +47,6 @@ export class NotificationSettingsCard {
         this.title.tabIndex = -1;
         this.permission.setAttribute("role", "status");
         this.actions.hidden = true;
-        this.error.setAttribute("role", "alert");
-        this.error.hidden = true;
         this.actions.append(this.openSystemSettings);
         card.replaceChildren(
             this.title,
@@ -58,7 +57,7 @@ export class NotificationSettingsCard {
             this.permission,
             this.actions,
             this.choices,
-            this.error,
+            this.error.element,
         );
         // The user may come back from the system's settings.
         window.addEventListener("focus", () => {
@@ -78,17 +77,15 @@ export class NotificationSettingsCard {
     private async load(show: (settings: NotificationSettings) => void): Promise<void> {
         try {
             show(await this.api.notificationSettings());
-            this.error.hidden = true;
+            this.error.clear();
         } catch (error) {
-            this.showError(error);
+            this.error.show(error);
         }
     }
 
     private showPermission(permission: NotificationSettings["permission"]): void {
         const hadFocus = document.activeElement === this.openSystemSettings;
-        // Screen readers read it out whenever it is set.
-        const text = PERMISSION_TEXTS[permission];
-        if (this.permission.textContent !== text) this.permission.textContent = text;
+        setText(this.permission, PERMISSION_TEXTS[permission]);
         this.actions.hidden = permission !== "denied";
         if (hadFocus && this.actions.hidden) this.title.focus();
     }
@@ -123,11 +120,11 @@ export class NotificationSettingsCard {
             this.api.setNotifications(repository, wanted).then(
                 () => {
                     current = wanted;
-                    this.error.hidden = true;
+                    this.error.clear();
                 },
                 (error: unknown) => {
                     select.value = current;
-                    this.showError(error);
+                    this.error.show(error);
                 },
             );
         });
@@ -137,10 +134,5 @@ export class NotificationSettingsCard {
         const row = element("li", "");
         row.append(label, select);
         return row;
-    }
-
-    private showError(error: unknown): void {
-        this.error.textContent = String(error);
-        this.error.hidden = false;
     }
 }

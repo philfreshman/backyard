@@ -1,17 +1,7 @@
-import type {
-    CacheGroup,
-    CacheGroupSize,
-    CacheSizes,
-    ClearedCaches,
-    EngineApi,
-    EngineChoice,
-    EngineHealth,
-    EngineStatus,
-    ImageCache,
-} from "../../api";
-import { element, required } from "../../shared/dom";
-import { formatBytes } from "../../shared/format-bytes";
-import { oneAtATime } from "../../shared/one-at-a-time";
+import type { EngineApi, EngineChoice, EngineHealth, EngineStatus } from "../../api";
+import { element, fromMarkup, required } from "../../shared/dom";
+import { mountCaches } from "./caches";
+import { mountDownloadedImages } from "./downloaded-images";
 import { mountCatalogue } from "./image-catalogue";
 
 /** Renders the container engine settings into `root`. */
@@ -66,110 +56,14 @@ function mountImages(root: HTMLElement, api: EngineApi): () => void {
     };
 }
 
-/** What Backyard downloaded, how much space it takes, and pruning. */
-function mountDownloadedImages(root: HTMLElement, api: EngineApi, pruned: () => void): () => void {
-    const list = required(root, "[data-images]");
-    const total = required(root, "[data-images-total]");
-    const note = required(root, "[data-images-note]");
-
-    const show = (cache: ImageCache) => {
-        list.replaceChildren(...cache.images.map(imageRow));
-        total.textContent =
-            cache.images.length === 0
-                ? "Nothing downloaded"
-                : `${cache.images.length} ${cache.images.length === 1 ? "image" : "images"} · up to ${formatBytes(cache.totalSize)} on disk`;
-    };
-    const showError = (error: unknown) => {
-        list.replaceChildren();
-        total.textContent = `Could not read images: ${String(error)}`;
-    };
-    // An outdated answer can be about another engine.
-    const refresh = oneAtATime((isOutdated) =>
-        api.imageCache().then(
-            (cache) => isOutdated() || show(cache),
-            (error: unknown) => isOutdated() || showError(error),
-        ),
-    );
-
-    required(root, "[data-prune-images]").addEventListener("click", () => {
-        api.pruneImages().then(
-            ({ spaceReclaimed }) => {
-                note.textContent = `Freed ${formatBytes(spaceReclaimed)}`;
-                refresh();
-                pruned();
-            },
-            (error: unknown) => {
-                note.textContent = `Could not prune: ${String(error)}`;
-            },
-        );
-    });
-    return refresh;
-}
-
-/** The repositories' cache volumes: their size, and clearing them. */
-async function mountCaches(root: HTMLElement, api: EngineApi): Promise<void> {
-    const note = required(root, "[data-caches-note]");
-    const size = (group: CacheGroup) => required(root, `[data-cache="${group}"] [data-cache-size]`);
-
-    const show = (sizes: CacheSizes) => {
-        size("tools").textContent = cacheSizeLabel(sizes.tools);
-        size("gitAndPackages").textContent = cacheSizeLabel(sizes.gitAndPackages);
-    };
-    const refresh = () =>
-        api.cacheSizes().then(show, (error: unknown) => {
-            note.textContent = `Could not read caches: ${String(error)}`;
-        });
-
-    for (const group of ["tools", "gitAndPackages"] as const) {
-        required(root, `[data-cache="${group}"] button`).addEventListener("click", () => {
-            api.clearCache(group).then(
-                (cleared) => {
-                    note.textContent = clearedLabel(cleared);
-                    return refresh();
-                },
-                (error: unknown) => {
-                    note.textContent = `Could not clear: ${String(error)}`;
-                },
-            );
-        });
-    }
-    await api.onCachesChanged(() => {
-        refresh();
-    });
-    refresh();
-}
-
-export function cacheSizeLabel({ volumes, size }: CacheGroupSize): string {
-    if (volumes === 0) return "Empty";
-    return size === null ? "Size unknown" : formatBytes(size);
-}
-
-export function clearedLabel({ removed, inUse }: ClearedCaches): string {
-    if (inUse === 0) return removed === 0 ? "Nothing to clear" : "Cleared";
-    const busy = inUse === 1 ? "1 cache is" : `${inUse} caches are`;
-    return `Cleared what no job uses; ${busy} in use by a running job and stayed`;
-}
-
-function imageRow(image: ImageCache["images"][number]): HTMLElement {
-    const row = element("li", "image");
-    row.dataset.image = "";
-    const name = image.tags.length > 0 ? image.tags.join(", ") : `Untagged ${image.id}`;
-    row.append(
-        element("span", "image-name", name),
-        element("span", "hint", formatBytes(image.size)),
-    );
-    return row;
-}
-
 export function healthLabel(health: EngineHealth): string {
     return health.state === "healthy"
         ? `Connected · ${health.product} ${health.version} (API ${health.apiVersion})`
         : `Not reachable: ${health.error}`;
 }
 
-function layout(): DocumentFragment {
-    const template = document.createElement("template");
-    template.innerHTML = `
+const layout = () =>
+    fromMarkup(`
     <section class="card">
       <h2>Container engine</h2>
       <p class="hint">Jobs run in containers on a Docker-compatible engine.</p>
@@ -219,9 +113,7 @@ function layout(): DocumentFragment {
         </li>
       </ul>
       <p class="hint" data-caches-note></p>
-    </section>`;
-    return template.content;
-}
+    </section>`);
 
 function engineOptions(
     status: EngineStatus,

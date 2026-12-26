@@ -8,11 +8,8 @@ import type {
     EngineStatus,
     ImageCache,
 } from "../src/api";
-import {
-    cacheSizeLabel,
-    clearedLabel,
-    mountEngineSettings,
-} from "../src/features/settings/engine-settings";
+import { cacheSizeLabel, clearedLabel } from "../src/features/settings/caches";
+import { mountEngineSettings } from "../src/features/settings/engine-settings";
 import { formatBytes } from "../src/shared/format-bytes";
 import { FakeImages } from "./support/images";
 

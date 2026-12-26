@@ -1,5 +1,5 @@
 import type { CatalogueImage, EngineApi, ImageCatalogue, ImagePull, ImagePulls } from "../../api";
-import { element } from "../../shared/dom";
+import { element, setText } from "../../shared/dom";
 import { aboutSize, downloaded, showProgress } from "../../shared/image-progress";
 import { oneAtATime } from "../../shared/one-at-a-time";
 
@@ -38,8 +38,7 @@ export function mountCatalogue(root: HTMLElement, api: CatalogueApi): () => void
 
     const showProblem = (text: string | null) => {
         problem.hidden = text === null;
-        // Setting the same text again would make a screen reader repeat it.
-        if (problem.textContent !== (text ?? "")) problem.textContent = text;
+        setText(problem, text ?? "");
     };
     const show = () => {
         if (!catalogue) return;
@@ -166,8 +165,7 @@ class Row {
         if (pull) showProgress(this.bar, pull.progress);
         // An old failure says nothing about an image that is there by now.
         const isOld = pull !== undefined || isStarting || !isMissing(image);
-        const failure = isOld || !error ? "" : `The download failed: ${error}`;
-        if (this.error.textContent !== failure) this.error.textContent = failure;
+        setText(this.error, isOld || !error ? "" : `The download failed: ${error}`);
         this.showButton(state);
     }
 
