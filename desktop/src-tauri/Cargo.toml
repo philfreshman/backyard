@@ -12,7 +12,6 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 backyard-core = { path = "../core" }
-bollard = "0.22"
 keyring = { version = "3", features = ["apple-native", "windows-native", "async-secret-service", "tokio", "crypto-rust"] }
 # The window that asks where to save a file. GTK, as Tauri uses it anyway.
 rfd = { version = "0.18", default-features = false, features = ["gtk3"] }

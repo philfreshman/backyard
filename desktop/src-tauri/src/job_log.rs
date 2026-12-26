@@ -1,16 +1,14 @@
-//! Follows and keeps the logs of the jobs and shows them to the window. The errors here have no log
+//! Shows the logs of the jobs to the window, and deletes them. The errors here have no log
 //! text in them, because the window reports them to the app's log.
 
 use crate::{copy_text, load_settings, now_ms, save_window, AppState};
 use backyard_core::activity::Work;
-use backyard_core::executor::DockerContainers;
 use backyard_core::github_log::{self, GithubLogError, RunAttempt, RunJobs};
-use backyard_core::job_log::{DockerLogs, EarlierLines, Followed, JobLogView, WantedLines};
+use backyard_core::job_log::{EarlierLines, JobLogView, WantedLines};
 use backyard_core::log_archive::{
     FailureSummary, LogError, LogPart, Place, SavedSize, StepHits, MAX_TOTAL_BYTES,
 };
 use backyard_core::settings::LOG_DAYS_CHOICES;
-use bollard::Docker;
 use serde::Serialize;
 use std::time::Duration;
 use tauri::async_runtime::spawn_blocking;
@@ -208,32 +206,6 @@ fn to_text(error: LogError) -> String {
     error.to_string()
 }
 
-/// The engine's containers, with the log of this job followed.
-pub fn followed(
-    state: &AppState,
-    docker: &Docker,
-    job_id: u64,
-) -> Followed<DockerContainers, DockerLogs> {
-    Followed::new(
-        DockerContainers::new(docker.clone()),
-        DockerLogs::new(docker.clone()),
-        state.job_logs.clone(),
-        job_id,
-    )
-}
-
-/// Saves the log of a job that is over, without anybody waiting for it.
-pub fn keep(app: &AppHandle, job_id: u64) {
-    // An update must not restart the app in between.
-    let work = app.state::<AppState>().activity.begin(Work::Request);
-    let app = app.clone();
-    spawn_blocking(move || {
-        let _work = work;
-        app.state::<AppState>().logs.keep(job_id);
-        tidy(&app);
-    });
-}
-
 /// Deletes logs that got too old, now and again and again while the app runs.
 pub fn tidy_regularly(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
@@ -247,15 +219,10 @@ pub fn tidy_regularly(app: AppHandle) {
 }
 
 fn tidy(app: &AppHandle) {
-    let state = app.state::<AppState>();
-    // Without readable settings nobody knows how long the user wants to keep them.
-    let settings = load_settings(&state).ok();
-    let days = settings.map(|settings| settings.keep_logs_days);
-    state.logs.tidy(&state.history, days, now_ms());
-    announce(app);
+    app.state::<AppState>().jobs.tidy_logs();
 }
 
 /// The list of the jobs shows which of them have a log.
-fn announce(app: &AppHandle) {
+pub fn announce(app: &AppHandle) {
     let _ = app.emit("job-history-changed", ());
 }
