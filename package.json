@@ -21,10 +21,14 @@
         "test:mac-installers": "bun run --filter @backyard-ci/desktop test:mac-installers",
         "typecheck": "bun run --workspaces typecheck",
         "lint": "bun lint && bun fmt --check && node .github/check-pinned-versions.mjs && node .github/check-doc-links.mjs",
+        "dead-code": "DO_NOT_TRACK=1 fallow --only-analyses dead-code,architecture",
         "format": "bun lint --fix && bun fmt"
     },
     "trustedDependencies": [
         "esbuild",
         "workerd"
-    ]
+    ],
+    "devDependencies": {
+        "fallow": "4.0.1"
+    }
 }

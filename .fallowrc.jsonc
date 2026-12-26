@@ -1,0 +1,51 @@
+// Settings of fallow, which finds code that nothing uses. Run it with `bun run dead-code`. It finds most start files
+// by itself, so apart from the choice of checks, only what it gets wrong is here. `DO_NOT_TRACK` in that script stops
+// it from looking for a newer version and from asking whether it may collect usage data, which is off by default.
+{
+    // From the installed package, so it fits the installed version and nothing is fetched.
+    "$schema": "./node_modules/fallow/schema.json",
+
+    // A test in Rust runs this file in a container, and fallow doesn't read Rust.
+    "entry": ["desktop/core/tests/real_runner/job.mjs"],
+
+    "ignorePatterns": [
+        // Mockups, exported from a design tool.
+        "design/**",
+        // Small projects that the tests or a repository of their own use as a whole. Nothing imports their files.
+        "desktop/core/tests/starters/**",
+        "e2e/sample-repo/**",
+        // Reads every file of the window as text. Fallow takes that for an import, and would find no unused file there.
+        "desktop/test/architecture.test.ts",
+    ],
+
+    // The build script of `action` runs it. Bun links the command to esbuild's package for the current system, such
+    // as `@esbuild/linux-x64`, so fallow doesn't see that it belongs to `esbuild`.
+    "ignoreDependencies": ["esbuild"],
+
+    "rules": {
+        "unused-file": "error",
+        "unused-export": "error",
+        "unused-type": "error",
+        // In `dependencies` and `devDependencies`.
+        "unused-deps": "error",
+        "unlisted-dependency": "error",
+        "unresolved-import": "error",
+        // Circles made only of `import type` aren't reported. They are gone at runtime.
+        "cycles": "error",
+        "duplicate-export": "error",
+        "duplicate-export-alias": "error",
+        "deprecated-export-in-use": "error",
+        "unlisted-binary": "error",
+        "unused-enum-member": "error",
+        "unused-namespace-member": "error",
+        // A `fallow-ignore` comment needs a reason, and has to go once it is no longer needed.
+        "suppressions": "error",
+
+        // Wrong too often: it misses calls through an interface, such as those to a Durable Object.
+        "unused-class-member": "off",
+        // Everything is bundled, so it changes nothing which of the two lists has a package.
+        "misplaced-deps": "off",
+        // `desktop/test/architecture.test.ts` checks which part may import which.
+        "boundaries": "off",
+    },
+}
