@@ -1,9 +1,9 @@
 import type {
-    DesktopApi,
     JobCheck,
     LinkedInstallation,
     RepositoryCheck,
     SetupState,
+    WorkflowApi,
     WorkflowFileCheck,
     WorkflowProblem,
 } from "../../api";
@@ -23,7 +23,7 @@ import {
 const MAX_CHECKS_AT_ONCE = 3;
 const MAX_AUTOMATIC_CHECKS = 25;
 
-type WorkflowApi = SetupApi & StarterApi & Pick<DesktopApi, "checkWorkflows">;
+type ChecksApi = SetupApi & StarterApi & Pick<WorkflowApi, "checkWorkflows">;
 
 /** A workflow whose pick job lacks the permission to ask Backyard. */
 export interface CannotAsk {
@@ -42,7 +42,7 @@ export class WorkflowChecks {
     private automaticChecks = 0;
 
     constructor(
-        private readonly api: WorkflowApi,
+        private readonly api: ChecksApi,
         /** What `cannotAsk` returns may have changed. */
         private readonly onChange: () => void = () => {},
     ) {}

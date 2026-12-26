@@ -1,9 +1,9 @@
-import type { Creation, DesktopApi, Language, Starter } from "../../api";
+import type { Creation, Language, Starter, WorkflowApi } from "../../api";
 import { actionButton, paragraph } from "../../shared/controls";
 import { element } from "../../shared/dom";
 import { type AfterHandover, CHECK_AGAIN } from "./workflow-setup";
 
-export type StarterApi = Pick<DesktopApi, "createWorkflowOnGithub">;
+export type StarterApi = Pick<WorkflowApi, "createWorkflowOnGithub">;
 
 const LANGUAGE_NAMES: Record<Language, string> = {
     node: "JavaScript or TypeScript",

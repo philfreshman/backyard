@@ -1,4 +1,4 @@
-import type { GithubLogApi, GuideApi, JobHistory, JobHistoryApi, JobLogApi } from "../../api";
+import type { GithubLogApi, GithubPagesApi, JobHistory, JobHistoryApi, JobLogApi } from "../../api";
 import { actionButton, paragraph } from "../../shared/controls";
 import { element } from "../../shared/dom";
 import type { CannotAsk } from "../workflows/workflows";
@@ -8,7 +8,7 @@ import { type HistoryRow, historyRows, jobKey } from "./job-history-rows";
 import { countText, type JobResult, type ResultGroup, startText } from "./job-history-texts";
 import { JobLogPage, LOCAL_LOGS } from "./job-log";
 
-type HistoryPageApi = JobHistoryApi & JobLogApi & GithubLogApi & Pick<GuideApi, "openOnGithub">;
+type HistoryPageApi = JobHistoryApi & JobLogApi & GithubLogApi & GithubPagesApi;
 
 /** The value of a filter that lets everything through. */
 const ALL = "";

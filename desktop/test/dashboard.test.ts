@@ -1,23 +1,19 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+    AppApi,
     ConnectionStatus,
     DashboardState,
-    DesktopApi,
+    DeviceApi,
     EngineApi,
     EngineStatus,
-    GithubLogApi,
+    GithubPagesApi,
     GuideApi,
     GuideSnapshot,
     GuideView,
-    JobHistoryApi,
-    JobLogApi,
     LinkedInstallation,
-    NotificationApi,
-    ProblemReportApi,
     RepositoryCheck,
-    SavedLogsApi,
-    UpdateApi,
+    WorkflowApi,
 } from "../src/api";
 import { mountDashboard } from "../src/app/app";
 import { FakeImages } from "./support/images";
@@ -36,7 +32,10 @@ const engineStatus: EngineStatus = {
     health: { state: "healthy", product: "OrbStack", version: "27.3.1", apiVersion: "1.47" },
 };
 
-class FakeApi extends FakePullRequests implements DesktopApi, EngineApi, GuideApi {
+class FakeApi
+    extends FakePullRequests
+    implements DeviceApi, WorkflowApi, EngineApi, GuideApi, GithubPagesApi
+{
     engineStatus = vi.fn(async () => engineStatus);
     setEngine = vi.fn(async () => engineStatus);
     imageCache = vi.fn(async () => ({ images: [], totalSize: 0 }));
@@ -133,14 +132,7 @@ class FakeApi extends FakePullRequests implements DesktopApi, EngineApi, GuideAp
     }
 }
 
-let api: FakeApi &
-    UpdateApi &
-    JobHistoryApi &
-    JobLogApi &
-    GithubLogApi &
-    NotificationApi &
-    ProblemReportApi &
-    SavedLogsApi;
+let api: FakeApi & AppApi;
 let history: FakeJobHistory;
 let notifications: FakeNotifications;
 let updates: FakeUpdates;

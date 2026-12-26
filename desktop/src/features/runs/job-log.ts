@@ -1,4 +1,4 @@
-import type { GuideApi, JobLog, JobLogApi, LogPlace, LogStep } from "../../api";
+import type { GithubPagesApi, JobLog, JobLogApi, LogPlace, LogStep } from "../../api";
 import { actionButton, paragraph } from "../../shared/controls";
 import { element } from "../../shared/dom";
 import { Poller } from "../../shared/polling";
@@ -32,7 +32,7 @@ export interface LogSource {
     note: string;
 }
 
-type LogPageApi = JobLogApi & Pick<GuideApi, "openOnGithub">;
+type LogPageApi = JobLogApi & GithubPagesApi;
 
 const POLL_MS = 1000;
 

@@ -1,12 +1,12 @@
 import type {
     ClaudeApi,
-    DesktopApi,
     Handover,
     JobCheck,
     JobChoice,
     Proposal,
     Refusal,
     SetupAnswer,
+    WorkflowApi,
     WorkflowChoice,
     WorkflowFileCheck,
 } from "../../api";
@@ -17,7 +17,7 @@ import { type PullRequestHost, PullRequestPanel, type PullRequestPanelApi } from
 import { OUTDATED as NOT_OPENED } from "./pull-request-texts";
 import { count, noteText, problemText, refusalText } from "./workflow-texts";
 
-export type SetupApi = Pick<DesktopApi, "proposeWorkflow" | "editWorkflowOnGithub"> &
+export type SetupApi = Pick<WorkflowApi, "proposeWorkflow" | "editWorkflowOnGithub"> &
     PullRequestPanelApi &
     ClaudeApi;
 

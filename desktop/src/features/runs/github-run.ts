@@ -1,4 +1,4 @@
-import type { GithubJob, GithubLogApi, GuideApi, JobLogApi, RepositoryPage } from "../../api";
+import type { GithubJob, GithubLogApi, GithubPagesApi, JobLogApi, RepositoryPage } from "../../api";
 import { actionButton, paragraph } from "../../shared/controls";
 import { element } from "../../shared/dom";
 import {
@@ -11,7 +11,7 @@ import {
 import type { RunOnGithub } from "./job-history-rows";
 import { JobLogPage, type LoggedJob } from "./job-log";
 
-type RunPageApi = GithubLogApi & JobLogApi & Pick<GuideApi, "openOnGithub">;
+type RunPageApi = GithubLogApi & JobLogApi & GithubPagesApi;
 
 const EXPLANATION =
     "The jobs of this run on GitHub. Backyard downloads the log of one straight from there when you open it.";

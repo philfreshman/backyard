@@ -2,11 +2,12 @@ import type {
     ChosenRepository,
     ClaudeApi,
     ConnectionStatus,
-    DesktopApi,
+    DeviceApi,
     EngineApi,
     EngineKind,
     EngineOption,
     EngineStatus,
+    GithubPagesApi,
     GuideApi,
     GuideSnapshot,
     GuideView,
@@ -14,6 +15,7 @@ import type {
     PullRequestApi,
     RepositoryCheck,
     RepositoryPage,
+    WorkflowApi,
 } from "../../api";
 import { actionButton, paragraph } from "../../shared/controls";
 import { element } from "../../shared/dom";
@@ -34,18 +36,12 @@ import {
 import { workflowStep } from "./guide-workflow";
 
 export type SetupGuideApi = GuideApi &
+    GithubPagesApi &
     Pick<EngineApi, "engineStatus" | "setEngine"> &
+    Pick<DeviceApi, "startLink" | "refreshLinks"> &
+    WorkflowApi &
     PullRequestApi &
-    ClaudeApi &
-    Pick<
-        DesktopApi,
-        | "startLink"
-        | "refreshLinks"
-        | "checkWorkflows"
-        | "proposeWorkflow"
-        | "editWorkflowOnGithub"
-        | "createWorkflowOnGithub"
-    >;
+    ClaudeApi;
 
 const SECOND = 1000;
 const SLOW_START = 60 * SECOND;

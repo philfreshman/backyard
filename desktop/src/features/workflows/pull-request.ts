@@ -1,5 +1,5 @@
 import type {
-    GuideApi,
+    GithubPagesApi,
     PullRequestAccess,
     PullRequestAnswer,
     PullRequestApi,
@@ -27,7 +27,7 @@ import {
     WAITING,
 } from "./pull-request-texts";
 
-export type PullRequestPanelApi = PullRequestApi & Pick<GuideApi, "openOnGithub">;
+export type PullRequestPanelApi = PullRequestApi & GithubPagesApi;
 
 /** The form around the panel, which knows whether the ticks are still the same. */
 export interface PullRequestHost {

@@ -1,18 +1,4 @@
-import type {
-    DashboardState,
-    DesktopApi,
-    EngineApi,
-    GithubLogApi,
-    GuideApi,
-    GuideSnapshot,
-    JobHistoryApi,
-    JobLogApi,
-    LinkedInstallation,
-    NotificationApi,
-    ProblemReportApi,
-    SavedLogsApi,
-    UpdateApi,
-} from "../api";
+import type { AppApi, DashboardState, EngineApi, GuideSnapshot, LinkedInstallation } from "../api";
 import { type GuideStart, SetupGuide } from "../features/guide/guide";
 import { JobHistoryPage } from "../features/runs/job-history";
 import { mountEngineSettings } from "../features/settings/engine-settings";
@@ -26,19 +12,7 @@ import { element, required } from "../shared/dom";
 import { statusLabel } from "./status";
 
 /** Renders the app (dashboard, runs, setup guide and settings) into `root` and keeps it up to date. */
-export async function mountDashboard(
-    root: HTMLElement,
-    api: DesktopApi &
-        EngineApi &
-        GuideApi &
-        UpdateApi &
-        JobHistoryApi &
-        JobLogApi &
-        GithubLogApi &
-        NotificationApi &
-        ProblemReportApi &
-        SavedLogsApi,
-): Promise<void> {
+export async function mountDashboard(root: HTMLElement, api: AppApi): Promise<void> {
     const [initial, guideSnapshot] = await Promise.all([
         api.dashboard(),
         // The dashboard is worth more than the guide, so it also starts without one.
@@ -275,7 +249,7 @@ class Navigation {
 
 function createGuide(
     root: HTMLElement,
-    api: DesktopApi & EngineApi & GuideApi,
+    api: AppApi,
     guide: GuideSnapshot,
     { links, status }: DashboardState,
     listeners: Pick<GuideStart, "onLeave" | "onLinks" | "onProgress">,
