@@ -2,7 +2,7 @@
 
 use super::frames::Frame;
 use super::job::JobLog;
-use super::{LogLine, StepLog, StepState};
+use super::{KeptLines, LogLine, StepLog, StepState};
 use crate::log_archive::{LogPart, Transcript, TranscriptStep};
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -231,7 +231,7 @@ impl JobLogs {
     /// The lines just before number `before`.
     pub fn earlier(&self, job_id: u64, step: usize, before: u64) -> Option<EarlierLines> {
         let mut kept = self.lock();
-        let lines = find(&mut kept, job_id)?.log.steps().get(step)?.lines();
+        let lines = lines_of(&mut kept, job_id, step)?;
         let oldest = lines.first();
         let end = position(before, oldest).min(lines.len());
         let begin = end.saturating_sub(MAX_LINES_AT_ONCE);
@@ -245,7 +245,7 @@ impl JobLogs {
     /// The lines from number `from` on, without those that may still change.
     pub fn lines_from(&self, job_id: u64, step: usize, from: u64) -> Option<LogPart> {
         let mut kept = self.lock();
-        let lines = find(&mut kept, job_id)?.log.steps().get(step)?.lines();
+        let lines = lines_of(&mut kept, job_id, step)?;
         let oldest = lines.first();
         let begin = position(from, oldest).min(lines.len());
         Some(LogPart {
@@ -297,6 +297,10 @@ impl TranscriptStep {
 
 fn find(kept: &mut [Kept], job_id: u64) -> Option<&mut Kept> {
     kept.iter_mut().find(|job| job.job_id == job_id)
+}
+
+fn lines_of(kept: &mut [Kept], job_id: u64, step: usize) -> Option<&KeptLines> {
+    Some(find(kept, job_id)?.log.steps().get(step)?.lines())
 }
 
 /// Where a line with this number is.

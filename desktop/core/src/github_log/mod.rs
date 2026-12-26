@@ -179,47 +179,23 @@ fn state_of(conclusion: Option<&str>) -> StepState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::device_key::DeviceKey;
-    use crate::install::InstallFlow;
-    use crate::links::{LinkedInstallation, LinksFile};
-    use crate::worker_client::WorkerClient;
+    use crate::links::LinkedInstallation;
+    use crate::test_linker::Fixture;
     use serde_json::{json, Value};
-    use std::sync::Arc;
-    use url::Url;
     use wiremock::matchers::{body_partial_json, method, path};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
+    use wiremock::{Mock, ResponseTemplate};
 
     const NOW: u64 = 1_800_000_000_000;
     const JOB: u64 = 7;
     const MAX_BYTES: u64 = 10_000;
 
     /// The worker and GitHub's server for logs in one, and an app that is linked to octo/one.
-    struct Fixture {
-        server: MockServer,
-        linker: Linker,
-        _dir: tempfile::TempDir,
-    }
-
     async fn fixture() -> Fixture {
-        let server = MockServer::start().await;
-        let dir = tempfile::tempdir().unwrap();
-        let links = LinksFile::new(dir.path().join("links.json"));
         let link = LinkedInstallation {
             installation_id: 555,
             repositories: vec!["octo/one".into()],
         };
-        links.upsert(link).unwrap();
-        let linker = Linker::new(
-            Arc::new(DeviceKey::from_secret([7; 32])),
-            WorkerClient::new(Url::parse(&server.uri()).unwrap()),
-            InstallFlow::new("backyard-ci"),
-            links,
-        );
-        Fixture {
-            server,
-            linker,
-            _dir: dir,
-        }
+        Fixture::linked_to([link]).await
     }
 
     impl Fixture {

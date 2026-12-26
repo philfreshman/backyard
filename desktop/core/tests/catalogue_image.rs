@@ -4,6 +4,7 @@
 //! `BACKYARD_CI_CATALOGUE_IMAGE=python:3 cargo test -p backyard-core --test catalogue_image -- --ignored --nocapture`
 //!
 //! It downloads the image if it isn't there, and leaves it there.
+// fallow-ignore-file code-duplication -- `WithMadeUpJob` passes calls on like `Followed`, and they share only the trait
 
 #[path = "support/real_engine.rs"]
 mod real_engine;

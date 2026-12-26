@@ -68,54 +68,34 @@ impl Platform {
 
     /// The engines this platform can have and their sockets, in the order `Auto` prefers them.
     pub fn known_sockets(&self) -> Vec<(EngineKind, Vec<String>)> {
-        let home = |relative: &str| path_text(&self.home.join(relative));
         match self.os {
             Os::MacOs => vec![
                 (
                     EngineKind::OrbStack,
-                    vec![home(".orbstack/run/docker.sock")],
+                    vec![self.in_home(".orbstack/run/docker.sock")],
                 ),
                 (
                     EngineKind::DockerDesktop,
-                    vec![home(".docker/run/docker.sock")],
+                    vec![self.in_home(".docker/run/docker.sock")],
                 ),
-                (
-                    EngineKind::Colima,
-                    vec![
-                        home(".colima/default/docker.sock"),
-                        home(".config/colima/default/docker.sock"),
-                    ],
-                ),
+                (EngineKind::Colima, self.colima_sockets()),
                 (
                     EngineKind::Podman,
                     vec![
-                        home(".local/share/containers/podman/machine/podman.sock"),
-                        home(".local/share/containers/podman/machine/qemu/podman.sock"),
+                        self.in_home(".local/share/containers/podman/machine/podman.sock"),
+                        self.in_home(".local/share/containers/podman/machine/qemu/podman.sock"),
                     ],
                 ),
             ],
-            Os::Linux => {
-                let mut podman = Vec::new();
-                if let Some(runtime) = &self.runtime_dir {
-                    podman.push(path_text(&runtime.join("podman/podman.sock")));
-                }
-                podman.push("/run/podman/podman.sock".into());
-                vec![
-                    (
-                        EngineKind::DockerDesktop,
-                        vec![home(".docker/desktop/docker.sock")],
-                    ),
-                    (
-                        EngineKind::Colima,
-                        vec![
-                            home(".colima/default/docker.sock"),
-                            home(".config/colima/default/docker.sock"),
-                        ],
-                    ),
-                    (EngineKind::Podman, podman),
-                    (EngineKind::Docker, vec!["/var/run/docker.sock".into()]),
-                ]
-            }
+            Os::Linux => vec![
+                (
+                    EngineKind::DockerDesktop,
+                    vec![self.in_home(".docker/desktop/docker.sock")],
+                ),
+                (EngineKind::Colima, self.colima_sockets()),
+                (EngineKind::Podman, self.podman_sockets_on_linux()),
+                (EngineKind::Docker, vec!["/var/run/docker.sock".into()]),
+            ],
             Os::Windows => vec![
                 (
                     EngineKind::DockerDesktop,
@@ -132,6 +112,24 @@ impl Platform {
                 ),
             ],
         }
+    }
+
+    fn colima_sockets(&self) -> Vec<String> {
+        vec![
+            self.in_home(".colima/default/docker.sock"),
+            self.in_home(".config/colima/default/docker.sock"),
+        ]
+    }
+
+    fn podman_sockets_on_linux(&self) -> Vec<String> {
+        let of_user = self.runtime_dir.as_ref();
+        let of_user = of_user.map(|runtime| path_text(&runtime.join("podman/podman.sock")));
+        let of_system = "/run/podman/podman.sock".into();
+        of_user.into_iter().chain([of_system]).collect()
+    }
+
+    fn in_home(&self, relative: &str) -> String {
+        path_text(&self.home.join(relative))
     }
 }
 
@@ -525,6 +523,17 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn finds_colima_on_linux() {
+        let detected = detect(&linux(), found(&["/home/me/.colima/default/docker.sock"]));
+
+        assert_eq!(
+            resolve(&EngineChoice::Auto, &detected),
+            Ok("/home/me/.colima/default/docker.sock".into())
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn finds_rootless_podman_and_docker_engine_on_linux() {
         let detected = detect(
             &linux(),
@@ -872,25 +881,31 @@ mod tests {
             }
         }
 
-        #[tokio::test]
-        async fn auto_skips_an_engine_that_left_its_socket_behind() {
-            let dir = tempfile::tempdir().unwrap();
-            let stopped = path_text(&dir.path().join("orbstack.sock"));
-            let running = path_text(&dir.path().join("docker.sock"));
+        /// OrbStack, which left its socket behind, and Docker Desktop, which answers.
+        fn stopped_and_running(folder: &Path) -> [DetectedEngine; 2] {
+            let stopped = path_text(&folder.join("orbstack.sock"));
+            let running = path_text(&folder.join("docker.sock"));
             fake_engine(
                 Path::new(&running),
                 r#"{"Version":"27.3.1","ApiVersion":"1.47"}"#,
             );
-            let engines = vec![
+            [
                 detected(EngineKind::OrbStack, &stopped),
                 detected(EngineKind::DockerDesktop, &running),
-            ];
+            ]
+        }
+
+        #[tokio::test]
+        async fn auto_skips_an_engine_that_left_its_socket_behind() {
+            let dir = tempfile::tempdir().unwrap();
+            let engines = stopped_and_running(dir.path());
+            let [stopped, running] = engines.clone().map(|engine| engine.socket.unwrap());
 
             assert_eq!(
                 resolve_answering(&EngineChoice::Auto, &engines).await,
                 Ok(running.clone())
             );
-            let status = status(EngineChoice::Auto, engines.clone()).await;
+            let status = status(EngineChoice::Auto, engines.to_vec()).await;
             assert_eq!(status.socket, Some(running));
             // A choice the user made is never replaced.
             let chosen = EngineChoice::Engine {
@@ -930,18 +945,10 @@ mod tests {
         #[tokio::test]
         async fn tests_with_a_real_engine_find_it_like_the_app() {
             let dir = tempfile::tempdir().unwrap();
-            let stopped = path_text(&dir.path().join("orbstack.sock"));
-            let running = path_text(&dir.path().join("docker.sock"));
-            fake_engine(
-                Path::new(&running),
-                r#"{"Version":"27.3.1","ApiVersion":"1.47"}"#,
-            );
-            let engines = vec![
-                detected(EngineKind::OrbStack, &stopped),
-                detected(EngineKind::DockerDesktop, &running),
-            ];
+            let engines = stopped_and_running(dir.path());
+            let running = engines[1].socket.clone().unwrap();
 
-            assert_eq!(real_engine::find(None, engines).await, Ok(running));
+            assert_eq!(real_engine::find(None, engines.to_vec()).await, Ok(running));
         }
 
         #[tokio::test]

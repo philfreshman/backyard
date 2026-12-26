@@ -285,6 +285,23 @@ Needs an engine without most of the ten images. Don't remove images of your own 
    - [ ] Each job passes. The [workflow for this](releasing-app.md#make-a-release) does the same with a made-up job, so
          only this shows that GitHub's own job runs, and that `actions/checkout` works: one image has no Git.
 
+## P. Start, tray and quitting
+
+Needs the bundled app (`bun run build:desktop`) and a linked repository. No automated test covers the start of the app.
+
+1. Start Backyard.
+   - [ ] The window opens, and the menu of the tray icon says **Online** after a moment.
+2. Switch off the network, wait up to two minutes, and switch it on again.
+   - [ ] The dashboard and the menu of the tray icon say **Offline**, and **Online** again a minute or so after the
+         network is back.
+3. Close the window, and push a commit.
+   - [ ] The tray icon stays, and the job runs on the device. **Open dashboard** in the tray menu brings the window back.
+4. Close the window, and run `open backyard-ci://linked` in a terminal.
+   - [ ] The window comes back.
+5. Quit Backyard with **Quit Backyard** in the tray menu, and run the same command again.
+   - [ ] The tray icon is gone after quitting, and `backyard.log` in the data folder ends with "Backyard ends".
+   - [ ] The command starts Backyard, and the window opens.
+
 ## Clean up
 
 - Unlink the installation in the app, or remove `backyard-test` from the App's installation.

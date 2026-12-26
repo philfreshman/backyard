@@ -78,38 +78,11 @@ pub fn variants(job: &Node) -> Option<Vec<Variant<'_>>> {
     if matrix.entries().is_empty() || has_expression(matrix) {
         return None;
     }
-    let is_axis = |key: &str| key != "include" && key != "exclude";
-    let mut axes = vec![];
-    for (key, values) in matrix.entries() {
-        let key = key.text()?;
-        if is_axis(key) {
-            axes.push((key, list(values)?));
-        }
-    }
-    let mut variants = if axes.is_empty() {
-        vec![]
-    } else {
-        vec![Variant::default()]
-    };
-    for (key, values) in &axes {
-        if variants.len() * values.len() > MAX_VARIANTS {
-            return None;
-        }
-        variants = variants
-            .iter()
-            .flat_map(|variant| values.iter().map(move |value| variant.with(key, value)))
-            .collect();
-    }
+    let axes = axes(matrix)?;
+    let mut variants = combinations(&axes)?;
     if let Some(excluded) = matrix.get("exclude") {
         for entry in list(excluded)? {
-            let values = pairs(entry)?;
-            let mut kept = vec![];
-            for variant in variants {
-                if !variant.has(values.iter())? {
-                    kept.push(variant);
-                }
-            }
-            variants = kept;
+            variants = without(variants, entry)?;
         }
     }
     if let Some(included) = matrix.get("include") {
@@ -118,11 +91,56 @@ pub fn variants(job: &Node) -> Option<Vec<Variant<'_>>> {
     (!variants.is_empty() && variants.len() <= MAX_VARIANTS).then_some(variants)
 }
 
+/// A key of a matrix with all of its values, such as `os`.
+type Axis<'a> = (&'a str, &'a [Node]);
+
+fn axes(matrix: &Node) -> Option<Vec<Axis<'_>>> {
+    let is_axis = |key: &str| key != "include" && key != "exclude";
+    let mut axes = vec![];
+    for (key, values) in matrix.entries() {
+        let key = key.text()?;
+        if is_axis(key) {
+            axes.push((key, list(values)?));
+        }
+    }
+    Some(axes)
+}
+
+/// Every value of each axis with every value of the others. None if these are too many.
+fn combinations<'a>(axes: &[Axis<'a>]) -> Option<Vec<Variant<'a>>> {
+    if axes.is_empty() {
+        return Some(vec![]);
+    }
+    let mut variants = vec![Variant::default()];
+    for (key, values) in axes {
+        if variants.len() * values.len() > MAX_VARIANTS {
+            return None;
+        }
+        variants = variants
+            .iter()
+            .flat_map(|variant| values.iter().map(move |value| variant.with(key, value)))
+            .collect();
+    }
+    Some(variants)
+}
+
+/// The variants that don't have all values of the `excluded` entry.
+fn without<'a>(variants: Vec<Variant<'a>>, excluded: &Node) -> Option<Vec<Variant<'a>>> {
+    let values = pairs(excluded)?;
+    let mut kept = vec![];
+    for variant in variants {
+        if !variant.has(values.iter())? {
+            kept.push(variant);
+        }
+    }
+    Some(kept)
+}
+
 /// An entry adds its values to every variant whose own values it doesn't change. If there is none,
 /// it becomes a variant itself.
 fn include<'a>(
     variants: &mut Vec<Variant<'a>>,
-    axes: &[(&str, &[Node])],
+    axes: &[Axis<'_>],
     entries: &'a [Node],
 ) -> Option<()> {
     let from_axes = variants.len();
@@ -228,6 +246,16 @@ mod tests {
             "{}",
         ] {
             assert_eq!(variants_of(matrix), None, "{matrix}");
+        }
+    }
+
+    #[test]
+    fn an_included_variant_does_not_stand_for_a_matrix_that_is_unknown() {
+        let values = ["1"; 17].join(", ");
+        let too_many = format!("a: [{values}], b: [{values}]");
+        for axes in ["os: a", &too_many] {
+            let matrix = format!("{{ {axes}, include: [{{ os: b }}] }}");
+            assert_eq!(variants_of(&matrix), None, "{matrix}");
         }
     }
 }

@@ -103,26 +103,24 @@ pub fn review_setup(
 
     Ok(Reviewed {
         proposal,
-        changes: answer
-            .changes
-            .into_iter()
-            .take(MAX_ENTRIES)
-            .map(plain_change)
-            .collect(),
-        left_alone: answer
-            .unchanged
-            .into_iter()
-            .take(MAX_ENTRIES)
-            .map(plain_reason)
-            .collect(),
-        unsure: answer
-            .unsure
-            .iter()
-            .map(|point| plain_sentence(point))
-            .filter(|point| !point.is_empty())
-            .take(MAX_POINTS)
-            .collect(),
+        changes: shown(answer.changes, plain_change),
+        left_alone: shown(answer.unchanged, plain_reason),
+        unsure: shown_points(&answer.unsure),
     })
+}
+
+/// As much of what the answer says about jobs as the window shows.
+fn shown<T>(entries: Vec<T>, plain: impl Fn(T) -> T) -> Vec<T> {
+    entries.into_iter().take(MAX_ENTRIES).map(plain).collect()
+}
+
+fn shown_points(points: &[String]) -> Vec<String> {
+    points
+        .iter()
+        .map(|point| plain_sentence(point))
+        .filter(|point| !point.is_empty())
+        .take(MAX_POINTS)
+        .collect()
 }
 
 /// Whether the new file is Ready, and every changed job goes where `pick` says and always gets an

@@ -54,6 +54,7 @@ bun install
 bun run lint            # lint + format check, set up in bunfig.toml, no version ranges, no dead links in the docs
 bun run format          # fixes what it can of both
 bun run dead-code       # finds what nothing uses, and circular imports; set up in .fallowrc.jsonc
+bun run dead-code:rust  # finds what nothing uses in the Rust code, and copied or tangled code; set up in desktop/Cargo.toml
 bun run typecheck
 bun run test            # all packages, including `cargo test` for the desktop crates
 
@@ -70,6 +71,8 @@ Don't leave out `run`: `bun test` and `bun build` are commands of Bun's own, and
 The desktop tests also check changed workflows with [actionlint](https://github.com/rhysd/actionlint)
 if it is installed. CI always does.
 
-Rust code is checked with `cargo fmt` and `cargo clippy` from `desktop/`.
+Rust code is checked with `cargo fmt` and `cargo clippy` from `desktop/`, and with
+[cargo-fallow](https://github.com/fallow-rs/cargo-fallow). Install the version that CI uses with
+`cargo install cargo-fallow --version 0.8.0 --locked`, which needs Rust 1.98 or newer.
 CI also runs [shellcheck](https://www.shellcheck.net) on the shell scripts.
 The optimized build of the app only runs after a merge, not on the pull request.

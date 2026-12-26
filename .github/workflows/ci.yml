@@ -75,6 +75,9 @@ jobs:
             - run: bun run typecheck
             - run: cargo fmt --all --check
             - run: cargo clippy --workspace --all-targets -- -D warnings
+            # Does the same as `bun run dead-code:rust`.
+            - uses: fallow-rs/cargo-fallow@v0.8.0
+              with: { working-directory: desktop }
             # The tests check changed workflows with it, and fail on CI if it is missing.
             - name: Install actionlint
               run: |

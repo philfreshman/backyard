@@ -22,6 +22,7 @@
         "typecheck": "bun run --workspaces typecheck",
         "lint": "bun lint && bun fmt --check && node .github/check-pinned-versions.mjs && node .github/check-doc-links.mjs",
         "dead-code": "DO_NOT_TRACK=1 fallow --only-analyses dead-code,architecture",
+        "dead-code:rust": "cd desktop && cargo fallow check --fail-on-issues",
         "format": "bun lint --fix && bun fmt"
     },
     "trustedDependencies": [

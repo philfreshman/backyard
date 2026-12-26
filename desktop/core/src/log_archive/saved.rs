@@ -45,7 +45,7 @@ impl SavedLogs {
     }
 
     #[cfg(test)]
-    pub(super) fn with_limit(folder: impl Into<PathBuf>, max_total_bytes: u64) -> Self {
+    fn with_limit(folder: impl Into<PathBuf>, max_total_bytes: u64) -> Self {
         Self {
             folder: folder.into(),
             max_total_bytes,

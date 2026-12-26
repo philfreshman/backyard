@@ -654,6 +654,16 @@ mod tests {
 
     type WorkerSocket = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
 
+    async fn challenge_device(listener: &TcpListener) -> WorkerSocket {
+        let (tcp, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(tcp).await.unwrap();
+        socket
+            .send(Message::text(r#"{"type":"challenge","nonce":"n1"}"#))
+            .await
+            .unwrap();
+        socket
+    }
+
     /// A fake worker: challenge, check the signature, ready, then hand back the socket.
     async fn accept_device(listener: &TcpListener, key: &DeviceKey) -> WorkerSocket {
         accept_device_as(listener, key, r#"{"type":"ready"}"#).await
@@ -664,12 +674,7 @@ mod tests {
         key: &DeviceKey,
         ready: &str,
     ) -> WorkerSocket {
-        let (tcp, _) = listener.accept().await.unwrap();
-        let mut socket = tokio_tungstenite::accept_async(tcp).await.unwrap();
-        socket
-            .send(Message::text(r#"{"type":"challenge","nonce":"n1"}"#))
-            .await
-            .unwrap();
+        let mut socket = challenge_device(listener).await;
         let auth = socket.next().await.unwrap().unwrap().into_text().unwrap();
         let auth: serde_json::Value = serde_json::from_str(&auth).unwrap();
         assert_eq!(auth["type"], "auth");
@@ -985,12 +990,7 @@ mod tests {
             Arc::default(),
         ));
 
-        let (tcp, _) = listener.accept().await.unwrap();
-        let mut socket = tokio_tungstenite::accept_async(tcp).await.unwrap();
-        socket
-            .send(Message::text(r#"{"type":"challenge","nonce":"n1"}"#))
-            .await
-            .unwrap();
+        let mut socket = challenge_device(&listener).await;
         socket.next().await.unwrap().unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
 

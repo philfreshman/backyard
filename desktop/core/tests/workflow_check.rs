@@ -35,15 +35,20 @@ fn placements(check: &WorkflowCheck) -> Vec<(&str, Placement)> {
         .collect()
 }
 
+#[track_caller]
+fn assert_ready(check: &WorkflowCheck, jobs: &[(&str, Placement)]) {
+    assert_eq!(check.state, SetupState::Ready);
+    assert_eq!(problems(check), vec![]);
+    assert_eq!(placements(check), jobs);
+}
+
 #[test]
 fn a_job_that_goes_where_pick_says_is_ready() {
     let check = check("ready.yml");
 
-    assert_eq!(check.state, SetupState::Ready);
-    assert_eq!(problems(&check), vec![]);
-    assert_eq!(
-        placements(&check),
-        vec![("pick", Placement::Pick), ("test", Placement::FollowsPick)]
+    assert_ready(
+        &check,
+        &[("pick", Placement::Pick), ("test", Placement::FollowsPick)],
     );
 }
 
@@ -202,16 +207,14 @@ fn a_pick_job_nobody_asks_makes_every_fixed_runs_on_a_problem() {
 fn a_workflow_is_ready_when_some_jobs_stay_on_github_on_purpose() {
     let check = check("some-jobs-stay.yml");
 
-    assert_eq!(check.state, SetupState::Ready);
-    assert_eq!(problems(&check), vec![]);
-    assert_eq!(
-        placements(&check),
-        vec![
+    assert_ready(
+        &check,
+        &[
             ("pick", Placement::Pick),
             ("test", Placement::FollowsPick),
             ("deploy", Placement::StaysOnGithub),
             ("all-green", Placement::StaysOnGithub),
-        ]
+        ],
     );
 }
 
@@ -760,8 +763,10 @@ fn survives_hostile_files() {
         let previous = format!("*a{}, ", n - 1).repeat(10);
         aliases.push_str(&format!("a{n}: &a{n} [{previous}]\n"));
     }
+    let big_list = format!("a: &a [{}]\n", "x, ".repeat(1_000));
+    let repeated = format!("{big_list}b: [{}]\n", "*a, ".repeat(200));
 
-    for file in [nested_lists, nested_maps, aliases] {
+    for file in [nested_lists, nested_maps, aliases, repeated] {
         assert_eq!(
             problems(&check_workflow(&file)),
             vec![(ProblemCode::InvalidYaml, None)]

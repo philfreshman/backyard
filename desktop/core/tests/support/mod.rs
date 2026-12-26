@@ -62,6 +62,12 @@ impl TokenStore for MemoryStore {
     }
 }
 
+fn answer(verb: &str, at: &str, status: u16, body: Value) -> Mock {
+    Mock::given(method(verb))
+        .and(path(at))
+        .respond_with(ResponseTemplate::new(status).set_body_json(body))
+}
+
 pub struct Github {
     pub server: MockServer,
     pub store: Arc<MemoryStore>,
@@ -93,18 +99,12 @@ impl Github {
     }
 
     pub async fn answers(&self, verb: &str, at: &str, status: u16, body: Value) {
-        Mock::given(method(verb))
-            .and(path(at))
-            .respond_with(ResponseTemplate::new(status).set_body_json(body))
-            .mount(&self.server)
-            .await;
+        answer(verb, at, status, body).mount(&self.server).await;
     }
 
     /// Like `answers`, but instead of what was said before.
     pub async fn now_answers(&self, verb: &str, at: &str, status: u16, body: Value) {
-        Mock::given(method(verb))
-            .and(path(at))
-            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+        answer(verb, at, status, body)
             .with_priority(1)
             .mount(&self.server)
             .await;

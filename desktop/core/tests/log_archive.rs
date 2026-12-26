@@ -162,14 +162,19 @@ fn a_log_can_be_shown_at_any_time_while_it_is_saved() {
     assert_eq!(app.archive.step_text(415, 0).unwrap(), "one\nError: two\n");
 }
 
-#[test]
-fn a_job_that_the_app_leaves_behind_keeps_what_there_is() {
+/// The app after a start, which ended while job 415 was running.
+fn left_halfway() -> App {
     let app = App::new();
     app.begins(415, NOW);
     app.prints(415, "halfway");
-
     app.archive.keep_all();
-    let app = app.restart(NOW + 1);
+    app.restart(NOW + 1)
+}
+
+#[test]
+fn a_job_that_the_app_leaves_behind_keeps_what_there_is() {
+    let app = left_halfway();
+
     app.archive.tidy(&app.history, DAYS, NOW + 1);
 
     let view = app.archive.view(415, WantedLines::default()).unwrap();
@@ -218,11 +223,7 @@ fn a_failed_job_has_a_summary_also_after_a_restart() {
 
 #[test]
 fn a_failed_job_has_a_summary_also_if_nobody_saw_the_step_fail() {
-    let app = App::new();
-    app.begins(415, NOW);
-    app.prints(415, "halfway");
-    app.archive.keep_all();
-    let app = app.restart(NOW + 1);
+    let app = left_halfway();
     assert_eq!(app.failure(415), None, "nobody knows yet that it failed");
 
     app.github_says(415, "failure");

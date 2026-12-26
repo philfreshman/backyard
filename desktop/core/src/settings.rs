@@ -177,18 +177,20 @@ mod tests {
         assert!(settings.repository_images.is_empty());
     }
 
+    /// Settings from before the app had the ones that the tests are about.
+    fn saved_by_an_older_version(dir: &tempfile::TempDir) -> SettingsFile {
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, r#"{"engine":{"mode":"auto"}}"#).unwrap();
+        SettingsFile::new(path)
+    }
+
     #[test]
     fn updates_install_by_themselves_unless_the_user_says_no() {
         let dir = tempfile::tempdir().unwrap();
         let file = SettingsFile::new(dir.path().join("settings.json"));
         assert!(file.load().unwrap().automatic_updates);
 
-        // Saved by a version that didn't know the setting.
-        std::fs::write(
-            dir.path().join("settings.json"),
-            r#"{"engine":{"mode":"auto"}}"#,
-        )
-        .unwrap();
+        let file = saved_by_an_older_version(&dir);
         let mut settings = file.load().unwrap();
         assert!(settings.automatic_updates);
 
@@ -200,10 +202,7 @@ mod tests {
     #[test]
     fn a_repository_tells_about_failures_unless_the_user_says_otherwise() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
-        let file = SettingsFile::new(&path);
-        // Saved by a version that didn't know the setting.
-        std::fs::write(&path, r#"{"engine":{"mode":"auto"}}"#).unwrap();
+        let file = saved_by_an_older_version(&dir);
         let mut settings = file.load().unwrap();
         assert_eq!(settings.notify_when("octo/repo"), NotifyWhen::Failures);
 
@@ -220,10 +219,7 @@ mod tests {
     #[test]
     fn logs_stay_two_weeks_unless_the_user_says_otherwise() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
-        let file = SettingsFile::new(&path);
-        // Saved by a version that didn't know the setting.
-        std::fs::write(&path, r#"{"engine":{"mode":"auto"}}"#).unwrap();
+        let file = saved_by_an_older_version(&dir);
         let mut settings = file.load().unwrap();
         assert_eq!(settings.keep_logs_days, 14);
 
