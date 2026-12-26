@@ -302,6 +302,23 @@ Needs the bundled app (`bun run build:desktop`) and a linked repository. No auto
    - [ ] The tray icon is gone after quitting, and `backyard.log` in the data folder ends with "Backyard ends".
    - [ ] The command starts Backyard, and the window opens.
 
+## Q. The window follows a job
+
+Needs a linked repository and a workflow with one job that runs for a minute. Start with an app that has no log of this
+job. No automated test covers that the window hears of a change.
+
+1. Open **Runs**, push a commit, and leave the page open.
+   - [ ] The job appears by itself, and **Log** shows its steps while it runs.
+   - [ ] Once it is over, the row shows GitHub's result by itself, and **Log** still opens its log.
+2. Do the same with the [setup guide](setup-guide.md#first-run) open at **First run**.
+   - [ ] It says by itself that the job runs, and then how it ended.
+3. Do the same with **Settings** open at **Cache**, with a repository that has no cache yet.
+   - [ ] The repository appears there by itself once the job is over.
+4. Set **Notifications** of the repository to **Always**, close the window, and push again.
+   - [ ] One notification says how the job ended.
+5. Stop the container engine and push again.
+   - [ ] The row says that the job didn't start and why, and the run continues on GitHub.
+
 ## Clean up
 
 - Unlink the installation in the app, or remove `backyard-test` from the App's installation.
