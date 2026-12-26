@@ -44,6 +44,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const NOW: u64 = 1_798_000_000_000;
 const DAY: u64 = 24 * 60 * 60 * 1000;
+/// What the ID of a run has over the ID of its job, so nobody can mistake one for the other.
+const RUN_IDS_FROM: u64 = 10_000;
 /// Not where home folders usually are: those are hidden in any case.
 const HOME: &str = "/srv/mira";
 const REPOSITORY: &str = "octo/repo";
@@ -139,6 +141,7 @@ struct App {
     updates: Pin<Box<dyn Future<Output = ()>>>,
     _status: watch::Sender<ConnectionStatus>,
     _github: MockServer,
+    run_id: u64,
     job_id: u64,
     dir: TempDir,
 }
@@ -206,14 +209,14 @@ fn loads(settings: &SharedSettings, hang: &Arc<AtomicBool>) -> impl Fn() -> Load
 
 /// Notes at each change what is known of the job by then.
 fn looks_at(
-    job_id: u64,
+    (run_id, job_id): (u64, u64),
     guide: Arc<Guide>,
     history: Arc<JobHistory>,
     activity: &Activity,
     seen: &Arc<Mutex<Vec<Seen>>>,
 ) -> impl Fn(Change) {
     let (activity, seen) = (activity.clone(), seen.clone());
-    let end = format!("job {job_id} of run {job_id}: succeeded");
+    let end = format!("job {job_id} of run {run_id}: succeeded");
     move |change| {
         let now = Seen {
             change,
@@ -231,12 +234,13 @@ impl App {
         Self::start_with(job_id, github(LATEST_RUNNER).await).await
     }
 
-    /// The app without its window. `job_id` is also the ID of the run.
+    /// The app without its window, for a job with this ID.
     async fn start_with(
         job_id: u64,
         (github, runner_versions): (MockServer, RunnerVersions),
     ) -> Self {
         start_log();
+        let run_id = RUN_IDS_FROM + job_id;
         let dir = tempfile::tempdir().unwrap();
         let path = |name: &str| dir.path().join(name);
         let engine = FakeEngine::new();
@@ -268,7 +272,7 @@ impl App {
             home: HOME.into(),
             now: || NOW,
         };
-        let look = looks_at(job_id, guide, history.clone(), &activity, &seen);
+        let look = looks_at((run_id, job_id), guide, history.clone(), &activity, &seen);
         let jobs = Arc::new(Jobs::new(setup, look));
         let (from_worker, events) = mpsc::unbounded_channel();
         tokio::spawn(jobs.clone().follow(events));
@@ -287,6 +291,7 @@ impl App {
             updates: Box::pin(service.run()),
             _status: status,
             _github: github,
+            run_id,
             job_id,
             dir,
         }
@@ -305,7 +310,7 @@ impl App {
     }
 
     fn run_is_approved(&self, image: Option<&str>) {
-        let approval = json!({ "runId": self.job_id, "repository": REPOSITORY, "image": image });
+        let approval = json!({ "runId": self.run_id, "repository": REPOSITORY, "image": image });
         let approval = serde_json::from_value(approval).unwrap();
         self.worker_says(WorkerEvent::Prepare(approval));
     }
@@ -316,7 +321,7 @@ impl App {
 
     fn other_job_arrives(&self, job_id: u64, image: Option<&str>) {
         let job = json!({
-            "runId": self.job_id,
+            "runId": self.run_id,
             "jobId": job_id,
             "repository": REPOSITORY,
             "triggeringActor": "octocat",
@@ -330,7 +335,7 @@ impl App {
 
     fn github_says_how_the_job_ended(&self, conclusion: &str) {
         let status = json!({
-            "runId": self.job_id,
+            "runId": self.run_id,
             "jobId": self.job_id,
             "repository": REPOSITORY,
             "action": "completed",
@@ -372,15 +377,19 @@ impl App {
         message.expect("no message to the worker").unwrap()
     }
 
-    /// How the next job ended, and why, as the worker hears it.
+    /// How the job ended, and why, as the worker hears it.
     async fn next_report(&mut self) -> (JobOutcome, String) {
         let message = self.next_message().await;
         let DeviceMessage::JobFinished {
-            outcome, detail, ..
+            run_id,
+            job_id,
+            outcome,
+            detail,
         } = message
         else {
             panic!("not a report: {message:?}");
         };
+        assert_eq!((run_id, job_id), (self.run_id, self.job_id));
         let detail = serde_json::to_value(detail).unwrap();
         (outcome, detail.as_str().unwrap().to_string())
     }
@@ -486,8 +495,8 @@ async fn the_guide_and_the_history_know_a_job_when_its_arrival_is_announced() {
         arrival(Change::History, Some(JobState::Preparing)),
     ];
     assert_eq!(app.seen(), expected);
-    logged("job 104 of run 104: arrived for repository octo/repo").await;
-    logged("job 104 of run 104: starts in ghcr.io/catthehacker/ubuntu:act-24.04").await;
+    logged("job 104 of run 10104: arrived for repository octo/repo").await;
+    logged("job 104 of run 10104: starts in ghcr.io/catthehacker/ubuntu:act-24.04").await;
 }
 
 #[tokio::test]
@@ -654,7 +663,7 @@ async fn a_job_without_an_engine_does_not_start() {
 
     let reason = "no engine is running".to_string();
     assert_eq!(app.next_report().await, (JobOutcome::NotStarted, reason));
-    logged("job 302 of run 302: not started, no engine is running").await;
+    logged("job 302 of run 10302: not started, no engine is running").await;
 }
 
 #[tokio::test]
@@ -676,7 +685,7 @@ async fn says_why_the_image_of_a_run_was_not_downloaded() {
 
     app.run_is_approved(None);
 
-    logged("could not pull the image for run 304: no engine is running").await;
+    logged("could not pull the image for run 10304: no engine is running").await;
     app.is_idle().await;
 }
 
