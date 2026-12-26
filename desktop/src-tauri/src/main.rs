@@ -20,7 +20,7 @@ use backyard_core::connection::{
     self, ConnectionSettings, ConnectionStatus, DeviceMessage, JobAssignment, Outgoing,
     RunApproval, WorkerEvent,
 };
-use backyard_core::device_key;
+use backyard_core::device_key::{self, DeviceKey};
 use backyard_core::engine::{self, EngineChoice, EngineId, EngineKind, EngineStatus, Platform};
 use backyard_core::engine_start::{self, EngineOption};
 use backyard_core::executor::{self, Engine};
@@ -49,13 +49,14 @@ use backyard_core::updates::{self, OffReason, RecordFile, Request, UpdateView, U
 use backyard_core::worker_client::{WorkerClient, DEFAULT_WORKER_URL};
 use backyard_core::workflow::{RepositoryCheck, Starter};
 use backyard_core::workflow_create::Creation;
-use backyard_core::workflow_edit::{Handover, SetupAnswer, WorkflowChoice};
+use backyard_core::workflow_edit::{Handover, PreparedEdit, SetupAnswer, WorkflowChoice};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent, Wry};
+use tauri::ipc::Invoke;
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, Window, WindowEvent, Wry};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
@@ -292,10 +293,7 @@ async fn edit_workflow_on_github(
         .prepare_edit(&choice, &version, now_ms())
         .await
         .map_err(|e| e.to_string())?;
-    edit.hand_over(
-        |text| copy_file(&app, text),
-        |url| open_in_browser(&app, url),
-    )
+    hand_over(&app, edit)
 }
 
 /// What Claude would get to read, for the user to look at first.
@@ -346,10 +344,11 @@ async fn edit_claude_proposal_on_github(
         .prepare_claude_edit(&state.accepted_proposals, &choice, &id, now_ms())
         .await
         .map_err(|e| e.to_string())?;
-    edit.hand_over(
-        |text| copy_file(&app, text),
-        |url| open_in_browser(&app, url),
-    )
+    hand_over(&app, edit)
+}
+
+fn hand_over(app: &AppHandle, edit: PreparedEdit) -> Result<Handover, String> {
+    edit.hand_over(|text| copy_file(app, text), |url| open_in_browser(app, url))
 }
 
 /// Opens GitHub's page for a new file with the workflow that was suggested for `repository`.
@@ -838,221 +837,267 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .setup(|app| {
-            let handle = app.handle();
-            let data_dir = app.path().app_data_dir()?;
-            // First, so that the log also has why the app couldn't start.
-            app_log::start(&data_dir, &Platform::current().home);
-            app_log::info(format_args!(
-                "Backyard {} started on {}",
-                app.package_info().version,
-                system::name()
-            ));
-            let key = Arc::new(device_key::load_or_create(
-                &keychain::Keychain::device_key()?,
-            )?);
-            let worker_url = Url::parse(&setting("BACKYARD_CI_WORKER_URL", DEFAULT_WORKER_URL))?;
-            let app_slug = setting("BACKYARD_CI_APP_SLUG", DEFAULT_APP_SLUG);
-            let pull_requests = PullRequests::new(
-                &setting("BACKYARD_CI_PULL_REQUEST_CLIENT_ID", PULL_REQUEST_CLIENT_ID),
-                Endpoints::default(),
-                Arc::new(keychain::Keychain::pull_request_tokens()?),
-            );
-            let links = LinksFile::new(data_dir.join("links.json"));
-            let settings = SettingsFile::new(data_dir.join("settings.json"));
-
-            // Links that can't be read were there once, so this isn't someone new.
-            let has_links = links.load().map_or(true, |links| !links.is_empty());
-            let guide = Guide::load(data_dir.join("guide.json"), has_links);
-
-            let worker = WorkerClient::new(worker_url);
-            let connect_url = worker.connect_url(&key.device_id());
-            let (status_tx, status) = watch::channel(ConnectionStatus::Offline);
-            let (events_tx, events) = mpsc::unbounded_channel();
-            let (to_worker, outgoing) = mpsc::unbounded_channel();
-            let connect_now = Arc::new(Notify::new());
-
-            let current_version = &app.package_info().version;
-            let record = RecordFile::new(data_dir.join("update.json"));
-            let last_update = record.finish(current_version);
-            let keep_window_closed = last_update.keep_window_closed;
-            let activity = Activity::default();
-            let setup = updates::Setup {
-                current_version: current_version.to_string(),
-                // Without readable settings, nothing says that the user wants this.
-                automatic: settings.load().is_ok_and(|s| s.automatic_updates),
-                last: last_update,
-                record,
-                activity: activity.clone(),
-                status: status.clone(),
-                to_worker: to_worker.clone(),
-            };
-            let (updates, updater) = start_updates(handle, setup);
-            let update_view = updates.watch();
-            let job_logs = Arc::<JobLogs>::default();
-            app.manage(ProblemReports::default());
-            app.manage(AppState {
-                linker: Linker::new(key.clone(), worker, InstallFlow::new(app_slug), links),
-                pull_requests,
-                pull_request_app_slug: setting(
-                    "BACKYARD_CI_PULL_REQUEST_APP_SLUG",
-                    PULL_REQUEST_APP_SLUG,
-                ),
-                claude: Claude::default(),
-                accepted_proposals: AcceptedProposals::default(),
-                device_id: key.device_id(),
-                status: status.clone(),
-                settings: Mutex::new(settings),
-                image_pulls: follow_image_pulls(handle, &data_dir),
-                guide,
-                history: JobHistory::load(data_dir.join("jobs.json"), now_ms()),
-                logs: LogArchive::new(job_logs.clone(), data_dir.join("logs")),
-                log_downloads: Downloads::default(),
-                job_logs,
-                runner_versions: RunnerVersions::new(Url::parse(LATEST_RELEASE_URL)?),
-                workspaces: WorkspaceLeases::default(),
-                to_worker,
-                activity,
-                connect_now: connect_now.clone(),
-                updates,
-                updater,
-            });
-
-            tauri::async_runtime::spawn(connection::run(
-                connect_url,
-                key,
-                ConnectionSettings::default(),
-                status_tx,
-                events_tx,
-                outgoing,
-                connect_now,
-            ));
-            notifications::start(handle)?;
-            handle_worker_events(handle.clone(), events);
-            log_engine(handle.clone());
-            job_log::tidy_regularly(handle.clone());
-            let tray = Arc::new(tray::Tray::build(handle)?);
-            report_status(handle.clone(), status, tray.clone());
-            report_updates(handle.clone(), update_view, tray);
-            if !keep_window_closed {
-                show_dashboard(handle);
-            }
-
-            #[cfg(any(windows, target_os = "linux"))]
-            if let Err(error) = register_links(handle) {
-                app_log::error(format_args!(
-                    "could not register the backyard-ci:// scheme: {error}"
-                ));
-            }
-            let deep_links = handle.clone();
-            app.deep_link().on_open_url(move |event| {
-                complete_links(&deep_links, event.urls());
-            });
-            if let Some(urls) = app.deep_link().get_current()? {
-                complete_links(handle, urls);
-            }
-            Ok(())
-        })
-        .on_window_event(|window, event| match event {
-            // Closing the window keeps the app running in the tray, so jobs keep running.
-            WindowEvent::CloseRequested { api, .. } => {
-                api.prevent_close();
-                let _ = window.hide();
-                let _ = window.app_handle().emit("window-shown", false);
-            }
-            WindowEvent::Focused(_) => {
-                // Windows can get the focus before the state is there.
-                let state = window.app_handle().try_state::<AppState>();
-                if let Some(updater) = state.as_ref().and_then(|state| state.updater.as_ref()) {
-                    updater.note_window_use();
-                }
-            }
-            _ => {}
-        })
-        .invoke_handler(tauri::generate_handler![
-            dashboard,
-            start_link,
-            unlink,
-            refresh_links,
-            check_workflows,
-            propose_workflow,
-            edit_workflow_on_github,
-            preview_for_claude,
-            ask_claude,
-            cancel_claude,
-            edit_claude_proposal_on_github,
-            create_workflow_on_github,
-            pull_request_access,
-            start_pull_request_sign_in,
-            finish_pull_request_sign_in,
-            cancel_pull_request_sign_in,
-            enter_code_on_github,
-            open_access_page,
-            open_pull_request,
-            sign_out_of_pull_requests,
-            engine_status,
-            set_engine,
-            set_repository_image,
-            image_cache,
-            image_catalogue,
-            image_pulls,
-            download_image,
-            cancel_image_download,
-            prune_images,
-            cache_sizes,
-            clear_cache,
-            job_history::job_history,
-            job_log::job_logs,
-            job_log::job_log,
-            job_log::earlier_log_lines,
-            job_log::log_lines_from,
-            job_log::search_log,
-            job_log::first_log_error,
-            job_log::failure_summary,
-            job_log::github_run_jobs,
-            job_log::open_github_log,
-            job_log::copy_failure_summary,
-            job_log::copy_log_step,
-            job_log::export_log,
-            job_log::saved_logs,
-            job_log::set_log_days,
-            job_log::delete_saved_logs,
-            notifications::notification_settings,
-            notifications::set_notifications,
-            notifications::open_notification_settings,
-            notifications::take_job_to_open,
-            guide,
-            show_guide,
-            choose_guide_repository,
-            fetch_default_image,
-            engine_options,
-            start_engine,
-            open_install_page,
-            open_on_github,
-            update_state,
-            check_for_updates,
-            install_update,
-            keep_taking_runs,
-            set_automatic_updates,
-            open_releases_page,
-            problem_report::prepare_problem_report,
-            problem_report::save_problem_report,
-            problem_report::log_failure
-        ])
+        .setup(|app| set_up(app.handle()))
+        .on_window_event(on_window_event)
+        .invoke_handler(commands())
         .build(tauri::generate_context!())
         .expect("error while running backyard-ci")
-        .run(|app, event| {
-            // Quitting ends the app without cleaning up. Claude Code would go on by itself, and the
-            // logs of the running jobs would be lost.
-            if let RunEvent::Exit = event {
-                if let Some(state) = app.try_state::<AppState>() {
-                    state.claude.cancel();
-                    state.logs.keep_all();
-                }
-                app_log::info("Backyard ends");
-                app_log::flush();
+        .run(on_run_event);
+}
+
+/// Everything that the window can ask for.
+fn commands() -> impl Fn(Invoke) -> bool {
+    tauri::generate_handler![
+        dashboard,
+        start_link,
+        unlink,
+        refresh_links,
+        check_workflows,
+        propose_workflow,
+        edit_workflow_on_github,
+        preview_for_claude,
+        ask_claude,
+        cancel_claude,
+        edit_claude_proposal_on_github,
+        create_workflow_on_github,
+        pull_request_access,
+        start_pull_request_sign_in,
+        finish_pull_request_sign_in,
+        cancel_pull_request_sign_in,
+        enter_code_on_github,
+        open_access_page,
+        open_pull_request,
+        sign_out_of_pull_requests,
+        engine_status,
+        set_engine,
+        set_repository_image,
+        image_cache,
+        image_catalogue,
+        image_pulls,
+        download_image,
+        cancel_image_download,
+        prune_images,
+        cache_sizes,
+        clear_cache,
+        job_history::job_history,
+        job_log::job_logs,
+        job_log::job_log,
+        job_log::earlier_log_lines,
+        job_log::log_lines_from,
+        job_log::search_log,
+        job_log::first_log_error,
+        job_log::failure_summary,
+        job_log::github_run_jobs,
+        job_log::open_github_log,
+        job_log::copy_failure_summary,
+        job_log::copy_log_step,
+        job_log::export_log,
+        job_log::saved_logs,
+        job_log::set_log_days,
+        job_log::delete_saved_logs,
+        notifications::notification_settings,
+        notifications::set_notifications,
+        notifications::open_notification_settings,
+        notifications::take_job_to_open,
+        guide,
+        show_guide,
+        choose_guide_repository,
+        fetch_default_image,
+        engine_options,
+        start_engine,
+        open_install_page,
+        open_on_github,
+        update_state,
+        check_for_updates,
+        install_update,
+        keep_taking_runs,
+        set_automatic_updates,
+        open_releases_page,
+        problem_report::prepare_problem_report,
+        problem_report::save_problem_report,
+        problem_report::log_failure
+    ]
+}
+
+/// Brings up the parts of the app, connects to the worker and opens the window.
+fn set_up(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    let data_dir = app.path().app_data_dir()?;
+    // First, so that the log also has why the app couldn't start.
+    start_log(app, &data_dir);
+    let key = Arc::new(device_key::load_or_create(
+        &keychain::Keychain::device_key()?,
+    )?);
+    let worker_url = Url::parse(&setting("BACKYARD_CI_WORKER_URL", DEFAULT_WORKER_URL))?;
+    let worker = WorkerClient::new(worker_url);
+    let connect_url = worker.connect_url(&key.device_id());
+    let (status_tx, status) = watch::channel(ConnectionStatus::Offline);
+    let (events_tx, events) = mpsc::unbounded_channel();
+    let (to_worker, outgoing) = mpsc::unbounded_channel();
+
+    let (state, keep_window_closed) =
+        app_state(app, &data_dir, &key, worker, status.clone(), to_worker)?;
+    let connect_now = state.connect_now.clone();
+    let update_view = state.updates.watch();
+    app.manage(ProblemReports::default());
+    app.manage(state);
+
+    tauri::async_runtime::spawn(connection::run(
+        connect_url,
+        key,
+        ConnectionSettings::default(),
+        status_tx,
+        events_tx,
+        outgoing,
+        connect_now,
+    ));
+    notifications::start(app)?;
+    handle_worker_events(app.clone(), events);
+    log_engine(app.clone());
+    job_log::tidy_regularly(app.clone());
+    let tray = Arc::new(tray::Tray::build(app)?);
+    report_status(app.clone(), status, tray.clone());
+    report_updates(app.clone(), update_view, tray);
+    if !keep_window_closed {
+        show_dashboard(app);
+    }
+    follow_deep_links(app)
+}
+
+fn start_log(app: &AppHandle, data_dir: &Path) {
+    app_log::start(data_dir, &Platform::current().home);
+    app_log::info(format_args!(
+        "Backyard {} started on {}",
+        app.package_info().version,
+        system::name()
+    ));
+}
+
+/// Loads what the app keeps and starts looking for updates. Also returns whether the window stays
+/// closed, as it was before an update restarted the app.
+fn app_state(
+    app: &AppHandle,
+    data_dir: &Path,
+    key: &Arc<DeviceKey>,
+    worker: WorkerClient,
+    status: watch::Receiver<ConnectionStatus>,
+    to_worker: mpsc::UnboundedSender<Outgoing>,
+) -> Result<(AppState, bool), Box<dyn std::error::Error>> {
+    let app_slug = setting("BACKYARD_CI_APP_SLUG", DEFAULT_APP_SLUG);
+    let pull_requests = PullRequests::new(
+        &setting("BACKYARD_CI_PULL_REQUEST_CLIENT_ID", PULL_REQUEST_CLIENT_ID),
+        Endpoints::default(),
+        Arc::new(keychain::Keychain::pull_request_tokens()?),
+    );
+    let links = LinksFile::new(data_dir.join("links.json"));
+    let settings = SettingsFile::new(data_dir.join("settings.json"));
+    let guide = load_guide(data_dir, &links);
+    let setup = update_setup(app, data_dir, &settings, status.clone(), to_worker.clone());
+    let keep_window_closed = setup.last.keep_window_closed;
+    let activity = setup.activity.clone();
+    let (updates, updater) = start_updates(app, setup);
+    let job_logs = Arc::<JobLogs>::default();
+    let state = AppState {
+        linker: Linker::new(key.clone(), worker, InstallFlow::new(app_slug), links),
+        pull_requests,
+        pull_request_app_slug: setting("BACKYARD_CI_PULL_REQUEST_APP_SLUG", PULL_REQUEST_APP_SLUG),
+        claude: Claude::default(),
+        accepted_proposals: AcceptedProposals::default(),
+        device_id: key.device_id(),
+        status,
+        settings: Mutex::new(settings),
+        image_pulls: follow_image_pulls(app, data_dir),
+        guide,
+        history: JobHistory::load(data_dir.join("jobs.json"), now_ms()),
+        logs: LogArchive::new(job_logs.clone(), data_dir.join("logs")),
+        log_downloads: Downloads::default(),
+        job_logs,
+        runner_versions: RunnerVersions::new(Url::parse(LATEST_RELEASE_URL)?),
+        workspaces: WorkspaceLeases::default(),
+        to_worker,
+        activity,
+        connect_now: Arc::new(Notify::new()),
+        updates,
+        updater,
+    };
+    Ok((state, keep_window_closed))
+}
+
+fn load_guide(data_dir: &Path, links: &LinksFile) -> Guide {
+    // Links that can't be read were there once, so this isn't someone new.
+    let has_links = links.load().map_or(true, |links| !links.is_empty());
+    Guide::load(data_dir.join("guide.json"), has_links)
+}
+
+/// What the search for updates needs, with how the last update ended.
+fn update_setup(
+    app: &AppHandle,
+    data_dir: &Path,
+    settings: &SettingsFile,
+    status: watch::Receiver<ConnectionStatus>,
+    to_worker: mpsc::UnboundedSender<Outgoing>,
+) -> updates::Setup {
+    let current_version = &app.package_info().version;
+    let record = RecordFile::new(data_dir.join("update.json"));
+    updates::Setup {
+        current_version: current_version.to_string(),
+        // Without readable settings, nothing says that the user wants this.
+        automatic: settings.load().is_ok_and(|s| s.automatic_updates),
+        last: record.finish(current_version),
+        record,
+        activity: Activity::default(),
+        status,
+        to_worker,
+    }
+}
+
+/// Completes the links that the app is opened with, now and later.
+fn follow_deep_links(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(any(windows, target_os = "linux"))]
+    if let Err(error) = register_links(app) {
+        app_log::error(format_args!(
+            "could not register the backyard-ci:// scheme: {error}"
+        ));
+    }
+    let deep_links = app.clone();
+    app.deep_link().on_open_url(move |event| {
+        complete_links(&deep_links, event.urls());
+    });
+    if let Some(urls) = app.deep_link().get_current()? {
+        complete_links(app, urls);
+    }
+    Ok(())
+}
+
+fn on_window_event(window: &Window, event: &WindowEvent) {
+    match event {
+        // Closing the window keeps the app running in the tray, so jobs keep running.
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            let _ = window.hide();
+            let _ = window.app_handle().emit("window-shown", false);
+        }
+        WindowEvent::Focused(_) => {
+            // Windows can get the focus before the state is there.
+            let state = window.app_handle().try_state::<AppState>();
+            if let Some(updater) = state.as_ref().and_then(|state| state.updater.as_ref()) {
+                updater.note_window_use();
             }
-        });
+        }
+        _ => {}
+    }
+}
+
+fn on_run_event(app: &AppHandle, event: RunEvent) {
+    // Quitting ends the app without cleaning up. Claude Code would go on by itself, and the
+    // logs of the running jobs would be lost.
+    if let RunEvent::Exit = event {
+        if let Some(state) = app.try_state::<AppState>() {
+            state.claude.cancel();
+            state.logs.keep_all();
+        }
+        app_log::info("Backyard ends");
+        app_log::flush();
+    }
 }
 
 /// Makes the system open `backyard-ci://` links with this app.
@@ -1147,7 +1192,7 @@ fn complete_links(app: &AppHandle, urls: Vec<Url>) {
     }
 }
 
-pub(crate) fn show_dashboard(app: &AppHandle) {
+fn show_dashboard(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
