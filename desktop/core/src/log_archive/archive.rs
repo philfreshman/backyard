@@ -84,6 +84,11 @@ impl LogArchive {
         }
     }
 
+    /// The logs of the running jobs, which this archive shows and saves.
+    pub fn live(&self) -> &Arc<JobLogs> {
+        &self.live
+    }
+
     /// The jobs whose log can be shown.
     pub fn job_ids(&self) -> Vec<u64> {
         let saved = self.saved.files().unwrap_or_default();

@@ -18,7 +18,7 @@ use backyard_core::image_catalogue;
 use backyard_core::image_download::{ImageDownload, PullProgress};
 use backyard_core::image_pulls::{ImagePulls, PulledFor};
 use backyard_core::images::PulledImagesFile;
-use backyard_core::job_log::{Frame, JobLogs, WantedLines};
+use backyard_core::job_log::{Frame, WantedLines};
 use backyard_core::jobs::{Change, Engines, Jobs, Setup};
 use backyard_core::links::LinkedInstallation;
 use backyard_core::log_archive::LogArchive;
@@ -126,7 +126,6 @@ struct App {
     jobs: Arc<Jobs<FakeEngine>>,
     engine: FakeEngine,
     history: Arc<JobHistory>,
-    live_logs: Arc<JobLogs>,
     logs: Arc<LogArchive>,
     image_pulls: Arc<ImagePulls>,
     activity: Activity,
@@ -243,8 +242,7 @@ impl App {
         let engine = FakeEngine::new();
         let guide = Arc::new(Guide::load(path("guide.json"), true));
         let history = Arc::new(JobHistory::load(path("jobs.json"), NOW));
-        let live_logs = Arc::<JobLogs>::default();
-        let logs = Arc::new(LogArchive::new(live_logs.clone(), path("logs")));
+        let logs = Arc::new(LogArchive::new(Arc::default(), path("logs")));
         let own_images = PulledImagesFile::new(path("images.json"));
         let image_pulls = Arc::new(ImagePulls::new(own_images, |_| {}));
         let activity = Activity::default();
@@ -261,7 +259,6 @@ impl App {
             settings: Box::new(loads(&settings, &settings_hang)),
             guide: guide.clone(),
             history: history.clone(),
-            live_logs: live_logs.clone(),
             logs: logs.clone(),
             image_pulls: image_pulls.clone(),
             runner_versions,
@@ -279,7 +276,6 @@ impl App {
             jobs,
             engine,
             history,
-            live_logs,
             logs,
             image_pulls,
             activity,
@@ -612,7 +608,7 @@ async fn saving_the_log_holds_up_nobody() {
     app.settings_hang.store(false, Ordering::Relaxed);
     app.is_idle().await;
     assert_eq!(app.changes().last(), Some(&Change::Logs));
-    assert!(app.live_logs.job_ids().is_empty());
+    assert!(app.logs.live().job_ids().is_empty());
 }
 
 #[tokio::test]
@@ -795,9 +791,9 @@ async fn logs_stay_as_long_as_the_settings_say() {
     app.history
         .job_ended(602, JobOutcome::Succeeded, "", long_ago);
     let step = "[2026-12-04 09:47:37Z INFO StepsRunner] Processing step: DisplayName='Build'\n";
-    app.live_logs.begin(602);
-    app.live_logs.add(602, &Frame::Trace(step.into()));
-    app.live_logs.end(602);
+    app.logs.live().begin(602);
+    app.logs.live().add(602, &Frame::Trace(step.into()));
+    app.logs.live().end(602);
     app.logs.keep(602);
 
     app.change_settings(|settings| settings.keep_logs_days = 30);

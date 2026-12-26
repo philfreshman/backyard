@@ -19,7 +19,7 @@ use crate::guide::Guide;
 use crate::history::JobHistory;
 use crate::image_pulls::{ImagePulls, PulledFor};
 use crate::images;
-use crate::job_log::{Followed, JobLogs};
+use crate::job_log::Followed;
 use crate::log_archive::LogArchive;
 use crate::log_events;
 use crate::report_detail::ReportDetail;
@@ -52,8 +52,6 @@ pub struct Setup<E> {
     pub settings: Box<LoadSettings>,
     pub guide: Arc<Guide>,
     pub history: Arc<JobHistory>,
-    /// The logs of the running jobs, which `logs` saves.
-    pub live_logs: Arc<JobLogs>,
     pub logs: Arc<LogArchive>,
     pub image_pulls: Arc<ImagePulls>,
     pub runner_versions: RunnerVersions,
@@ -181,7 +179,7 @@ impl<E: Engines> Jobs<E> {
         let image = choose_image(settings, &job.repository, job.image.as_deref());
         log_events::job_starts(job.run_id, job.job_id, &image);
         let runner_version = self.app.runner_versions.latest().await;
-        let live_logs = self.app.live_logs.clone();
+        let live_logs = self.app.logs.live().clone();
         let (report, _) = executor::execute(
             job,
             &image,

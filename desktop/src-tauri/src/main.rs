@@ -28,7 +28,6 @@ use backyard_core::image_catalogue::{self, CatalogueView};
 use backyard_core::image_pulls::{self, ImagePulls, PulledFor, PullsView};
 use backyard_core::images::{self, ImageCache, Pruned, PulledImagesFile};
 use backyard_core::install::InstallFlow;
-use backyard_core::job_log::JobLogs;
 use backyard_core::jobs::{self, DockerEngines, EngineInUse, Engines, Jobs};
 use backyard_core::linking::Linker;
 use backyard_core::links::{LinkedInstallation, LinksFile};
@@ -845,15 +844,13 @@ fn app_state(
     let updates = Arc::new(updates);
     let image_pulls = Arc::new(follow_image_pulls(app, data_dir));
     let history = Arc::new(JobHistory::load(data_dir.join("jobs.json"), now_ms()));
-    let live_logs = Arc::<JobLogs>::default();
-    let logs = Arc::new(LogArchive::new(live_logs.clone(), data_dir.join("logs")));
+    let logs = Arc::new(LogArchive::new(Arc::default(), data_dir.join("logs")));
     let settings_of = app.clone();
     let jobs = jobs::Setup {
         engines: DockerEngines,
         settings: Box::new(move || load_settings(&settings_of.state::<AppState>())),
         guide: guide.clone(),
         history: history.clone(),
-        live_logs,
         logs: logs.clone(),
         image_pulls: image_pulls.clone(),
         runner_versions: RunnerVersions::new(Url::parse(LATEST_RELEASE_URL)?),
