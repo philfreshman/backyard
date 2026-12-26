@@ -3,7 +3,7 @@ import { detail, timestamp, withoutMissing } from "./optional-fields";
 /** `workflow_job` actions backyard-ci reacts to. */
 const HANDLED_ACTIONS = ["queued", "in_progress", "completed"] as const;
 
-export type WorkflowJobAction = (typeof HANDLED_ACTIONS)[number];
+type WorkflowJobAction = (typeof HANDLED_ACTIONS)[number];
 
 /** What a job is about, for the device to show. Passed on and never stored. */
 export interface JobDetails {

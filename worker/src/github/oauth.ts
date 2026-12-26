@@ -5,7 +5,7 @@ const PAGE_SIZE = 100;
 /** The installer couldn't be identified, or can't access the installation. */
 export class InstallerNotVerifiedError extends Error {}
 
-export interface OAuthCredentials {
+interface OAuthCredentials {
     clientId: string;
     clientSecret: string;
 }

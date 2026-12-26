@@ -2,7 +2,7 @@ import { decodeBase64Url, encodeBase64Url } from "./encoding";
 
 export const RS256 = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" } as const;
 
-export interface DecodedJwt {
+interface DecodedJwt {
     header: Record<string, unknown>;
     claims: Record<string, unknown>;
     signingInput: Uint8Array;

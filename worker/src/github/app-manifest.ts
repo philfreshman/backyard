@@ -3,7 +3,7 @@
  * plain name for the `backyard` account.
  * See https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest
  */
-export interface AppManifest {
+interface AppManifest {
     name: string;
     url: string;
     public: boolean;
@@ -15,8 +15,8 @@ export interface AppManifest {
     default_events: string[];
 }
 
-export const WEBHOOK_PATH = "/github/webhook";
-export const SETUP_PATH = "/github/setup";
+const WEBHOOK_PATH = "/github/webhook";
+const SETUP_PATH = "/github/setup";
 
 export function appManifest(workerUrl: string, name = "Backyard CI"): AppManifest {
     const base = new URL(workerUrl);

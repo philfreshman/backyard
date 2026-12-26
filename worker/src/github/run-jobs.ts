@@ -8,7 +8,7 @@ const MAX_STEPS = 1000;
 const COMPLETED = "completed";
 
 /** One job of a run, for the user to choose from. Passed on and never stored. */
-export interface RunJob {
+interface RunJob {
     jobId: number;
     name?: string;
     /** `queued`, `in_progress`, `completed` or one of GitHub's rarer words. */
@@ -27,7 +27,7 @@ export interface RunJobs {
 }
 
 /** GitHub's log has no marks for the steps, so the app needs their times to find them in it. */
-export interface JobStep {
+interface JobStep {
     name?: string;
     conclusion?: string;
     startedAt?: number;

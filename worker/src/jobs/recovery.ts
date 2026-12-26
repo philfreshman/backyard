@@ -34,7 +34,7 @@ const FIRST_RETRY_MS = 5_000;
 const MAX_RETRY_MS = 60_000;
 const MAX_ATTEMPTS = 20;
 /** Finished recoveries are remembered this long, so a run is re-run at most once. */
-export const RECOVERY_MEMORY_MS = 24 * 60 * 60_000;
+const RECOVERY_MEMORY_MS = 24 * 60 * 60_000;
 
 /**
  * Gets one run out of a backyard runner's queue: cancel it, then (for device trouble) re-run it
