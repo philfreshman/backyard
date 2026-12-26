@@ -20,7 +20,7 @@
         "test": "bun run --workspaces test",
         "test:mac-installers": "bun run --filter @backyard-ci/desktop test:mac-installers",
         "typecheck": "bun run --workspaces typecheck",
-        "lint": "bun lint && bun fmt --check && node .github/check-pinned-versions.mjs",
+        "lint": "bun lint && bun fmt --check && node .github/check-pinned-versions.mjs && node .github/check-doc-links.mjs",
         "format": "bun lint --fix && bun fmt"
     },
     "trustedDependencies": [
