@@ -393,14 +393,17 @@ fn what_got_lost_on_the_way_is_put_back() {
 fn sentences_are_short_and_have_nothing_hidden() {
     let before = workflow("several-systems.yml");
     let mut answer = answer(&proposal("several-systems.yml"), &["pick", "test"]);
-    answer.changes[1].why = format!("a\u{202e}b\n\n c\u{1b}[31m{}", "x".repeat(1000));
+    let hidden = format!("a\u{202e}b\n\n c\u{1b}[31m{}", "x".repeat(1000));
+    answer.changes[1].why = hidden.clone();
+    answer.unchanged = vec![left_alone("lint", &hidden)];
     answer.unsure = ["", "one", "two", "three", "four"].map(Into::into).to_vec();
 
-    let reviewed = review(&before, &["test"], answer).unwrap();
+    let reviewed = review(&before, &["test", "lint"], answer).unwrap();
 
-    let why = &reviewed.changes[1].why;
-    assert!(why.starts_with("ab c [31mxxx"), "{why}");
-    assert_eq!(why.chars().count(), 300);
+    for why in [&reviewed.changes[1].why, &reviewed.left_alone[0].why] {
+        assert!(why.starts_with("ab c [31mxxx"), "{why}");
+        assert_eq!(why.chars().count(), 300);
+    }
     assert_eq!(reviewed.unsure, ["one", "two", "three"]);
 }
 

@@ -761,8 +761,10 @@ fn survives_hostile_files() {
         aliases.push_str(&format!("a{n}: &a{n} [{previous}]\n"));
     }
 
-    for file in [nested_lists, nested_maps, aliases] {
+    for file in [nested_lists, nested_maps, aliases, repeated] {
         assert_eq!(
+    let big_list = format!("a: &a [{}]\n", "x, ".repeat(1_000));
+    let repeated = format!("{big_list}b: [{}]\n", "*a, ".repeat(200));
             problems(&check_workflow(&file)),
             vec![(ProblemCode::InvalidYaml, None)]
         );

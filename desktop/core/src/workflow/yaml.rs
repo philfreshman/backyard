@@ -263,6 +263,22 @@ impl Open {
     }
 }
 
+fn scalar(text: &str, style: ScalarStyle, is_marked: bool, place: Place) -> Node {
+    let is_plain = style == ScalarStyle::Plain;
+    let is_null = is_plain && matches!(text, "~" | "null" | "Null" | "NULL");
+    let text = if is_null { "" } else { text };
+    Node {
+        line: place.line,
+        value: Value::Text(text.into()),
+        source: Source {
+            range: place.range,
+            is_flow: false,
+            is_quoted: !is_plain,
+            is_marked,
+        },
+    }
+}
+
 #[derive(Default)]
 struct TreeBuilder {
     open: Vec<Open>,
@@ -285,21 +301,9 @@ impl TreeBuilder {
                 Ok(())
             }
             Event::Scalar(text, style, anchor, tag) => {
-                let is_null =
-                    style == ScalarStyle::Plain && matches!(&*text, "~" | "null" | "Null" | "NULL");
-                let text = if is_null { String::new() } else { text.into() };
-                let node = Node {
-                    line,
-                    value: Value::Text(text),
-                    source: Source {
-                        range: place.range,
-                        is_flow: false,
-                        is_quoted: style != ScalarStyle::Plain,
-                        is_marked: anchor != NO_ANCHOR || tag.is_some(),
-                    },
-                };
+                let is_marked = anchor != NO_ANCHOR || tag.is_some();
                 self.count(1, 1, line)?;
-                self.finish(node, anchor)
+                self.finish(scalar(&text, style, is_marked, place), anchor)
             }
             Event::SequenceStart(anchor, tag) => {
                 self.start(Value::List(vec![]), anchor, tag.is_some(), place)
@@ -307,39 +311,8 @@ impl TreeBuilder {
             Event::MappingStart(anchor, tag) => {
                 self.start(Value::Map(vec![]), anchor, tag.is_some(), place)
             }
-            Event::SequenceEnd | Event::MappingEnd => {
-                let mut done = self.open.pop().expect("the parser balances its events");
-                done.node.source.range.end = if done.node.source.is_flow {
-                    place.range.end
-                } else {
-                    // The parser ends these where the next thing starts.
-                    let last = done
-                        .node
-                        .children()
-                        .last()
-                        .map(|last| last.source.range.end);
-                    last.unwrap_or(place.range.end)
-                };
-                self.finish(done.node, done.anchor)
-            }
-            Event::Alias(anchor) => {
-                let node = self.anchors.get(&anchor).ok_or_else(|| YamlError {
-                    line,
-                    message: "an alias refers to itself".into(),
-                })?;
-                let (nodes, depth) = node.measure();
-                let node = Node {
-                    source: Source {
-                        range: place.range,
-                        is_flow: false,
-                        is_quoted: node.source.is_quoted,
-                        is_marked: true,
-                    },
-                    ..node.clone()
-                };
-                self.count(nodes, depth, line)?;
-                self.add(node)
-            }
+            Event::SequenceEnd | Event::MappingEnd => self.end(place),
+            Event::Alias(anchor) => self.repeat(anchor, place),
             _ => Ok(()),
         }
     }
@@ -368,6 +341,43 @@ impl TreeBuilder {
             known_keys: HashSet::new(),
         });
         Ok(())
+    }
+
+    /// Closes the list or map that was opened last.
+    fn end(&mut self, place: Place) -> Result<(), YamlError> {
+        let mut done = self.open.pop().expect("the parser balances its events");
+        done.node.source.range.end = if done.node.source.is_flow {
+            place.range.end
+        } else {
+            // The parser ends these where the next thing starts.
+            let last = done
+                .node
+                .children()
+                .last()
+                .map(|last| last.source.range.end);
+            last.unwrap_or(place.range.end)
+        };
+        self.finish(done.node, done.anchor)
+    }
+
+    /// Adds a copy of the node that an alias stands for.
+    fn repeat(&mut self, anchor: usize, place: Place) -> Result<(), YamlError> {
+        let node = self.anchors.get(&anchor).ok_or_else(|| YamlError {
+            line: place.line,
+            message: "an alias refers to itself".into(),
+        })?;
+        let (nodes, depth) = node.measure();
+        let node = Node {
+            source: Source {
+                range: place.range,
+                is_flow: false,
+                is_quoted: node.source.is_quoted,
+                is_marked: true,
+            },
+            ..node.clone()
+        };
+        self.count(nodes, depth, place.line)?;
+        self.add(node)
     }
 
     fn count(&mut self, nodes: usize, depth: usize, line: usize) -> Result<(), YamlError> {
