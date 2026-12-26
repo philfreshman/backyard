@@ -7,7 +7,7 @@ window asks it for data, shows the answer, and passes on what the user clicks.
 
 | Part        | What it has                                                                               | May import                                            |
 | ----------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| `main.ts`   | The start: gives the real calls to the window                                             | `api`, `app`                                          |
+| `main.ts`   | The start: gives the real calls to the window, and loads the styles                       | `api`, `app`, `styles`                                |
 | `app/`      | The frame with the sidebar, switching pages, and the connections between the pages        | `api` (types), `shared`, `features`                   |
 | `features/` | One folder per topic: `dashboard`, `guide`, `runs`, `settings`, `updates`, `workflows`    | `api` (types), `shared`, and the features named below |
 | `shared/`   | Helpers that more than one feature needs, and that know none of them                      | `api` (types)                                         |

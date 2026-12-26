@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 /** What each part of the window may import, besides its own files. docs/window.md explains it. */
 const ALLOWED: Record<string, string[]> = {
-    main: ["api", "app"],
+    main: ["api", "app", "styles"],
     app: [
         "api",
         "shared",
@@ -11,6 +11,7 @@ const ALLOWED: Record<string, string[]> = {
         "features/runs",
         "features/settings",
         "features/updates",
+        "features/workflows",
     ],
     "features/dashboard": ["api", "shared", "features/updates", "features/workflows"],
     "features/guide": ["api", "shared", "features/workflows"],
@@ -32,12 +33,15 @@ const SOURCES = import.meta.glob<string>("../src/**/*.ts", {
     eager: true,
 });
 
-const IMPORT = /^(?:import|export)\s+(type\s)?(?:[^;"]*?\sfrom\s+)?"([^"]+)"/gm;
+const IMPORT = /^(?:import|export)\s+(?<type>type\s)?(?:[^;"]*?\sfrom\s+)?"(?<target>[^"]+)"/gm;
+/** `import("…")` in the middle of the code. */
+const LATE_IMPORT = /\bimport\(\s*"(?<target>[^"]+)"/g;
 
 function violations(path: string, source: string): string[] {
     const part = partOf(path);
-    return [...source.matchAll(IMPORT)].flatMap(([, type, target]) => {
-        const problem = problemWith(part, path, target!, type !== undefined);
+    const imports = [...source.matchAll(IMPORT), ...source.matchAll(LATE_IMPORT)];
+    return imports.flatMap(({ groups }) => {
+        const problem = problemWith(part, path, groups!.target!, groups!.type !== undefined);
         return problem ? [`${path}: ${problem}`] : [];
     });
 }
@@ -46,7 +50,6 @@ function problemWith(part: string, path: string, target: string, isType: boolean
     if (!target.startsWith(".")) {
         return MAY_USE_TAURI.includes(part) ? null : `${part} uses the package ${target}`;
     }
-    if (target.endsWith(".css")) return null;
     const imported = partOf(resolve(path, target));
     if (imported === part) return null;
     if (!ALLOWED[part]?.includes(imported)) return `${part} uses ${imported}`;
@@ -90,6 +93,8 @@ describe("the parts of the window", () => {
         ["api/engine.ts", `export { element } from "../shared/dom";`],
         ["features/runs/job-log.ts", `import {\n    tauriApi,\n} from "../../api";`],
         ["features/runs/job-log.ts", `import { invoke } from "@tauri-apps/api/core";`],
+        ["features/runs/job-log.ts", `    const { tauriApi } = await import("../../api");`],
+        ["features/runs/job-log.ts", `import "../../styles/job-log.css";`],
     ])("may not break the rules, as %s would with %s", (path, source) => {
         expect(violations(path, source)).toHaveLength(1);
     });
