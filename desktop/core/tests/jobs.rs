@@ -777,6 +777,19 @@ async fn a_job_does_not_wait_for_the_download_of_its_run() {
 }
 
 #[tokio::test]
+async fn the_download_that_a_job_waits_for_is_not_the_users() {
+    let app = App::start(506).await;
+    app.engine.next_download_hangs();
+
+    app.job_arrives(Some("python:3"));
+    until("the download", || !app.engine.downloads().is_empty()).await;
+
+    // The user can only cancel their own downloads.
+    let running = app.image_pulls.view().running;
+    assert_eq!(running[0].pulled_for, PulledFor::Job);
+}
+
+#[tokio::test]
 async fn an_image_that_a_job_downloaded_is_the_apps_own() {
     let app = App::start(503).await;
 
