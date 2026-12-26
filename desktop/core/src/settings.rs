@@ -362,4 +362,25 @@ mod tests {
         ));
         assert_eq!(std::fs::read(&path).unwrap(), b"{");
     }
+
+    #[test]
+    fn a_change_that_cannot_be_written_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = SettingsFile::new(dir.path().join("settings.json"));
+        let saved = file
+            .change(|settings| Ok(settings.set_log_days(7)?))
+            .unwrap();
+        // In the way of the file that is written first and then renamed.
+        std::fs::create_dir(dir.path().join("settings.json.tmp")).unwrap();
+
+        let error = file
+            .change(|settings| Ok(settings.set_log_days(30)?))
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            SettingsError::File(JsonFileError::Io { .. })
+        ));
+        assert_eq!(file.load().unwrap(), saved);
+    }
 }
