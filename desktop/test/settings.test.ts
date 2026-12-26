@@ -11,9 +11,9 @@ import type {
 import {
     cacheSizeLabel,
     clearedLabel,
-    formatBytes,
     mountEngineSettings,
 } from "../src/features/settings/engine-settings";
+import { formatBytes } from "../src/shared/format-bytes";
 import { FakeImages } from "./support/images";
 
 const engines: EngineStatus["engines"] = [

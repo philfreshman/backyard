@@ -1,13 +1,4 @@
-import type { Step } from "../features/guide/guide-steps";
 import { element } from "./dom";
-
-export const STEP_TITLES: Record<Step, string> = {
-    engine: "Container engine",
-    github: "GitHub",
-    repository: "Repository",
-    workflow: "Workflow file",
-    firstRun: "First run",
-};
 
 export const paragraph = (text: string, className = "") => element("p", className, text);
 

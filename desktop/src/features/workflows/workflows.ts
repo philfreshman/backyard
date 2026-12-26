@@ -8,7 +8,6 @@ import type {
     WorkflowProblem,
 } from "../../api";
 import { element } from "../../shared/dom";
-import type { CannotAsk } from "../runs/cannot-ask";
 import { type StarterApi, starterView } from "./starter-workflow";
 import { type SetupApi, setupView } from "./workflow-setup";
 import {
@@ -25,6 +24,13 @@ const MAX_CHECKS_AT_ONCE = 3;
 const MAX_AUTOMATIC_CHECKS = 25;
 
 type WorkflowApi = SetupApi & StarterApi & Pick<DesktopApi, "checkWorkflows">;
+
+/** A workflow whose pick job lacks the permission to ask Backyard. */
+export interface CannotAsk {
+    repository: string;
+    file: string;
+    job: string;
+}
 
 /** Checks the workflows of linked repositories and keeps one panel with the result for each. */
 export class WorkflowChecks {

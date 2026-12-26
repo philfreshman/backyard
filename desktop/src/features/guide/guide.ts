@@ -15,7 +15,7 @@ import type {
     RepositoryCheck,
     RepositoryPage,
 } from "../../api";
-import { actionButton, paragraph, STEP_TITLES } from "../../shared/controls";
+import { actionButton, paragraph } from "../../shared/controls";
 import { element } from "../../shared/dom";
 import { Poller } from "../../shared/polling";
 import { type EngineStart, engineStep } from "./guide-engine";
@@ -28,6 +28,7 @@ import {
     type GuideFacts,
     isStepDone,
     type Step,
+    STEP_TITLES,
     STEPS,
 } from "./guide-steps";
 import { workflowStep } from "./guide-workflow";

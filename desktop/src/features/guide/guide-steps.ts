@@ -3,6 +3,14 @@ import type { EngineStatus, GuideSnapshot, LinkedInstallation, RepositoryCheck }
 export const STEPS = ["engine", "github", "repository", "workflow", "firstRun"] as const;
 export type Step = (typeof STEPS)[number];
 
+export const STEP_TITLES: Record<Step, string> = {
+    engine: "Container engine",
+    github: "GitHub",
+    repository: "Repository",
+    workflow: "Workflow file",
+    firstRun: "First run",
+};
+
 /** What the app found out. Every step is ticked off from these, never by the user. */
 export interface GuideFacts {
     /** Null until it has been asked. */

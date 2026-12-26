@@ -1,7 +1,8 @@
 import type { GithubLogApi, GuideApi, JobHistory, JobHistoryApi, JobLogApi } from "../../api";
 import { actionButton, paragraph } from "../../shared/controls";
 import { element } from "../../shared/dom";
-import { type CannotAsk, CannotAskNotice } from "./cannot-ask";
+import type { CannotAsk } from "../workflows/workflows";
+import { CannotAskNotice } from "./cannot-ask";
 import { GithubRunPage } from "./github-run";
 import { type HistoryRow, historyRows, jobKey } from "./job-history-rows";
 import { countText, type JobResult, type ResultGroup, startText } from "./job-history-texts";
