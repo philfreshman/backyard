@@ -127,10 +127,6 @@ impl SettingsFile {
         saved_or_default(&self.path.lock().unwrap())
     }
 
-    pub fn save(&self, settings: &Settings) -> Result<(), JsonFileError> {
-        json_file::write(&self.path.lock().unwrap(), settings)
-    }
-
     /// Changes the saved settings and returns them as they are now. If `change` refuses, nothing
     /// is written. It can't use this file itself, which is locked until the change is saved.
     pub fn change(
@@ -180,7 +176,11 @@ mod tests {
             keep_logs_days: 30,
         };
 
-        file.save(&settings).unwrap();
+        file.change(|saved| {
+            *saved = settings.clone();
+            Ok(())
+        })
+        .unwrap();
 
         assert_eq!(file.load().unwrap(), settings);
     }
@@ -225,11 +225,13 @@ mod tests {
         assert!(file.load().unwrap().automatic_updates);
 
         let file = saved_by_an_older_version(&dir);
-        let mut settings = file.load().unwrap();
-        assert!(settings.automatic_updates);
+        assert!(file.load().unwrap().automatic_updates);
 
-        settings.automatic_updates = false;
-        file.save(&settings).unwrap();
+        file.change(|settings| {
+            settings.automatic_updates = false;
+            Ok(())
+        })
+        .unwrap();
         assert!(!file.load().unwrap().automatic_updates);
     }
 
@@ -237,12 +239,15 @@ mod tests {
     fn a_repository_tells_about_failures_unless_the_user_says_otherwise() {
         let dir = tempfile::tempdir().unwrap();
         let file = saved_by_an_older_version(&dir);
-        let mut settings = file.load().unwrap();
+        let settings = file.load().unwrap();
         assert_eq!(settings.notify_when("octo/repo"), NotifyWhen::Failures);
 
-        settings.set_notifications("octo/repo", NotifyWhen::Always);
-        settings.set_notifications("octo/quiet", NotifyWhen::Never);
-        file.save(&settings).unwrap();
+        file.change(|settings| {
+            settings.set_notifications("octo/repo", NotifyWhen::Always);
+            settings.set_notifications("octo/quiet", NotifyWhen::Never);
+            Ok(())
+        })
+        .unwrap();
 
         let settings = file.load().unwrap();
         assert_eq!(settings.notify_when("octo/repo"), NotifyWhen::Always);
@@ -254,14 +259,17 @@ mod tests {
     fn logs_stay_two_weeks_unless_the_user_says_otherwise() {
         let dir = tempfile::tempdir().unwrap();
         let file = saved_by_an_older_version(&dir);
-        let mut settings = file.load().unwrap();
-        assert_eq!(settings.keep_logs_days, 14);
+        assert_eq!(file.load().unwrap().keep_logs_days, 14);
 
-        settings.set_log_days(7).unwrap();
+        file.change(|settings| Ok(settings.set_log_days(7)?))
+            .unwrap();
         for days in [0, 5, 91] {
-            assert_eq!(settings.set_log_days(days), Err(InvalidLogDays(days)));
+            let refused = file.change(|settings| Ok(settings.set_log_days(days)?));
+            assert_eq!(
+                refused.unwrap_err().to_string(),
+                format!("logs can't be kept for {days} days")
+            );
         }
-        file.save(&settings).unwrap();
 
         assert_eq!(file.load().unwrap().keep_logs_days, 7);
     }
