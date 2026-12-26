@@ -415,10 +415,6 @@ impl App {
     fn changes(&self) -> Vec<Change> {
         self.seen().iter().map(|seen| seen.change).collect()
     }
-
-    fn state_in_history(&self) -> JobState {
-        self.history.job(self.job_id).unwrap().state
-    }
 }
 
 async fn until(what: &str, is_so: impl Fn() -> bool) {
@@ -659,21 +655,17 @@ async fn the_log_of_a_running_job_can_be_shown() {
 #[tokio::test]
 async fn a_job_without_readable_settings_does_not_start() {
     let mut app = App::start(301).await;
-    app.settings_are_unreadable(&format!("{HOME}/settings.json is corrupt"));
+    let problem = format!("{HOME}/settings.json is corrupt");
+    app.settings_are_unreadable(&problem);
 
     app.job_arrives(None);
 
     let reason = "~/settings.json is corrupt".to_string();
     assert_eq!(app.next_report().await, (JobOutcome::NotStarted, reason));
-    assert!(matches!(
-        app.state_in_history(),
-        JobState::NotStarted { .. }
-    ));
-    let guide = app.seen().last().unwrap().guide.clone();
-    assert!(
-        matches!(guide, Some(RunState::HandedBack { .. })),
-        "{guide:?}"
-    );
+    let last = app.seen().pop().unwrap();
+    let detail = Some(problem.clone());
+    assert_eq!(last.guide, Some(RunState::HandedBack { detail }));
+    assert_eq!(last.history, Some(JobState::NotStarted { detail: problem }));
     assert!(app.engine.job_containers().is_empty());
 }
 
