@@ -10,7 +10,7 @@ window asks it for data, shows the answer, and passes on what the user clicks.
 | `main.ts`   | The start: gives the real calls to the window, and loads the styles                       | `api`, `app`, `styles`                                |
 | `app/`      | The frame with the sidebar, switching pages, and the connections between the pages        | `api` (types), `shared`, `features`                   |
 | `features/` | One folder per topic: `dashboard`, `guide`, `runs`, `settings`, `updates`, `workflows`    | `api` (types), `shared`, and the features named below |
-| `shared/`   | Helpers that more than one feature needs, and that know none of them                      | `api` (types)                                         |
+| `shared/`   | Helpers that know no feature                                                              | `api` (types)                                         |
 | `api/`      | Every call to the Rust side and every event from it, one file per topic, with their types | Nothing else of the window                            |
 | `styles/`   | The styles, one file per topic; `index.css` puts them in order                            |                                                       |
 
@@ -39,5 +39,5 @@ needs another one for a good reason, change the list in the test and this page.
 - **A call to the Rust side:** its topic's file in `api/`, and into the interface there.
 - **A page:** a folder in `features/`, a place in [`frame.ts`](../desktop/src/app/frame.ts), a name in
   [`navigation.ts`](../desktop/src/app/navigation.ts), and its creation in `app.ts`.
-- **A helper:** next to its only user. It moves to `shared/` when a second feature needs it.
+- **A helper:** `shared/` if it knows no feature, such as `format-bytes.ts`. Otherwise next to its users.
 - **Styles:** the file of the topic, or `controls.css` when several pages use them.
