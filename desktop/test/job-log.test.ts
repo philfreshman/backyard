@@ -329,6 +329,113 @@ describe("the lines", () => {
     });
 });
 
+describe("an error that comes late", () => {
+    const FAILURE = "The saved log of this job can't be read.";
+    let failLate: () => void;
+    let late: Promise<never>;
+
+    beforeEach(async () => {
+        late = new Promise<never>((_, reject) => {
+            failLate = () => reject(FAILURE);
+        });
+        logs.jobIds = [JOB, 7];
+        logs.state = "ended";
+        history.history.jobs = [pastJob(JOB), pastJob(7)];
+        history.report(history.history.jobs);
+        await vi.advanceTimersByTimeAsync(0);
+        logs.start("Long", numbers(0, 9000));
+        logs.start("Short", ["short"]);
+        logs.current = 0;
+        await openLogAt(0);
+    });
+
+    const openLogAt = async (row: number) => {
+        const offers = [...root.querySelectorAll<HTMLElement>("tbody button")].filter(
+            (b) => text(b) === "Log" && isVisible(b),
+        );
+        offers[row]?.click();
+        await vi.advanceTimersByTimeAsync(0);
+    };
+    const search = async (wanted: string) => {
+        const field = root.querySelector<HTMLInputElement>('input[type="search"]')!;
+        field.value = wanted;
+        field.dispatchEvent(new Event("input"));
+        await vi.advanceTimersByTimeAsync(1000);
+    };
+    const shownError = () =>
+        [...root.querySelectorAll('.job-log [role="alert"]')].filter(isVisible).map(text);
+
+    const requests: [string, () => Promise<void>][] = [
+        [
+            "earlier lines",
+            async () => {
+                logs.api.earlierLogLines.mockImplementationOnce(() => late);
+                await click("Show earlier lines");
+            },
+        ],
+        [
+            "later lines",
+            async () => {
+                await search("line 4321");
+                logs.api.logLinesFrom.mockImplementationOnce(() => late);
+                await click("Show later lines");
+            },
+        ],
+        [
+            "the first error",
+            async () => {
+                logs.api.firstLogError.mockImplementationOnce(() => late);
+                await click("First error");
+            },
+        ],
+        [
+            "the lines around a hit",
+            async () => {
+                logs.api.logLinesFrom.mockImplementationOnce(() => late);
+                await search("line 4321");
+            },
+        ],
+    ];
+
+    it.each(requests)("about %s is shown while the log is open", async (_, ask) => {
+        await ask();
+
+        failLate();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(shownError()).toEqual([FAILURE]);
+    });
+
+    it.each(requests)("about %s isn't shown with the log of another job", async (_, ask) => {
+        await ask();
+        await click("All runs");
+        logs.steps = [];
+        logs.start("Of the second", ["second"]);
+        await openLogAt(1);
+        expect(lines()).toEqual(["second"]);
+
+        failLate();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(shownError()).toEqual([]);
+    });
+
+    it("about earlier or later lines isn't shown with another step", async () => {
+        await search("line 4321");
+        logs.api.earlierLogLines.mockImplementationOnce(() => late);
+        logs.api.logLinesFrom.mockImplementationOnce(() => late);
+        await click("Show earlier lines");
+        await click("Show later lines");
+        await chooseStep(1);
+        expect(lines()).toEqual(["short"]);
+
+        failLate();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(shownError()).toEqual([]);
+    });
+});
+
 describe("following", () => {
     it("stays at the newest line and goes on with the next step", async () => {
         const build = logs.start("Build", numbers(0, 50));

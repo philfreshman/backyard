@@ -180,11 +180,13 @@ export class LogSearch {
         });
     }
 
+    /** Does something with the log and says if it fails, unless another log is open by then. */
     private async attempt(action: () => Promise<void>): Promise<void> {
+        const { jobId } = this;
         try {
             await action();
         } catch (failure) {
-            this.page.showError(failure);
+            if (jobId === this.jobId) this.page.showError(failure);
         }
     }
 
