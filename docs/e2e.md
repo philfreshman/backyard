@@ -302,6 +302,18 @@ Needs the bundled app (`bun run build:desktop`) and a linked repository. No auto
    - [ ] The tray icon is gone after quitting, and `backyard.log` in the data folder ends with "Backyard ends".
    - [ ] The command starts Backyard, and the window opens.
 
+## Q. Settings that stay
+
+Needs a linked repository. No automated test covers the way from the window to `settings.json` in the data folder.
+
+1. Change one thing after the other: the engine, how long saved logs stay, when `backyard-test` sends notifications,
+   **Install updates automatically** if it can be changed, and the default image of `backyard-test` on the dashboard,
+   to `node:22`. Quit Backyard and start it again.
+   - [ ] All of them are as you left them.
+2. Enter `node 22` as the default image.
+   - [ ] The dashboard says `"node 22" is not an image reference`. After a restart the image is still `node:22`.
+3. Clear the default image, and set the others back to what they were.
+
 ## Clean up
 
 - Unlink the installation in the app, or remove `backyard-test` from the App's installation.
