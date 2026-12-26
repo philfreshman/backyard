@@ -27,6 +27,11 @@ impl Machine {
         Self { history, ..self }
     }
 
+    fn restart_with(self, saved: &SavedHistory) -> Self {
+        json_file::write(&self.file(), saved).unwrap();
+        self.restart(NOW)
+    }
+
     fn job_arrives(&self, job_id: u64, now: u64) {
         let event = WorkerEvent::Job(assignment(job_id));
         assert_eq!(self.history.on_event(&event, now), None);
@@ -572,6 +577,16 @@ fn confirms_a_reason_only_once_it_is_saved() {
         .is_some());
 }
 
+/// The runs on GitHub once `newest` joined a full list, where it is the first one.
+fn runs_after(machine: &Machine, newest: RunRefusal) -> Vec<GithubRun> {
+    let run_id = newest.run_id;
+    machine.went_to_github(newest, NOW);
+    let runs = machine.github_runs();
+    assert_eq!(runs.len(), MAX_GITHUB_RUNS);
+    assert_eq!(runs.first().unwrap().run_id, run_id);
+    runs
+}
+
 #[test]
 fn forgets_runs_on_github_after_a_while_and_keeps_a_limited_number() {
     let machine = Machine::new();
@@ -585,14 +600,10 @@ fn forgets_runs_on_github_after_a_while_and_keeps_a_limited_number() {
         jobs: machine.jobs(),
         github_runs: (100..100 + MAX_GITHUB_RUNS as u64).map(numbered).collect(),
     };
-    json_file::write(&machine.file(), &saved).unwrap();
+    let machine = machine.restart_with(&saved);
 
-    let machine = machine.restart(NOW);
-    machine.went_to_github(refusal(7000, "actor_not_owner"), NOW);
+    let runs = runs_after(&machine, refusal(7000, "actor_not_owner"));
 
-    let runs = machine.github_runs();
-    assert_eq!(runs.len(), MAX_GITHUB_RUNS);
-    assert_eq!(runs.first().unwrap().run_id, 7000);
     assert_eq!(runs.last().unwrap().run_id, 101);
     // Other people's runs push out no job.
     assert_eq!(machine.jobs().len(), 1);
@@ -619,14 +630,10 @@ fn other_peoples_runs_never_push_out_one_of_the_owner() {
         github_runs: std::iter::once(own.clone()).chain(others).collect(),
         ..SavedHistory::default()
     };
-    json_file::write(&machine.file(), &saved).unwrap();
+    let machine = machine.restart_with(&saved);
 
-    let machine = machine.restart(NOW);
-    machine.went_to_github(at(7000, "triggering_actor_not_owner", NOW), NOW);
+    let runs = runs_after(&machine, at(7000, "triggering_actor_not_owner", NOW));
 
-    let runs = machine.github_runs();
-    assert_eq!(runs.len(), MAX_GITHUB_RUNS);
-    assert_eq!(runs.first().unwrap().run_id, 7000);
     assert_eq!(runs.last(), Some(&own));
     assert!(!runs.iter().any(|run| run.run_id == 100));
 }

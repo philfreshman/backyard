@@ -356,6 +356,11 @@ mod on_macos {
         Installed::of(app.join("Contents/MacOS/backyard-ci")).unwrap()
     }
 
+    async fn downloads(updater: &PluginUpdater<MockRuntime>) {
+        updater.check().await.unwrap().unwrap();
+        updater.download().await.unwrap();
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn replaces_the_app_with_the_new_version() {
         let installed = installed();
@@ -365,8 +370,7 @@ mod on_macos {
         let app = release.app();
         let updater = updater_for(&app, installed_at(&installed.app));
 
-        updater.check().await.unwrap().unwrap();
-        updater.download().await.unwrap();
+        downloads(&updater).await;
         assert_eq!(version_of(&installed.app), CURRENT);
         updater.install().await.unwrap();
 
@@ -396,8 +400,7 @@ mod on_macos {
         let app = release.app();
         let updater = updater_for(&app, installed_at(&installed.app));
 
-        updater.check().await.unwrap().unwrap();
-        updater.download().await.unwrap();
+        downloads(&updater).await;
         assert!(updater.install().await.is_err());
 
         assert_eq!(version_of(&installed.app), CURRENT);

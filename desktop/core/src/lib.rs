@@ -53,6 +53,8 @@ pub mod runs;
 mod secret_pieces;
 pub mod settings;
 pub mod system;
+#[cfg(test)]
+mod test_linker;
 pub mod tray_icon;
 pub mod updates;
 pub mod worker_client;

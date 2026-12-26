@@ -881,25 +881,31 @@ mod tests {
             }
         }
 
-        #[tokio::test]
-        async fn auto_skips_an_engine_that_left_its_socket_behind() {
-            let dir = tempfile::tempdir().unwrap();
-            let stopped = path_text(&dir.path().join("orbstack.sock"));
-            let running = path_text(&dir.path().join("docker.sock"));
+        /// OrbStack, which left its socket behind, and Docker Desktop, which answers.
+        fn stopped_and_running(folder: &Path) -> [DetectedEngine; 2] {
+            let stopped = path_text(&folder.join("orbstack.sock"));
+            let running = path_text(&folder.join("docker.sock"));
             fake_engine(
                 Path::new(&running),
                 r#"{"Version":"27.3.1","ApiVersion":"1.47"}"#,
             );
-            let engines = vec![
+            [
                 detected(EngineKind::OrbStack, &stopped),
                 detected(EngineKind::DockerDesktop, &running),
-            ];
+            ]
+        }
+
+        #[tokio::test]
+        async fn auto_skips_an_engine_that_left_its_socket_behind() {
+            let dir = tempfile::tempdir().unwrap();
+            let engines = stopped_and_running(dir.path());
+            let [stopped, running] = engines.clone().map(|engine| engine.socket.unwrap());
 
             assert_eq!(
                 resolve_answering(&EngineChoice::Auto, &engines).await,
                 Ok(running.clone())
             );
-            let status = status(EngineChoice::Auto, engines.clone()).await;
+            let status = status(EngineChoice::Auto, engines.to_vec()).await;
             assert_eq!(status.socket, Some(running));
             // A choice the user made is never replaced.
             let chosen = EngineChoice::Engine {
@@ -939,18 +945,10 @@ mod tests {
         #[tokio::test]
         async fn tests_with_a_real_engine_find_it_like_the_app() {
             let dir = tempfile::tempdir().unwrap();
-            let stopped = path_text(&dir.path().join("orbstack.sock"));
-            let running = path_text(&dir.path().join("docker.sock"));
-            fake_engine(
-                Path::new(&running),
-                r#"{"Version":"27.3.1","ApiVersion":"1.47"}"#,
-            );
-            let engines = vec![
-                detected(EngineKind::OrbStack, &stopped),
-                detected(EngineKind::DockerDesktop, &running),
-            ];
+            let engines = stopped_and_running(dir.path());
+            let running = engines[1].socket.clone().unwrap();
 
-            assert_eq!(real_engine::find(None, engines).await, Ok(running));
+            assert_eq!(real_engine::find(None, engines.to_vec()).await, Ok(running));
         }
 
         #[tokio::test]

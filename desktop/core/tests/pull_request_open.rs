@@ -83,6 +83,23 @@ async fn repository_on(github: &Github) {
     github.answers("GET", PULLS, 200, json!([])).await;
 }
 
+/// Like `repository_on`, with a pull request that is open already.
+async fn has_pull_request_7() -> Github {
+    let github = Github::start().await;
+    github
+        .now_answers("GET", PULLS, 200, json!([{ "number": 7 }]))
+        .await;
+    repository_on(&github).await;
+    github
+}
+
+async fn answers_deletions(github: &Github, status: u16) {
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(status))
+        .mount(&github.server)
+        .await;
+}
+
 /// The folders of the head commit, down to ci.yml.
 async fn has_file_with_mode(github: &Github, mode: &str) {
     for (tree, name, mode, sha) in [
@@ -105,6 +122,17 @@ async fn open(github: &Github) -> PullRequestAnswer {
         .open(&choice(), &shown().version, NOW)
         .await
         .unwrap()
+}
+
+fn opened(number: u64, is_new: bool) -> PullRequestAnswer {
+    PullRequestAnswer::Opened { number, is_new }
+}
+
+/// The name of the first branch is taken by something else.
+async fn opens_on_a_second_branch(github: &Github) {
+    assert_eq!(open(github).await, opened(12, true));
+    let branch = new_branch(github).await;
+    assert!(branch.ends_with("-2"), "{branch}");
 }
 
 async fn refusal(github: &Github) -> PullRequestRefusal {
@@ -171,13 +199,7 @@ async fn opens_a_pull_request_with_exactly_the_change_that_was_shown() {
 
     let answer = open(&github).await;
 
-    assert_eq!(
-        answer,
-        PullRequestAnswer::Opened {
-            number: 12,
-            is_new: true
-        }
-    );
+    assert_eq!(answer, opened(12, true));
     assert_eq!(
         body_sent_to(&github, TREES).await,
         json!({
@@ -268,23 +290,13 @@ async fn changes_nothing_when_the_file_is_no_longer_the_one_shown() {
 
 #[tokio::test]
 async fn shows_the_pull_request_that_is_already_open_on_a_second_click() {
-    let github = Github::start().await;
-    github
-        .now_answers("GET", PULLS, 200, json!([{ "number": 7 }]))
-        .await;
-    repository_on(&github).await;
+    let github = has_pull_request_7().await;
     has_branch(&github, 9, "new-tree", "an-older-commit").await;
     pull_request_changes(&github, &["ci.yml"], &shown_text()).await;
 
     let answer = open(&github).await;
 
-    assert_eq!(
-        answer,
-        PullRequestAnswer::Opened {
-            number: 7,
-            is_new: false
-        }
-    );
+    assert_eq!(answer, opened(7, false));
     let changes = github.changes().await.join(" ");
     assert!(
         !changes.contains(REFS) && !changes.contains(PULLS),
@@ -316,25 +328,11 @@ async fn does_not_pass_off_a_pull_request_that_was_changed_for_the_one_shown() {
         (vec!["ci.yml"], evil),
         (vec!["ci.yml", "other.yml"], shown_text()),
     ] {
-        let github = Github::start().await;
-        github
-            .now_answers("GET", PULLS, 200, json!([{ "number": 7 }]))
-            .await;
-        repository_on(&github).await;
+        let github = has_pull_request_7().await;
         has_branch(&github, 1, "other-tree", "head-commit").await;
         pull_request_changes(&github, &files, &text).await;
 
-        let answer = open(&github).await;
-
-        assert_eq!(
-            answer,
-            PullRequestAnswer::Opened {
-                number: 12,
-                is_new: true
-            }
-        );
-        let branch = new_branch(&github).await;
-        assert!(branch.ends_with("-2"), "{branch}");
+        opens_on_a_second_branch(&github).await;
     }
 }
 
@@ -346,13 +344,7 @@ async fn goes_on_with_a_branch_that_an_earlier_try_left() {
 
     let answer = open(&github).await;
 
-    assert_eq!(
-        answer,
-        PullRequestAnswer::Opened {
-            number: 12,
-            is_new: true
-        }
-    );
+    assert_eq!(answer, opened(12, true));
     assert!(github.sent_to(REFS).await.is_empty());
 }
 
@@ -363,17 +355,7 @@ async fn leaves_a_branch_alone_that_has_something_else() {
         repository_on(&github).await;
         has_branch(&github, 1, tree, parent).await;
 
-        let answer = open(&github).await;
-
-        assert_eq!(
-            answer,
-            PullRequestAnswer::Opened {
-                number: 12,
-                is_new: true
-            }
-        );
-        let branch = new_branch(&github).await;
-        assert!(branch.ends_with("-2"), "{branch}");
+        opens_on_a_second_branch(&github).await;
     }
 }
 
@@ -387,10 +369,7 @@ async fn removes_its_branch_when_the_pull_request_is_refused() {
     repository_on(&github).await;
     no_branch_yet(&github).await;
     new_branch_exists(&github).await;
-    Mock::given(method("DELETE"))
-        .respond_with(ResponseTemplate::new(204))
-        .mount(&github.server)
-        .await;
+    answers_deletions(&github, 204).await;
 
     let refusal = refusal(&github).await;
 
@@ -412,10 +391,7 @@ async fn names_the_branch_that_it_could_not_remove() {
     repository_on(&github).await;
     no_branch_yet(&github).await;
     new_branch_exists(&github).await;
-    Mock::given(method("DELETE"))
-        .respond_with(ResponseTemplate::new(500))
-        .mount(&github.server)
-        .await;
+    answers_deletions(&github, 500).await;
 
     let refusal = refusal(&github).await;
 
@@ -429,10 +405,7 @@ async fn never_removes_a_branch_that_someone_else_made_at_the_same_moment() {
     repository_on(&github).await;
     no_branch_yet(&github).await;
     has_branch(&github, 9, "new-tree", "head-commit").await;
-    Mock::given(method("DELETE"))
-        .respond_with(ResponseTemplate::new(204))
-        .mount(&github.server)
-        .await;
+    answers_deletions(&github, 204).await;
 
     let refusal = refusal(&github).await;
 
@@ -453,13 +426,7 @@ async fn finds_the_pull_request_when_only_the_answer_was_lost() {
 
     let answer = open(&github).await;
 
-    assert_eq!(
-        answer,
-        PullRequestAnswer::Opened {
-            number: 12,
-            is_new: true
-        }
-    );
+    assert_eq!(answer, opened(12, true));
 }
 
 #[tokio::test]

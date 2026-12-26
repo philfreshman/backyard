@@ -592,6 +592,8 @@ mod tests {
         folder: Arc<tempfile::TempDir>,
     }
 
+    type Download = tokio::task::JoinHandle<Result<Option<Ensured>, ImageError>>;
+
     impl App {
         fn start() -> Self {
             Self::start_in(Arc::new(tempfile::tempdir().unwrap()), Arc::default())
@@ -608,6 +610,14 @@ mod tests {
                 changes,
                 folder,
             }
+        }
+
+        /// The user downloads Python, which goes on until something ends it.
+        async fn downloading() -> (Self, Download) {
+            let app = Self::start();
+            app.downloads_end_with(Outcome::Waits);
+            let download = app.begins(PYTHON, PulledFor::User).await;
+            (app, download)
         }
 
         fn restart(self) -> Self {
@@ -636,11 +646,7 @@ mod tests {
         }
 
         /// Starts a download and comes back once it is running.
-        async fn begins(
-            &self,
-            reference: &'static str,
-            pulled_for: PulledFor,
-        ) -> tokio::task::JoinHandle<Result<Option<Ensured>, ImageError>> {
+        async fn begins(&self, reference: &'static str, pulled_for: PulledFor) -> Download {
             let before = self.engine.pulls.load(Ordering::SeqCst);
             let (pulls, engine) = (self.pulls.clone(), self.engine.clone());
             let task = tokio::spawn(async move {
@@ -668,6 +674,24 @@ mod tests {
         fn failures(&self) -> Vec<String> {
             let failures = self.pulls.view().failures;
             failures.into_iter().map(|failed| failed.error).collect()
+        }
+
+        /// The image isn't the app's own, so a prune leaves it alone.
+        async fn knows_as_foreign(&self, reference: &str) {
+            assert_eq!(self.presence(reference).await, Presence::Foreign);
+            assert_eq!(self.prune().await, [reference]);
+        }
+
+        /// Like `knows_as_foreign`, but nobody looked at the image before the prune.
+        async fn finds_out_when_pruning(&self, reference: &str) {
+            assert_eq!(self.prune().await, [reference]);
+            assert_eq!(self.presence(reference).await, Presence::Foreign);
+        }
+
+        async fn can_download(&self, reference: &'static str) {
+            self.downloads_end_with(Outcome::Complete);
+            self.images(PulledFor::User).download(reference).await;
+            assert_eq!(self.presence(reference).await, Presence::Own);
         }
 
         async fn presence(&self, reference: &str) -> Presence {
@@ -886,16 +910,12 @@ mod tests {
         assert_eq!(app.presence(PYTHON).await, Presence::Missing);
         assert_eq!(app.prune().await, ["my-own:dev"]);
 
-        app.downloads_end_with(Outcome::Complete);
-        app.images(PulledFor::User).download(PYTHON).await;
-        assert_eq!(app.presence(PYTHON).await, Presence::Own);
+        app.can_download(PYTHON).await;
     }
 
     #[tokio::test]
     async fn a_download_that_ends_as_the_user_cancels_it_is_complete() {
-        let app = App::start();
-        app.downloads_end_with(Outcome::Waits);
-        let download = app.begins(PYTHON, PulledFor::User).await;
+        let (app, download) = App::downloading().await;
 
         app.pulls.cancel(app.running()[0].0);
         app.engine.may_end.notify_one();
@@ -923,23 +943,18 @@ mod tests {
 
     #[tokio::test]
     async fn an_image_that_the_user_got_meanwhile_stays_theirs_after_cancelling() {
-        let app = App::start();
-        app.downloads_end_with(Outcome::Waits);
-        let download = app.begins(PYTHON, PulledFor::User).await;
+        let (app, download) = App::downloading().await;
         app.gets_by_hand(PYTHON, OF_REGISTRY);
 
         app.pulls.cancel(app.running()[0].0);
         download.await.unwrap().unwrap();
 
-        assert_eq!(app.presence(PYTHON).await, Presence::Foreign);
-        assert_eq!(app.prune().await, [PYTHON]);
+        app.knows_as_foreign(PYTHON).await;
     }
 
     #[tokio::test]
     async fn a_job_gets_its_image_although_the_user_cancels_the_same_one() {
-        let app = App::start();
-        app.downloads_end_with(Outcome::Waits);
-        let download = app.begins(PYTHON, PulledFor::User).await;
+        let (app, download) = App::downloading().await;
         let job = app.begins(PYTHON, PulledFor::Job).await;
         let running = app.running();
         assert_eq!(running.len(), 2);
@@ -1019,15 +1034,12 @@ mod tests {
         // The user gets it in another way.
         let app = app.has_images(&[PYTHON]);
 
-        assert_eq!(app.presence(PYTHON).await, Presence::Foreign);
-        assert_eq!(app.prune().await, [PYTHON]);
+        app.knows_as_foreign(PYTHON).await;
     }
 
     #[tokio::test]
     async fn closing_the_app_ends_a_download_and_claims_nothing() {
-        let app = App::start();
-        app.downloads_end_with(Outcome::Waits);
-        let download = app.begins(PYTHON, PulledFor::User).await;
+        let (app, download) = App::downloading().await;
         download.abort();
         assert!(download.await.unwrap_err().is_cancelled());
 
@@ -1035,9 +1047,7 @@ mod tests {
 
         assert_eq!(app.engine.dropped.load(Ordering::SeqCst), 1);
         assert_eq!(app.presence(PYTHON).await, Presence::Missing);
-        app.downloads_end_with(Outcome::Complete);
-        app.images(PulledFor::User).download(PYTHON).await;
-        assert_eq!(app.presence(PYTHON).await, Presence::Own);
+        app.can_download(PYTHON).await;
     }
 
     #[tokio::test]
@@ -1050,8 +1060,7 @@ mod tests {
         assert_eq!(app.presence(PYTHON).await, Presence::Missing);
         let app = app.has_images(&[PYTHON]);
 
-        assert_eq!(app.presence(PYTHON).await, Presence::Foreign);
-        assert_eq!(app.prune().await, [PYTHON]);
+        app.knows_as_foreign(PYTHON).await;
     }
 
     #[tokio::test]
@@ -1062,8 +1071,7 @@ mod tests {
         // Nobody looks at Settings in between.
         app.gets_by_hand(PYTHON, OF_USER);
 
-        assert_eq!(app.prune().await, [PYTHON]);
-        assert_eq!(app.presence(PYTHON).await, Presence::Foreign);
+        app.finds_out_when_pruning(PYTHON).await;
     }
 
     #[tokio::test]
@@ -1132,8 +1140,7 @@ mod tests {
 
         // Nothing told the app before that it is another image now.
         app.gets_by_hand(PYTHON, OF_USER);
-        assert_eq!(app.prune().await, [PYTHON]);
-        assert_eq!(app.presence(PYTHON).await, Presence::Foreign);
+        app.finds_out_when_pruning(PYTHON).await;
     }
 
     #[tokio::test]
@@ -1200,15 +1207,12 @@ mod tests {
         images.download(PYTHON).await;
 
         assert!(images.own_images().await.unwrap().is_empty());
-        assert_eq!(app.presence(PYTHON).await, Presence::Foreign);
-        assert_eq!(app.prune().await, [PYTHON]);
+        app.knows_as_foreign(PYTHON).await;
     }
 
     #[tokio::test]
     async fn shows_how_far_a_download_is() {
-        let app = App::start();
-        app.downloads_end_with(Outcome::Waits);
-        let download = app.begins(PYTHON, PulledFor::User).await;
+        let (app, download) = App::downloading().await;
 
         // Not all layers are known yet, so the size in the catalogue is the better total.
         assert_eq!(

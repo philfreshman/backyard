@@ -352,34 +352,16 @@ fn installation_with(links: &[LinkedInstallation], repository: &str) -> Option<u
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_linker::Fixture;
     use crate::workflow::{Language, RefusalCode, SetupState};
     use serde_json::json;
-    use url::Url;
     use wiremock::matchers::{body_partial_json, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     const NOW: u64 = 1_800_000_000_000;
 
-    struct Fixture {
-        server: MockServer,
-        linker: Linker,
-        _dir: tempfile::TempDir,
-    }
-
     async fn fixture() -> Fixture {
-        let server = MockServer::start().await;
-        let dir = tempfile::tempdir().unwrap();
-        let linker = Linker::new(
-            Arc::new(DeviceKey::from_secret([7; 32])),
-            WorkerClient::new(Url::parse(&server.uri()).unwrap()),
-            InstallFlow::new("backyard-ci"),
-            LinksFile::new(dir.path().join("links.json")),
-        );
-        Fixture {
-            server,
-            linker,
-            _dir: dir,
-        }
+        Fixture::linked_to([]).await
     }
 
     async fn reply(
@@ -433,6 +415,18 @@ mod tests {
             .await;
     }
 
+    /// Starts a link and comes back from GitHub.
+    async fn completes_a_link(linker: &Linker) -> Vec<LinkedInstallation> {
+        let url = linker.start(NOW);
+        linker.complete(&deep_link_for(&url), NOW).await.unwrap()
+    }
+
+    async fn has_a_link(f: &Fixture) {
+        confirm_succeeds(&f.server).await;
+        reply(&f.server, "/links/repositories", 555, repositories(&[])).await;
+        completes_a_link(&f.linker).await;
+    }
+
     #[tokio::test]
     async fn completes_a_link_it_started_and_remembers_its_repositories() {
         let f = fixture().await;
@@ -444,9 +438,8 @@ mod tests {
             repositories(&["octo/one"]),
         )
         .await;
-        let url = f.linker.start(NOW);
 
-        let links = f.linker.complete(&deep_link_for(&url), NOW).await.unwrap();
+        let links = completes_a_link(&f.linker).await;
 
         assert_eq!(links, vec![link(555, &["octo/one"])]);
         assert_eq!(f.linker.links().unwrap(), links);
@@ -463,9 +456,8 @@ mod tests {
             ResponseTemplate::new(500),
         )
         .await;
-        let url = f.linker.start(NOW);
 
-        let links = f.linker.complete(&deep_link_for(&url), NOW).await.unwrap();
+        let links = completes_a_link(&f.linker).await;
 
         assert_eq!(links, vec![link(555, &[])]);
     }
@@ -497,12 +489,7 @@ mod tests {
     #[tokio::test]
     async fn unlinks_on_the_worker_and_locally() {
         let f = fixture().await;
-        confirm_succeeds(&f.server).await;
-        reply(&f.server, "/links/repositories", 555, repositories(&[])).await;
-        f.linker
-            .complete(&deep_link_for(&f.linker.start(NOW)), NOW)
-            .await
-            .unwrap();
+        has_a_link(&f).await;
         reply(&f.server, "/links/unlink", 555, ResponseTemplate::new(204)).await;
 
         assert_eq!(f.linker.unlink(555, NOW).await.unwrap(), vec![]);
@@ -511,7 +498,7 @@ mod tests {
     #[tokio::test]
     async fn forgets_a_link_that_moved_to_another_device() {
         let f = fixture().await;
-        let file = LinksFile::new(f._dir.path().join("links.json"));
+        let file = f.links_file();
         file.upsert(link(555, &[])).unwrap();
         reply(&f.server, "/links/unlink", 555, ResponseTemplate::new(403)).await;
 
@@ -521,12 +508,7 @@ mod tests {
     #[tokio::test]
     async fn keeps_the_link_when_the_worker_cannot_be_reached() {
         let f = fixture().await;
-        confirm_succeeds(&f.server).await;
-        reply(&f.server, "/links/repositories", 555, repositories(&[])).await;
-        f.linker
-            .complete(&deep_link_for(&f.linker.start(NOW)), NOW)
-            .await
-            .unwrap();
+        has_a_link(&f).await;
         reply(&f.server, "/links/unlink", 555, ResponseTemplate::new(502)).await;
 
         assert!(f.linker.unlink(555, NOW).await.is_err());
@@ -536,7 +518,7 @@ mod tests {
     #[tokio::test]
     async fn refresh_updates_repositories_and_drops_gone_or_moved_links() {
         let f = fixture().await;
-        let file = LinksFile::new(f._dir.path().join("links.json"));
+        let file = f.links_file();
         for id in [1, 2, 3] {
             file.upsert(link(id, &[])).unwrap();
         }
@@ -570,7 +552,7 @@ mod tests {
     #[tokio::test]
     async fn refresh_keeps_links_when_the_worker_answers_with_an_error() {
         let f = fixture().await;
-        let file = LinksFile::new(f._dir.path().join("links.json"));
+        let file = f.links_file();
         file.upsert(link(1, &["octo/a"])).unwrap();
         reply(
             &f.server,
@@ -677,10 +659,18 @@ mod tests {
         }
     }
 
+    /// The user has the change of `WORKFLOW` on the screen.
+    async fn has_seen_a_proposal(f: &Fixture) -> (WorkflowChoice, SetupAnswer) {
+        has_workflow(&f.server, WORKFLOW).await;
+        let choice = ticked(&["test"]);
+        let shown = f.linker.propose_workflow(&choice, NOW).await.unwrap();
+        (choice, shown)
+    }
+
     #[tokio::test]
     async fn only_lets_linked_repositories_be_changed() {
         let f = fixture().await;
-        let file = LinksFile::new(f._dir.path().join("links.json"));
+        let file = f.links_file();
         file.upsert(link(555, &["octo/one"])).unwrap();
         let other = |installation_id, repository: &str| WorkflowChoice {
             installation_id,
@@ -724,9 +714,7 @@ mod tests {
     #[tokio::test]
     async fn hands_out_the_new_file_while_the_old_one_is_unchanged() {
         let f = fixture().await;
-        has_workflow(&f.server, WORKFLOW).await;
-        let choice = ticked(&["test"]);
-        let shown = f.linker.propose_workflow(&choice, NOW).await.unwrap();
+        let (choice, shown) = has_seen_a_proposal(&f).await;
 
         let edit = f.linker.prepare_edit(&choice, &shown.version, NOW).await;
 
@@ -746,9 +734,7 @@ mod tests {
     #[tokio::test]
     async fn shows_a_new_proposal_when_the_file_changed_on_github() {
         let f = fixture().await;
-        has_workflow(&f.server, WORKFLOW).await;
-        let choice = ticked(&["test"]);
-        let shown = f.linker.propose_workflow(&choice, NOW).await.unwrap();
+        let (choice, shown) = has_seen_a_proposal(&f).await;
         has_workflow(&f.server, &WORKFLOW.replace("make", "make all")).await;
 
         let edit = f.linker.prepare_edit(&choice, &shown.version, NOW).await;
