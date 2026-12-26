@@ -299,6 +299,7 @@ export class JobLogPage {
             this.oldest = lines.oldest;
             this.view.showEarlier(lines);
         } catch (failure) {
+            if (jobId !== this.jobId || step !== this.shownStep) return;
             this.error.show(failure);
         }
         this.draw();
@@ -316,6 +317,7 @@ export class JobLogPage {
             else this.view.showPart(part);
             this.oldest = part.oldest;
         } catch (failure) {
+            if (jobId !== this.jobId || step !== this.shownStep) return;
             this.error.show(failure);
         }
         this.draw();

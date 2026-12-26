@@ -94,10 +94,14 @@ pub fn set_notifications(
     repository: String,
     when: NotifyWhen,
 ) -> Result<(), String> {
-    let file = state.settings.lock().unwrap();
-    let mut settings = file.load().map_err(|e| e.to_string())?;
-    settings.set_notifications(&repository, when);
-    file.save(&settings).map_err(|e| e.to_string())
+    state
+        .settings
+        .change(|settings| {
+            settings.set_notifications(&repository, when);
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// Opens the page of the system's settings where the user can allow notifications.

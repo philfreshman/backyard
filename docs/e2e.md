@@ -302,6 +302,25 @@ Needs the bundled app (`bun run build:desktop`) and a linked repository. No auto
    - [ ] The tray icon is gone after quitting, and `backyard.log` in the data folder ends with "Backyard ends".
    - [ ] The command starts Backyard, and the window opens.
 
+## Q. Settings that stay
+
+Needs a linked repository. No automated test covers the way from the window to `settings.json` in the data folder. The
+installed Backyard uses the same folder, so note your own settings before you change them.
+
+1. If **Install updates automatically** is there, switch it to the other choice, and choose **Check now** once that is
+   offered. The checkbox is only there in a build in which [updates are on](releasing-app.md#turn-on-automatic-updates-once).
+   Without it, skip this step.
+   - [ ] The checkbox stays as you set it.
+2. Change the engine, when `backyard-test` sends notifications, and on the dashboard the default image of
+   `backyard-test`, to `node:22`. Let saved logs stay for **more** days than before. With fewer, Backyard deletes the
+   older logs right away, also those of the installed app. If it is 90 days already, leave it.
+3. Quit Backyard and start it again.
+   - [ ] Everything that you changed is as you left it, also the checkbox of step 1.
+4. Enter `node 22` as the default image.
+   - [ ] The dashboard says `"node 22" is not an image reference`. After a restart the image is still `node:22`.
+5. Set everything back to what you noted. For the saved logs, choose exactly the number of days from before: that
+   deletes only logs that would have been too old without this test as well.
+
 ## R. The window follows a job
 
 Needs a linked repository and a workflow with one job that runs for a minute. No automated test covers that the window

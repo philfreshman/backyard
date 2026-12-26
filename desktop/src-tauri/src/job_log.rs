@@ -184,12 +184,10 @@ pub fn saved_logs(state: State<'_, AppState>) -> Result<SavedLogsView, String> {
 /// Sets for how many days logs stay, and deletes those that are older right away.
 #[tauri::command(async)]
 pub fn set_log_days(app: AppHandle, state: State<'_, AppState>, days: u32) -> Result<(), String> {
-    {
-        let file = state.settings.lock().unwrap();
-        let mut settings = file.load().map_err(|e| e.to_string())?;
-        settings.set_log_days(days).map_err(|e| e.to_string())?;
-        file.save(&settings).map_err(|e| e.to_string())?;
-    }
+    state
+        .settings
+        .change(|settings| Ok(settings.set_log_days(days)?))
+        .map_err(|e| e.to_string())?;
     tidy(&app);
     Ok(())
 }
