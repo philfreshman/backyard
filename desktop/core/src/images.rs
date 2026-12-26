@@ -346,6 +346,7 @@ impl PulledImagesFile {
 }
 
 /// Images on a Docker-compatible engine.
+#[derive(Clone)]
 pub struct DockerImages {
     docker: Docker,
 }

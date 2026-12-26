@@ -1,0 +1,849 @@
+//! The life of a job on this machine, from the worker's message to the report, on an engine without
+//! containers. The app's log is one for the whole process, so each test has a job of its own.
+
+#[path = "support/fake_engine.rs"]
+mod fake_engine;
+#[path = "support/test_log.rs"]
+mod test_log;
+
+use backyard_core::activity::{Activity, Running};
+use backyard_core::app_log;
+use backyard_core::connection::{
+    ConnectionStatus, DeviceMessage, JobOutcome, Outgoing, WorkerEvent,
+};
+use backyard_core::engine::EngineChoice;
+use backyard_core::guide::Guide;
+use backyard_core::history::{JobHistory, JobState};
+use backyard_core::image_catalogue;
+use backyard_core::image_download::{ImageDownload, PullProgress};
+use backyard_core::image_pulls::{ImagePulls, PulledFor};
+use backyard_core::images::PulledImagesFile;
+use backyard_core::job_log::{Frame, WantedLines};
+use backyard_core::jobs::{Change, Engines, Jobs, Setup};
+use backyard_core::links::LinkedInstallation;
+use backyard_core::log_archive::LogArchive;
+use backyard_core::runner_version::RunnerVersions;
+use backyard_core::runs::RunState;
+use backyard_core::settings::Settings;
+use backyard_core::updates::{
+    self, DownloadError, LastUpdate, Offer, Place, RecordFile, Updater, Updates, WindowUse,
+};
+use fake_engine::{FakeEngine, PROCESSOR};
+use serde_json::json;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Wake, Waker};
+use std::time::Duration;
+use tempfile::TempDir;
+use test_log::start_log;
+use tokio::sync::{mpsc, watch};
+use url::Url;
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const NOW: u64 = 1_798_000_000_000;
+const DAY: u64 = 24 * 60 * 60 * 1000;
+/// What the ID of a run has over the ID of its job, so nobody can mistake one for the other.
+const RUN_IDS_FROM: u64 = 10_000;
+/// Not where home folders usually are: those are hidden in any case.
+const HOME: &str = "/srv/mira";
+const REPOSITORY: &str = "octo/repo";
+const LATEST_RUNNER: &str = "https://github.com/actions/runner/releases/tag/v2.330.0";
+/// Long enough for a slow machine, and no test that passes waits for it.
+const PATIENCE: Duration = Duration::from_secs(8);
+const LOOK_AGAIN_AFTER: Duration = Duration::from_millis(5);
+
+/// Never has an update, so only what it hears of wakes the service.
+struct NoUpdates;
+
+impl Updater for NoUpdates {
+    async fn check(&self) -> Result<Option<Offer>, String> {
+        Ok(None)
+    }
+    async fn download(&self) -> Result<(), DownloadError> {
+        Ok(())
+    }
+    async fn install(&self) -> Result<(), String> {
+        Ok(())
+    }
+    fn place(&self) -> Place {
+        Place::ReadOnly
+    }
+    fn window(&self) -> WindowUse {
+        WindowUse {
+            open: false,
+            unused_for: Duration::ZERO,
+        }
+    }
+    fn restart(&self) {}
+}
+
+/// Notes what counts as work in the very moment in which news first arrives somewhere. Whoever
+/// waits for the news in a task looks too late to notice a wrong order.
+struct FirstNews {
+    activity: Activity,
+    running: Mutex<Option<Running>>,
+}
+
+impl Wake for FirstNews {
+    fn wake(self: Arc<Self>) {
+        let running = *self.activity.watch().borrow();
+        self.running.lock().unwrap().get_or_insert(running);
+    }
+}
+
+impl FirstNews {
+    /// `poll` has to ask for the news once, with the context it gets.
+    fn of(activity: &Activity, poll: impl FnOnce(&mut Context<'_>) -> bool) -> Arc<Self> {
+        let news = Arc::new(Self {
+            activity: activity.clone(),
+            running: Mutex::default(),
+        });
+        let waker = Waker::from(news.clone());
+        assert!(poll(&mut Context::from_waker(&waker)), "there is news");
+        news
+    }
+
+    async fn running(&self) -> Running {
+        until("news", || self.running.lock().unwrap().is_some()).await;
+        self.running.lock().unwrap().unwrap()
+    }
+}
+
+/// What everybody knows when a change is announced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Seen {
+    change: Change,
+    guide: Option<RunState>,
+    history: Option<JobState>,
+    app_log_has_end: bool,
+    running: Running,
+}
+
+type LoadedSettings = Result<Settings, String>;
+type SharedSettings = Arc<Mutex<LoadedSettings>>;
+
+struct App {
+    jobs: Arc<Jobs<FakeEngine>>,
+    engine: FakeEngine,
+    history: Arc<JobHistory>,
+    logs: Arc<LogArchive>,
+    image_pulls: Arc<ImagePulls>,
+    activity: Activity,
+    settings: SharedSettings,
+    /// Whoever asks for the settings waits.
+    settings_hang: Arc<AtomicBool>,
+    /// Each change of the job that the app was started for.
+    seen: Arc<Mutex<Vec<Seen>>>,
+    from_worker: mpsc::UnboundedSender<WorkerEvent>,
+    to_worker: mpsc::UnboundedReceiver<Outgoing>,
+    updates: Pin<Box<dyn Future<Output = ()>>>,
+    _status: watch::Sender<ConnectionStatus>,
+    _github: MockServer,
+    run_id: u64,
+    job_id: u64,
+    dir: TempDir,
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        // The runtime waits for whoever still asks.
+        self.settings_hang.store(false, Ordering::Relaxed);
+    }
+}
+
+fn settings() -> Settings {
+    Settings {
+        engine: FakeEngine::choice(),
+        ..Settings::default()
+    }
+}
+
+fn links() -> [LinkedInstallation; 1] {
+    [LinkedInstallation {
+        installation_id: 5,
+        repositories: vec![REPOSITORY.into()],
+    }]
+}
+
+/// GitHub's address of the latest runner, which leads to `latest`.
+async fn github(latest: &str) -> (MockServer, RunnerVersions) {
+    let server = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(302).insert_header("location", latest))
+        .mount(&server)
+        .await;
+    let versions = RunnerVersions::new(Url::parse(&server.uri()).unwrap());
+    (server, versions)
+}
+
+fn updates_without_news(
+    record: RecordFile,
+    activity: &Activity,
+    status: watch::Receiver<ConnectionStatus>,
+    to_worker: &mpsc::UnboundedSender<Outgoing>,
+) -> (Updates, updates::Service<NoUpdates>) {
+    let setup = updates::Setup {
+        current_version: "0.1.0".into(),
+        automatic: true,
+        last: LastUpdate::default(),
+        record,
+        activity: activity.clone(),
+        status,
+        to_worker: to_worker.clone(),
+    };
+    updates::Service::new(Arc::new(NoUpdates), setup)
+}
+
+/// Gives the settings to whoever asks, but not while `hang` is set.
+fn loads(settings: &SharedSettings, hang: &Arc<AtomicBool>) -> impl Fn() -> LoadedSettings {
+    let (settings, hang) = (settings.clone(), hang.clone());
+    move || {
+        while hang.load(Ordering::Relaxed) {
+            std::thread::sleep(LOOK_AGAIN_AFTER);
+        }
+        settings.lock().unwrap().clone()
+    }
+}
+
+/// Notes at each change what is known of the job by then.
+fn looks_at(
+    (run_id, job_id): (u64, u64),
+    guide: Arc<Guide>,
+    history: Arc<JobHistory>,
+    activity: &Activity,
+    seen: &Arc<Mutex<Vec<Seen>>>,
+) -> impl Fn(Change) {
+    let (activity, seen) = (activity.clone(), seen.clone());
+    let end = format!("job {job_id} of run {run_id}: succeeded");
+    move |change| {
+        let now = Seen {
+            change,
+            guide: guide.snapshot(&links()).run.map(|run| run.state),
+            history: history.job(job_id).map(|job| job.state),
+            app_log_has_end: app_log::read().contains(&end),
+            running: *activity.watch().borrow(),
+        };
+        seen.lock().unwrap().push(now);
+    }
+}
+
+impl App {
+    async fn start(job_id: u64) -> Self {
+        Self::start_with(job_id, github(LATEST_RUNNER).await).await
+    }
+
+    /// The app without its window, for a job with this ID.
+    async fn start_with(
+        job_id: u64,
+        (github, runner_versions): (MockServer, RunnerVersions),
+    ) -> Self {
+        start_log();
+        let run_id = RUN_IDS_FROM + job_id;
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        let engine = FakeEngine::new();
+        let guide = Arc::new(Guide::load(path("guide.json"), true));
+        let history = Arc::new(JobHistory::load(path("jobs.json"), NOW));
+        let logs = Arc::new(LogArchive::new(Arc::default(), path("logs")));
+        let own_images = PulledImagesFile::new(path("images.json"));
+        let image_pulls = Arc::new(ImagePulls::new(own_images, |_| {}));
+        let activity = Activity::default();
+        let (to_worker, outgoing) = mpsc::unbounded_channel();
+        let (status, status_receiver) = watch::channel(ConnectionStatus::Online);
+        let record = RecordFile::new(path("update.json"));
+        let (updates, service) =
+            updates_without_news(record, &activity, status_receiver, &to_worker);
+        let settings = Arc::new(Mutex::new(Ok(settings())));
+        let settings_hang = Arc::<AtomicBool>::default();
+        let seen = Arc::<Mutex<Vec<Seen>>>::default();
+        let setup = Setup {
+            engines: engine.clone(),
+            settings: Box::new(loads(&settings, &settings_hang)),
+            guide: guide.clone(),
+            history: history.clone(),
+            logs: logs.clone(),
+            image_pulls: image_pulls.clone(),
+            runner_versions,
+            activity: activity.clone(),
+            updates: Arc::new(updates),
+            to_worker,
+            home: HOME.into(),
+            now: || NOW,
+        };
+        let look = looks_at((run_id, job_id), guide, history.clone(), &activity, &seen);
+        let jobs = Arc::new(Jobs::new(setup, look));
+        let (from_worker, events) = mpsc::unbounded_channel();
+        tokio::spawn(jobs.clone().follow(events));
+        Self {
+            jobs,
+            engine,
+            history,
+            logs,
+            image_pulls,
+            activity,
+            settings,
+            settings_hang,
+            seen,
+            from_worker,
+            to_worker: outgoing,
+            updates: Box::pin(service.run()),
+            _status: status,
+            _github: github,
+            run_id,
+            job_id,
+            dir,
+        }
+    }
+
+    fn change_settings(&self, change: impl FnOnce(&mut Settings)) {
+        change(self.settings.lock().unwrap().as_mut().unwrap());
+    }
+
+    fn settings_are_unreadable(&self, problem: &str) {
+        *self.settings.lock().unwrap() = Err(problem.into());
+    }
+
+    fn worker_says(&self, event: WorkerEvent) {
+        self.from_worker.send(event).unwrap();
+    }
+
+    fn run_is_approved(&self, image: Option<&str>) {
+        let approval = json!({ "runId": self.run_id, "repository": REPOSITORY, "image": image });
+        let approval = serde_json::from_value(approval).unwrap();
+        self.worker_says(WorkerEvent::Prepare(approval));
+    }
+
+    fn job_arrives(&self, image: Option<&str>) {
+        self.other_job_arrives(self.job_id, image);
+    }
+
+    fn other_job_arrives(&self, job_id: u64, image: Option<&str>) {
+        let job = json!({
+            "runId": self.run_id,
+            "jobId": job_id,
+            "repository": REPOSITORY,
+            "triggeringActor": "octocat",
+            "labels": [],
+            "image": image,
+            "jitConfig": "words for one job",
+        });
+        let job = serde_json::from_value(job).unwrap();
+        self.worker_says(WorkerEvent::Job(job));
+    }
+
+    fn github_says_how_the_job_ended(&self, conclusion: &str) {
+        let status = json!({
+            "runId": self.run_id,
+            "jobId": self.job_id,
+            "repository": REPOSITORY,
+            "action": "completed",
+            "conclusion": conclusion,
+            "completedAt": NOW,
+        });
+        let status = serde_json::from_value(status).unwrap();
+        self.worker_says(WorkerEvent::JobStatus(status));
+    }
+
+    fn run_goes_to_github(&self, run_id: u64, delivery: &str) {
+        let refusal = json!({
+            "runId": run_id,
+            "repository": REPOSITORY,
+            "reason": "device_offline",
+            "delivery": delivery,
+        });
+        let refusal = serde_json::from_value(refusal).unwrap();
+        self.worker_says(WorkerEvent::RunRefused(refusal));
+    }
+
+    async fn runs_containers(&self, count: usize) {
+        let are_there = || self.engine.job_containers().len() == count;
+        until("the containers of the jobs", are_there).await;
+    }
+
+    async fn is_idle(&self) {
+        let running = self.activity.watch();
+        until("an app without work", || running.borrow().is_idle()).await;
+    }
+
+    async fn next_message(&mut self) -> DeviceMessage {
+        self.next_outgoing().await.message().clone()
+    }
+
+    /// The message counts as a report until it is dropped.
+    async fn next_outgoing(&mut self) -> Outgoing {
+        let message = tokio::time::timeout(PATIENCE, self.to_worker.recv()).await;
+        message.expect("no message to the worker").unwrap()
+    }
+
+    /// How the job ended, and why, as the worker hears it.
+    async fn next_report(&mut self) -> (JobOutcome, String) {
+        let message = self.next_message().await;
+        let DeviceMessage::JobFinished {
+            run_id,
+            job_id,
+            outcome,
+            detail,
+        } = message
+        else {
+            panic!("not a report: {message:?}");
+        };
+        assert_eq!((run_id, job_id), (self.run_id, self.job_id));
+        let detail = serde_json::to_value(detail).unwrap();
+        (outcome, detail.as_str().unwrap().to_string())
+    }
+
+    /// What counts when the updates first hear of something.
+    fn first_news_of_updates(&mut self) -> Arc<FirstNews> {
+        FirstNews::of(&self.activity, |context| {
+            self.updates.as_mut().poll(context).is_pending()
+        })
+    }
+
+    /// What counts when the first message to the worker is on its way.
+    fn first_message(&mut self) -> Arc<FirstNews> {
+        FirstNews::of(&self.activity, |context| {
+            self.to_worker.poll_recv(context).is_pending()
+        })
+    }
+
+    fn seen(&self) -> Vec<Seen> {
+        self.seen.lock().unwrap().clone()
+    }
+
+    fn changes(&self) -> Vec<Change> {
+        self.seen().iter().map(|seen| seen.change).collect()
+    }
+}
+
+async fn until(what: &str, is_so: impl Fn() -> bool) {
+    let looks = async {
+        while !is_so() {
+            tokio::time::sleep(LOOK_AGAIN_AFTER).await;
+        }
+    };
+    let ends = tokio::time::timeout(PATIENCE, looks).await;
+    assert!(ends.is_ok(), "waited in vain for {what}");
+}
+
+async fn logged(message: &str) {
+    until(message, || app_log::read().contains(message)).await;
+}
+
+// The tests of the order that the worker's messages are taken in run on one thread, so no task can
+// begin before the message is dealt with.
+
+#[tokio::test]
+async fn a_job_counts_before_the_updates_hear_of_it() {
+    let mut app = App::start(101).await;
+    let news = app.first_news_of_updates();
+
+    app.job_arrives(None);
+
+    let one_job = Running {
+        jobs: 1,
+        ..Running::default()
+    };
+    assert_eq!(news.running().await, one_job);
+}
+
+#[tokio::test]
+async fn the_download_for_a_run_counts_before_the_updates_hear_of_it() {
+    let mut app = App::start(102).await;
+    let news = app.first_news_of_updates();
+
+    app.run_is_approved(None);
+
+    let one_download = Running {
+        image_downloads: 1,
+        ..Running::default()
+    };
+    assert_eq!(news.running().await, one_download);
+}
+
+#[tokio::test]
+async fn the_updates_hear_what_the_worker_says() {
+    let mut app = App::start(103).await;
+    let news = app.first_news_of_updates();
+
+    app.worker_says(WorkerEvent::Ready { features: vec![] });
+
+    assert!(news.running().await.is_idle());
+}
+
+#[tokio::test]
+async fn the_guide_and_the_history_know_a_job_when_its_arrival_is_announced() {
+    let app = App::start(104).await;
+
+    app.job_arrives(None);
+    app.runs_containers(1).await;
+
+    let arrival = |change, history| Seen {
+        change,
+        guide: Some(RunState::Preparing),
+        history,
+        app_log_has_end: false,
+        running: Running::default(),
+    };
+    let expected = [
+        arrival(Change::Guide, None),
+        arrival(Change::History, Some(JobState::Preparing)),
+    ];
+    assert_eq!(app.seen(), expected);
+    logged("job 104 of run 10104: arrived for repository octo/repo").await;
+    logged("job 104 of run 10104: starts in ghcr.io/catthehacker/ubuntu:act-24.04").await;
+}
+
+#[tokio::test]
+async fn announces_the_history_only_for_what_is_in_it() {
+    let app = App::start(105).await;
+
+    app.worker_says(WorkerEvent::Ready { features: vec![] });
+    app.run_is_approved(None);
+    app.run_goes_to_github(1051, "first");
+    until("the last change", || app.changes().len() == 4).await;
+
+    use Change::{Guide, History};
+    assert_eq!(app.changes(), [Guide, Guide, Guide, History]);
+}
+
+#[tokio::test]
+async fn announces_the_result_that_github_gives_a_job() {
+    let app = App::start(106).await;
+    app.job_arrives(None);
+    app.runs_containers(1).await;
+    let before = app.seen().len();
+
+    app.github_says_how_the_job_ended("failure");
+    until("both changes", || app.seen().len() == before + 2).await;
+
+    let last = app.seen().pop().unwrap();
+    let conclusion = Some("failure".to_string());
+    assert_eq!(last.change, Change::History);
+    assert_eq!(last.history, Some(JobState::Finished { conclusion }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tells_everybody_in_order_how_a_job_ended() {
+    let mut app = App::start(201).await;
+    app.job_arrives(None);
+    app.runs_containers(1).await;
+    let before = app.seen().len();
+    let report = app.first_message();
+    // Holds up the log, which is only deleted by its age once the settings are there.
+    app.settings_hang.store(true, Ordering::Relaxed);
+
+    app.engine.lets_a_job_end();
+    let at_report = report.running().await;
+
+    let one_job = Running {
+        jobs: 1,
+        ..Running::default()
+    };
+    let finished = RunState::Finished { conclusion: None };
+    let ended = JobState::Finished { conclusion: None };
+    let seen = |change, guide: &RunState, history: &JobState, app_log_has_end| Seen {
+        change,
+        guide: Some(guide.clone()),
+        history: Some(history.clone()),
+        app_log_has_end,
+        running: one_job,
+    };
+    let expected = [
+        seen(
+            Change::Caches,
+            &RunState::Preparing,
+            &JobState::Preparing,
+            false,
+        ),
+        seen(Change::Guide, &finished, &JobState::Preparing, true),
+        seen(Change::History, &finished, &ended, true),
+    ];
+    assert_eq!(app.seen()[before..], expected);
+    // The log and the report count before the job stops counting.
+    let everything = Running {
+        jobs: 1,
+        reports: 1,
+        requests: 1,
+        ..Running::default()
+    };
+    assert_eq!(at_report, everything);
+    assert_eq!(app.history.job(201).unwrap().ended_at, Some(NOW));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_report_counts_until_it_is_sent() {
+    let mut app = App::start(202).await;
+    app.job_arrives(None);
+    app.engine.lets_a_job_end();
+
+    let report = app.next_outgoing().await;
+
+    let only_report = Running {
+        reports: 1,
+        ..Running::default()
+    };
+    let running = app.activity.watch();
+    until("the end of the job", || *running.borrow() == only_report).await;
+    drop(report);
+    app.is_idle().await;
+}
+
+#[test]
+fn saving_the_log_counts_before_it_can_begin() {
+    let one_blocking_thread = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    one_blocking_thread.block_on(async {
+        let mut app = App::start(205).await;
+        app.job_arrives(None);
+        app.runs_containers(1).await;
+        let report = app.first_message();
+        // Keeps the only thread that could save the log until `busy` is dropped.
+        let (busy, is_free) = std::sync::mpsc::channel::<()>();
+        tokio::task::spawn_blocking(move || is_free.recv());
+
+        app.engine.lets_a_job_end();
+
+        assert_eq!(report.running().await.requests, 1);
+        drop(busy);
+    });
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn saving_the_log_holds_up_nobody() {
+    let mut app = App::start(203).await;
+    app.job_arrives(None);
+    app.runs_containers(1).await;
+    app.settings_hang.store(true, Ordering::Relaxed);
+
+    app.engine.lets_a_job_end();
+    assert_eq!(app.next_report().await.0, JobOutcome::Succeeded);
+
+    let only_log = Running {
+        requests: 1,
+        ..Running::default()
+    };
+    let running = app.activity.watch();
+    until("the end of the job", || *running.borrow() == only_log).await;
+    let saved = app.dir.path().join("logs/203.json");
+    until("the saved log", || saved.exists()).await;
+    assert!(!app.changes().contains(&Change::Logs));
+
+    app.settings_hang.store(false, Ordering::Relaxed);
+    app.is_idle().await;
+    assert_eq!(app.changes().last(), Some(&Change::Logs));
+    assert!(app.logs.live().job_ids().is_empty());
+}
+
+#[tokio::test]
+async fn the_log_of_a_running_job_can_be_shown() {
+    let app = App::start(204).await;
+
+    app.job_arrives(None);
+
+    let steps = || {
+        let view = app.logs.view(204, WantedLines::default());
+        view.map_or(0, |view| view.steps.len())
+    };
+    until("the first step", || steps() == 1).await;
+}
+
+#[tokio::test]
+async fn a_job_without_readable_settings_does_not_start() {
+    let mut app = App::start(301).await;
+    let problem = format!("{HOME}/settings.json is corrupt");
+    app.settings_are_unreadable(&problem);
+
+    app.job_arrives(None);
+
+    let reason = "~/settings.json is corrupt".to_string();
+    assert_eq!(app.next_report().await, (JobOutcome::NotStarted, reason));
+    let last = app.seen().pop().unwrap();
+    let detail = Some(problem.clone());
+    assert_eq!(last.guide, Some(RunState::HandedBack { detail }));
+    assert_eq!(last.history, Some(JobState::NotStarted { detail: problem }));
+    assert!(app.engine.job_containers().is_empty());
+}
+
+#[tokio::test]
+async fn a_job_without_an_engine_does_not_start() {
+    let mut app = App::start(302).await;
+    app.change_settings(|settings| settings.engine = EngineChoice::Auto);
+
+    app.job_arrives(None);
+
+    let reason = "no engine is running".to_string();
+    assert_eq!(app.next_report().await, (JobOutcome::NotStarted, reason));
+    logged("job 302 of run 10302: not started, no engine is running").await;
+}
+
+#[tokio::test]
+async fn a_job_without_a_runner_does_not_start() {
+    let mut app = App::start_with(303, github("https://github.com/login").await).await;
+
+    app.job_arrives(None);
+
+    let (outcome, reason) = app.next_report().await;
+    assert_eq!(outcome, JobOutcome::NotStarted);
+    assert!(reason.contains("actions/runner release"), "{reason}");
+    assert!(app.engine.job_containers().is_empty());
+}
+
+#[tokio::test]
+async fn says_why_the_image_of_a_run_was_not_downloaded() {
+    let app = App::start(304).await;
+    app.change_settings(|settings| settings.engine = EngineChoice::Auto);
+
+    app.run_is_approved(None);
+
+    logged("could not pull the image for run 10304: no engine is running").await;
+    app.is_idle().await;
+}
+
+#[tokio::test]
+async fn confirms_only_what_the_history_has_saved() {
+    let mut app = App::start(401).await;
+    // Where the file is written first, so nothing can be saved.
+    let in_the_way = app.dir.path().join("jobs.json.tmp");
+    std::fs::create_dir(&in_the_way).unwrap();
+    app.run_goes_to_github(4011, "first");
+    until("the refused run", || {
+        app.changes().contains(&Change::History)
+    })
+    .await;
+    std::fs::remove_dir(&in_the_way).unwrap();
+
+    app.run_goes_to_github(4012, "second");
+
+    let delivery = "second".to_string();
+    assert_eq!(
+        app.next_message().await,
+        DeviceMessage::Received { delivery }
+    );
+    let saved = std::fs::read_to_string(app.dir.path().join("jobs.json")).unwrap();
+    assert!(saved.contains("4012"), "{saved}");
+}
+
+#[tokio::test]
+async fn a_run_and_its_job_use_the_same_image() {
+    for (asks_for, gets) in [(None, "node:22"), (Some("python:3"), "python:3")] {
+        let app = App::start(501).await;
+        app.change_settings(|settings| {
+            let images = &mut settings.repository_images;
+            images.insert(REPOSITORY.into(), "node:22".into());
+        });
+
+        app.run_is_approved(asks_for);
+        until("the download", || !app.engine.downloads().is_empty()).await;
+        app.is_idle().await;
+        assert_eq!(app.engine.downloads(), [gets]);
+
+        app.job_arrives(asks_for);
+        app.runs_containers(1).await;
+        assert_eq!(app.engine.job_containers()[0].image, gets);
+        assert_eq!(app.engine.downloads(), [gets]);
+    }
+}
+
+#[tokio::test]
+async fn a_job_does_not_wait_for_the_download_of_its_run() {
+    let app = App::start(502).await;
+    app.engine.next_download_hangs();
+    app.run_is_approved(Some("python:3"));
+    until("the download", || !app.engine.downloads().is_empty()).await;
+    let running = app.image_pulls.view().running;
+    let size = image_catalogue::find("python:3").unwrap();
+    let size = size.download_size(PROCESSOR);
+    assert_eq!(running[0].pulled_for, PulledFor::Job);
+    assert_eq!(
+        running[0].progress,
+        ImageDownload::of(PullProgress::START, size)
+    );
+
+    let one_download = Running {
+        image_downloads: 1,
+        ..Running::default()
+    };
+    assert_eq!(*app.activity.watch().borrow(), one_download);
+
+    app.job_arrives(Some("python:3"));
+
+    app.runs_containers(1).await;
+    assert_eq!(app.engine.downloads(), ["python:3", "python:3"]);
+}
+
+#[tokio::test]
+async fn the_download_that_a_job_waits_for_is_not_the_users() {
+    let app = App::start(506).await;
+    app.engine.next_download_hangs();
+
+    app.job_arrives(Some("python:3"));
+    until("the download", || !app.engine.downloads().is_empty()).await;
+
+    // The user can only cancel their own downloads.
+    let running = app.image_pulls.view().running;
+    assert_eq!(running[0].pulled_for, PulledFor::Job);
+}
+
+#[tokio::test]
+async fn an_image_that_a_job_downloaded_is_the_apps_own() {
+    let app = App::start(503).await;
+
+    app.job_arrives(Some("python:3"));
+    app.runs_containers(1).await;
+
+    let engine = app.engine.in_use(&FakeEngine::choice()).await.unwrap();
+    let images = engine.images(&app.image_pulls, PulledFor::User);
+    let own = images.own_images().await.unwrap();
+    assert_eq!(own.into_iter().collect::<Vec<_>>(), ["python:3"]);
+}
+
+#[tokio::test]
+async fn two_jobs_at_once_do_not_share_the_work_folder() {
+    let app = App::start(504).await;
+
+    app.job_arrives(None);
+    app.runs_containers(1).await;
+    app.other_job_arrives(505, None);
+    app.runs_containers(2).await;
+
+    let containers = app.engine.job_containers();
+    let volumes = |job: usize| containers[job].caches.len();
+    assert_eq!((volumes(0), volumes(1)), (3, 2));
+    assert_eq!(app.engine.volumes().len(), 5);
+}
+
+#[tokio::test]
+async fn logs_stay_as_long_as_the_settings_say() {
+    let app = App::start(601).await;
+    // A job from 20 days ago.
+    let long_ago = NOW - 20 * DAY;
+    let job = json!({ "runId": 1, "jobId": 602, "repository": REPOSITORY, "labels": [] });
+    let job = WorkerEvent::Job(serde_json::from_value(job).unwrap());
+    app.history.on_event(&job, long_ago);
+    app.history
+        .job_ended(602, JobOutcome::Succeeded, "", long_ago);
+    let step = "[2026-12-04 09:47:37Z INFO StepsRunner] Processing step: DisplayName='Build'\n";
+    app.logs.live().begin(602);
+    app.logs.live().add(602, &Frame::Trace(step.into()));
+    app.logs.live().end(602);
+    app.logs.keep(602);
+
+    app.change_settings(|settings| settings.keep_logs_days = 30);
+    app.jobs.tidy_logs();
+    assert_eq!(app.logs.job_ids(), [602]);
+
+    app.settings_are_unreadable("corrupt");
+    app.jobs.tidy_logs();
+    assert_eq!(app.logs.job_ids(), [602]);
+
+    *app.settings.lock().unwrap() = Ok(settings());
+    app.change_settings(|settings| settings.keep_logs_days = 14);
+    app.jobs.tidy_logs();
+    assert!(app.logs.job_ids().is_empty());
+    assert_eq!(app.changes(), [Change::Logs; 3]);
+}

@@ -279,7 +279,6 @@ dependencies = [
  "backyard-core",
  "base64 0.22.1",
  "block2",
- "bollard",
  "keyring",
  "minisign",
  "objc2",

@@ -321,6 +321,25 @@ installed Backyard uses the same folder, so note your own settings before you ch
 5. Set everything back to what you noted. For the saved logs, choose exactly the number of days from before: that
    deletes only logs that would have been too old without this test as well.
 
+## R. The window follows a job
+
+Needs a linked repository and a workflow with one job that runs for a minute. No automated test covers that the window
+hears of a change.
+
+1. Open **Runs**, push a commit, and leave the page open.
+   - [ ] The job appears by itself, and **Log** shows its steps while it runs.
+   - [ ] Once it is over, the row shows GitHub's result by itself, and **Log** still opens its log.
+2. Do the same with the [setup guide](setup-guide.md#first-run) open at **First run**.
+   - [ ] It says by itself that the job runs, and then how it ended.
+3. Open **Settings** at **Cache** while no job runs, and **Clear** both groups. This deletes the caches of all
+   repositories. Push again, and leave the page open.
+   - [ ] Both say **Empty** at first. Once the job is over, each shows a size by itself, or **Size unknown** if the engine
+         doesn't report sizes.
+4. Set **Notifications** of the repository to **Always**, close the window, and push again.
+   - [ ] One notification says how the job ended.
+5. Stop the container engine and push again.
+   - [ ] The row says that the job didn't start and why, and the run continues on GitHub.
+
 ## Clean up
 
 - Unlink the installation in the app, or remove `backyard-test` from the App's installation.

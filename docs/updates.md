@@ -125,6 +125,7 @@ version instead.
 ## In the code
 
 - `desktop/core/src/activity.rs` counts what is unfinished.
+- `desktop/core/src/jobs` counts each job and each download for a run before the updates hear of it.
 - `desktop/core/src/updates/` decides when to update, and keeps `update.json` in the app's data folder
   while an update is being installed.
 - `desktop/src-tauri/src/updater/` connects that to Tauri's updater, with a file for each system. Its tests

@@ -12,27 +12,23 @@ mod save_window;
 mod tray;
 mod updater;
 
-use backyard_core::activity::{Activity, InProgress, Work};
+use backyard_core::activity::{Activity, Work};
 use backyard_core::app_log;
-use backyard_core::cache::{self, CacheGroup, CacheSizes, Cleared, DockerCaches, WorkspaceLeases};
+use backyard_core::cache::{self, CacheGroup, CacheSizes, Cleared, DockerCaches};
 use backyard_core::claude::{AcceptedProposals, AskOutcome, Claude, PreviewOutcome};
-use backyard_core::connection::{
-    self, ConnectionSettings, ConnectionStatus, DeviceMessage, JobAssignment, Outgoing,
-    RunApproval, WorkerEvent,
-};
+use backyard_core::connection::{self, ConnectionSettings, ConnectionStatus, Outgoing};
 use backyard_core::device_key::{self, DeviceKey};
-use backyard_core::engine::{self, EngineChoice, EngineId, EngineKind, EngineStatus, Platform};
+use backyard_core::engine::{self, EngineChoice, EngineKind, EngineStatus, Platform};
 use backyard_core::engine_start::{self, EngineOption};
-use backyard_core::executor::{self, Engine};
 use backyard_core::github_log::Downloads;
 use backyard_core::github_page::{AccessPage, RepositoryPage};
 use backyard_core::guide::{ChosenRepository, Guide, GuideSnapshot, GuideView};
 use backyard_core::history::JobHistory;
-use backyard_core::image_catalogue::{self, CatalogueView, Processor};
-use backyard_core::image_pulls::{AppImages, Change, ImagePulls, PulledFor, PullsView};
-use backyard_core::images::{self, DockerImages, ImageCache, Pruned, PulledImagesFile};
+use backyard_core::image_catalogue::{self, CatalogueView};
+use backyard_core::image_pulls::{self, ImagePulls, PulledFor, PullsView};
+use backyard_core::images::{self, ImageCache, Pruned, PulledImagesFile};
 use backyard_core::install::InstallFlow;
-use backyard_core::job_log::JobLogs;
+use backyard_core::jobs::{self, DockerEngines, EngineInUse, Engines, Jobs};
 use backyard_core::linking::Linker;
 use backyard_core::links::{LinkedInstallation, LinksFile};
 use backyard_core::log_archive::LogArchive;
@@ -41,7 +37,6 @@ use backyard_core::problem_report::ProblemReports;
 use backyard_core::pull_request::{
     Endpoints, PullRequestAccess, PullRequestAnswer, PullRequests, SignInEnd,
 };
-use backyard_core::report_detail::ReportDetail;
 use backyard_core::runner_version::{RunnerVersions, LATEST_RELEASE_URL};
 use backyard_core::settings::{Settings, SettingsFile};
 use backyard_core::system;
@@ -86,23 +81,17 @@ struct AppState {
     status: watch::Receiver<ConnectionStatus>,
     settings: SettingsFile,
     /// Every download of an image, and which images are the app's own: the only ones it prunes.
-    image_pulls: ImagePulls,
-    guide: Guide,
-    history: JobHistory,
-    /// The logs of the running jobs. The window reads them from `logs`.
-    job_logs: Arc<JobLogs>,
-    logs: LogArchive,
+    image_pulls: Arc<ImagePulls>,
+    guide: Arc<Guide>,
+    history: Arc<JobHistory>,
+    logs: Arc<LogArchive>,
     log_downloads: Downloads,
-    runner_versions: RunnerVersions,
-    /// Which repositories' work folder volumes a running job uses.
-    workspaces: WorkspaceLeases,
-    /// Reports for the worker, sent once the device is online.
-    to_worker: mpsc::UnboundedSender<Outgoing>,
+    jobs: Arc<Jobs<DockerEngines>>,
     /// What a restart for an update has to wait for.
     activity: Activity,
     /// Ends the wait before the next connection attempt.
     connect_now: Arc<Notify>,
-    updates: Updates,
+    updates: Arc<Updates>,
     /// `None` while updates are off.
     updater: Option<Arc<updater::PluginUpdater<Wry>>>,
 }
@@ -195,7 +184,7 @@ fn choose_guide_repository(
 async fn fetch_default_image(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let _work = state.activity.begin(Work::ImageDownload);
     let engine = engine_in_use(&state).await?;
-    let images = engine.images(&state, PulledFor::Guide);
+    let images = engine.images(&state.image_pulls, PulledFor::Guide);
     let guide = &state.guide.image;
     guide.fetch(&images, &|| announce_guide(&app)).await;
     Ok(())
@@ -511,7 +500,7 @@ fn set_repository_image(
 async fn image_cache(state: State<'_, AppState>) -> Result<ImageCache, String> {
     let engine = engine_in_use(&state).await?;
     engine.id.clone()?;
-    let images = engine.images(&state, PulledFor::User);
+    let images = engine.images(&state.image_pulls, PulledFor::User);
     let own = images.own_images().await.map_err(|e| e.to_string())?;
     images.store.cache(&own).await.map_err(|e| e.to_string())
 }
@@ -524,7 +513,7 @@ async fn image_catalogue(state: State<'_, AppState>) -> Result<CatalogueView, St
         Err(problem) => return Ok(image_catalogue::view_without_engine(problem)),
     };
     let processor = engine.processor;
-    let images = engine.images(&state, PulledFor::User);
+    let images = engine.images(&state.image_pulls, PulledFor::User);
     let view = image_catalogue::view(&images, processor).await;
     Ok(view.unwrap_or_else(|error| image_catalogue::view_without_engine(error.to_string())))
 }
@@ -544,7 +533,7 @@ async fn download_image(state: State<'_, AppState>, reference: String) -> Result
         .ok_or_else(|| format!("{reference} is not in the list of images"))?;
     let _work = state.activity.begin(Work::ImageDownload);
     let engine = engine_in_use(&state).await?;
-    let images = engine.images(&state, PulledFor::User);
+    let images = engine.images(&state.image_pulls, PulledFor::User);
     images.download(image.reference).await;
     Ok(())
 }
@@ -559,7 +548,7 @@ fn cancel_image_download(state: State<'_, AppState>, id: u64) {
 async fn prune_images(state: State<'_, AppState>) -> Result<Pruned, String> {
     let _work = state.activity.begin(Work::Request);
     let engine = engine_in_use(&state).await?;
-    let images = engine.images(&state, PulledFor::User);
+    let images = engine.images(&state.image_pulls, PulledFor::User);
     images.prune().await.map_err(|e| e.to_string())
 }
 
@@ -627,116 +616,18 @@ fn open_releases_page(app: AppHandle) -> Result<(), String> {
     open_in_browser(&app, RELEASES_PAGE)
 }
 
-struct EngineInUse {
-    docker: bollard::Docker,
-    /// Asked before anything is pulled, since the socket may lead to another engine afterwards.
-    /// An engine that can't be told from others still runs jobs.
-    id: Result<EngineId, String>,
-    processor: Processor,
-}
-
-impl EngineInUse {
-    /// The images of this engine, for downloading one.
-    fn images<'a>(
-        &self,
-        state: &'a AppState,
-        pulled_for: PulledFor,
-    ) -> AppImages<'a, DockerImages> {
-        AppImages {
-            store: DockerImages::new(self.docker.clone()),
-            pulls: &state.image_pulls,
-            engine: self.id.clone(),
-            processor: self.processor,
-            pulled_for,
-        }
-    }
-}
-
 /// The engine chosen in Settings.
-async fn engine_in_use(state: &AppState) -> Result<EngineInUse, String> {
-    let socket = engine_socket(state).await?;
-    let docker = engine::connect(&socket).map_err(|e| e.to_string())?;
-    let (id, processor) = tokio::join!(
-        engine::identify(&docker, &socket),
-        Processor::of_engine(&docker)
-    );
-    Ok(EngineInUse {
-        docker,
-        id,
-        processor,
-    })
+async fn engine_in_use(state: &AppState) -> Result<EngineInUse<DockerEngines>, String> {
+    let choice = load_settings(state)?.engine;
+    DockerEngines.in_use(&choice).await
 }
 
 /// The socket of the engine chosen in Settings.
 async fn engine_socket(state: &AppState) -> Result<String, String> {
     let choice = load_settings(state)?.engine;
-    engine::resolve_answering(&choice, &detect_engines())
+    engine::find_answering(&choice)
         .await
         .map_err(|e| e.to_string())
-}
-
-/// Acts on the worker's messages: pulls the image of each run `pick` approves, so the job can
-/// start right away, and runs each job in its own container.
-fn handle_worker_events(app: AppHandle, mut events: mpsc::UnboundedReceiver<WorkerEvent>) {
-    tauri::async_runtime::spawn(async move {
-        while let Some(event) = events.recv().await {
-            log_events::worker_event(&event);
-            app.state::<AppState>().guide.on_event(&event);
-            announce_guide(&app);
-            job_history::on_event(&app, &event);
-            // Work counts from here on, not from when its task starts: the next event may be the
-            // worker's word that nothing is left to do.
-            let state = app.state::<AppState>();
-            let activity = &state.activity;
-            // Taken in by the updates once the work it brings counts.
-            let news = event.clone();
-            match event {
-                WorkerEvent::Prepare(approval) => {
-                    let work = activity.begin(Work::ImageDownload);
-                    let app = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        let _work = work;
-                        if let Err(error) = prepare_image(&app, &approval).await {
-                            app_log::error(format_args!(
-                                "could not pull the image for run {}: {error}",
-                                approval.run_id
-                            ));
-                        }
-                    });
-                }
-                WorkerEvent::Job(job) => {
-                    let work = activity.begin(Work::Job);
-                    let app = app.clone();
-                    tauri::async_runtime::spawn(async move { run_job(&app, job, work).await });
-                }
-                // The guide and the history have taken these in.
-                WorkerEvent::Ready { .. }
-                | WorkerEvent::RunRefused(_)
-                | WorkerEvent::JobStatus(_)
-                | WorkerEvent::PauseState(_) => {}
-            }
-            state.updates.on_event(&news);
-        }
-    });
-}
-
-async fn prepare_image(app: &AppHandle, approval: &RunApproval) -> Result<(), String> {
-    let state = app.state::<AppState>();
-    let settings = load_settings(&state)?;
-    let image = images::choose_image(
-        approval.image.as_deref(),
-        settings
-            .repository_images
-            .get(&approval.repository)
-            .map(String::as_str),
-    );
-    let engine = engine_in_use(&state).await?;
-    let images = engine.images(&state, PulledFor::Job);
-    images
-        .prepare(&image, &|_| {})
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(())
 }
 
 /// The downloads of images, of which the window hears.
@@ -745,70 +636,24 @@ fn follow_image_pulls(app: &AppHandle, data_dir: &Path) -> ImagePulls {
     let own = PulledImagesFile::new(data_dir.join("images.json"));
     ImagePulls::new(own, move |change| {
         let event = match change {
-            Change::Progress => "image-progress",
-            Change::Ended => "images-changed",
+            image_pulls::Change::Progress => "image-progress",
+            image_pulls::Change::Ended => "images-changed",
         };
         let _ = app.emit(event, ());
     })
 }
 
-/// Runs one job in its container and tells the worker how it ended. `work` is the job itself.
-async fn run_job(app: &AppHandle, job: JobAssignment, work: InProgress) {
-    let state = app.state::<AppState>();
-    let report = match (load_settings(&state), engine_in_use(&state).await) {
-        (Ok(settings), Ok(engine)) => {
-            let docker = engine.docker.clone();
-            let image = images::choose_image(
-                job.image.as_deref(),
-                settings
-                    .repository_images
-                    .get(&job.repository)
-                    .map(String::as_str),
-            );
-            log_events::job_starts(job.run_id, job.job_id, &image);
-            let runner_version = state
-                .runner_versions
-                .latest()
-                .await
-                .map_err(|e| e.to_string());
-            let (report, _) = executor::execute(
-                &job,
-                &image,
-                runner_version,
-                &state.workspaces,
-                Engine {
-                    images: &engine.images(&state, PulledFor::Job),
-                    containers: &job_log::followed(&state, &docker, job.job_id),
-                    caches: &DockerCaches::new(docker),
-                },
-            )
-            .await;
+/// The jobs, of whose changes the window hears.
+fn follow_jobs(app: &AppHandle, setup: jobs::Setup<DockerEngines>) -> Jobs<DockerEngines> {
+    let app = app.clone();
+    Jobs::new(setup, move |change| match change {
+        jobs::Change::Guide => announce_guide(&app),
+        jobs::Change::History => job_history::announce(&app),
+        jobs::Change::Logs => job_log::announce(&app),
+        jobs::Change::Caches => {
             let _ = app.emit("caches-changed", ());
-            report
         }
-        (Err(error), _) | (_, Err(error)) => executor::JobReport {
-            outcome: connection::JobOutcome::NotStarted,
-            detail: error,
-        },
-    };
-    log_events::job_ended(job.run_id, job.job_id, report.outcome, &report.detail);
-    state
-        .guide
-        .job_ended(job.run_id, job.job_id, report.outcome, &report.detail);
-    announce_guide(app);
-    job_history::job_ended(app, &job, &report);
-    job_log::keep(app, job.job_id);
-    let finished = DeviceMessage::JobFinished {
-        run_id: job.run_id,
-        job_id: job.job_id,
-        outcome: report.outcome,
-        detail: Some(ReportDetail::new(&report.detail, &Platform::current().home)),
-    };
-    let _ = state
-        .to_worker
-        .send(Outgoing::report(finished, &state.activity));
-    // The report counts before the job stops counting, so the app is never idle in between.
-    drop(work);
+    })
 }
 
 fn load_settings(state: &AppState) -> Result<Settings, String> {
@@ -934,6 +779,7 @@ fn set_up(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let (state, keep_window_closed) =
         app_state(app, &data_dir, &key, worker, status.clone(), to_worker)?;
     let connect_now = state.connect_now.clone();
+    let jobs = state.jobs.clone();
     let update_view = state.updates.watch();
     app.manage(ProblemReports::default());
     app.manage(state);
@@ -948,7 +794,7 @@ fn set_up(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         connect_now,
     ));
     notifications::start(app)?;
-    handle_worker_events(app.clone(), events);
+    tauri::async_runtime::spawn(jobs.follow(events));
     log_engine(app.clone());
     job_log::tidy_regularly(app.clone());
     let tray = Arc::new(tray::Tray::build(app)?);
@@ -987,12 +833,30 @@ fn app_state(
     );
     let links = LinksFile::new(data_dir.join("links.json"));
     let settings = SettingsFile::new(data_dir.join("settings.json"));
-    let guide = load_guide(data_dir, &links);
+    let guide = Arc::new(load_guide(data_dir, &links));
     let setup = update_setup(app, data_dir, &settings, status.clone(), to_worker.clone());
     let keep_window_closed = setup.last.keep_window_closed;
     let activity = setup.activity.clone();
     let (updates, updater) = start_updates(app, setup);
-    let job_logs = Arc::<JobLogs>::default();
+    let updates = Arc::new(updates);
+    let image_pulls = Arc::new(follow_image_pulls(app, data_dir));
+    let history = Arc::new(JobHistory::load(data_dir.join("jobs.json"), now_ms()));
+    let logs = Arc::new(LogArchive::new(Arc::default(), data_dir.join("logs")));
+    let settings_of = app.clone();
+    let jobs = jobs::Setup {
+        engines: DockerEngines,
+        settings: Box::new(move || load_settings(&settings_of.state::<AppState>())),
+        guide: guide.clone(),
+        history: history.clone(),
+        logs: logs.clone(),
+        image_pulls: image_pulls.clone(),
+        runner_versions: RunnerVersions::new(Url::parse(LATEST_RELEASE_URL)?),
+        activity: activity.clone(),
+        updates: updates.clone(),
+        to_worker,
+        home: Platform::current().home,
+        now: now_ms,
+    };
     let state = AppState {
         linker: Linker::new(key.clone(), worker, InstallFlow::new(app_slug), links),
         pull_requests,
@@ -1002,15 +866,12 @@ fn app_state(
         device_id: key.device_id(),
         status,
         settings,
-        image_pulls: follow_image_pulls(app, data_dir),
+        image_pulls,
         guide,
-        history: JobHistory::load(data_dir.join("jobs.json"), now_ms()),
-        logs: LogArchive::new(job_logs.clone(), data_dir.join("logs")),
+        history,
+        logs,
         log_downloads: Downloads::default(),
-        job_logs,
-        runner_versions: RunnerVersions::new(Url::parse(LATEST_RELEASE_URL)?),
-        workspaces: WorkspaceLeases::default(),
-        to_worker,
+        jobs: Arc::new(follow_jobs(app, jobs)),
         activity,
         connect_now: Arc::new(Notify::new()),
         updates,

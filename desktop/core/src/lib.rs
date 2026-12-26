@@ -34,6 +34,7 @@ pub mod image_pulls;
 pub mod images;
 pub mod install;
 pub mod job_log;
+pub mod jobs;
 pub mod json_file;
 pub mod link_handler;
 pub mod linking;

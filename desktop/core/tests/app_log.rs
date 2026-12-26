@@ -1,6 +1,9 @@
 //! What the app writes to its log while it works. The log is one for the whole process, so each
 //! test looks for messages that only it causes.
 
+#[path = "support/test_log.rs"]
+mod test_log;
+
 use backyard_core::app_log;
 use backyard_core::claude::Failure;
 use backyard_core::connection::{JobOutcome, WorkerEvent, WorkerMessage};
@@ -8,18 +11,7 @@ use backyard_core::engine::{EngineChoice, EngineHealth, EngineStatus};
 use backyard_core::log_events;
 use backyard_core::pull_request::{PullRequestRefusal, RefusalReason};
 use backyard_core::workflow_edit::{GithubPage, PreparedEdit};
-use std::path::Path;
-use std::sync::OnceLock;
-use tempfile::TempDir;
-
-fn start_log() {
-    static FOLDER: OnceLock<TempDir> = OnceLock::new();
-    FOLDER.get_or_init(|| {
-        let folder = tempfile::tempdir().unwrap();
-        app_log::start(folder.path(), Path::new("/Users/mira"));
-        folder
-    });
-}
+use test_log::start_log;
 
 #[track_caller]
 fn assert_logged(expected: &str) {

@@ -182,6 +182,10 @@ While the job runs, **Log** in its row under **Runs** shows its steps and what t
 app then [saves the log](live-log.md#saved-logs), so you can read and search it later. If the job failed, its
 page begins with [what went wrong](live-log.md#summary-of-a-failure).
 
+`desktop/core/src/jobs` leads a job through all of this, from the worker's message to the report, and tells the
+setup guide, the history and the logs. The window's side of the app only passes on what changed. Its tests in
+`desktop/core/tests/jobs.rs` need no container engine.
+
 ## Job history
 
 **Runs** lists the jobs that came to this machine and the
