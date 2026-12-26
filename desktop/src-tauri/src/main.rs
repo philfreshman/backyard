@@ -53,7 +53,7 @@ use backyard_core::workflow_edit::{Handover, PreparedEdit, SetupAnswer, Workflow
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::ipc::Invoke;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, Window, WindowEvent, Wry};
@@ -84,7 +84,7 @@ struct AppState {
     accepted_proposals: AcceptedProposals,
     device_id: String,
     status: watch::Receiver<ConnectionStatus>,
-    settings: Mutex<SettingsFile>,
+    settings: SettingsFile,
     /// Every download of an image, and which images are the app's own: the only ones it prunes.
     image_pulls: ImagePulls,
     guide: Guide,
@@ -481,12 +481,13 @@ async fn set_engine(
     state: State<'_, AppState>,
     choice: EngineChoice,
 ) -> Result<EngineStatus, String> {
-    {
-        let file = state.settings.lock().unwrap();
-        let mut settings = file.load().map_err(|e| e.to_string())?;
-        settings.engine = choice.clone();
-        file.save(&settings).map_err(|e| e.to_string())?;
-    }
+    state
+        .settings
+        .change(|settings| {
+            settings.engine = choice.clone();
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
     // Settings lists the images of the engine in use.
     let _ = app.emit("images-changed", ());
     Ok(logged_status(choice).await)
@@ -499,12 +500,10 @@ fn set_repository_image(
     repository: String,
     image: Option<String>,
 ) -> Result<BTreeMap<String, String>, String> {
-    let file = state.settings.lock().unwrap();
-    let mut settings = file.load().map_err(|e| e.to_string())?;
-    settings
-        .set_repository_image(&repository, image.as_deref())
+    let settings = state
+        .settings
+        .change(|settings| Ok(settings.set_repository_image(&repository, image.as_deref())?))
         .map_err(|e| e.to_string())?;
-    file.save(&settings).map_err(|e| e.to_string())?;
     Ok(settings.repository_images)
 }
 
@@ -612,10 +611,13 @@ fn keep_taking_runs(state: State<'_, AppState>) {
 
 #[tauri::command]
 fn set_automatic_updates(state: State<'_, AppState>, automatic: bool) -> Result<(), String> {
-    let file = state.settings.lock().unwrap();
-    let mut settings = file.load().map_err(|e| e.to_string())?;
-    settings.automatic_updates = automatic;
-    file.save(&settings).map_err(|e| e.to_string())?;
+    state
+        .settings
+        .change(|settings| {
+            settings.automatic_updates = automatic;
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
     state.updates.request(Request::SetAutomatic(automatic));
     Ok(())
 }
@@ -810,12 +812,7 @@ async fn run_job(app: &AppHandle, job: JobAssignment, work: InProgress) {
 }
 
 fn load_settings(state: &AppState) -> Result<Settings, String> {
-    state
-        .settings
-        .lock()
-        .unwrap()
-        .load()
-        .map_err(|e| e.to_string())
+    state.settings.load().map_err(|e| e.to_string())
 }
 
 fn detect_engines() -> Vec<engine::DetectedEngine> {
@@ -1004,7 +1001,7 @@ fn app_state(
         accepted_proposals: AcceptedProposals::default(),
         device_id: key.device_id(),
         status,
-        settings: Mutex::new(settings),
+        settings,
         image_pulls: follow_image_pulls(app, data_dir),
         guide,
         history: JobHistory::load(data_dir.join("jobs.json"), now_ms()),
