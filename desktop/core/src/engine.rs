@@ -256,6 +256,11 @@ pub async fn resolve_answering(
     resolve(choice, detected)
 }
 
+/// The socket of the engine that `choice` leads to on this machine now.
+pub async fn find_answering(choice: &EngineChoice) -> Result<String, EngineError> {
+    resolve_answering(choice, &detect(&Platform::current(), socket_exists)).await
+}
+
 /// The result of asking the engine for its version.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
