@@ -211,6 +211,14 @@ mod tests {
         assert!(settings.repository_images.is_empty());
     }
 
+    #[test]
+    fn refuses_a_number_of_days_that_is_not_offered() {
+        let mut settings = Settings::default();
+
+        assert_eq!(settings.set_log_days(5), Err(InvalidLogDays(5)));
+        assert_eq!(settings, Settings::default());
+    }
+
     /// Settings from before the app had the ones that the tests are about.
     fn saved_by_an_older_version(dir: &tempfile::TempDir) -> SettingsFile {
         let path = dir.path().join("settings.json");
