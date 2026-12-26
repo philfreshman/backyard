@@ -1,4 +1,5 @@
 //! The app as Windows has it: a folder that the installer filled.
+// fallow-ignore-file code-duplication -- each system has a whole file of its own, and only one of them is compiled
 
 use backyard_core::updates::Place;
 use std::fs::OpenOptions;

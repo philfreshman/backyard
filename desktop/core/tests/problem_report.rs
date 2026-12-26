@@ -2,6 +2,7 @@
 //! credential or a token of GitHub. The secrets here look like real ones and take the ways on
 //! which they could get into a report: through the app's own state, and through error texts of the
 //! engine, a server and the system.
+// fallow-ignore-file code-duplication -- `TalkativeEngine` is a fake for the same trait as the one in `follow.rs`, and fails in other places
 
 mod support;
 

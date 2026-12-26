@@ -14,3 +14,10 @@ license = "MIT"
 dbg_macro = "deny"
 print_stderr = "deny"
 print_stdout = "deny"
+
+# Settings of cargo-fallow, which finds dependencies, files and `pub` that nothing needs, and code that is copied or
+# hard to follow. Run it with `bun run dead-code:rust`. An exception stands next to what it is about, as a
+# `fallow-ignore` comment with its reason.
+[workspace.metadata.fallow.complexity]
+# A `match` that only gives each case its value is easy to read, however many cases it has.
+cyclomatic-policy = "flat-match"
