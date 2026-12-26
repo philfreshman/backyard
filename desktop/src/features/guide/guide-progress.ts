@@ -34,7 +34,7 @@ const LINKS_REFRESH = { delays: inSeconds(5, 10, 20, 40, 60), minGap: 5 * SECOND
 const WORKFLOW_CHECK = { delays: inSeconds(15, 30, 60, 120, 300), minGap: 10 * SECOND };
 
 /** Everything that the guide shows. It is replaced and never changed in place. */
-export interface GuideState extends GuideFacts {
+interface GuideState extends GuideFacts {
     status: ConnectionStatus;
     engineError: string | null;
     options: EngineOption[];

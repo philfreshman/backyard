@@ -46,7 +46,7 @@ export type PullRequestAnswer =
     | { refused: PullRequestRefusal };
 
 /** Pages about the access of the App for pull requests. */
-export type AccessPage = "chooseRepositories" | "manageAccess";
+type AccessPage = "chooseRepositories" | "manageAccess";
 
 /** Opening pull requests, which takes a sign-in of its own. */
 export interface PullRequestApi {

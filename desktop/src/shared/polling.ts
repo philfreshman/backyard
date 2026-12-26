@@ -1,4 +1,4 @@
-export interface PollerOptions {
+interface PollerOptions {
     /** The waits between two requests in ms; the last one repeats. */
     delays: readonly number[];
     /** The shortest time between the starts of two requests in ms, whatever happens. */

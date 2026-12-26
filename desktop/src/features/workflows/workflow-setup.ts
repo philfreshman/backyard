@@ -22,7 +22,7 @@ export type SetupApi = Pick<WorkflowApi, "proposeWorkflow" | "editWorkflowOnGith
     ClaudeApi;
 
 /** Where a workflow file is. */
-export interface FileOwner {
+interface FileOwner {
     installationId: number;
     repository: string;
 }

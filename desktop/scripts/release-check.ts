@@ -12,7 +12,7 @@ const REQUIRED_SECRETS = [
 /** Without these the update can't be signed, so installed apps would refuse it. */
 const UPDATE_SECRETS = ["TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD"];
 
-export interface ReleaseRequest {
+interface ReleaseRequest {
     tag: string;
     appVersion: string;
     /** `plugins.updater.pubkey` in tauri.conf.json. While it is empty, the app has no updates. */

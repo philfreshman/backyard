@@ -19,7 +19,7 @@ import {
 } from "./log-texts";
 import { ago, DAY, HOUR, MINUTE, SECOND } from "./times";
 
-export interface MadeUpStep {
+interface MadeUpStep {
     name: string;
     state: LogStepState;
     startedAt: number | null;

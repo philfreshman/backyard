@@ -1,6 +1,6 @@
 import { invoke } from "./invoke";
 
-export type ReportPartId = "versions" | "engine" | "settings" | "log";
+type ReportPartId = "versions" | "engine" | "settings" | "log";
 
 export interface ReportPart {
     id: ReportPartId;
@@ -16,7 +16,7 @@ export interface ProblemReport {
     parts: ReportPart[];
 }
 
-export interface ReportChoice {
+interface ReportChoice {
     /** The report that was shown. */
     id: number;
     parts: ReportPartId[];

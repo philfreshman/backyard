@@ -31,7 +31,7 @@ export function readPublicKey(text: string): UpdatePublicKey | null {
     return { id: block.keyId, key: createPublicKey({ key: der, format: "der", type: "spki" }) };
 }
 
-export interface UpdateSignature {
+interface UpdateSignature {
     keyId: Buffer;
     /** The version the file was signed for. */
     version: string | null;

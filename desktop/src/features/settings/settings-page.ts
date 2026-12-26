@@ -16,7 +16,7 @@ import { ProblemReportCard } from "./problem-report";
 import { PullRequestSettings } from "./pull-request-settings";
 import { SavedLogsCard } from "./saved-logs-settings";
 
-export type SettingsApi = EngineApi &
+type SettingsApi = EngineApi &
     UpdateApi &
     NotificationApi &
     SavedLogsApi &

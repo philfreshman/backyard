@@ -5,7 +5,7 @@ import { type StarterApi, starterView } from "../workflows/starter-workflow";
 import { canBeTicked, type SetupApi, setupView } from "../workflows/workflow-setup";
 import { summaryText } from "../workflows/workflow-texts";
 
-export interface WorkflowStepState {
+interface WorkflowStepState {
     repository: ChosenRepository;
     /** Null until the files have been read. */
     check: RepositoryCheck | null;
@@ -14,7 +14,7 @@ export interface WorkflowStepState {
     canChooseAnother: boolean;
 }
 
-export interface WorkflowStepActions {
+interface WorkflowStepActions {
     chooseAnother(): void;
     createWorkflow(): void;
     /** The user took a changed file to GitHub, so a commit is likely to follow. */

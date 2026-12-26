@@ -25,7 +25,7 @@ export type LoggedJob = Pick<
 >;
 
 /** What depends on where the logs of a page come from. */
-export interface LogSource {
+interface LogSource {
     /** Names the page that the user came from. */
     backLabel: string;
     /** Says where the log is kept. */

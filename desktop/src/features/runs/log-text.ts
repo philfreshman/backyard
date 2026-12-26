@@ -1,5 +1,5 @@
 /** What the runner says about a line with a mark like `##[error]`. */
-export type LineKind =
+type LineKind =
     "text" | "error" | "warning" | "notice" | "debug" | "command" | "group" | "groupEnd";
 
 export interface LinePiece {
@@ -8,7 +8,7 @@ export interface LinePiece {
     style: string;
 }
 
-export interface ReadLine {
+interface ReadLine {
     kind: LineKind;
     pieces: LinePiece[];
 }

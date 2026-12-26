@@ -4,7 +4,7 @@ import type { HistoryRow } from "./job-history-rows";
 import { type JobResult, startText } from "./job-history-texts";
 
 /** What the buttons of a row do. */
-export interface RowActions {
+interface RowActions {
     openOnGithub(row: HistoryRow): void;
     openLog(row: HistoryRow): void;
     openGithubLogs(row: HistoryRow): void;

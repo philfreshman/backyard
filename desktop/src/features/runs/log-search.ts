@@ -6,7 +6,7 @@ import { searchPattern } from "./log-marks";
 type SearchApi = Pick<JobLogApi, "searchLog" | "firstLogError">;
 
 /** What the search needs of the page around it. */
-export interface SearchedPage {
+interface SearchedPage {
     /** The position of the step that is open. */
     shownStep(): number | null;
     /** Points at a line, wherever it is. */

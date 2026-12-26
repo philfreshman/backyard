@@ -70,7 +70,7 @@ export type ImageDownload =
     | { name: "failed"; error: string };
 
 /** `foreign`: it is there, but the app didn't download it, so it never removes it. */
-export type ImagePresence = "unknown" | "missing" | "own" | "foreign";
+type ImagePresence = "unknown" | "missing" | "own" | "foreign";
 
 /** An image that the app offers from the start. */
 export interface CatalogueImage {

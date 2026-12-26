@@ -12,14 +12,14 @@ export interface EngineStart {
     isSlow: boolean;
 }
 
-export interface EngineStepState {
+interface EngineStepState {
     /** Null until it has been asked. */
     engine: EngineStatus | null;
     options: EngineOption[];
     start: EngineStart | null;
 }
 
-export interface EngineStepActions {
+interface EngineStepActions {
     startEngine(option: EngineOption): void;
     openInstallPage(kind: EngineKind): void;
     useAnyEngine(): void;
