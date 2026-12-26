@@ -1,6 +1,6 @@
 import type { UpdateApi, UpdateView } from "../../api";
 import { actionButton, paragraph } from "../../shared/controls";
-import { element, required } from "../../shared/dom";
+import { element, setText } from "../../shared/dom";
 import {
     bannerText,
     problemText,
@@ -134,32 +134,23 @@ export class UpdateSettings {
     }
 }
 
-/** Shows updates in Settings, and on the dashboard if they need attention. */
-export async function followUpdates(
-    root: HTMLElement,
-    api: UpdateApi,
-    openSettings: () => void,
-): Promise<void> {
-    const settings = new UpdateSettings(required(root, "[data-updates]"), api);
-    const banner = required(root, "[data-update-banner]");
-    const bannerLine = required(banner, "p");
-    required(banner, "button").addEventListener("click", () => {
-        openSettings();
-        settings.focus();
-    });
-    const show = (view: UpdateView) => {
-        settings.show(view);
-        const text = bannerText(view);
-        banner.hidden = text === null;
-        setText(bannerLine, text ?? "");
-    };
-    await api.onUpdate(show);
-    show(await api.updateState());
-}
+/** The line on the dashboard about an update that needs attention. */
+export class UpdateBanner {
+    readonly element = element("section", "card");
+    private readonly line = paragraph("");
 
-/** Screen readers read a status again whenever it is written, even if it says the same. */
-function setText(node: HTMLElement, text: string): void {
-    if (node.textContent !== text) node.textContent = text;
+    constructor(onShow: () => void) {
+        this.element.dataset.updateBanner = "";
+        this.element.setAttribute("aria-label", "Update");
+        this.element.hidden = true;
+        this.element.append(this.line, actionButton("Show update", onShow));
+    }
+
+    show(view: UpdateView): void {
+        const text = bannerText(view);
+        this.element.hidden = text === null;
+        setText(this.line, text ?? "");
+    }
 }
 
 const isHidden = (node: HTMLElement) => node.closest("[hidden]") !== null;

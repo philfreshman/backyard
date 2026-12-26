@@ -19,6 +19,7 @@ import type {
 } from "../../api";
 import { actionButton, paragraph } from "../../shared/controls";
 import { element } from "../../shared/dom";
+import type { Page } from "../../shared/page";
 import { Poller } from "../../shared/polling";
 import { type EngineStart, engineStep } from "./guide-engine";
 import { ImageProgress } from "./guide-image";
@@ -76,7 +77,7 @@ interface StepBody {
 }
 
 /** The page that leads a new user to their first job on this machine. */
-export class SetupGuide {
+export class SetupGuide implements Page {
     private engine: EngineStatus | null = null;
     private engineError: string | null = null;
     private options: EngineOption[] = [];
@@ -147,7 +148,7 @@ export class SetupGuide {
     }
 
     /** Goes on with a guide that was set aside, so that it also opens after a restart. */
-    async resume(): Promise<void> {
+    private async resume(): Promise<void> {
         if (this.view === "setAside") this.take(await this.api.showGuide("open"));
     }
 
@@ -160,6 +161,7 @@ export class SetupGuide {
     setShown(isShown: boolean): void {
         this.isPageShown = isShown;
         this.updatePolling();
+        if (isShown) this.resume().catch(() => {});
     }
 
     showLinks(links: LinkedInstallation[]): void {

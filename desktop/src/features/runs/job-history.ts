@@ -1,6 +1,7 @@
 import type { GithubLogApi, GithubPagesApi, JobHistory, JobHistoryApi, JobLogApi } from "../../api";
 import { actionButton, paragraph } from "../../shared/controls";
 import { element } from "../../shared/dom";
+import type { Page } from "../../shared/page";
 import type { CannotAsk } from "../workflows/workflows";
 import { CannotAskNotice } from "./cannot-ask";
 import { GithubRunPage } from "./github-run";
@@ -30,7 +31,7 @@ const TICK_MS = 1000;
 const LISTED = "The jobs that came to this machine, and the runs that went to GitHub instead.";
 
 /** The page with the running and past jobs of this machine, and the runs that didn't come here. */
-export class JobHistoryPage {
+export class JobHistoryPage implements Page {
     private readonly error = paragraph("", "error");
     private readonly kept = paragraph(LISTED, "hint");
     private readonly unreadable = paragraph(

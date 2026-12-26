@@ -1,0 +1,85 @@
+import type {
+    EngineApi,
+    NotificationApi,
+    ProblemReportApi,
+    PullRequestApi,
+    SavedLogsApi,
+    UpdateApi,
+    UpdateView,
+} from "../../api";
+import { fromMarkup, required } from "../../shared/dom";
+import type { Page } from "../../shared/page";
+import { UpdateSettings } from "../updates/updates";
+import { mountEngineSettings } from "./engine-settings";
+import { NotificationSettingsCard } from "./notification-settings";
+import { ProblemReportCard } from "./problem-report";
+import { PullRequestSettings } from "./pull-request-settings";
+import { SavedLogsCard } from "./saved-logs-settings";
+
+export type SettingsApi = EngineApi &
+    UpdateApi &
+    NotificationApi &
+    SavedLogsApi &
+    PullRequestApi &
+    ProblemReportApi;
+
+/** The page with the settings, one card for each topic. */
+export class SettingsPage implements Page {
+    private readonly engine: HTMLElement;
+    private readonly updates: UpdateSettings;
+    private readonly pullRequests: PullRequestSettings;
+    /** The cards that only read their settings while someone can see them. */
+    private readonly cards: Page[];
+    private isEngineLoaded = false;
+
+    constructor(
+        page: HTMLElement,
+        private readonly api: SettingsApi,
+        /** The linked ones, each with its own choice about notifications. */
+        repositories: () => string[],
+    ) {
+        page.replaceChildren(layout());
+        this.engine = required(page, "[data-settings]");
+        this.updates = new UpdateSettings(required(page, "[data-updates]"), api);
+        this.pullRequests = new PullRequestSettings(required(page, "[data-pull-requests]"), api);
+        this.cards = [
+            new NotificationSettingsCard(required(page, "[data-notifications]"), api, repositories),
+            new SavedLogsCard(required(page, "[data-saved-logs]"), api),
+        ];
+        void new ProblemReportCard(required(page, "[data-problem-report]"), api);
+    }
+
+    setShown(isShown: boolean): void {
+        for (const card of this.cards) card.setShown(isShown);
+        if (!isShown) return;
+        this.loadEngine();
+        void this.pullRequests.refresh();
+    }
+
+    showUpdate(view: UpdateView): void {
+        this.updates.show(view);
+    }
+
+    focusUpdates(): void {
+        this.updates.focus();
+    }
+
+    /** Asks the engine when the page is first opened. From then on, its card follows it. */
+    private loadEngine(): void {
+        if (this.isEngineLoaded) return;
+        this.isEngineLoaded = true;
+        mountEngineSettings(this.engine, this.api).catch((error: unknown) => {
+            this.engine.textContent = `Could not load settings: ${String(error)}`;
+        });
+    }
+}
+
+const layout = () =>
+    fromMarkup(`
+    <header><h1>Settings</h1></header>
+    <section class="card" data-updates hidden></section>
+    <div data-settings></div>
+    <section class="card" data-notifications></section>
+    <section class="card" data-saved-logs></section>
+    <section class="card" data-pull-requests hidden></section>
+    <section class="card" data-problem-report></section>`);

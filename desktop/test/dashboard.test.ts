@@ -15,7 +15,7 @@ import type {
     RepositoryCheck,
     WorkflowApi,
 } from "../src/api";
-import { mountDashboard } from "../src/app/app";
+import { mountApp } from "../src/app/app";
 import { FakeImages } from "./support/images";
 import { FakeJobHistory, pastJob } from "./support/job-history";
 import { FakeJobLogs } from "./support/job-log";
@@ -165,7 +165,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("dashboard", () => {
     it("shows the connection status and follows changes", async () => {
-        await mountDashboard(root, api);
+        await mountApp(root, api);
         expect(text("[data-status]")).toBe("Offline");
 
         api.statusListener?.("online");
@@ -175,7 +175,7 @@ describe("dashboard", () => {
     });
 
     it("shows the sign-in for pull requests in the settings, as it is when they open", async () => {
-        await mountDashboard(root, api);
+        await mountApp(root, api);
         api.pullRequestAccess.mockResolvedValue({ state: "signedIn", login: "octo" });
 
         root.querySelector<HTMLElement>('[data-nav="settings"]')?.click();
@@ -185,7 +185,7 @@ describe("dashboard", () => {
     });
 
     it("has a page with the jobs of this machine, which follows them", async () => {
-        await mountDashboard(root, api);
+        await mountApp(root, api);
         expect(api.jobHistory).not.toHaveBeenCalled();
 
         root.querySelector<HTMLElement>('[data-nav="runs"]')?.click();
@@ -212,7 +212,7 @@ describe("dashboard", () => {
             ],
             starter: null,
         });
-        await mountDashboard(root, api);
+        await mountApp(root, api);
 
         root.querySelector<HTMLElement>('[data-nav="runs"]')?.click();
         await flush();
@@ -232,7 +232,7 @@ describe("dashboard", () => {
         });
 
         it("opens the job whose notification is clicked", async () => {
-            await mountDashboard(root, api);
+            await mountApp(root, api);
 
             notifications.click(1);
             await flush();
@@ -245,7 +245,7 @@ describe("dashboard", () => {
             api.guideState = { ...api.guideState, view: "open" };
             notifications.click(1);
 
-            await mountDashboard(root, api);
+            await mountApp(root, api);
             await flush();
 
             expect(openPage()?.dataset.page).toBe("runs");
@@ -257,7 +257,7 @@ describe("dashboard", () => {
                 { installationId: 1, repositories: ["octo/one"] },
                 { installationId: 2, repositories: ["octo/two"] },
             ];
-            await mountDashboard(root, api);
+            await mountApp(root, api);
 
             root.querySelector<HTMLElement>('[data-nav="settings"]')?.click();
             await flush();
@@ -269,7 +269,7 @@ describe("dashboard", () => {
 
     it("points to an update that needs the user, and to why no new runs come", async () => {
         const banner = () => root.querySelector<HTMLElement>("[data-update-banner]");
-        await mountDashboard(root, api);
+        await mountApp(root, api);
         expect(banner()?.hidden).toBe(true);
 
         updates.report({ offer, phase: { state: "waiting", oldWorker: false } });
@@ -289,7 +289,7 @@ describe("dashboard", () => {
     });
 
     it("points to an update that was refused, but not to a check that failed", async () => {
-        await mountDashboard(root, api);
+        await mountApp(root, api);
 
         updates.report({ problem: { kind: "check", detail: "no network" } });
         expect(root.querySelector<HTMLElement>("[data-update-banner]")?.hidden).toBe(true);
@@ -301,14 +301,14 @@ describe("dashboard", () => {
     it("starts when the app can't tell about updates", async () => {
         updates.api.updateState.mockRejectedValue("no such command");
 
-        await mountDashboard(root, api);
+        await mountApp(root, api);
 
         expect(text("[data-status]")).toBe("Offline");
         expect(root.querySelector<HTMLElement>("[data-updates]")?.hidden).toBe(true);
     });
 
     it("invites linking when nothing is linked", async () => {
-        await mountDashboard(root, api);
+        await mountApp(root, api);
 
         expect(text("[data-empty]")).toMatch(/No repositories linked yet/);
     });
@@ -319,7 +319,7 @@ describe("dashboard", () => {
             { installationId: 9, repositories: [] },
         ];
 
-        await mountDashboard(root, api);
+        await mountApp(root, api);
 
         expect(repositoryNames()).toEqual(["octo/one", "octo/two"]);
         expect(root.querySelectorAll("[data-installation]")).toHaveLength(2);
@@ -329,7 +329,7 @@ describe("dashboard", () => {
     it("checks the workflows of each repository once", async () => {
         api.state.links = [{ installationId: 5, repositories: ["octo/one", "octo/two"] }];
 
-        await mountDashboard(root, api);
+        await mountApp(root, api);
         await flush(); // the refreshed links draw the list a second time
 
         expect(api.checkWorkflows.mock.calls).toEqual([
@@ -343,14 +343,14 @@ describe("dashboard", () => {
     it("refreshes the links from the worker on start", async () => {
         api.refreshLinks.mockResolvedValueOnce([{ installationId: 5, repositories: ["octo/new"] }]);
 
-        await mountDashboard(root, api);
+        await mountApp(root, api);
         await flush();
 
         expect(repositoryNames()).toEqual(["octo/new"]);
     });
 
     it("starts linking from the Link repository button", async () => {
-        await mountDashboard(root, api);
+        await mountApp(root, api);
 
         button("Link repository")?.click();
 
@@ -359,7 +359,7 @@ describe("dashboard", () => {
 
     it("unlinks an installation", async () => {
         api.state.links = [{ installationId: 5, repositories: ["octo/one"] }];
-        await mountDashboard(root, api);
+        await mountApp(root, api);
 
         button("Unlink")?.click();
         await flush();
@@ -369,7 +369,7 @@ describe("dashboard", () => {
     });
 
     it("shows links confirmed from a deep link", async () => {
-        await mountDashboard(root, api);
+        await mountApp(root, api);
 
         api.linksListener?.([{ installationId: 5, repositories: ["octo/one"] }]);
 
@@ -379,7 +379,7 @@ describe("dashboard", () => {
     it("shows linking and unlinking errors", async () => {
         api.state.links = [{ installationId: 5, repositories: [] }];
         api.unlink.mockRejectedValueOnce("worker unreachable");
-        await mountDashboard(root, api);
+        await mountApp(root, api);
 
         api.errorListener?.("this link wasn't started from this app");
         expect(text("[data-error]")).toBe("this link wasn't started from this app");
@@ -392,19 +392,19 @@ describe("dashboard", () => {
     it("renders repository names as text, not HTML", async () => {
         api.state.links = [{ installationId: 5, repositories: ["<img src=x onerror=alert(1)>"] }];
 
-        await mountDashboard(root, api);
+        await mountApp(root, api);
 
         expect(root.querySelector("img")).toBeNull();
     });
 
     it("shows the device ID", async () => {
-        await mountDashboard(root, api);
+        await mountApp(root, api);
 
         expect(text("[data-device-id]")).toBe("device-123");
     });
 
     it("opens the settings page from the sidebar and loads the engine status once", async () => {
-        await mountDashboard(root, api);
+        await mountApp(root, api);
         const nav = (page: string) => root.querySelector<HTMLElement>(`[data-nav="${page}"]`);
         const page = (name: string) => root.querySelector<HTMLElement>(`[data-page="${name}"]`);
         expect(page("settings")?.hidden).toBe(true);
@@ -438,14 +438,14 @@ describe("dashboard", () => {
         it("opens on the first start", async () => {
             api.guideState.view = "open";
 
-            await mountDashboard(root, api);
+            await mountApp(root, api);
 
             expect(shownPages()).toEqual(["guide"]);
             expect(page("guide")?.textContent).toMatch(/Container engine/);
         });
 
         it("stays out of the way of someone who is set up", async () => {
-            await mountDashboard(root, api);
+            await mountApp(root, api);
 
             expect(shownPages()).toEqual(["dashboard"]);
             expect(banner()?.hidden).toBe(true);
@@ -455,7 +455,7 @@ describe("dashboard", () => {
 
         it("can be set aside and continued from the dashboard", async () => {
             api.guideState.view = "open";
-            await mountDashboard(root, api);
+            await mountApp(root, api);
 
             button("Finish later")?.click();
             await flush();
@@ -471,7 +471,7 @@ describe("dashboard", () => {
 
         it("doesn't ask to continue once the first job ran", async () => {
             api.guideState.view = "setAside";
-            await mountDashboard(root, api);
+            await mountApp(root, api);
             expect(banner()?.hidden).toBe(false);
 
             api.guideListener?.({ ...api.guideState, revision: 2, firstJobRan: true });
@@ -481,7 +481,7 @@ describe("dashboard", () => {
 
         it("can be dismissed for good", async () => {
             api.guideState.view = "setAside";
-            await mountDashboard(root, api);
+            await mountApp(root, api);
 
             button("Dismiss")?.click();
             await flush();
@@ -491,7 +491,7 @@ describe("dashboard", () => {
         });
 
         it("opens from the sidebar any time, without starting over", async () => {
-            await mountDashboard(root, api);
+            await mountApp(root, api);
 
             openFromSidebar();
             await flush();
@@ -502,7 +502,7 @@ describe("dashboard", () => {
 
         it("continues when it is opened from the sidebar after being set aside", async () => {
             api.guideState.view = "setAside";
-            await mountDashboard(root, api);
+            await mountApp(root, api);
 
             openFromSidebar();
             await flush();
@@ -512,7 +512,7 @@ describe("dashboard", () => {
 
         it("shows links and link errors that arrive while it is open", async () => {
             api.guideState.view = "open";
-            await mountDashboard(root, api);
+            await mountApp(root, api);
             await flush();
 
             api.errorListener?.("this link wasn't started from this app");
@@ -525,7 +525,7 @@ describe("dashboard", () => {
         it("leaves the dashboard's workflow checks until the dashboard is shown", async () => {
             api.guideState.view = "open";
             api.state.links = [{ installationId: 5, repositories: ["octo/one", "octo/two"] }];
-            await mountDashboard(root, api);
+            await mountApp(root, api);
             await flush();
             expect(api.checkWorkflows).not.toHaveBeenCalled();
 
@@ -537,7 +537,7 @@ describe("dashboard", () => {
         it("never keeps the dashboard from starting", async () => {
             api.guide.mockRejectedValueOnce("unreadable");
 
-            await mountDashboard(root, api);
+            await mountApp(root, api);
 
             expect(shownPages()).toEqual(["dashboard"]);
             expect(root.querySelector('[data-nav="guide"]')).toBeNull();
@@ -555,7 +555,7 @@ describe("dashboard", () => {
         });
 
         it("shows each repository's image, with the default as placeholder", async () => {
-            await mountDashboard(root, api);
+            await mountApp(root, api);
 
             expect(imageInput("octo/one")?.value).toBe("");
             expect(imageInput("octo/one")?.placeholder).toBe(
@@ -565,7 +565,7 @@ describe("dashboard", () => {
         });
 
         it("suggests the catthehacker images", async () => {
-            await mountDashboard(root, api);
+            await mountApp(root, api);
 
             const options = [...root.querySelectorAll("datalist option")].map((o) =>
                 o.getAttribute("value"),
@@ -577,7 +577,7 @@ describe("dashboard", () => {
         });
 
         it("saves a repository's image", async () => {
-            await mountDashboard(root, api);
+            await mountApp(root, api);
             const input = imageInput("octo/one");
             if (input) input.value = "ghcr.io/catthehacker/ubuntu:full-24.04";
 
@@ -591,7 +591,7 @@ describe("dashboard", () => {
         });
 
         it("clears a repository's image back to the default", async () => {
-            await mountDashboard(root, api);
+            await mountApp(root, api);
             const input = imageInput("octo/two");
             if (input) input.value = "  ";
 
@@ -604,7 +604,7 @@ describe("dashboard", () => {
 
         it("shows a refused image", async () => {
             api.setRepositoryImage.mockRejectedValueOnce('"bad image" is not an image reference');
-            await mountDashboard(root, api);
+            await mountApp(root, api);
 
             submit("octo/one");
             await flush();
