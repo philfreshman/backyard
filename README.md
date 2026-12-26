@@ -54,7 +54,7 @@ bun install
 bun run lint            # lint + format check, set up in bunfig.toml, no version ranges, no dead links in the docs
 bun run format          # fixes what it can of both
 bun run dead-code       # finds what nothing uses, and circular imports; set up in .fallowrc.jsonc
-bun run dead-code:rust  # the same for the Rust code, and copied or tangled code; set up in desktop/Cargo.toml
+bun run dead-code:rust  # finds what nothing uses in the Rust code, and copied or tangled code; set up in desktop/Cargo.toml
 bun run typecheck
 bun run test            # all packages, including `cargo test` for the desktop crates
 
