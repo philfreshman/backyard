@@ -5,8 +5,12 @@ dist/
 target/
 *.log
 .DS_Store
+.idea/
 
 # The action runs from its committed bundle.
 !action/dist/
 .dev.vars
 *.pem
+
+# The sample's workflows install with npm, so only a local `bun install` writes this.
+e2e/sample-repo/bun.lock
