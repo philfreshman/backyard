@@ -1,0 +1,73 @@
+.setup {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 8px 0 12px 18px;
+}
+
+.setup p,
+.setup-refusal {
+    margin: 0;
+}
+
+.setup-refusal {
+    padding: 4px 0 12px 18px;
+    color: #a6aab2;
+}
+
+.setup-result:empty {
+    display: none;
+}
+
+/* Not `display: none`: screen readers may not announce the first text in a region that was hidden.
+   Takes back the gap instead. */
+.setup-status:empty {
+    margin-top: -12px;
+}
+
+.setup-jobs {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: none;
+}
+
+.setup-jobs legend {
+    padding: 0 0 4px;
+    font-weight: 600;
+}
+
+.setup-job {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 10px;
+}
+
+.setup-job label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 28px;
+    cursor: pointer;
+}
+
+.setup-job:has(input:disabled) {
+    color: #a6aab2;
+}
+
+.setup-job:has(input:disabled) label {
+    cursor: default;
+}
+
+.setup-result {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+}
+
+.setup-notes {
+    margin: 0;
+    padding-left: 18px;
+}

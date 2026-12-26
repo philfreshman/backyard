@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from "vitest";
-import { UpdateSettings } from "../src/updates";
+import { UpdateSettings } from "../src/features/updates/updates";
 import { FakeUpdates, offer, upToDate } from "./support/updates";
 
 let updates: FakeUpdates;

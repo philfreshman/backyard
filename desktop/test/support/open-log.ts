@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import { JobHistoryPage } from "../../src/job-history";
+import { JobHistoryPage } from "../../src/features/runs/job-history";
 import { FakeJobHistory, pastJob } from "./job-history";
 import { FakeJobLogs } from "./job-log";
 

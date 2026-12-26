@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MOVE_REASONS, PICK_REASONS } from "../../worker/src/pick/reasons";
-import { refusalText } from "../src/refusal-texts";
+import { refusalText } from "../src/shared/refusal-texts";
 
 const REASONS = [...PICK_REASONS, ...MOVE_REASONS];
 

@@ -1,6 +1,6 @@
 //! What a line of a log says without colors and marks. The window shows the same text
-//! (`src/log-text.ts`), so a search finds what the user sees. `test/support/log-lines.json` holds
-//! both to it.
+//! (`src/features/runs/log-text.ts`), so a search finds what the user sees.
+//! `test/support/log-lines.json` holds both to it.
 
 use regex::Regex;
 use std::borrow::Cow;

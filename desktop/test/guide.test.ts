@@ -12,7 +12,7 @@ import type {
     SetupAnswer,
     Starter,
 } from "../src/api";
-import { SetupGuide, type SetupGuideApi } from "../src/guide";
+import { SetupGuide, type SetupGuideApi } from "../src/features/guide/guide";
 import { claudeApi } from "./support/claude";
 import { pullRequestApi } from "./support/pull-requests";
 
@@ -153,14 +153,17 @@ afterEach(() => {
 });
 
 async function open() {
-    guide = new SetupGuide(page, shell.api, {
-        guide: shell.snapshot,
-        links: shell.links,
-        status: shell.status,
-        onLeave: leave,
-        onLinks: tellLinks,
-        onProgress: () => {},
-    });
+    const { snapshot, links, status } = shell;
+    guide = new SetupGuide(
+        page,
+        shell.api,
+        { guide: snapshot, links, status },
+        {
+            onLeave: leave,
+            onLinks: tellLinks,
+            onProgress: () => {},
+        },
+    );
     await guide.listen();
     guide.setShown(true);
     await settle();
@@ -271,6 +274,21 @@ describe("container engine", () => {
         expect(hasButton(/Start Colima/)).toBe(true);
     });
 
+    it("measures how long a second try takes from its own start", async () => {
+        shell.options = [{ kind: "colima", label: "Colima", setup: { name: "startable" } }];
+        shell.api.startEngine.mockRejectedValueOnce("no space left");
+        await open();
+        await click(/Start Colima/);
+        await seconds(30);
+        await click(/Start Colima/);
+
+        await seconds(40);
+        expect(text()).not.toMatch(/longer than usual/);
+
+        await seconds(20);
+        expect(text()).toMatch(/longer than usual/);
+    });
+
     it("says why a slow start failed in the end", async () => {
         shell.options = [{ kind: "colima", label: "Colima", setup: { name: "startable" } }];
         let fail: (reason: string) => void = () => {};
@@ -349,6 +367,21 @@ describe("container engine", () => {
 
         expect(step()).toBe("engine");
         expect(doneSteps()).toEqual(["github", "repository"]);
+    });
+
+    it("doesn't call an engine starting that answered and stopped again", async () => {
+        shell.options = [{ kind: "orbstack", label: "OrbStack", setup: { name: "startable" } }];
+        await open();
+        await click(/Start OrbStack/);
+        shell.engine = RUNNING_ENGINE;
+        await seconds(3);
+        expect(step()).toBe("github");
+
+        shell.engine = NO_ENGINE;
+        await seconds(30);
+
+        expect(step()).toBe("engine");
+        expect(text()).not.toMatch(/OrbStack is starting/);
     });
 });
 
@@ -486,6 +519,46 @@ describe("repository", () => {
         await click(/octo\/one/);
         expect(step()).toBe("workflow");
     });
+
+    describe("after another one was chosen", () => {
+        const checked = () =>
+            shell.api.checkWorkflows.mock.calls.map((asked: unknown[]) => asked[1]);
+
+        beforeEach(() => {
+            shell.links = TWO;
+            shell.snapshot.repository = { installationId: 5, name: "octo/one" };
+        });
+
+        async function chooseTwo() {
+            await click(/another repository/);
+            // Long enough that a check of the first one could start at once.
+            await seconds(10);
+            await click(/acme\/two/);
+        }
+
+        it("checks only the new one", async () => {
+            await open();
+
+            await chooseTwo();
+
+            expect(checked()).toEqual(["octo/one", "acme/two"]);
+        });
+
+        it("doesn't wait for the check of the old one, and ignores its answer", async () => {
+            let answer: (check: RepositoryCheck) => void = () => {};
+            shell.api.checkWorkflows.mockReturnValueOnce(
+                new Promise((resolve) => (answer = resolve)),
+            );
+            await open();
+
+            await chooseTwo();
+            expect(checked()).toEqual(["octo/one", "acme/two"]);
+            answer(workflows("ready"));
+            await settle();
+
+            expect(step()).toBe("workflow");
+        });
+    });
 });
 
 describe("workflow", () => {
@@ -617,6 +690,19 @@ describe("workflow", () => {
             await seconds(1);
 
             expect(text()).not.toMatch(/#12/);
+        });
+
+        it("looks for the merge soon, however long the step took", async () => {
+            await openLinked();
+            await seconds(15 + 30 + 60 + 10);
+            const asked = shell.api.checkWorkflows.mock.calls.length;
+            shell.api.pullRequestAccess.mockResolvedValue({ state: "signedIn", login: "octo" });
+            page.querySelector<HTMLInputElement>("input[type=checkbox]")?.click();
+            await click(/Show the change/);
+
+            await click(/Open the pull request for me/);
+
+            expect(shell.api.checkWorkflows).toHaveBeenCalledTimes(asked + 1);
         });
 
         it("forgets it with the repository", async () => {
@@ -789,7 +875,11 @@ describe("leaving and coming back", () => {
 
         await click(/Finish later/);
 
-        expect(page.querySelector("[role=alert]")?.textContent).toMatch(/the disk is full/);
+        const alert = page.querySelector<HTMLElement>("[role=alert]");
+        expect(alert?.textContent).toMatch(/the disk is full/);
+        expect(alert?.hidden).toBe(false);
+        await click(/Finish later/);
+        expect(alert?.hidden).toBe(true);
     });
 
     it("closes for good at the end", async () => {
@@ -819,6 +909,16 @@ describe("leaving and coming back", () => {
         expect(asked()).toBe(before);
 
         await shell.setWindowShown(true);
+        expect(asked()).toBeGreaterThan(before);
+
+        const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+        document.dispatchEvent(new Event("visibilitychange"));
+        before = asked();
+        await seconds(3600);
+        expect(asked()).toBe(before);
+        hidden.mockRestore();
+        document.dispatchEvent(new Event("visibilitychange"));
+        await settle();
         expect(asked()).toBeGreaterThan(before);
 
         guide.setShown(false);

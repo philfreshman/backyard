@@ -36,7 +36,7 @@ pub struct PullRequestRefusal {
     pub left_branch: Option<String>,
 }
 
-/// Why there is no pull request; the texts are in desktop/src/pull-request-texts.ts.
+/// Why there is no pull request; the texts are in desktop/src/features/workflows/pull-request-texts.ts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RefusalReason {

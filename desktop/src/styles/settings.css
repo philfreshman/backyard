@@ -1,0 +1,156 @@
+.engine-state {
+    margin: 0;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px 16px;
+    font-size: 13px;
+}
+
+.engine-state dd {
+    margin: 0;
+}
+
+.health[data-state="healthy"] {
+    color: #8ccb9c;
+}
+
+.health[data-state="unreachable"] {
+    color: #f0b4b4;
+}
+
+[data-settings] {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
+[data-pull-requests],
+[data-updates],
+[data-update-banner] {
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+/* Not `display: none`: screen readers may not announce the first text in a region that was hidden. */
+[data-updates] [role="status"]:empty,
+[data-notifications] [role="status"]:empty {
+    margin-top: -14px;
+    padding: 0;
+    border: none;
+}
+
+.notify-choices {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 14px;
+}
+
+.notify-choices li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+}
+
+.notify-choices label {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.update-automatic {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 2px 10px;
+    align-items: center;
+}
+
+.update-automatic label {
+    cursor: pointer;
+}
+
+.update-automatic .hint {
+    grid-column: 2;
+}
+
+/* These set `display`; keep `hidden` working. */
+.update-automatic[hidden] {
+    display: none;
+}
+
+.update-notes h3 {
+    margin: 0 0 6px;
+    font-size: 14px;
+}
+
+/* The notes are plain text: their line breaks are all the layout they have. */
+.update-notes-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: #a6aab2;
+}
+
+.report,
+.report-parts {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.saved-logs-days {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 14px;
+}
+
+.saved-logs-question p {
+    margin: 0 0 12px;
+}
+
+[data-saved-logs] h2:focus {
+    outline: none;
+}
+
+/* These set `display`; keep `hidden` working. */
+.report[hidden] {
+    display: none;
+}
+
+.report h3 {
+    margin: 0;
+    font-size: 14px;
+}
+
+.report-choice {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: fit-content;
+    font-size: 14px;
+    cursor: pointer;
+}
+
+.report-part pre,
+.job-failure pre {
+    max-height: 260px;
+    margin: 8px 0 0;
+    padding: 8px 12px;
+    border: 1px solid #2c2e33;
+    border-radius: 8px;
+    background: #131416;
+    font:
+        12px/1.6 "JetBrains Mono",
+        monospace;
+    white-space: pre-wrap;
+    overflow: auto;
+    overflow-wrap: anywhere;
+}
+
+.report-part.left-out pre {
+    opacity: 0.45;
+}

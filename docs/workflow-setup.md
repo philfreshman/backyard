@@ -92,7 +92,7 @@ address needs the default branch, which the worker names along with the
 [files](linking.md#reading-a-repositorys-workflows). With an older worker the app opens the page
 that shows the file, and tells the user to choose the pencil there.
 
-`desktop/src/before-after.ts` draws two versions of any file next to each other.
+`desktop/src/features/workflows/before-after.ts` draws two versions of any file next to each other.
 
 The tests run [actionlint](https://github.com/rhysd/actionlint) on every changed sample. Without it
 on your machine that test is skipped with a message; on CI it fails.

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, expect, it } from "vitest";
-import { ProblemReportCard } from "../src/problem-report";
+import { ProblemReportCard } from "../src/features/settings/problem-report";
 import { problemReportApi, report } from "./support/problem-report";
 
 let api: ReturnType<typeof problemReportApi>;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EngineStatus, GuideSnapshot, RepositoryCheck, RunView } from "../src/api";
-import { currentStep, type GuideFacts, isStepDone } from "../src/guide-steps";
+import { currentStep, type GuideFacts, isStepDone } from "../src/features/guide/guide-steps";
 
 const engine = (state: "healthy" | "unreachable"): EngineStatus => ({
     choice: { mode: "auto" },

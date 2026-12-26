@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, expect, it } from "vitest";
-import { SavedLogsCard } from "../src/saved-logs-settings";
+import { SavedLogsCard } from "../src/features/settings/saved-logs-settings";
 import { FakeSavedLogs } from "./support/saved-logs";
 
 let logs: FakeSavedLogs;

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from "vitest";
-import { mountCatalogue } from "../src/image-catalogue";
+import { mountCatalogue } from "../src/features/settings/image-catalogue";
 import { FakeImages } from "./support/images";
 
 let api: FakeImages;

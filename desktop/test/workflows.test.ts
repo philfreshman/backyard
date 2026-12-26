@@ -8,7 +8,7 @@ import type {
     WorkflowCheck,
     WorkflowProblem,
 } from "../src/api";
-import { WorkflowChecks } from "../src/workflows";
+import { WorkflowChecks } from "../src/features/workflows/workflows";
 import { claudeApi } from "./support/claude";
 import { pullRequestApi } from "./support/pull-requests";
 

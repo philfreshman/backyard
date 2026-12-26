@@ -59,7 +59,7 @@ repository, and `pick` can only prove which run is asking.
   documentation doesn't mention the parameters `filename` and `value` of its page for a new file. When
   tried without signing in, addresses of about 6000 characters worked, 7000 and 8000 gave a server error,
   and 9000 gave `414`. Windows opens none over 2083.
-- [`starter-workflow.ts`](../desktop/src/starter-workflow.ts) is the view for both pages.
+- [`starter-workflow.ts`](../desktop/src/features/workflows/starter-workflow.ts) is the view for both pages.
 - The worker decides which names it passes on, in
   [`project-files.ts`](../worker/src/github/project-files.ts). A new language needs its names there.
 

@@ -1,0 +1,102 @@
+.image-form {
+    flex: 2 1 260px;
+    min-width: 0;
+    display: flex;
+    gap: 8px;
+}
+
+.image-form input {
+    flex: 1;
+    min-width: 0;
+}
+
+.images {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 13px;
+}
+
+.image {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-family: "JetBrains Mono", monospace;
+    word-break: break-all;
+}
+
+.catalogue {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.catalogue-images {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.catalogue-image {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px 16px;
+    padding: 10px 12px;
+    border: 1px solid #2c2e33;
+    border-radius: 8px;
+    font-size: 14px;
+}
+
+.catalogue-image > progress,
+.catalogue-image > p {
+    grid-column: 1 / -1;
+}
+
+.catalogue-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    overflow-wrap: anywhere;
+}
+
+.catalogue-title {
+    font-weight: 600;
+}
+
+.catalogue-text code {
+    color: #a6aab2;
+    font-size: 12px;
+}
+
+.catalogue-image[data-state="own"] .hint,
+.catalogue-image[data-state="foreign"] .hint {
+    color: #8ccb9c;
+}
+
+.catalogue-image button {
+    align-self: center;
+    /* As wide for "Cancel" as for "Download", so that nothing moves. */
+    min-width: 104px;
+}
+
+.catalogue-image button[aria-disabled="true"] {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.catalogue-error {
+    color: #f0b4b4;
+    font-size: 13px;
+}
+
+/* It would leave a gap. */
+.catalogue-error:empty {
+    display: none;
+}

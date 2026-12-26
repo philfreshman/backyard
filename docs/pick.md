@@ -55,7 +55,7 @@ reference) and `error` (anything unexpected, such as GitHub being unreachable). 
 run itself is approved, so any reason in the table comes before `invalid_request`.
 
 All of them are in [`reasons.ts`](../worker/src/pick/reasons.ts). The app has a sentence for each one
-([`refusal-texts.ts`](../desktop/src/refusal-texts.ts)), and a test of the app fails if one is missing.
+([`refusal-texts.ts`](../desktop/src/shared/refusal-texts.ts)), and a test of the app fails if one is missing.
 
 ## Telling the device
 

@@ -76,8 +76,8 @@ impl JobRecord {
         matches!(self.state, JobState::Preparing | JobState::Running)
     }
 
-    /// What the page with the runs calls failed too (desktop/src/job-history-texts.ts). A job that was
-    /// cancelled or moved to GitHub hasn't failed.
+    /// What the page with the runs calls failed too (desktop/src/features/runs/job-history-texts.ts).
+    /// A job that was cancelled or moved to GitHub hasn't failed.
     pub fn has_failed(&self) -> bool {
         let JobState::Finished {
             conclusion: Some(conclusion),

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { JobHistoryPage } from "../src/job-history";
+import { JobHistoryPage } from "../src/features/runs/job-history";
 import { FakeJobHistory, pastJob } from "./support/job-history";
 import { FakeJobLogs } from "./support/job-log";
 import { isVisible, settle, textOf } from "./support/open-log";

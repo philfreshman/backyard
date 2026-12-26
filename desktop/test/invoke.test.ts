@@ -1,6 +1,6 @@
 import { invoke as callShell } from "@tauri-apps/api/core";
 import { beforeEach, expect, it, vi } from "vitest";
-import { invoke } from "../src/invoke";
+import { invoke } from "../src/api/invoke";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const shell = vi.mocked(callShell);

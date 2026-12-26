@@ -1,0 +1,74 @@
+.workflow-check {
+    flex: 1 1 100%;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-bottom: 12px;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+
+.repository:not(:last-child) .workflow-check {
+    border-bottom: 1px solid #2c2e33;
+}
+
+.check-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+}
+
+.check-result {
+    flex: 1 1 260px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+    color: #a6aab2;
+}
+
+.check-state {
+    color: #a6aab2;
+    font-weight: 600;
+}
+
+.check-state[data-check-state="ready"],
+.check-state[data-file-state="ready"] {
+    color: #8ccb9c;
+}
+
+.check-state[data-check-state="needs_fix"],
+.check-state[data-file-state="needs_fix"] {
+    color: #f0c98a;
+}
+
+.check-head button[aria-disabled="true"] {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.check-files:empty {
+    display: none;
+}
+
+.check-file summary {
+    padding: 4px 0;
+    cursor: pointer;
+}
+
+.check-list {
+    margin: 4px 0 8px;
+    padding: 0 0 0 18px;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    color: #a6aab2;
+}
+
+.check-problem {
+    color: #ecedef;
+}

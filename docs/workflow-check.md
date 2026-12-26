@@ -109,7 +109,7 @@ The check is the pure function `check_workflow` in
 [`desktop/core/src/workflow`](../desktop/core/src/workflow): text in, state, problems and jobs
 with the codes above out. `check_repository` sums up all files of a repository. Everything that
 judges a workflow should use them, so that there is one set of rules. The sentences for the codes
-are in `desktop/src/workflow-texts.ts`.
+are in `desktop/src/features/workflows/workflow-texts.ts`.
 
 [`desktop/core/tests/workflows`](../desktop/core/tests/workflows) has a sample workflow for each
 kind of problem.

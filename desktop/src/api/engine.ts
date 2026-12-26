@@ -1,0 +1,147 @@
+import { on } from "./events";
+import { invoke } from "./invoke";
+
+export interface CachedImage {
+    id: string;
+    /** `name:tag`; empty for untagged images. */
+    tags: string[];
+    size: number;
+}
+
+export interface ImageCache {
+    images: CachedImage[];
+    /** Sum of image sizes; shared layers count once per image, so disk use is at most this. */
+    totalSize: number;
+}
+
+/** Disk use of one kind of cache, over every repository. */
+export interface CacheGroupSize {
+    volumes: number;
+    /** Bytes; null when the engine doesn't report volume sizes. */
+    size: number | null;
+}
+
+export type CacheGroup = "tools" | "gitAndPackages";
+
+export type CacheSizes = Record<CacheGroup, CacheGroupSize>;
+
+export interface ClearedCaches {
+    removed: number;
+    /** Caches a running job uses; they stay. */
+    inUse: number;
+}
+
+export type EngineKind = "orbstack" | "docker-desktop" | "colima" | "podman" | "docker";
+
+export type EngineChoice =
+    { mode: "auto" } | { mode: "engine"; kind: EngineKind } | { mode: "socket"; path: string };
+
+export type EngineHealth =
+    | { state: "healthy"; product: string; version: string; apiVersion: string }
+    | { state: "unreachable"; error: string };
+
+export interface EngineStatus {
+    choice: EngineChoice;
+    /** Every engine this platform can have; `socket` is null when it wasn't found. */
+    engines: { kind: EngineKind; label: string; socket: string | null }[];
+    /** The socket jobs use, if the choice resolves to one. */
+    socket: string | null;
+    health: EngineHealth;
+}
+
+/** An engine this machine can have, and what it takes to get it running. */
+export interface EngineOption {
+    kind: EngineKind;
+    label: string;
+    setup:
+        | { name: "notInstalled" }
+        /** `startEngine` starts it. */
+        | { name: "startable" }
+        /** The user has to run this in a terminal. */
+        | { name: "inTerminal"; command: string };
+}
+
+export type ImageDownload =
+    | { name: "notStarted" }
+    /** `isEstimate`: the engine hasn't said the whole size yet, so the total can still change. */
+    | { name: "downloading"; received: number; total: number; isEstimate: boolean }
+    | { name: "unpacking" }
+    | { name: "ready" }
+    | { name: "failed"; error: string };
+
+/** `foreign`: it is there, but the app didn't download it, so it never removes it. */
+export type ImagePresence = "unknown" | "missing" | "own" | "foreign";
+
+/** An image that the app offers from the start. */
+export interface CatalogueImage {
+    /** What it is for. */
+    title: string;
+    reference: string;
+    /** About how many bytes the download has, for the engine's kind of processor. */
+    downloadSize: number;
+    presence: ImagePresence;
+}
+
+export interface ImageCatalogue {
+    images: CatalogueImage[];
+    /** The engine that the images are on, if it says who it is. */
+    engine: string | null;
+    /** Why nobody knows which images are there. */
+    problem: string | null;
+}
+
+export interface ImagePull {
+    /** For cancelling this very download. */
+    id: number;
+    engine: string | null;
+    reference: string;
+    /** Only a download for the user can be cancelled. */
+    pulledFor: "user" | "job" | "guide";
+    progress: ImageDownload;
+}
+
+/** The downloads that are running, and why the last ones that the user started failed. */
+export interface ImagePulls {
+    running: ImagePull[];
+    failures: { engine: string | null; reference: string; error: string }[];
+}
+
+/** What the engine settings need from the app shell. */
+export interface EngineApi {
+    engineStatus(): Promise<EngineStatus>;
+    setEngine(choice: EngineChoice): Promise<EngineStatus>;
+    imageCache(): Promise<ImageCache>;
+    /** Removes the images that the app downloaded and no container uses. */
+    pruneImages(): Promise<{ spaceReclaimed: number }>;
+    /** A download of an image ended, whoever started it. */
+    onImagesChanged(listener: () => void): Promise<void>;
+    imageCatalogue(): Promise<ImageCatalogue>;
+    /** Answers at once, also while the engine is busy. */
+    imagePulls(): Promise<ImagePulls>;
+    /** Ends with the download. `imagePulls` tells whether it failed. */
+    downloadImage(reference: string): Promise<void>;
+    cancelImageDownload(id: number): Promise<void>;
+    /** A download of an image began or got further. */
+    onImageProgress(listener: () => void): Promise<void>;
+    cacheSizes(): Promise<CacheSizes>;
+    /** Removes the group's cache volumes of every repository, except those a job uses. */
+    clearCache(group: CacheGroup): Promise<ClearedCaches>;
+    /** A job ended, so caches may have grown. */
+    onCachesChanged(listener: () => void): Promise<void>;
+}
+
+export const engineApi: EngineApi = {
+    engineStatus: () => invoke("engine_status"),
+    setEngine: (choice) => invoke("set_engine", { choice }),
+    imageCache: () => invoke("image_cache"),
+    pruneImages: () => invoke("prune_images"),
+    onImagesChanged: (listener) => on("images-changed", listener),
+    imageCatalogue: () => invoke("image_catalogue"),
+    imagePulls: () => invoke("image_pulls"),
+    downloadImage: (reference) => invoke("download_image", { reference }),
+    cancelImageDownload: (id) => invoke("cancel_image_download", { id }),
+    onImageProgress: (listener) => on("image-progress", listener),
+    cacheSizes: () => invoke("cache_sizes"),
+    clearCache: (group) => invoke("clear_cache", { group }),
+    onCachesChanged: (listener) => on("caches-changed", listener),
+};

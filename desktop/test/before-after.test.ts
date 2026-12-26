@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 import type { ComparedRow, LineChange } from "../src/api";
-import { beforeAfterView } from "../src/before-after";
+import { beforeAfterView } from "../src/features/workflows/before-after";
 
 const row = (change: LineChange, before: [number, string] | null, after = before): ComparedRow => ({
     change,
