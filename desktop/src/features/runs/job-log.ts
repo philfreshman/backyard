@@ -1,6 +1,7 @@
 import type { GithubPagesApi, JobLog, JobLogApi, LogPlace, LogStep } from "../../api";
 import { actionButton, paragraph } from "../../shared/controls";
-import { element } from "../../shared/dom";
+import { element, setText } from "../../shared/dom";
+import { ErrorLine } from "../../shared/error-line";
 import { Poller } from "../../shared/polling";
 import { FailureSummaryCard } from "./failure-summary";
 import type { HistoryRow } from "./job-history-rows";
@@ -10,12 +11,11 @@ import {
     missingLinesText,
     newLinesText,
     noLinesText,
-    STATE_GROUPS,
     STATE_LABELS,
     stepName,
-    stepTime,
 } from "./job-log-texts";
 import { LogSearch } from "./log-search";
+import { StepView } from "./log-step";
 import { LogView } from "./log-view";
 
 /** What the page shows of the job around its log. */
@@ -53,7 +53,7 @@ export class JobLogPage {
     private readonly origin = element("p", "hint");
     private readonly result = element("span", "history-result");
     private readonly time = element("span", "history-time");
-    private readonly error = paragraph("", "error");
+    private readonly error = new ErrorLine();
     private readonly note = paragraph("", "empty");
     private readonly panes = element("div", "job-log-panes");
     private readonly steps = element("ol", "job-log-steps");
@@ -92,7 +92,6 @@ export class JobLogPage {
         private readonly onBack: () => void,
         private readonly source: LogSource,
     ) {
-        this.error.setAttribute("role", "alert");
         // WebKit drops the list role of lists without bullets.
         this.steps.setAttribute("role", "list");
         this.steps.setAttribute("aria-label", "Steps");
@@ -105,16 +104,16 @@ export class JobLogPage {
             shownStep: () => this.shownStep,
             goTo: (place) => this.goToLine(place),
             mark: (pattern) => this.view.mark(pattern),
-            showError: (failure) => this.showError(failure),
+            showError: (failure) => this.error.show(failure),
         });
         this.failure = new FailureSummaryCard(api, {
             attempt: (action) => this.attempt(action),
-            showError: (failure) => this.showError(failure),
+            showError: (failure) => this.error.show(failure),
         });
         this.panes.append(this.search.element, this.steps, this.logPane());
         this.element.append(
             this.header(),
-            this.error,
+            this.error.element,
             this.outcome,
             this.note,
             this.failure.element,
@@ -132,7 +131,7 @@ export class JobLogPage {
         this.shownStep = null;
         this.stepViews = [];
         this.steps.replaceChildren();
-        this.error.hidden = true;
+        this.error.clear();
         this.note.hidden = true;
         this.showPanes(false);
         this.view.clear("Log");
@@ -176,7 +175,7 @@ export class JobLogPage {
             if (request === this.requests) await this.show(log);
         } catch (failure) {
             if (request !== this.requests) return;
-            this.showError(failure);
+            this.error.show(failure);
             this.poller.setActive(false);
         }
     }
@@ -189,7 +188,7 @@ export class JobLogPage {
     private async show(log: JobLog): Promise<void> {
         const mayHaveChanged = this.log?.state !== "ended";
         this.log = log;
-        this.error.hidden = true;
+        this.error.clear();
         const note = logNote(log);
         this.note.textContent = note;
         this.note.hidden = note === "";
@@ -300,7 +299,7 @@ export class JobLogPage {
             this.oldest = lines.oldest;
             this.view.showEarlier(lines);
         } catch (failure) {
-            this.showError(failure);
+            this.error.show(failure);
         }
         this.draw();
         if (this.earlier.hidden) this.view.element.focus();
@@ -317,7 +316,7 @@ export class JobLogPage {
             else this.view.showPart(part);
             this.oldest = part.oldest;
         } catch (failure) {
-            this.showError(failure);
+            this.error.show(failure);
         }
         this.draw();
         if (this.later.hidden) this.view.element.focus();
@@ -346,28 +345,21 @@ export class JobLogPage {
     /** Does something with the log and says how it went, unless another log is open by then. */
     private async attempt(action: () => Promise<string>): Promise<void> {
         const { jobId } = this;
-        this.error.hidden = true;
+        this.error.clear();
         this.outcome.textContent = "";
         try {
             const outcome = await action();
             if (jobId === this.jobId) this.outcome.textContent = outcome;
         } catch (failure) {
-            if (jobId === this.jobId) this.showError(failure);
+            if (jobId === this.jobId) this.error.show(failure);
         }
-    }
-
-    private showError(failure: unknown): void {
-        this.error.textContent = String(failure);
-        this.error.hidden = false;
     }
 
     private draw(): void {
         this.drawSteps();
         const step = this.shown();
         if (!step) return;
-        const title = `${stepName(step)} · ${STATE_LABELS[step.state]}`;
-        // Screen readers read it out whenever it is set.
-        if (this.stepTitle.textContent !== title) this.stepTitle.textContent = title;
+        setText(this.stepTitle, `${stepName(step)} · ${STATE_LABELS[step.state]}`);
         this.earlier.hidden = this.view.isEmpty || this.view.begin <= this.oldest;
         this.missing.textContent = missingLinesText(this.oldest);
         this.missing.hidden = this.missing.textContent === "";
@@ -433,31 +425,6 @@ export class JobLogPage {
         const { repository, page } = this.row;
         this.api
             .openOnGithub(repository, page)
-            .catch((failure: unknown) => this.showError(failure));
-    }
-}
-
-/** A step in the list, which shows its log. It is kept, so that the focus stays on it. */
-class StepView {
-    readonly element = element("li", "");
-    private readonly name = element("span", "job-log-step-name");
-    private readonly state = element("span", "history-result");
-    private readonly time = element("span", "history-time");
-    private readonly button: HTMLButtonElement;
-
-    constructor(onChoose: () => void) {
-        this.button = actionButton("", onChoose);
-        this.button.className = "job-log-step";
-        this.button.append(this.name, " ", this.state, " ", this.time);
-        this.element.append(this.button);
-    }
-
-    show(step: LogStep, isChosen: boolean, now: number): void {
-        this.name.textContent = stepName(step);
-        this.state.textContent = STATE_LABELS[step.state];
-        this.state.dataset.result = STATE_GROUPS[step.state];
-        this.time.textContent = stepTime(step, now);
-        if (isChosen) this.button.setAttribute("aria-current", "true");
-        else this.button.removeAttribute("aria-current");
+            .catch((failure: unknown) => this.error.show(failure));
     }
 }

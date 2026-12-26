@@ -1,6 +1,6 @@
 import type { JobLogApi, LogPlace, StepHits } from "../../api";
 import { actionButton } from "../../shared/controls";
-import { element } from "../../shared/dom";
+import { element, setText } from "../../shared/dom";
 import { searchPattern } from "./log-marks";
 
 type SearchApi = Pick<JobLogApi, "searchLog" | "firstLogError">;
@@ -150,7 +150,7 @@ export class LogSearch {
     private fail(failure: unknown): void {
         this.hits = [];
         this.steps.hidden = true;
-        this.say("");
+        setText(this.status, "");
         this.page.showError(failure);
     }
 
@@ -176,7 +176,7 @@ export class LogSearch {
             const place = await this.api.firstLogError(jobId);
             if (jobId !== this.jobId) return;
             if (place) await this.page.goTo(place);
-            else this.say("This log marks no error.");
+            else setText(this.status, "This log marks no error.");
         });
     }
 
@@ -220,7 +220,7 @@ export class LogSearch {
 
     private draw(): void {
         this.steps.hidden = this.total === 0;
-        this.say(this.countText());
+        setText(this.status, this.countText());
     }
 
     private countText(): string {
@@ -229,10 +229,5 @@ export class LogSearch {
         if (total === 0) return "Nothing found";
         const lines = total === 1 ? "1 line" : `${total} lines`;
         return this.current ? `${this.indexOf(this.current) + 1} of ${lines}` : lines;
-    }
-
-    /** Screen readers read it out whenever it is set. */
-    private say(text: string): void {
-        if (this.status.textContent !== text) this.status.textContent = text;
     }
 }

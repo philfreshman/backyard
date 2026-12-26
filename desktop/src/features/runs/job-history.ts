@@ -1,12 +1,14 @@
 import type { GithubLogApi, GithubPagesApi, JobHistory, JobHistoryApi, JobLogApi } from "../../api";
 import { actionButton, paragraph } from "../../shared/controls";
-import { element } from "../../shared/dom";
+import { element, setText } from "../../shared/dom";
+import { ErrorLine } from "../../shared/error-line";
 import type { Page } from "../../shared/page";
 import type { CannotAsk } from "../workflows/workflows";
 import { CannotAskNotice } from "./cannot-ask";
 import { GithubRunPage } from "./github-run";
+import { RowView, withRole } from "./history-row";
 import { type HistoryRow, historyRows, jobKey } from "./job-history-rows";
-import { countText, type JobResult, type ResultGroup, startText } from "./job-history-texts";
+import { countText, type ResultGroup } from "./job-history-texts";
 import { JobLogPage, LOCAL_LOGS } from "./job-log";
 
 type HistoryPageApi = JobHistoryApi & JobLogApi & GithubLogApi & GithubPagesApi;
@@ -32,7 +34,7 @@ const LISTED = "The jobs that came to this machine, and the runs that went to Gi
 
 /** The page with the running and past jobs of this machine, and the runs that didn't come here. */
 export class JobHistoryPage implements Page {
-    private readonly error = paragraph("", "error");
+    private readonly error = new ErrorLine();
     private readonly kept = paragraph(LISTED, "hint");
     private readonly unreadable = paragraph(
         "The earlier list couldn't be read, so a new one began, and the saved logs of its jobs were deleted. The old file is still in Backyard's data folder, as jobs.unreadable.json.",
@@ -81,8 +83,6 @@ export class JobHistoryPage implements Page {
         this.githubRun = new GithubRunPage(api, () => this.closeGithubRun());
         this.githubRun.element.hidden = true;
         this.log.element.hidden = true;
-        this.error.setAttribute("role", "alert");
-        this.error.hidden = true;
         this.unreadable.hidden = true;
         this.buildFilters();
         this.buildTable();
@@ -92,7 +92,7 @@ export class JobHistoryPage implements Page {
         );
         this.list.append(
             this.header(),
-            this.error,
+            this.error.element,
             this.unreadable,
             this.cannotAsk.element,
             this.filters,
@@ -152,14 +152,14 @@ export class JobHistoryPage implements Page {
             this.logs = new Set(logs);
             this.show(history);
         } catch (failure) {
-            this.showError(failure);
+            this.error.show(failure);
         }
     }
 
     private show(history: JobHistory): void {
         const { keptDays, wasUnreadable } = history;
         this.rows = historyRows(history);
-        this.error.hidden = true;
+        this.error.clear();
         this.unreadable.hidden = !wasUnreadable;
         this.kept.textContent = `${LISTED} Each stays in this list for ${keptDays} days.`;
         this.offerRepositories();
@@ -173,11 +173,6 @@ export class JobHistoryPage implements Page {
         this.revealed = row;
         row?.setRevealed(true);
         row?.focusRow();
-    }
-
-    private showError(failure: unknown): void {
-        this.error.textContent = String(failure);
-        this.error.hidden = false;
     }
 
     private openLog(row: HistoryRow): void {
@@ -235,9 +230,7 @@ export class JobHistoryPage implements Page {
         if (opened) this.log.showRow(opened, now);
         const shown = this.rows.filter((row) => this.matches(row, now));
         this.drawRows(shown, now);
-        const count = countText(shown.length, this.rows.length);
-        // Screen readers read it out whenever it is set.
-        if (this.count.textContent !== count) this.count.textContent = count;
+        setText(this.count, countText(shown.length, this.rows.length));
         this.filters.hidden = this.rows.length === 0;
         this.nothingYet.hidden = this.rows.length > 0;
         this.table.hidden = shown.length === 0;
@@ -271,7 +264,7 @@ export class JobHistoryPage implements Page {
         const openOnGithub = ({ repository, page }: HistoryRow) => {
             this.api
                 .openOnGithub(repository, page)
-                .catch((failure: unknown) => this.showError(failure));
+                .catch((failure: unknown) => this.error.show(failure));
         };
         return new RowView({
             openOnGithub,
@@ -351,130 +344,6 @@ export class JobHistoryPage implements Page {
         table.append(top, this.body);
         this.table.append(table);
     }
-}
-
-/** What the buttons of a row do. */
-interface RowActions {
-    openOnGithub(row: HistoryRow): void;
-    openLog(row: HistoryRow): void;
-    openGithubLogs(row: HistoryRow): void;
-}
-
-/** One row of the list. */
-class RowView {
-    readonly element = element("tr", "");
-    private readonly name = element("span", "history-name");
-    private readonly origin = element("span", "hint");
-    private readonly branch = element("span", "history-branch");
-    private readonly commit = element("code", "hint");
-    private readonly label = element("span", "history-result");
-    private readonly note = element("span", "hint");
-    private readonly result = cell("td", "result", this.label, " ", this.note);
-    private readonly fix = paragraph("", "hint");
-    private readonly fixTitle = element("summary", "", "What you can do");
-    private readonly advice = element("details", "history-advice");
-    private readonly started = element("time", "");
-    private readonly time = element("span", "history-time");
-    private readonly open: HTMLButtonElement;
-    private readonly log: HTMLButtonElement;
-    private readonly githubLogs: HTMLButtonElement;
-    private row: HistoryRow | undefined;
-    private shownAt = 0;
-
-    constructor(actions: RowActions) {
-        this.open = actionButton("Open", () => {
-            if (this.row) actions.openOnGithub(this.row);
-        });
-        this.log = actionButton("Log", () => {
-            if (this.row) actions.openLog(this.row);
-        });
-        this.githubLogs = actionButton("GitHub logs", () => {
-            if (this.row) actions.openGithubLogs(this.row);
-        });
-        this.log.hidden = true;
-        this.advice.append(this.fixTitle, this.fix);
-        withRole(this.element, "row");
-        const name = withRole(cell("th", "job", this.name, " ", this.origin), "rowheader");
-        name.scope = "row";
-        this.element.append(
-            name,
-            cell("td", "branch", this.branch, " ", this.commit),
-            this.result,
-            cell("td", "started", this.started),
-            cell("td", "time", this.time),
-            cell("td", "github", this.log, this.githubLogs, this.open),
-        );
-    }
-
-    /** Not only by its focus, which doesn't show while another window is in front. */
-    setRevealed(isRevealed: boolean): void {
-        if (isRevealed) this.element.setAttribute("aria-current", "true");
-        else this.element.removeAttribute("aria-current");
-    }
-
-    /** The whole row, for a user who comes from outside of the list. */
-    focusRow(): void {
-        this.element.tabIndex = -1;
-        this.element.focus({ preventScroll: true });
-        this.element.scrollIntoView({ block: "center" });
-    }
-
-    show(row: HistoryRow, now: number): void {
-        if (row === this.row && !row.isOutdated(this.shownAt, now)) return;
-        this.row = row;
-        this.shownAt = now;
-        this.element.dataset.entry = row.key;
-        this.name.textContent = row.name;
-        this.origin.textContent = row.origin;
-        this.branch.textContent = row.branch;
-        this.commit.textContent = row.commit;
-        this.showResult(row.result(now));
-        this.started.textContent = startText(row.startedAt, now);
-        this.started.dateTime = new Date(row.startedAt).toISOString();
-        this.time.textContent = row.time(now);
-        this.open.setAttribute("aria-label", `Open ${row.name} on GitHub`);
-        this.log.setAttribute("aria-label", `Log of ${row.name}`);
-        this.githubLogs.hidden = row.onGithub === null;
-        this.githubLogs.setAttribute("aria-label", `Logs of ${row.name} on GitHub`);
-        this.fixTitle.setAttribute("aria-label", `What you can do about ${row.name}`);
-    }
-
-    offerLog(hasLog: boolean): void {
-        this.log.hidden = !hasLog;
-    }
-
-    focus(): void {
-        (this.log.hidden ? this.open : this.log).focus();
-    }
-
-    focusGithubLogs(): void {
-        this.githubLogs.focus();
-    }
-
-    private showResult({ group, label, note, fix }: JobResult): void {
-        this.label.textContent = label;
-        this.label.dataset.result = group;
-        this.note.textContent = note ?? "";
-        this.fix.textContent = fix ?? "";
-        if (fix === undefined) this.advice.remove();
-        else if (this.advice.parentElement === null) this.result.append(" ", this.advice);
-    }
-}
-
-function cell<K extends "th" | "td">(
-    tag: K,
-    column: string,
-    ...content: (Node | string)[]
-): HTMLElementTagNameMap[K] {
-    const node = withRole(element(tag, ""), "cell");
-    node.dataset.cell = column;
-    node.append(...content);
-    return node;
-}
-
-function withRole<T extends HTMLElement>(node: T, role: string): T {
-    node.setAttribute("role", role);
-    return node;
 }
 
 function option(value: string, label: string): HTMLOptionElement {

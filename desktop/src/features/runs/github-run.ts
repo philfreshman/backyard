@@ -1,6 +1,7 @@
 import type { GithubJob, GithubLogApi, GithubPagesApi, JobLogApi, RepositoryPage } from "../../api";
 import { actionButton, paragraph } from "../../shared/controls";
 import { element } from "../../shared/dom";
+import { ErrorLine } from "../../shared/error-line";
 import {
     githubJobName,
     githubJobResult,
@@ -25,7 +26,7 @@ export class GithubRunPage {
     private readonly overview = element("div", "job-log");
     private readonly title = element("h1", "");
     private readonly origin = element("p", "hint");
-    private readonly error = paragraph("", "error");
+    private readonly error = new ErrorLine();
     /** What the page is waiting for. */
     private readonly progress = paragraph("", "hint");
     private readonly note = paragraph("", "hint");
@@ -46,14 +47,19 @@ export class GithubRunPage {
             backLabel: "All jobs of this run",
             note: LOG_NOTE,
         });
-        this.error.setAttribute("role", "alert");
         this.progress.setAttribute("role", "status");
         // WebKit drops the list role of lists without bullets.
         this.list.setAttribute("role", "list");
         this.list.setAttribute("aria-label", "Jobs");
         // Only for the focus to land on.
         this.title.tabIndex = -1;
-        this.overview.append(this.header(), this.error, this.progress, this.list, this.note);
+        this.overview.append(
+            this.header(),
+            this.error.element,
+            this.progress,
+            this.list,
+            this.note,
+        );
         this.element.append(this.overview, this.log.element);
         this.showLog(false);
     }
@@ -114,7 +120,7 @@ export class GithubRunPage {
     ): Promise<void> {
         this.requests += 1;
         const request = this.requests;
-        this.error.hidden = true;
+        this.error.clear();
         this.progress.textContent = progress;
         try {
             const answer = await question();
@@ -124,7 +130,7 @@ export class GithubRunPage {
         } catch (failure) {
             if (request !== this.requests) return;
             this.progress.textContent = "";
-            this.showError(failure);
+            this.error.show(failure);
         }
     }
 
@@ -137,11 +143,6 @@ export class GithubRunPage {
     private showLog(isShown: boolean): void {
         this.log.element.hidden = !isShown;
         this.overview.hidden = isShown;
-    }
-
-    private showError(failure: unknown): void {
-        this.error.textContent = String(failure);
-        this.error.hidden = false;
     }
 
     private jobRow(run: RunOnGithub, job: GithubJob): HTMLElement {
@@ -192,7 +193,7 @@ export class GithubRunPage {
     private openOnGithub({ attempt }: RunOnGithub, page: RepositoryPage): void {
         this.api
             .openOnGithub(attempt.repository, page)
-            .catch((failure: unknown) => this.showError(failure));
+            .catch((failure: unknown) => this.error.show(failure));
     }
 }
 
