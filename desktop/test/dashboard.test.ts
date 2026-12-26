@@ -159,6 +159,7 @@ beforeEach(() => {
 const text = (selector: string) => root.querySelector(selector)?.textContent?.trim();
 const repositoryNames = () =>
     [...root.querySelectorAll("[data-repository]")].map((item) => item.textContent?.trim());
+const isErrorShown = () => root.querySelector<HTMLElement>("[data-error]")?.hidden === false;
 const button = (name: string) =>
     [...root.querySelectorAll("button")].find((b) => b.textContent?.trim() === name);
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -387,6 +388,22 @@ describe("dashboard", () => {
         button("Unlink")?.click();
         await flush();
         expect(text("[data-error]")).toBe("worker unreachable");
+
+        expect(isErrorShown()).toBe(true);
+
+        api.linksListener?.([]);
+        expect(isErrorShown()).toBe(false);
+    });
+
+    it("shows why linking can't start", async () => {
+        api.startLink.mockRejectedValueOnce("no browser");
+        await mountApp(root, api);
+        await flush();
+
+        button("Link repository")?.click();
+        await flush();
+
+        expect(text("[data-error]")).toBe("no browser");
     });
 
     it("renders repository names as text, not HTML", async () => {
@@ -414,12 +431,41 @@ describe("dashboard", () => {
 
         expect(page("settings")?.hidden).toBe(false);
         expect(page("dashboard")?.hidden).toBe(true);
+        expect(nav("settings")?.getAttribute("aria-current")).toBe("page");
+        expect(nav("dashboard")?.hasAttribute("aria-current")).toBe(false);
         expect(text("[data-engine-socket]")).toBe("/o.sock");
 
         nav("dashboard")?.click();
         nav("settings")?.click();
         expect(api.engineStatus).toHaveBeenCalledOnce();
         expect(page("settings")?.hidden).toBe(false);
+    });
+
+    it("says why the engine settings can't be read", async () => {
+        api.engineStatus.mockRejectedValueOnce("the file is unreadable");
+        await mountApp(root, api);
+
+        root.querySelector<HTMLElement>('[data-nav="settings"]')?.click();
+        await flush();
+
+        expect(text("[data-settings]")).toBe("Could not load settings: the file is unreadable");
+    });
+
+    it("reads the notification settings again only while the settings are open", async () => {
+        const comeBack = () => window.dispatchEvent(new Event("focus"));
+        await mountApp(root, api);
+        root.querySelector<HTMLElement>('[data-nav="settings"]')?.click();
+        await flush();
+        comeBack();
+        await flush();
+        const asked = notifications.api.notificationSettings.mock.calls.length;
+        expect(asked).toBeGreaterThan(1);
+
+        root.querySelector<HTMLElement>('[data-nav="dashboard"]')?.click();
+        comeBack();
+        await flush();
+
+        expect(notifications.api.notificationSettings).toHaveBeenCalledTimes(asked);
     });
 
     describe("setup guide", () => {
@@ -490,6 +536,19 @@ describe("dashboard", () => {
             expect(banner()?.hidden).toBe(true);
         });
 
+        it("says why it can't be dismissed", async () => {
+            api.guideState.view = "setAside";
+            api.showGuide.mockRejectedValueOnce("the disk is full");
+            await mountApp(root, api);
+            await flush();
+
+            button("Dismiss")?.click();
+            await flush();
+
+            expect(text("[data-error]")).toBe("the disk is full");
+            expect(banner()?.hidden).toBe(false);
+        });
+
         it("opens from the sidebar any time, without starting over", async () => {
             await mountApp(root, api);
 
@@ -520,6 +579,65 @@ describe("dashboard", () => {
 
             api.linksListener?.([{ installationId: 5, repositories: ["octo/one", "octo/two"] }]);
             expect(page("guide")?.textContent).toMatch(/octo\/two/);
+        });
+
+        it("follows the connection status", async () => {
+            api.guideState = {
+                ...api.guideState,
+                view: "open",
+                repository: { installationId: 5, name: "octo/one" },
+            };
+            api.state.links = [{ installationId: 5, repositories: ["octo/one"] }];
+            const checked = { state: "ready" as const, problems: [], jobs: [] };
+            api.checkWorkflows.mockResolvedValue({
+                state: "ready",
+                workflows: [{ name: "ci.yml", outcome: { checked }, setup: null }],
+                starter: null,
+            });
+            await mountApp(root, api);
+            await flush();
+            expect(page("guide")?.textContent).toMatch(/This machine is offline/);
+
+            api.statusListener?.("online");
+
+            expect(page("guide")?.textContent).not.toMatch(/This machine is offline/);
+        });
+
+        describe("as time goes by", () => {
+            const seconds = (amount: number) => vi.advanceTimersByTimeAsync(amount * 1000);
+
+            beforeEach(() => {
+                vi.useFakeTimers();
+                api.guideState.view = "open";
+            });
+            afterEach(() => vi.useRealTimers());
+
+            it("asks nothing after another page was opened", async () => {
+                await mountApp(root, api);
+                await seconds(60);
+                const asked = api.engineStatus.mock.calls.length;
+                expect(asked).toBeGreaterThan(1);
+
+                root.querySelector<HTMLElement>('[data-nav="runs"]')?.click();
+                await seconds(3600);
+
+                expect(api.engineStatus).toHaveBeenCalledTimes(asked);
+            });
+
+            it("tells the dashboard about new repositories, and leaves its error in sight", async () => {
+                api.state.links = [{ installationId: 5, repositories: [] }];
+                await mountApp(root, api);
+                await seconds(1);
+                api.errorListener?.("this link wasn't started from this app");
+
+                api.state.links = [{ installationId: 5, repositories: ["octo/one"] }];
+                await seconds(60);
+                root.querySelector<HTMLElement>('[data-nav="dashboard"]')?.click();
+
+                expect(repositoryNames()).toEqual(["octo/one"]);
+                expect(text("[data-error]")).toBe("this link wasn't started from this app");
+                expect(isErrorShown()).toBe(true);
+            });
         });
 
         it("leaves the dashboard's workflow checks until the dashboard is shown", async () => {
@@ -610,6 +728,12 @@ describe("dashboard", () => {
             await flush();
 
             expect(text("[data-error]")).toBe('"bad image" is not an image reference');
+
+            expect(isErrorShown()).toBe(true);
+
+            submit("octo/one");
+            await flush();
+            expect(isErrorShown()).toBe(false);
         });
     });
 });
