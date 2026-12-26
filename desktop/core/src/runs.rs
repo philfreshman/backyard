@@ -2,6 +2,7 @@
 //! device, sent to GitHub, or how far their jobs got here. Kept in memory only.
 
 use crate::connection::{JobAction, JobAssignment, JobOutcome, JobStatus, RunApproval, RunRefusal};
+use crate::redact;
 use serde::Serialize;
 use std::collections::{BTreeMap, VecDeque};
 
@@ -242,7 +243,8 @@ impl RunTracker {
             JobState::Finished { conclusion: None }
         } else {
             JobState::NotStarted {
-                detail: detail.to_string(),
+                // An engine can repeat the runner's credential in its error.
+                detail: redact::without_secrets(detail),
             }
         };
     }
@@ -434,6 +436,22 @@ mod tests {
         // The Backyard App re-runs the run, and `pick` refuses it as the App isn't the owner.
         tracker.refused(&refusal(1, "triggering_actor_not_owner"));
         assert_eq!(state(&tracker), handed_back);
+    }
+
+    #[test]
+    fn a_reason_for_not_starting_never_has_a_secret() {
+        let secret = "correct-horse/batteries";
+        redact::remember(secret);
+        let mut tracker = RunTracker::default();
+        tracker.job_arrived(&assignment(1, 10));
+
+        let detail = format!("bad request: {secret}");
+        tracker.job_ended(1, 10, JobOutcome::NotStarted, &detail);
+
+        let expected = RunState::HandedBack {
+            detail: Some(format!("bad request: {}", redact::HIDDEN)),
+        };
+        assert_eq!(state(&tracker), expected);
     }
 
     #[test]
