@@ -594,6 +594,29 @@ async fn a_report_counts_until_it_is_sent() {
     app.is_idle().await;
 }
 
+#[test]
+fn saving_the_log_counts_before_it_can_begin() {
+    let one_blocking_thread = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    one_blocking_thread.block_on(async {
+        let mut app = App::start(205).await;
+        app.job_arrives(None);
+        app.runs_containers(1).await;
+        let report = app.first_message();
+        // Keeps the only thread that could save the log until `busy` is dropped.
+        let (busy, is_free) = std::sync::mpsc::channel::<()>();
+        tokio::task::spawn_blocking(move || is_free.recv());
+
+        app.engine.lets_a_job_end();
+
+        assert_eq!(report.running().await.requests, 1);
+        drop(busy);
+    });
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn saving_the_log_holds_up_nobody() {
     let mut app = App::start(203).await;
