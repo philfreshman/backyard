@@ -1,0 +1,25 @@
+.pull-request {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+    max-width: 68ch;
+}
+
+.pull-request:empty {
+    display: none;
+}
+
+.pull-request h3 {
+    margin: 0;
+    font-size: 14px;
+}
+
+.pull-request-code {
+    padding: 8px 14px;
+    border: 1px solid #45484f;
+    border-radius: 8px;
+    font-size: 20px;
+    letter-spacing: 0.08em;
+    user-select: all;
+}

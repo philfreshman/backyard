@@ -4,7 +4,7 @@ export type LineKind =
 
 export interface LinePiece {
     text: string;
-    /** Class names of `.log` in style.css. */
+    /** Class names of `.log` in styles/job-log.css. */
     style: string;
 }
 

@@ -1,0 +1,404 @@
+.job-log,
+.job-log-top {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.job-log-top > button {
+    align-self: flex-start;
+}
+
+.job-log-top h1,
+.job-log-top p {
+    margin: 0 0 4px;
+    overflow-wrap: anywhere;
+}
+
+/* Says what became of copying or exporting. It stays in the page, so that it is read out, but
+   takes no room. */
+.job-log > [role="status"] {
+    margin: 0;
+}
+
+.job-log > [role="status"]:empty {
+    margin-top: -16px;
+}
+
+.job-log-state {
+    font-size: 14px;
+}
+
+/* What went wrong comes before the whole log. */
+.job-failure {
+    padding: 12px 16px;
+    border: 1px solid #2c2e33;
+    border-left-color: #f0b4b4;
+    border-radius: 12px;
+    background: #1c1d20;
+}
+
+.job-failure pre:focus-visible {
+    outline: 2px solid #6cc7ff;
+    outline-offset: -2px;
+}
+
+.job-failure p {
+    margin: 8px 0 0;
+}
+
+.job-log-panes {
+    display: grid;
+    grid-template-columns: 246px minmax(0, 1fr);
+    gap: 20px;
+}
+
+.log-search {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+}
+
+.log-search input {
+    flex: 1 1 260px;
+    min-width: 0;
+}
+
+.log-search-steps {
+    display: flex;
+    gap: 8px;
+}
+
+.job-log-steps {
+    max-height: calc(100vh - 286px);
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+}
+
+.job-log-step {
+    display: grid;
+    grid-template: "name name" "state time" / 1fr auto;
+    gap: 2px 8px;
+    width: 100%;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: #ecedef;
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.job-log-step:hover {
+    background: #1c1d20;
+}
+
+.job-log-step[aria-current] {
+    background: #26272b;
+}
+
+.job-log-step:focus-visible,
+.log:focus-visible {
+    outline: 2px solid #6cc7ff;
+    outline-offset: -2px;
+}
+
+.job-log-step-name {
+    grid-area: name;
+    overflow-wrap: anywhere;
+}
+
+.job-log-step .history-result,
+.job-log-step .history-time {
+    font-size: 12px;
+    font-weight: 400;
+}
+
+.job-log-step .history-time {
+    color: #a6aab2;
+}
+
+.job-log-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+}
+
+.job-log-bar,
+.job-failure-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    min-height: 36px;
+}
+
+.job-log-bar h2,
+.job-failure-bar h2 {
+    margin: 0 auto 0 0;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+
+.job-log-pane p {
+    margin: 0;
+}
+
+.log {
+    box-sizing: border-box;
+    height: max(260px, calc(100vh - 366px));
+    padding: 12px 0;
+    border: 1px solid #2c2e33;
+    border-radius: 12px;
+    overflow-y: auto;
+    /* The app keeps the place itself, since not every web view does. */
+    overflow-anchor: none;
+    background: #131416;
+    color: #d6d8dc;
+    font-family: "JetBrains Mono", ui-monospace, monospace;
+    font-size: 13px;
+    line-height: 21px;
+}
+
+.log-note {
+    margin: 0;
+    padding: 0 14px;
+}
+
+.log-note[hidden] {
+    display: none;
+}
+
+.log-line {
+    position: relative;
+    min-height: 21px;
+    padding: 0 14px 0 68px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.log-line::before {
+    content: attr(data-line);
+    position: absolute;
+    left: 0;
+    width: 54px;
+    color: #8f939b;
+    text-align: right;
+}
+
+.log-line[aria-current] {
+    outline: 1px solid #f0c98a;
+    outline-offset: -1px;
+}
+
+.log mark {
+    border-radius: 2px;
+    background: #5c4a1a;
+    color: #fff;
+}
+
+.log-line[aria-current] mark {
+    background: #f0c98a;
+    color: #131416;
+}
+
+.log-line[data-kind="error"] {
+    background: #2a1d1d;
+    color: #f0b4b4;
+}
+
+.log-line[data-kind="warning"] {
+    background: #2a251a;
+    color: #f0c98a;
+}
+
+.log-line[data-kind="notice"],
+.log-line[data-kind="command"] {
+    color: #6cc7ff;
+}
+
+.log-line[data-kind="debug"] {
+    color: #a6aab2;
+}
+
+.log-line[data-kind="group"] {
+    color: #ecedef;
+    font-weight: 600;
+}
+
+.log-line[data-kind="groupEnd"] {
+    display: none;
+}
+
+.log .bold {
+    font-weight: 700;
+}
+
+.log .italic {
+    font-style: italic;
+}
+
+.log .underline {
+    text-decoration: underline;
+}
+
+.log .color-0 {
+    color: #8f939b;
+}
+
+.log .color-1 {
+    color: #f08a8a;
+}
+
+.log .color-2 {
+    color: #8ccb9c;
+}
+
+.log .color-3 {
+    color: #e0b86a;
+}
+
+.log .color-4 {
+    color: #7fb0ff;
+}
+
+.log .color-5 {
+    color: #d79be8;
+}
+
+.log .color-6 {
+    color: #6fd0d0;
+}
+
+.log .color-7 {
+    color: #d6d8dc;
+}
+
+.log .color-8 {
+    color: #a6aab2;
+}
+
+.log .color-9 {
+    color: #ffa8a8;
+}
+
+.log .color-10 {
+    color: #a8e0b6;
+}
+
+.log .color-11 {
+    color: #f5d48f;
+}
+
+.log .color-12 {
+    color: #a5c8ff;
+}
+
+.log .color-13 {
+    color: #e8baf4;
+}
+
+.log .color-14 {
+    color: #9be6e6;
+}
+
+.log .color-15 {
+    color: #ffffff;
+}
+
+.log .on-0 {
+    background: #2c2e33;
+}
+
+.log .on-1 {
+    background: #f08a8a;
+    color: #131416;
+}
+
+.log .on-2 {
+    background: #8ccb9c;
+    color: #131416;
+}
+
+.log .on-3 {
+    background: #e0b86a;
+    color: #131416;
+}
+
+.log .on-4 {
+    background: #7fb0ff;
+    color: #131416;
+}
+
+.log .on-5 {
+    background: #d79be8;
+    color: #131416;
+}
+
+.log .on-6 {
+    background: #6fd0d0;
+    color: #131416;
+}
+
+.log .on-7 {
+    background: #d6d8dc;
+    color: #131416;
+}
+
+.log .on-8 {
+    background: #a6aab2;
+    color: #131416;
+}
+
+.log .on-9 {
+    background: #ffa8a8;
+    color: #131416;
+}
+
+.log .on-10 {
+    background: #a8e0b6;
+    color: #131416;
+}
+
+.log .on-11 {
+    background: #f5d48f;
+    color: #131416;
+}
+
+.log .on-12 {
+    background: #a5c8ff;
+    color: #131416;
+}
+
+.log .on-13 {
+    background: #e8baf4;
+    color: #131416;
+}
+
+.log .on-14 {
+    background: #9be6e6;
+    color: #131416;
+}
+
+.log .on-15 {
+    background: #ffffff;
+    color: #131416;
+}
+
+/* Too narrow for two columns: the steps go on top. */
+@media (max-width: 1000px) {
+    .job-log-panes {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .job-log-steps {
+        max-height: 190px;
+    }
+}

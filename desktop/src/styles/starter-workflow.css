@@ -1,0 +1,47 @@
+.starter {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 8px 0 12px;
+}
+
+.starter p {
+    max-width: 68ch;
+    margin: 0;
+}
+
+/* Not `display: none`: screen readers may not announce the first text in a region that was hidden.
+   Takes back the gap instead. */
+.starter [role="status"]:empty {
+    margin-top: -12px;
+}
+
+.starter-file {
+    align-self: stretch;
+    min-width: 0;
+    margin: 0;
+    border: 1px solid #2c2e33;
+    border-radius: 8px;
+    background: #131416;
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.starter-file figcaption {
+    padding: 6px 12px;
+    border-bottom: 1px solid #2c2e33;
+    color: #a6aab2;
+}
+
+.starter-file pre {
+    margin: 0;
+    padding: 8px 12px;
+}
+
+/* Long lines wrap, so that nothing has to be scrolled sideways. */
+.starter-file pre code {
+    white-space: pre-wrap;
+    word-break: normal;
+    overflow-wrap: anywhere;
+}
