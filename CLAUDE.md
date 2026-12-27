@@ -27,6 +27,15 @@ The app and the worker are released separately, so each meets older and newer ve
   temporary folders and fakes, and look at the window on its
   [page with made-up data](docs/window.md#look-at-the-window), which `bun run dev` in `desktop/` serves.
 
+## Check a change
+
+- From the root: `bun run lint`, `bun run dead-code`, `bun run typecheck` and `bun run test`. Keep the `run`:
+  `bun test` is a command of Bun's own.
+- After a change in `action/`: `bun run build:action`, and commit `action/dist`.
+- After a change to Rust code, in `desktop/`: `cargo fmt --all --check` and
+  `cargo clippy --workspace --all-targets -- -D warnings`. From the root: `bun run dead-code:rust`.
+- [README.md](README.md#development) lists the other builds, and [ci.yml](.github/workflows/ci.yml) has all that CI runs.
+
 ## Commits and PRs
 
 - Branch off `development`, the default branch, and open PRs against it. `main` changes only for
