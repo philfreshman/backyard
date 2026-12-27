@@ -825,6 +825,21 @@ async fn the_history_knows_the_image_once_the_container_of_the_job_has_started()
 }
 
 #[tokio::test]
+async fn an_image_was_last_used_when_the_container_of_a_job_started_in_it() {
+    let app = App::start(509).await;
+    app.engine.next_runner_download_hangs();
+    let last_used = || app.image_pulls.last_used(&FakeEngine::id()).unwrap();
+
+    app.job_arrives(Some("python:3"));
+    app.runs_runner_downloads(1).await;
+    assert!(last_used().is_empty());
+
+    app.engine.runner_download_ends();
+    until("the last use", || !last_used().is_empty()).await;
+    assert_eq!(last_used()["python:3"], NOW);
+}
+
+#[tokio::test]
 async fn the_history_has_no_image_of_a_job_that_did_not_start() {
     let mut app = App::start(508).await;
     app.engine.next_job_does_not_start();

@@ -57,6 +57,10 @@ impl FakeEngine {
         }
     }
 
+    pub fn id() -> EngineId {
+        EngineId("made up".into())
+    }
+
     pub fn next_download_hangs(&self) {
         self.0.next_download_hangs.store(true, Ordering::Relaxed);
     }
@@ -122,7 +126,7 @@ impl Engines for FakeEngine {
             containers: self.clone(),
             caches: self.clone(),
             logs: self.clone(),
-            id: Ok(EngineId("made up".into())),
+            id: Ok(Self::id()),
             processor: PROCESSOR,
         })
     }

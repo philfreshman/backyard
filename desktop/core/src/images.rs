@@ -264,11 +264,17 @@ struct PulledImages {
     /// references.
     #[serde(default)]
     ids: BTreeMap<EngineId, BTreeMap<String, String>>,
+    #[serde(default, rename = "lastUsed")]
+    last_used: BTreeMap<EngineId, LastUses>,
 }
 
 /// The references of the app's images, and the ID of each. `None` if an earlier version of the app
 /// noted the image.
 pub type PulledIds = BTreeMap<String, Option<String>>;
+
+/// When a job last started in each of the app's images, in ms since 1970. One without an entry is
+/// new, or was last used before the app noted this.
+pub type LastUses = BTreeMap<String, u64>;
 
 impl PulledImagesFile {
     pub fn new(path: impl Into<PathBuf>) -> Self {
@@ -318,6 +324,33 @@ impl PulledImagesFile {
         }
     }
 
+    pub fn last_used(&self, engine: &EngineId) -> Result<LastUses, JsonFileError> {
+        let mut images = self.read()?;
+        Ok(images.last_used.remove(engine).unwrap_or_default())
+    }
+
+    /// Notes that a job started in `reference` at `now`, if that is one of the app's images.
+    pub fn note_use(
+        &self,
+        engine: &EngineId,
+        reference: &str,
+        now: u64,
+    ) -> Result<(), JsonFileError> {
+        let mut images = self.read()?;
+        let used = short_name(reference);
+        let pulled = images.engines.get(engine).into_iter().flatten();
+        let noted: Vec<_> = pulled
+            .filter(|reference| short_name(reference) == used)
+            .map(|reference| (reference.clone(), now))
+            .collect();
+        if noted.is_empty() {
+            return Ok(());
+        }
+        let last_used = images.last_used.entry(engine.clone()).or_default();
+        last_used.extend(noted);
+        json_file::write(&self.path, &images)
+    }
+
     /// Forgets them under every spelling, since a note that stays could cover an image of the user.
     pub fn forget(
         &self,
@@ -336,6 +369,9 @@ impl PulledImagesFile {
         }
         if let Some(ids) = images.ids.get_mut(engine) {
             ids.retain(|reference, _| !forgotten.contains(&short_name(reference)));
+        }
+        if let Some(last_used) = images.last_used.get_mut(engine) {
+            last_used.retain(|reference, _| !forgotten.contains(&short_name(reference)));
         }
         json_file::write(&self.path, &images)
     }
@@ -720,12 +756,17 @@ mod tests {
         assert_eq!(file.load(&engine).unwrap(), expected);
     }
 
+    /// The file as the first versions wrote it.
+    fn earlier_version_noted_node(dir: &tempfile::TempDir) -> PathBuf {
+        let path = dir.path().join("images.json");
+        std::fs::write(&path, r#"{"engines":{"orbstack":["node:22"]}}"#).unwrap();
+        path
+    }
+
     #[test]
     fn still_knows_the_images_that_an_earlier_version_noted() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("images.json");
-        std::fs::write(&path, r#"{"engines":{"orbstack":["node:22"]}}"#).unwrap();
-        let file = PulledImagesFile::new(path);
+        let file = PulledImagesFile::new(earlier_version_noted_node(&dir));
         let engine = EngineId("orbstack".into());
 
         file.record(&engine, "ruby:3", "sha256:b").unwrap();
@@ -741,6 +782,46 @@ mod tests {
 
         let expected = with_ids(&[("node:22", "sha256:a"), ("ruby:3", "sha256:b")]);
         assert_eq!(file.load(&engine).unwrap(), expected);
+    }
+
+    fn last_used(images: &[(&str, u64)]) -> LastUses {
+        let images = images.iter();
+        images
+            .map(|(reference, at)| (reference.to_string(), *at))
+            .collect()
+    }
+
+    #[test]
+    fn remembers_when_a_job_last_started_in_an_image_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = earlier_version_noted_node(&dir);
+        let file = PulledImagesFile::new(&path);
+        let (engine, other) = (EngineId("orbstack".into()), EngineId("docker".into()));
+        file.record(&engine, "ruby:3", "sha256:b").unwrap();
+        file.record(&other, "ruby:3", "sha256:b").unwrap();
+        // A download is no use.
+        assert_eq!(file.last_used(&engine).unwrap(), last_used(&[]));
+
+        file.note_use(&engine, "docker.io/library/node:22", 5)
+            .unwrap();
+        file.note_use(&engine, "ruby:3", 6).unwrap();
+        file.note_use(&engine, "ruby:3", 7).unwrap();
+        // One that the user pulled.
+        file.note_use(&engine, "my-own:dev", 8).unwrap();
+
+        let file = PulledImagesFile::new(&path);
+        let expected = last_used(&[("node:22", 5), ("ruby:3", 7)]);
+        assert_eq!(file.last_used(&engine).unwrap(), expected);
+        assert_eq!(file.last_used(&other).unwrap(), last_used(&[]));
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("my-own"));
+
+        file.forget(&engine, &references(&["docker.io/library/ruby:3"]))
+            .unwrap();
+        file.record(&engine, "ruby:3", "sha256:b").unwrap();
+        assert_eq!(
+            file.last_used(&engine).unwrap(),
+            last_used(&[("node:22", 5)])
+        );
     }
 
     #[tokio::test]

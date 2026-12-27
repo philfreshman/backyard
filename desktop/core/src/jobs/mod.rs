@@ -14,6 +14,7 @@ use crate::cache::WorkspaceLeases;
 use crate::connection::{
     DeviceMessage, JobAssignment, JobOutcome, Outgoing, RunApproval, WorkerEvent,
 };
+use crate::engine::EngineId;
 use crate::executor::{self, Engine, JobReport};
 use crate::guide::Guide;
 use crate::history::JobHistory;
@@ -182,7 +183,7 @@ impl<E: Engines> Jobs<E> {
         let images = engine.images(&self.app.image_pulls, PulledFor::Job);
         let live_logs = self.app.logs.live().clone();
         let containers = Followed::new(engine.containers, engine.logs, live_logs, job.job_id)
-            .on_start(self.notes_start(job.job_id, &image));
+            .on_start(self.notes_start(job.job_id, &image, engine.id.ok()));
         let (report, _) = executor::execute(
             job,
             &image,
@@ -199,11 +200,21 @@ impl<E: Engines> Jobs<E> {
         report
     }
 
-    /// Notes that the container of a job has started in `image`.
-    fn notes_start(&self, job_id: u64, image: &str) -> impl Fn() + Send + Sync + 'static {
-        let (history, now) = (self.app.history.clone(), self.app.now);
-        let image = image.to_string();
-        move || history.job_started(job_id, &image, now())
+    /// Notes that the container of a job has started in `image` on `engine`.
+    fn notes_start(
+        &self,
+        job_id: u64,
+        image: &str,
+        engine: Option<EngineId>,
+    ) -> impl Fn() + Send + Sync + 'static {
+        let (history, image_pulls) = (self.app.history.clone(), self.app.image_pulls.clone());
+        let (image, now) = (image.to_string(), self.app.now);
+        move || {
+            history.job_started(job_id, &image, now());
+            if let Some(engine) = &engine {
+                image_pulls.note_use(engine, &image, now());
+            }
+        }
     }
 
     /// Tells everybody how a job ended. A change is announced only once it can be seen, and what

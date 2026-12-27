@@ -15,8 +15,8 @@ use crate::engine::{EngineId, HEALTH_TIMEOUT};
 use crate::image_catalogue::{self, Processor};
 use crate::image_download::{ImageDownload, OnProgress, PullProgress};
 use crate::images::{
-    self, ensure, short_name, with_default_tag, Ensured, ImageError, ImageStore, Pruned, PulledIds,
-    PulledImagesFile, Removal,
+    self, ensure, short_name, with_default_tag, Ensured, ImageError, ImageStore, LastUses, Pruned,
+    PulledIds, PulledImagesFile, Removal,
 };
 use crate::json_file::JsonFileError;
 use serde::Serialize;
@@ -142,6 +142,21 @@ impl ImagePulls {
     /// What the app noted about `engine`. See [`AppImages::own_images`] for what still holds.
     fn load_own(&self, engine: &EngineId) -> Result<PulledIds, JsonFileError> {
         self.own.lock().unwrap().load(engine)
+    }
+
+    /// When a job last started in each of the app's images on `engine`.
+    pub fn last_used(&self, engine: &EngineId) -> Result<LastUses, JsonFileError> {
+        self.own.lock().unwrap().last_used(engine)
+    }
+
+    /// Notes that a job started in `reference` at `now`. If this fails, the last use stays older than
+    /// it is, which must not trouble the job.
+    pub fn note_use(&self, engine: &EngineId, reference: &str, now: u64) {
+        if let Err(error) = self.own.lock().unwrap().note_use(engine, reference, now) {
+            app_log::error(format_args!(
+                "could not note that a job uses {reference}: {error}"
+            ));
+        }
     }
 
     fn forget(
