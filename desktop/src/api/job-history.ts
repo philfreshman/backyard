@@ -28,6 +28,8 @@ export interface HistoryJob {
     interrupted: boolean;
     /** Why the server started the job's run again on GitHub (docs/pick.md), if it did. */
     movedBecause: string | null;
+    /** The one its container started in, null until then or if an older version of the app ran it. */
+    image: string | null;
 }
 
 /** A run that went to GitHub, although its workflow asks for this machine. */

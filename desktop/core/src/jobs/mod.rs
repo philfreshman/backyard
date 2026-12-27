@@ -179,21 +179,31 @@ impl<E: Engines> Jobs<E> {
         let image = choose_image(settings, &job.repository, job.image.as_deref());
         log_events::job_starts(job.run_id, job.job_id, &image);
         let runner_version = self.app.runner_versions.latest().await;
+        let images = engine.images(&self.app.image_pulls, PulledFor::Job);
         let live_logs = self.app.logs.live().clone();
+        let containers = Followed::new(engine.containers, engine.logs, live_logs, job.job_id)
+            .on_start(self.notes_start(job.job_id, &image));
         let (report, _) = executor::execute(
             job,
             &image,
             runner_version.map_err(|e| e.to_string()),
             &self.workspaces,
             Engine {
-                images: &engine.images(&self.app.image_pulls, PulledFor::Job),
-                containers: &Followed::new(engine.containers, engine.logs, live_logs, job.job_id),
+                images: &images,
+                containers: &containers,
                 caches: &engine.caches,
             },
         )
         .await;
         (self.changed)(Change::Caches);
         report
+    }
+
+    /// Notes that the container of a job has started in `image`.
+    fn notes_start(&self, job_id: u64, image: &str) -> impl Fn() + Send + Sync + 'static {
+        let (history, now) = (self.app.history.clone(), self.app.now);
+        let image = image.to_string();
+        move || history.job_started(job_id, &image, now())
     }
 
     /// Tells everybody how a job ended. A change is announced only once it can be seen, and what

@@ -117,6 +117,15 @@ impl JobHistory {
         }
     }
 
+    /// Takes in that a job's container has started in `image`.
+    pub fn job_started(&self, job_id: u64, image: &str, now: u64) {
+        self.change(now, |saved| {
+            if let Some(job) = find(&mut saved.jobs, job_id) {
+                job.image = Some(image.to_string());
+            }
+        });
+    }
+
     /// Takes in how a job's container ended.
     pub fn job_ended(&self, job_id: u64, outcome: JobOutcome, detail: &str, now: u64) {
         self.change(now, |saved| {

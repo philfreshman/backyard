@@ -150,6 +150,7 @@ fn records_a_job_from_its_arrival_to_its_end() {
             state: JobState::Preparing,
             interrupted: false,
             moved_because: None,
+            image: None,
         }
     );
 
@@ -396,6 +397,20 @@ fn reads_a_file_with_only_the_fields_every_version_knows() {
 
     assert_eq!(job.state, finished(Some("success")));
     assert_eq!(job.name, None);
+    assert_eq!(job.image, None);
+}
+
+#[test]
+fn remembers_the_image_that_a_job_ran_in() {
+    let machine = Machine::new();
+    machine.job_arrives(10, NOW);
+    assert_eq!(machine.job().image, None);
+
+    machine.history.job_started(10, "node:22", NOW);
+    machine.runner_exits(10, NOW + MINUTE);
+
+    let job = machine.restart(NOW).job();
+    assert_eq!(job.image.as_deref(), Some("node:22"));
 }
 
 /// A run of someone else, or one that found this machine offline.

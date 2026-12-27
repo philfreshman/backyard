@@ -49,6 +49,10 @@ pub struct JobRecord {
     /// Why the worker cancelled the job's run and started it again on GitHub, if it did.
     #[serde(default)]
     pub moved_because: Option<String>,
+    /// The image that its container started in. `None` until then, and for a job from before the app
+    /// noted it.
+    #[serde(default)]
+    pub image: Option<String>,
 }
 
 impl JobRecord {
@@ -69,6 +73,7 @@ impl JobRecord {
             state: JobState::Preparing,
             interrupted: false,
             moved_because: None,
+            image: None,
         }
     }
 

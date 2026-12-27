@@ -194,7 +194,8 @@ about, how it ended, when it started and how long it took. The list can be filte
 and **Open** shows the job on GitHub.
 
 The app itself records the jobs (`desktop/core/src/history`), not the window, so jobs count that run while
-the window is closed. They are in `jobs.json` in the app's data folder.
+the window is closed. They are in `jobs.json` in the app's data folder. The image that a job ran in is noted there
+too, once the job's container has started.
 
 - **The result is GitHub's.** The runner exits with 0 even when the job failed, so the app never concludes a
   result from it. Until GitHub's word arrives, the job waits for its result, and after a minute it says

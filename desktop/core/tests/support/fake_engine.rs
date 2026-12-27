@@ -12,7 +12,7 @@ use futures_util::{stream, StreamExt};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore};
 
 const SOCKET: &str = "/made/up.sock";
 pub const PROCESSOR: Processor = Processor::Arm;
@@ -26,6 +26,9 @@ struct State {
     images: Mutex<BTreeSet<String>>,
     downloads: Mutex<Vec<String>>,
     next_download_hangs: AtomicBool,
+    next_runner_download_hangs: AtomicBool,
+    runner_download_ends: Notify,
+    next_job_does_not_start: AtomicBool,
     containers: Mutex<Vec<ContainerSpec>>,
     volumes: Mutex<Vec<String>>,
     /// One for each job that may end.
@@ -38,6 +41,9 @@ impl FakeEngine {
             images: Mutex::default(),
             downloads: Mutex::default(),
             next_download_hangs: AtomicBool::default(),
+            next_runner_download_hangs: AtomicBool::default(),
+            runner_download_ends: Notify::new(),
+            next_job_does_not_start: AtomicBool::default(),
             containers: Mutex::default(),
             volumes: Mutex::default(),
             ends: Semaphore::new(0),
@@ -53,6 +59,21 @@ impl FakeEngine {
 
     pub fn next_download_hangs(&self) {
         self.0.next_download_hangs.store(true, Ordering::Relaxed);
+    }
+
+    /// Holds up a job whose image is there already, until `runner_download_ends`.
+    pub fn next_runner_download_hangs(&self) {
+        let hangs = &self.0.next_runner_download_hangs;
+        hangs.store(true, Ordering::Relaxed);
+    }
+
+    pub fn runner_download_ends(&self) {
+        self.0.runner_download_ends.notify_one();
+    }
+
+    pub fn next_job_does_not_start(&self) {
+        let fails = &self.0.next_job_does_not_start;
+        fails.store(true, Ordering::Relaxed);
     }
 
     pub fn lets_a_job_end(&self) {
@@ -73,6 +94,16 @@ impl FakeEngine {
         let containers = self.0.containers.lock().unwrap();
         let is_job = |spec: &&ContainerSpec| spec.runner_cache == CacheAccess::ReadOnly;
         containers.iter().filter(is_job).cloned().collect()
+    }
+
+    /// How many containers downloaded the runner, or still do.
+    pub fn runner_downloads(&self) -> usize {
+        let containers = self.0.containers.lock().unwrap().len();
+        containers - self.job_containers().len()
+    }
+
+    fn is_job(&self, id: &str) -> bool {
+        self.job_containers().iter().any(|spec| spec.name == id)
     }
 }
 
@@ -127,13 +158,20 @@ impl Containers for FakeEngine {
         Ok(spec.name.clone())
     }
 
-    async fn start(&self, _: &str) -> Result<(), ContainerError> {
+    async fn start(&self, id: &str) -> Result<(), ContainerError> {
+        let fails = &self.0.next_job_does_not_start;
+        if self.is_job(id) && fails.swap(false, Ordering::Relaxed) {
+            return Err(ContainerError("no space left on device".into()));
+        }
         Ok(())
     }
 
     async fn wait(&self, id: &str) -> Result<i64, ContainerError> {
-        if self.job_containers().iter().any(|spec| spec.name == id) {
+        let hangs = &self.0.next_runner_download_hangs;
+        if self.is_job(id) {
             self.0.ends.acquire().await.unwrap().forget();
+        } else if hangs.swap(false, Ordering::Relaxed) {
+            self.0.runner_download_ends.notified().await;
         }
         Ok(0)
     }

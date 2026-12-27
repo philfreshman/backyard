@@ -362,6 +362,12 @@ impl App {
         until("the containers of the jobs", are_there).await;
     }
 
+    /// Containers that download the runner, which come before those of the jobs.
+    async fn runs_runner_downloads(&self, count: usize) {
+        let are_there = || self.engine.runner_downloads() == count;
+        until("the downloads of the runner", are_there).await;
+    }
+
     async fn is_idle(&self) {
         let running = self.activity.watch();
         until("an app without work", || running.borrow().is_idle()).await;
@@ -800,6 +806,33 @@ async fn an_image_that_a_job_downloaded_is_the_apps_own() {
     let images = engine.images(&app.image_pulls, PulledFor::User);
     let own = images.own_images().await.unwrap();
     assert_eq!(own.into_iter().collect::<Vec<_>>(), ["python:3"]);
+}
+
+#[tokio::test]
+async fn the_history_knows_the_image_once_the_container_of_the_job_has_started() {
+    let app = App::start(507).await;
+    app.engine.next_runner_download_hangs();
+    let image = || app.history.job(507).unwrap().image;
+
+    app.job_arrives(Some("python:3"));
+    // This one has the same image, but it isn't the job.
+    app.runs_runner_downloads(1).await;
+    assert_eq!(image(), None);
+
+    app.engine.runner_download_ends();
+    until("the image of the job", || image().is_some()).await;
+    assert_eq!(image().as_deref(), Some("python:3"));
+}
+
+#[tokio::test]
+async fn the_history_has_no_image_of_a_job_that_did_not_start() {
+    let mut app = App::start(508).await;
+    app.engine.next_job_does_not_start();
+
+    app.job_arrives(Some("python:3"));
+
+    assert_eq!(app.next_report().await.0, JobOutcome::NotStarted);
+    assert_eq!(app.history.job(508).unwrap().image, None);
 }
 
 #[tokio::test]
