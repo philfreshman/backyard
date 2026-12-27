@@ -118,8 +118,9 @@ ARM. One that fails is replaced.
 
 Under the list, **Check and add** takes the name of any other image that can be downloaded without a login. The image
 joins the list only if a job can start in it. To find that out, Backyard downloads it and runs one container in it, named
-`backyard-ci-image-check`, which gets no volumes and no environment from Backyard. There it does what a job does until
-the runner starts:
+`backyard-ci-image-check`, which gets no volumes and no environment from Backyard. If the image itself asks for volumes,
+the engine makes new ones, which are removed with the container. There it does what a job does until the runner
+starts:
 
 1. The image has to run as root, and to have `curl` and `tar`. If its `tar` is the one of GNU, it also needs `gzip`.
 2. `curl` has to reach github.com. For that the image needs certificates, usually from the package `ca-certificates`.

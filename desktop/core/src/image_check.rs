@@ -2,7 +2,8 @@
 //!
 //! The check downloads the image and runs one container in it. That gets nothing from this machine:
 //! no volumes, no environment and no secrets. It downloads the runner into its own file system,
-//! starts it once to ask for its version, and is removed with everything in it.
+//! starts it once to ask for its version, and is removed with everything in it, also the
+//! volumes that the engine makes if the image asks for some.
 
 use crate::executor::{
     download_script, release_location, remove_container, CacheAccess, ContainerError,

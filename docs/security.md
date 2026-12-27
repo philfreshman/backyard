@@ -71,6 +71,7 @@ on macOS and Windows run containers inside a Linux VM.
     (of any repository) start.
   - The repository's own cache volumes, read-write, shared only with jobs of the same
     repository.
+  - New ones if the image asks for some, as those of databases do. They are removed with the container.
 - **Caches are per repository.** Tool cache, package caches and the work folder
   ([caches](desktop.md#caches)) are volumes of one repository, labelled with its name and kind.
   The app refuses to mount a volume whose labels name another repository, so a job can't change
@@ -97,8 +98,9 @@ on macOS and Windows run containers inside a Linux VM.
   ([below](#the-apps-log-and-problem-reports)).
 
 **The check of [an image that you add](desktop.md#add-your-own-image)** runs a container too, but no job. Nobody knows yet
-what is in the image, so the container gets no volumes, not even the one with the runner, no environment and no
-credentials. It has the engine's default isolation and network access, like a job. The image is downloaded without a login.
+what is in the image, so the container gets no volumes of Backyard, not even the one with the runner, no environment and no
+credentials. An image can ask for volumes itself: the engine then makes new ones, which are removed with the
+container. It has the engine's default isolation and network access, like a job. The image is downloaded without a login.
 Its name goes to the registry that it names, and GitHub sees the download of the runner. Nothing about it goes to the
 Backyard server.
 

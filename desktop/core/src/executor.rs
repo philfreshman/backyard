@@ -474,6 +474,9 @@ impl DockerContainers {
                 name,
                 Some(RemoveContainerOptions {
                     force: true,
+                    // The volumes without a name, which an image can ask for. Nobody else would
+                    // remove them.
+                    v: true,
                     ..Default::default()
                 }),
             )
@@ -1243,6 +1246,62 @@ mod tests {
         assert_eq!(no_runner.0.detail, "GitHub unreachable");
         assert!(refused.0.detail.contains("doesn't say who may trigger it"));
         assert!(containers.calls().is_empty());
+    }
+
+    /// Makes an image that asks for a volume, as those of databases do. Needs a running engine that
+    /// can pull from Docker Hub.
+    #[tokio::test]
+    #[ignore = "needs a running container engine"]
+    async fn real_engine_removes_the_volume_that_an_image_asks_for() {
+        use crate::images::DockerImages;
+        use bollard::models::ContainerConfig;
+        use bollard::query_parameters::{
+            CommitContainerOptionsBuilder, InspectContainerOptions, RemoveVolumeOptions,
+        };
+        // Names that no installed app uses on this engine.
+        const NAME: &str = "backyard-ci-test-volume";
+        const RUNNER_VOLUME: &str = "backyard-ci-test-volume-runners";
+        let socket = crate::real_engine::socket().await;
+        let docker = crate::engine::connect(&socket).unwrap();
+        let images = DockerImages::new(docker.clone());
+        crate::real_engine::image(&images, "busybox:1.36").await;
+        let containers = DockerContainers::new(docker.clone()).with_runner_volume(RUNNER_VOLUME);
+        let mut spec = download_spec(&job(), "busybox:1.36", "2.330.0").unwrap();
+        spec.name = NAME.into();
+        let base = containers.create(&spec).await.unwrap();
+        let with_volume = CommitContainerOptionsBuilder::default()
+            .container(&base)
+            .repo(NAME)
+            .tag("1")
+            .changes("VOLUME /data")
+            .build();
+        let commit = docker.commit_container(with_volume, ContainerConfig::default());
+        commit.await.unwrap();
+
+        // Also takes the place of the container above, as after a crash.
+        spec.image = format!("{NAME}:1");
+        let id = containers.create(&spec).await.unwrap();
+        let inspected = docker.inspect_container(&id, None::<InspectContainerOptions>);
+        let mounts = inspected.await.unwrap().mounts.unwrap();
+        let volume_at = |target: &str| {
+            let mount = mounts.iter();
+            let mut mount = mount.filter(|mount| mount.destination.as_deref() == Some(target));
+            mount.next().unwrap().name.clone().unwrap()
+        };
+        let (of_image, of_app) = (volume_at("/data"), volume_at(RUNNER_CACHE_PATH));
+        containers.remove(&id).await.unwrap();
+        let is_left = [&of_image, &of_app].map(|name| docker.inspect_volume(name));
+        let is_left = futures_util::future::join_all(is_left).await;
+        let is_left: Vec<_> = is_left.iter().map(Result::is_ok).collect();
+
+        images.remove(&spec.image).await.unwrap();
+        for volume in [&of_image, &of_app] {
+            let _ = docker
+                .remove_volume(volume, None::<RemoveVolumeOptions>)
+                .await;
+        }
+        assert_eq!(of_app, RUNNER_VOLUME);
+        assert_eq!(is_left, [false, true]);
     }
 
     /// Needs a running engine that can pull from Docker Hub.
