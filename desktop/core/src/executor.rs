@@ -18,7 +18,7 @@ use std::future::Future;
 
 /// Docker volume that caches downloaded runner releases between jobs.
 pub const RUNNER_CACHE_VOLUME: &str = "backyard-ci-runners";
-const RUNNER_CACHE_PATH: &str = "/opt/backyard-ci/runners";
+pub(crate) const RUNNER_CACHE_PATH: &str = "/opt/backyard-ci/runners";
 /// Path of the job-started hook inside the container.
 pub const HOOK_PATH: &str = "/tmp/backyard-ci/job-started.sh";
 /// Says which job a container belongs to.
@@ -131,7 +131,7 @@ fn check_runner_version(runner_version: &str) -> Result<(), RefusedJob> {
 }
 
 /// Shell lines that set `arch`, `version` and `release` (the release's folder in the cache).
-fn release_location(runner_version: &str) -> String {
+pub(crate) fn release_location(runner_version: &str) -> String {
     format!(
         r#"case "$(uname -m)" in
   x86_64 | amd64) arch=x64 ;;
@@ -163,6 +163,17 @@ fi
     ))
 }
 
+/// Shell lines that copy the downloaded release to a scratch folder and go there.
+pub(crate) const COPY_RUNNER: &str = r#"work=$(mktemp -d /tmp/backyard-ci-runner.XXXXXX)
+cp -a "$release/." "$work"
+cd "$work""#;
+
+/// Shell lines with what the runner needs to start in any image.
+pub(crate) const RUNNER_ENVIRONMENT: &str = "if ! ldconfig -p 2>/dev/null | grep -q libicu; then
+  export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+fi
+export RUNNER_ALLOW_RUNASROOT=1";
+
 /// The job container's entry script: install the hook, copy the cached runner release to a
 /// scratch folder and start it with the JIT config.
 pub fn entry_script(expected: &Expected, runner_version: &str) -> Result<String, RefusedJob> {
@@ -174,13 +185,8 @@ pub fn entry_script(expected: &Expected, runner_version: &str) -> Result<String,
         r#"set -eu
 {install_hook}
 {release_location}
-work=$(mktemp -d /tmp/backyard-ci-runner.XXXXXX)
-cp -a "$release/." "$work"
-cd "$work"
-{cache_setup}if ! ldconfig -p 2>/dev/null | grep -q libicu; then
-  export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
-fi
-export RUNNER_ALLOW_RUNASROOT=1
+{COPY_RUNNER}
+{cache_setup}{RUNNER_ENVIRONMENT}
 export ACTIONS_RUNNER_HOOK_JOB_STARTED={HOOK_PATH}
 # Makes the runner name each step and its newest lines in its own trace, for the live log.
 export GITHUB_ACTIONS_RUNNER_TRACE=1
@@ -211,6 +217,8 @@ pub enum CacheAccess {
     /// For job containers: a job runs as root and must not be able to replace the runner that
     /// later jobs start.
     ReadOnly,
+    /// For the check of an image that the user wants to add. Nobody knows yet what is in it.
+    Unmounted,
 }
 
 /// Everything needed to create a job's container.
@@ -422,13 +430,18 @@ pub async fn run_job(containers: &impl Containers, spec: &ContainerSpec) -> JobR
             },
         },
     };
-    if let Err(error) = containers.remove(&id).await {
+    remove_container(containers, &id, spec).await;
+    report
+}
+
+/// If this fails, the container stays until the next one with its name.
+pub(crate) async fn remove_container(containers: &impl Containers, id: &str, spec: &ContainerSpec) {
+    if let Err(error) = containers.remove(id).await {
         app_log::error(format_args!(
             "could not remove container {}: {error}",
             spec.name
         ));
     }
-    report
 }
 
 /// Job containers on a Docker-compatible engine.
@@ -483,17 +496,15 @@ fn mounts(spec: &ContainerSpec, runner_volume: &str) -> Vec<Mount> {
         read_only: Some(read_only),
         ..Default::default()
     };
-    std::iter::once(volume(
-        runner_volume,
-        RUNNER_CACHE_PATH,
-        spec.runner_cache == CacheAccess::ReadOnly,
-    ))
-    .chain(
-        spec.caches
-            .iter()
-            .map(|cache| volume(&cache.name, cache.kind.path(), false)),
-    )
-    .collect()
+    let runner = |read_only| volume(runner_volume, RUNNER_CACHE_PATH, read_only);
+    let runner = match spec.runner_cache {
+        CacheAccess::ReadWrite => Some(runner(false)),
+        CacheAccess::ReadOnly => Some(runner(true)),
+        CacheAccess::Unmounted => None,
+    };
+    let caches = spec.caches.iter();
+    let caches = caches.map(|cache| volume(&cache.name, cache.kind.path(), false));
+    runner.into_iter().chain(caches).collect()
 }
 
 impl Containers for DockerContainers {
@@ -786,6 +797,14 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn mounts_nothing_for_an_image_that_nobody_knows() {
+        let mut spec = download_spec(&job(), "img", "2.330.0").unwrap();
+        spec.runner_cache = CacheAccess::Unmounted;
+
+        assert_eq!(mounts(&spec, RUNNER_CACHE_VOLUME), []);
     }
 
     #[test]

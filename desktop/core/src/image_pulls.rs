@@ -25,13 +25,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 
-/// Who needs the image. Only a download that the user started can be cancelled.
+/// Who needs the image. Only a download that the user started can be cancelled here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PulledFor {
     User,
     Job,
     Guide,
+    /// The user wants to add it to the list. Cancelled with [`crate::image_check::ImageChecks`].
+    Check,
 }
 
 /// What the window has to ask for again.
