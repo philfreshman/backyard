@@ -1,6 +1,7 @@
 // Hide the console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod added_images;
 #[cfg(target_os = "linux")]
 mod browser;
 mod job_history;
@@ -25,6 +26,7 @@ use backyard_core::github_page::{AccessPage, RepositoryPage};
 use backyard_core::guide::{ChosenRepository, Guide, GuideSnapshot, GuideView};
 use backyard_core::history::JobHistory;
 use backyard_core::image_catalogue::{self, CatalogueView};
+use backyard_core::image_check::ImageChecks;
 use backyard_core::image_pulls::{self, ImagePulls, PulledFor, PullsView};
 use backyard_core::image_use::{ImageUses, UsedImages, UsingJob};
 use backyard_core::images::{self, Deletion, Pruned, PulledImagesFile};
@@ -83,6 +85,7 @@ struct AppState {
     settings: SettingsFile,
     /// Every download of an image, and which images are the app's own: the only ones it prunes.
     image_pulls: Arc<ImagePulls>,
+    image_checks: ImageChecks,
     guide: Arc<Guide>,
     history: Arc<JobHistory>,
     logs: Arc<LogArchive>,
@@ -742,6 +745,9 @@ fn commands() -> impl Fn(Invoke) -> bool {
         image_pulls,
         download_image,
         cancel_image_download,
+        added_images::add_image,
+        added_images::cancel_image_check,
+        added_images::remove_added_image,
         prune_images,
         delete_image,
         cache_sizes,
@@ -875,7 +881,7 @@ fn app_state(
         history: history.clone(),
         logs: logs.clone(),
         image_pulls: image_pulls.clone(),
-        runner_versions: RunnerVersions::new(Url::parse(LATEST_RELEASE_URL)?),
+        runner_versions: latest_runner()?,
         activity: activity.clone(),
         updates: updates.clone(),
         to_worker,
@@ -892,6 +898,7 @@ fn app_state(
         status,
         settings,
         image_pulls,
+        image_checks: ImageChecks::new(latest_runner()?),
         guide,
         history,
         logs,
@@ -903,6 +910,11 @@ fn app_state(
         updater,
     };
     Ok((state, keep_window_closed))
+}
+
+/// Asks GitHub for the newest version of the runner.
+fn latest_runner() -> Result<RunnerVersions, url::ParseError> {
+    Ok(RunnerVersions::new(Url::parse(LATEST_RELEASE_URL)?))
 }
 
 fn load_guide(data_dir: &Path, links: &LinksFile) -> Guide {
