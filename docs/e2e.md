@@ -364,6 +364,40 @@ gets you both. Don't use images of your own for this. No automated test covers a
    - [ ] That image says that jobs of the repository ran in it in the last 90 days.
 7. If you use Podman, do steps 1 to 4 with it as well.
 
+## T. Add your own image (#65)
+
+Needs a linked repository and an engine without `fedora:latest`. Don't remove images of your own for this: use another
+image that has `curl` and `tar`, such as `buildpack-deps:curl`, if you have it. No automated test covers the way from
+the window to a real engine.
+
+1. Leave the dashboard open once, so that it is loaded. In **Settings › Images**, enter `fedora:latest` and choose **Check
+   and add**.
+   - [ ] The card shows the download, and then that it is checking.
+   - [ ] Meanwhile `docker inspect backyard-ci-image-check` shows `"Mounts": []`, and under `Env` nothing from Backyard.
+   - [ ] The image joins the list as **Ready to use**. `docker ps -a` has no `backyard-ci-image-check` any more.
+   - [ ] The dashboard suggests it for a repository, without a restart.
+2. Set it as the default image of the repository, and push.
+   - [ ] The job runs in it. The "Where this job runs" step passes. A later step can fail if the image lacks a tool.
+3. Enter `docker.io/library/fedora`.
+   - [ ] The card says that `fedora:latest` is already in the list.
+4. Enter `ubuntu:24.04`, `backyard-no-such-image`, and the name of a private image that isn't on the engine, one after the
+   other.
+   - [ ] The first is refused because `curl` is missing. For the others, the card says that the image doesn't exist, or
+         needs a login. None joins the list.
+5. Enter another image and choose **Cancel** during the download. Do it again and cancel during the check.
+   - [ ] Each time the card says that it was cancelled, the image isn't in the list, and no `backyard-ci-image-check` is
+         left.
+6. Stop the engine and enter an image. Start it again, switch off the network, and enter one that is on the disk.
+   - [ ] The card says that it could not check the image, and why, and doesn't say that jobs can't start in it.
+7. **Delete** `fedora:latest` under **Downloaded by Backyard**.
+   - [ ] It stays in the list as **Not downloaded**. **Download** gets it again.
+8. Quit Backyard and start it again. Then choose **Remove from list**.
+   - [ ] The image was still in the list after the start. Afterwards it is gone from there and from the suggestions of the
+         dashboard, and still in `docker images`.
+9. If you use Podman, do steps 1, 4 and 5 with it as well, and add `hello-world`.
+   - [ ] `hello-world` is refused because it has no shell. Podman words its errors itself, so only this shows that Backyard
+         understands them.
+
 ## Clean up
 
 - Unlink the installation in the app, or remove `backyard-test` from the App's installation.

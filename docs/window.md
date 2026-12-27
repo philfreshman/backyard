@@ -47,6 +47,8 @@ can't start in a browser because the Rust side is missing.
   The step "Print odd lines" of the passed job has the lines from
   [`log-lines.json`](../desktop/test/support/log-lines.json).
 - **Settings:** an update that waits (**Update now** brings it to the dashboard too), and images in every state.
+  Under them you can add one: `ubuntu:24.04`, `nginx:alpine` and `octo-org/private` are refused, and every other name
+  passes after a few seconds.
 - **Setup guide:** set aside at first, so the dashboard offers to go on with it. `?guide=open` at the end of the
   address starts with the guide, and `?guide=closed` hides the offer.
 

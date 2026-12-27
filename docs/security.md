@@ -96,6 +96,12 @@ on macOS and Windows run containers inside a Linux VM.
   it, also not when the container engine repeats it in an error
   ([below](#the-apps-log-and-problem-reports)).
 
+**The check of [an image that you add](desktop.md#add-your-own-image)** runs a container too, but no job. Nobody knows yet
+what is in the image, so the container gets no volumes, not even the one with the runner, no environment and no
+credentials. It has the engine's default isolation and network access, like a job. The image is downloaded without a login.
+Its name goes to the registry that it names, and GitHub sees the download of the runner. Nothing about it goes to the
+Backyard server.
+
 ## Your device's identity
 
 The app creates an Ed25519 key pair on first start and keeps the private key in the OS keychain.
@@ -240,7 +246,8 @@ The filter can't know a secret that looks like an ordinary word and that Backyar
 report before you publish it.
 
 The log itself has the names of your repositories, but not those of branches, workflows and jobs. A report
-only has the repositories if you want that, and nothing from the [job history](desktop.md#job-history).
+only has the repositories if you want that, and nothing from the [job history](desktop.md#job-history). With
+your settings, it has the names of the images that you chose for repositories or added to the list.
 
 ## What the worker stores
 
@@ -292,7 +299,7 @@ Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
   in the OS keychain too, until you sign out.
 - In the app's data folder: `links.json` (linked installations and their repositories),
   `settings.json` (engine, default image per repository, whether updates install by themselves,
-  which repositories send notifications, for how long logs stay),
+  which repositories send notifications, for how long logs stay, the names of the images that you added),
   `update.json` (the update that is being installed, or that failed), `images.json` (images the app downloaded, with their IDs,
   for you or for a job, and on which engine, so [it only ever removes those](desktop.md#which-images-backyard-may-remove),
   and when a job last started in each) and `guide.json` (the [setup guide](setup-guide.md)'s repository,
