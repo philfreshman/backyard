@@ -210,7 +210,15 @@ impl ImageCheck<'_> {
 /// have only texts for this, each its own.
 fn refusal(error: &ImageError) -> Option<Addition> {
     const WRONG_PROCESSOR: &str = "no matching manifest";
-    const NOT_FOUND: [&str; 4] = ["denied", "unauthorized", "manifest unknown", ": not found"];
+    const NOT_FOUND: [&str; 6] = [
+        "denied",
+        "unauthorized",
+        "manifest unknown",
+        ": not found",
+        // Docker's API passes on that a registry wants a login, whatever words the registry has for it.
+        "status code 401: error from registry",
+        "status code 403: error from registry",
+    ];
     // The engine's own trouble with the disk or the socket.
     const NOT_ABOUT_THE_IMAGE: &str = "permission denied";
 
@@ -584,6 +592,14 @@ mod tests {
 
     #[test]
     fn knows_the_errors_of_images_that_nobody_can_get() {
+        let answer = |status_code, message: &str| {
+            let message = message.into();
+            let answer = bollard::errors::Error::DockerResponseServerError {
+                status_code,
+                message,
+            };
+            refusal(&answer.into())
+        };
         let refusal = |text: &str| refusal(&ImageError::new(text));
 
         for text in [
@@ -594,6 +610,25 @@ mod tests {
             "failed to resolve reference \"docker.io/octo/ci:1\": docker.io/octo/ci:1: not found",
         ] {
             assert_eq!(refusal(text), Some(Addition::NotFound), "{text}");
+        }
+        // The registries of GitLab, Google and Red Hat, each in its own words.
+        for (status_code, message) in [
+            (403, "error from registry: access forbidden"),
+            (403, "error from registry: Unauthenticated request. Unauthenticated requests do not have permission"),
+            (401, "error from registry: Please login to the Red Hat Registry using your Customer Portal credentials."),
+        ] {
+            assert_eq!(answer(status_code, message), Some(Addition::NotFound), "{message}");
+        }
+        for (status_code, message) in [
+            (
+                429,
+                "error from registry: You have reached your unauthenticated pull rate limit",
+            ),
+            (500, "error from registry: try again later"),
+            // The engine itself, and not the registry.
+            (403, "authorization by plugin failed"),
+        ] {
+            assert_eq!(answer(status_code, message), None, "{message}");
         }
         assert_eq!(
             refusal("no matching manifest for linux/arm64/v8 in the manifest list entries: no match for platform in manifest: not found"),
