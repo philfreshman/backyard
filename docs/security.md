@@ -294,11 +294,12 @@ Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
   `settings.json` (engine, default image per repository, whether updates install by themselves,
   which repositories send notifications, for how long logs stay),
   `update.json` (the update that is being installed, or that failed), `images.json` (images the app downloaded, with their IDs,
-  for you or for a job, on which engine, and when a job last started in each, so [it only ever prunes those](desktop.md#which-images-backyard-may-remove)) and `guide.json` (the [setup guide](setup-guide.md)'s repository,
+  for you or for a job, and on which engine, so [it only ever removes those](desktop.md#which-images-backyard-may-remove),
+  and when a job last started in each) and `guide.json` (the [setup guide](setup-guide.md)'s repository,
   and whether a first job ran).
 - In the same folder, `jobs.json`: the [jobs that came to this machine](desktop.md#job-history) in the last 90
-  days, at most 1000. For each job its repository, workflow, name, branch, commit, IDs, times and result, the image that it ran in, and
-  why it didn't start or was moved to GitHub if so. Also the runs that went to GitHub in that time, at most 500, with
+  days, at most 1000. For each job its repository, workflow, name, branch, commit, IDs, times and result, the image
+  that it ran in, and why it didn't start or was moved to GitHub if so. Also the runs that went to GitHub in that time, at most 500, with
   what the worker says about them. No secrets (the reason why a job didn't start goes through
   [the same filter](#the-apps-log-and-problem-reports) as the app's log) and not who started it. A file that couldn't be read
   stays there as `jobs.unreadable.json` until you delete it.
