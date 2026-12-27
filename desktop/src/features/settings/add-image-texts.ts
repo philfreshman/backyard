@@ -8,7 +8,8 @@ const PROBLEMS: Record<ImageProblem, string> = {
     noTar: "tar is missing",
     noCurlAndNoTar: "curl and tar are missing",
     noGzip: "gzip is missing, which its tar needs",
-    noCertificates: "it has no certificates for secure connections (ca-certificates)",
+    noCertificates:
+        "it doesn't trust the certificate of github.com, usually because ca-certificates is missing",
     runnerDoesNotStart:
         "GitHub's runner doesn't start in it, for example because it is based on Alpine",
 };
