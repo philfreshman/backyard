@@ -670,6 +670,8 @@ mod tests {
         hangs_after_removal: bool,
         removals: AtomicUsize,
         lists_no_images: AtomicBool,
+        /// Fails to remove the image under this name.
+        cannot_remove: Option<&'static str>,
         /// Says nothing about the image under this name.
         silent_about: Mutex<Option<&'static str>>,
         /// The containers of each image, by its ID.
@@ -737,6 +739,9 @@ mod tests {
                 std::future::pending::<()>().await;
             }
             self.removals.fetch_add(1, Ordering::SeqCst);
+            if self.cannot_remove == Some(reference) {
+                return Err(ImageError::new("server error"));
+            }
             let reference = as_docker_lists_it(reference);
             let starts = self.starts_before_removal.lock().unwrap().take();
             self.containers.lock().unwrap().extend(starts);
@@ -1438,6 +1443,38 @@ mod tests {
         let elsewhere = on(Ok(EngineId("docker".into())));
         let _hold = elsewhere.hold(PYTHON, 8).await;
         assert_eq!(app.delete(OF_REGISTRY).await, DELETED);
+    }
+
+    #[tokio::test]
+    async fn an_image_that_the_engine_cannot_remove_does_not_keep_the_others() {
+        let engine = FakeEngine {
+            cannot_remove: Some(PYTHON),
+            ..Default::default()
+        };
+        let app = App::start_in(Arc::new(tempfile::tempdir().unwrap()), Arc::new(engine));
+        // Python comes first.
+        for reference in [PYTHON, RUBY] {
+            app.can_download(reference).await;
+        }
+
+        let pruned = app.images(PulledFor::User).prune().await.unwrap();
+
+        assert_eq!(pruned.space_reclaimed, 1);
+        assert_eq!(app.on_engine(), [PYTHON]);
+        assert_eq!(app.presence(PYTHON).await, Presence::Own);
+    }
+
+    #[tokio::test]
+    async fn a_prune_reports_that_it_cannot_note_what_is_gone() {
+        let app = App::with_two_images().await;
+        // In the way of the file that is written first.
+        std::fs::create_dir(app.folder.path().join("images.json.tmp")).unwrap();
+
+        let pruned = app.images(PulledFor::User).prune().await;
+
+        assert!(matches!(pruned, Err(ImageError::Notes(_))));
+        // The note of the second one would outlive it too.
+        assert_eq!(app.on_engine(), [RUBY]);
     }
 
     #[tokio::test]
