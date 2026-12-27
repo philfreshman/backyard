@@ -32,9 +32,12 @@ The app and the worker are released separately, so each meets older and newer ve
 - Branch off `development`, the default branch, and open PRs against it. `main` changes only for
   [a release](docs/releasing-app.md#make-a-release) or what can't wait for one.
 - The owner merges, deploys the worker and the website, releases, and pushes version tags. Do one of these, or a
-  force-push, only when told to.
-- Open PRs as drafts. The reviewer marks them ready once the review is done and CI is green. A stacked PR stays a
-  draft until its base is in the default branch.
+  force-push, only when told to. One exception: a run of the factory (`/factory:deliver`) merges its own PRs into
+  `development`, once its review has approved them and CI is green. That deploys and releases nothing. It never
+  merges into `main`.
+- Open PRs as drafts. The reviewer marks them ready once the review is done and CI is green. In a run of
+  the factory, its stage Land does that after the review, and then waits for CI before it merges. A stacked PR stays
+  a draft until its base is in the default branch.
 - Commit IDs have 64 characters (SHA-256). Read them with `git rev-parse`.
 - Write each paragraph of a commit body as one line.
 - Made-up secrets in tests are plain words, such as `correct-horse/batteries`, without anything like `password=`
