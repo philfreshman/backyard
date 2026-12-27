@@ -1,0 +1,23 @@
+{
+    "permissions": {
+        "ask": [
+            "Bash(bun run --cwd worker wrangler deploy *)",
+            "Bash(bun run wrangler deploy *)",
+            "Bash(bunx wrangler deploy *)",
+            "Bash(npx wrangler deploy *)",
+            "Bash(wrangler deploy *)",
+            "Bash(bun run --cwd worker wrangler secret *)",
+            "Bash(bun run wrangler secret *)",
+            "Bash(bunx wrangler secret *)",
+            "Bash(npx wrangler secret *)",
+            "Bash(wrangler secret *)",
+            "Bash(git push * v*)",
+            "Bash(git push *refs/tags/*)",
+            "Bash(git push *--tags*)",
+            "Bash(git push *--follow-tags*)"
+        ]
+    },
+    "env": {
+        "FACTORY_JEV": "log"
+    }
+}

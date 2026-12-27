@@ -14,3 +14,10 @@ target/
 
 # The sample's workflows install with npm, so only a local `bun install` writes this.
 e2e/sample-repo/bun.lock
+
+# The rules and settings of Claude Code are shared, the rest of its folder isn't. The first line is for
+# people who ignore the folder in all their repositories.
+!.claude/
+.claude/*
+!.claude/rules/
+!.claude/settings.json
