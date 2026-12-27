@@ -49,6 +49,10 @@ pub struct JobRecord {
     /// Why the worker cancelled the job's run and started it again on GitHub, if it did.
     #[serde(default)]
     pub moved_because: Option<String>,
+    /// The image that its container started in. `None` until then, and for a job from before the app
+    /// noted it.
+    #[serde(default)]
+    pub image: Option<String>,
 }
 
 impl JobRecord {
@@ -69,6 +73,7 @@ impl JobRecord {
             state: JobState::Preparing,
             interrupted: false,
             moved_because: None,
+            image: None,
         }
     }
 
@@ -91,7 +96,12 @@ impl JobRecord {
     /// The name that the user sees, also if GitHub didn't say one.
     pub fn shown_name(&self) -> String {
         let name = self.name.clone();
-        name.unwrap_or_else(|| format!("Job {}", self.job_id))
+        name.unwrap_or_else(|| Self::name_without_record(self.job_id))
+    }
+
+    /// The name of a job that nothing else is known of.
+    pub fn name_without_record(job_id: u64) -> String {
+        format!("Job {job_id}")
     }
 
     /// Whether it is known how the job ended, which doesn't change any more.

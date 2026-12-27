@@ -28,6 +28,41 @@
     word-break: break-all;
 }
 
+.downloaded-image {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px 16px;
+    padding: 10px 12px;
+    border: 1px solid #2c2e33;
+    border-radius: 8px;
+}
+
+.downloaded-image-text {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    overflow-wrap: anywhere;
+}
+
+.downloaded-image .image-name {
+    font-family: "JetBrains Mono", monospace;
+}
+
+.downloaded-image-details > p {
+    margin: 0;
+}
+
+.downloaded-image button {
+    align-self: center;
+}
+
+.downloaded-image button[aria-disabled="true"],
+.catalogue-image button[aria-disabled="true"] {
+    opacity: 0.55;
+    cursor: default;
+}
+
 .catalogue {
     display: flex;
     flex-direction: column;
@@ -84,11 +119,6 @@
     align-self: center;
     /* As wide for "Cancel" as for "Download", so that nothing moves. */
     min-width: 104px;
-}
-
-.catalogue-image button[aria-disabled="true"] {
-    opacity: 0.55;
-    cursor: default;
 }
 
 .catalogue-error {

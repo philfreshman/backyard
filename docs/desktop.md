@@ -120,7 +120,7 @@ The engine is usually shared with the user's own work, so the app remembers the 
 (`images.json` in its data folder) and only ever removes those. An image becomes the app's own when its
 download is complete, and the app only downloads what isn't there. So an image that you already had stays
 yours, and the list says so. That is also so if you had the very same image under another name, or by its digest:
-the download then only adds a name to your image, and **Prune unused** leaves both. If the app is closed or a download is cancelled just as it ends, the image can be
+the download then only adds a name to your image, and Backyard leaves both. If the app is closed or a download is cancelled just as it ends, the image can be
 there without being noted, and then counts as yours.
 
 The app also notes the ID of the image. If you build or download another version under the same name, it is yours
@@ -129,15 +129,15 @@ from then on. An image of the app's that has disappeared is forgotten the next t
 How a repository spells the name makes no difference: `python:3`, `docker.io/python:3` and `docker.io/library/python:3`
 are the same image for Docker and for the app. The same name on another registry is another image.
 
-In some cases the app can't tell that you want to keep an image, and **Prune unused** then removes it unless a
-container uses it:
+In some cases the app can't tell that you want to keep an image. It is then on the list, and **Delete** and **Prune
+unused** remove it unless a job or a container uses it:
 
 - you download an image in a terminal while the app is downloading the same one;
 - you download exactly the version that the app already downloaded, by the same name or by its digest. The engine has
   nothing to do then, and doesn't report it. To keep such an image, give it a name of your own with `docker tag`;
 - you remove an image of the app's and get exactly the same version again before the app has noticed;
 - the socket of the engine leads to another engine from one moment to the next, during a download or while the app
-  prunes, and that one has exactly the same version of the image.
+  removes images, and that one has exactly the same version of the image.
 
 Images noted by a version of the app that didn't note the ID yet are known by their name, until this version has looked
 at them once.
@@ -148,9 +148,30 @@ for every answer, so the app uses its socket and the folder it keeps images in. 
 say who it is, or before a download which images it has, the image is still used but not remembered. Images that an older version of the app
 noted without an engine are no longer listed or removed; delete those yourself if you don't need them.
 
+### Delete images again
+
 **Settings → Downloaded by Backyard** lists the app's own images with their sizes. The total counts layers shared
-between images once per image, so the space on disk is at most that. **Prune unused** removes
-the ones no container uses; they are pulled again when needed.
+between images once per image, so the space on disk is at most that. For the same reason, deleting an image can free
+less than its size. For each image, the list says:
+
+- **Which repositories use it**, as far as the app knows: the linked ones that have it as their default image in the
+  app, or get it because they have none set, and those whose jobs ran in it in the last 90 days, from the
+  [job history](#job-history). The app doesn't read which images workflow files name. Such an image is used instead of the
+  one chosen in the app, so a repository can need an image that isn't listed for it until a job has run in it.
+- **When it was last used:** the day a job last started in it. A download doesn't count. It says **No use recorded yet** if
+  no job has started in it since the app downloaded it, or since the app notes this. The date is kept with the
+  image in `images.json`, and goes when the image is deleted.
+
+**Delete** removes one image, and **Prune unused** all that nothing uses. The next job that needs a deleted image
+downloads it again, so the default image can be deleted too. An image stays in these cases:
+
+- **A job uses it**, from the moment the job knows its image, also while the image is still being downloaded or the
+  container is being made. **Delete** then says which job of which repository. A job that arrives while its image is
+  being removed waits for that, and downloads the image again if it is gone. The removal of another image holds up no
+  job.
+- **Another container uses it**, also a stopped one. **Delete** says which.
+- **It also has a name that isn't Backyard's, or another image is built on it.** Backyard then only takes its own name
+  away, if it can, and says that the image stays.
 
 ## Running jobs
 
@@ -194,7 +215,8 @@ about, how it ended, when it started and how long it took. The list can be filte
 and **Open** shows the job on GitHub.
 
 The app itself records the jobs (`desktop/core/src/history`), not the window, so jobs count that run while
-the window is closed. They are in `jobs.json` in the app's data folder.
+the window is closed. They are in `jobs.json` in the app's data folder. The image that a job ran in is noted there
+too, once the job's container has started.
 
 - **The result is GitHub's.** The runner exits with 0 even when the job failed, so the app never concludes a
   result from it. Until GitHub's word arrives, the job waits for its result, and after a minute it says

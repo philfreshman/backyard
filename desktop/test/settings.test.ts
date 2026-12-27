@@ -1,12 +1,14 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+    CachedImage,
     CacheGroup,
     CacheSizes,
     EngineApi,
     EngineChoice,
     EngineStatus,
     ImageCache,
+    ImageDeletion,
 } from "../src/api";
 import { cacheSizeLabel, clearedLabel } from "../src/features/settings/caches";
 import { mountEngineSettings } from "../src/features/settings/engine-settings";
@@ -40,6 +42,8 @@ function statusFor(choice: EngineChoice): EngineStatus {
     };
 }
 
+const NO_IMAGES: ImageCache = { images: [], totalSize: 0, keptDays: 90 };
+
 class FakeEngineApi extends FakeImages implements EngineApi {
     choice: EngineChoice = { mode: "auto" };
     engineStatus = vi.fn(async () => statusFor(this.choice));
@@ -53,15 +57,31 @@ class FakeEngineApi extends FakeImages implements EngineApi {
                 id: "sha256:a",
                 tags: ["ghcr.io/catthehacker/ubuntu:act-24.04"],
                 size: 1_250_000_000,
+                chosenFor: ["octo/api", "octo/web"],
+                ranFor: ["octo/docs"],
+                lastUsed: Date.UTC(2026, 11, 24, 12),
             },
-            { id: "sha256:b", tags: [], size: 2_000_000 },
+            {
+                id: "sha256:b",
+                tags: [],
+                size: 2_000_000,
+                chosenFor: [],
+                ranFor: [],
+                lastUsed: null,
+            },
         ],
         totalSize: 1_252_000_000,
+        keptDays: 90,
     };
     imageCache = vi.fn(async () => structuredClone(this.cache));
     pruneImages = vi.fn(async () => {
-        this.cache = { images: [], totalSize: 0 };
+        this.cache = NO_IMAGES;
         return { spaceReclaimed: 1_252_000_000 };
+    });
+    deleteImage = vi.fn(async (id: string): Promise<ImageDeletion> => {
+        const images = this.cache.images.filter((image) => image.id !== id);
+        this.cache = { ...this.cache, images };
+        return { name: "deleted", spaceReclaimed: 1_250_000_000 };
     });
     imagesListener?: () => void;
     async onImagesChanged(listener: () => void) {
@@ -188,17 +208,152 @@ describe("engine settings", () => {
 
     describe("images", () => {
         const imageRows = () =>
-            [...root.querySelectorAll("[data-image]")].map((row) => row.textContent?.trim());
+            [...root.querySelectorAll("[data-image]")].map((row) =>
+                [...row.querySelectorAll(".image-name, .hint")].map((line) => line.textContent),
+            );
+        const deleteButton = (image: string) =>
+            root.querySelector<HTMLButtonElement>(`[aria-label="Delete ${image}"]`);
+        const DEFAULT_IMAGE = "ghcr.io/catthehacker/ubuntu:act-24.04";
+        const mounted = async () => {
+            const refreshImages = await mountEngineSettings(root, api);
+            await flush();
+            return refreshImages;
+        };
 
         it("lists cached images with their size and the total", async () => {
             await mountEngineSettings(root, api);
             await flush();
 
             expect(imageRows()).toEqual([
-                expect.stringMatching(/^ghcr\.io\/catthehacker\/ubuntu:act-24\.04\s*1\.3 GB$/),
-                expect.stringMatching(/^Untagged sha256:b\s*2\.0 MB$/),
+                [
+                    "ghcr.io/catthehacker/ubuntu:act-24.04",
+                    "1.3 GB · Last used 24 Dec 2026",
+                    "The image for octo/api and octo/web",
+                    "Jobs of octo/docs ran in it in the last 90 days",
+                ],
+                [
+                    "Untagged sha256:b",
+                    "2.0 MB · No use recorded yet",
+                    "No repository is known to use it",
+                ],
             ]);
             expect(text("[data-images-total]")).toBe("2 images · up to 1.3 GB on disk");
+        });
+
+        it("deletes one image and leaves the others", async () => {
+            await mounted();
+
+            deleteButton(DEFAULT_IMAGE)?.click();
+            await flush();
+
+            expect(api.deleteImage).toHaveBeenCalledExactlyOnceWith("sha256:a");
+            expect(imageRows().map(([name]) => name)).toEqual(["Untagged sha256:b"]);
+            expect(text("[data-images-note]")).toBe(`Deleted ${DEFAULT_IMAGE}. Freed up to 1.3 GB`);
+            // It can be downloaded again.
+            expect(api.imageCatalogue).toHaveBeenCalledTimes(2);
+        });
+
+        it("says which job uses an image that can't be deleted", async () => {
+            await mounted();
+            const jobs = [{ name: "test", repository: "octo/api" }];
+            api.deleteImage.mockResolvedValueOnce({ name: "usedByJobs", jobs });
+
+            deleteButton(DEFAULT_IMAGE)?.click();
+            await flush();
+
+            expect(imageRows()).toHaveLength(2);
+            expect(text("[data-images-note]")).toBe(
+                `Can't delete ${DEFAULT_IMAGE}: the job "test" of octo/api is using it`,
+            );
+            expect(root.querySelector("[data-images-note]")?.getAttribute("role")).toBe("status");
+        });
+
+        it("says why an image could not be deleted, and lets the user try again", async () => {
+            await mounted();
+            api.deleteImage.mockRejectedValueOnce("no container engine found");
+
+            deleteButton(DEFAULT_IMAGE)?.click();
+            await flush();
+            expect(text("[data-images-note]")).toBe(
+                `Could not delete ${DEFAULT_IMAGE}: no container engine found`,
+            );
+
+            deleteButton(DEFAULT_IMAGE)?.click();
+            // A screen reader reads the next answer also if it is the same.
+            expect(text("[data-images-note]")).toBe("");
+            await flush();
+            expect(imageRows()).toHaveLength(1);
+        });
+
+        it("deletes an image only once, and keeps the focus on its button meanwhile", async () => {
+            await mounted();
+            let answer = (_: ImageDeletion) => {};
+            api.deleteImage.mockImplementationOnce(
+                () => new Promise((resolve) => (answer = resolve)),
+            );
+            const button = deleteButton(DEFAULT_IMAGE);
+            button?.focus();
+            button?.click();
+            button?.click();
+            // News of another image comes in between.
+            const added = { ...api.cache.images[0], id: "sha256:c", tags: ["ruby:4"] };
+            api.cache.images = [added as CachedImage, ...api.cache.images];
+            api.imagesListener?.();
+            await flush();
+
+            expect(api.deleteImage).toHaveBeenCalledOnce();
+            expect(button?.getAttribute("aria-disabled")).toBe("true");
+            expect(imageRows().map(([name]) => name)).toEqual([
+                "ruby:4",
+                DEFAULT_IMAGE,
+                "Untagged sha256:b",
+            ]);
+            expect(document.activeElement).toBe(button);
+
+            answer({ name: "kept" });
+            await flush();
+            expect(button?.getAttribute("aria-disabled")).toBe("false");
+            expect(document.activeElement).toBe(button);
+        });
+
+        it("leaves a row alone that is in its place, since a move takes the focus away", async () => {
+            const refreshImages = await mounted();
+            const list = root.querySelector("[data-images]") as HTMLElement;
+            const moves = vi.spyOn(list, "insertBefore");
+
+            refreshImages();
+            await flush();
+
+            expect(imageRows()).toHaveLength(2);
+            expect(moves).not.toHaveBeenCalled();
+        });
+
+        it("moves the focus to the list when the image is gone", async () => {
+            await mounted();
+            const button = deleteButton(DEFAULT_IMAGE);
+            button?.focus();
+            button?.click();
+            await flush();
+
+            expect(document.activeElement).toBe(root.querySelector("[data-images]"));
+        });
+
+        it("says that a workflow can name another image, and that images share parts", async () => {
+            await mounted();
+
+            const card = root.querySelector("[data-images]")?.parentElement?.textContent;
+            expect(card).toContain("An image that a workflow file names is used instead");
+            expect(card).toContain("deleting one can free less than its size");
+        });
+
+        it("looks at the images again on request", async () => {
+            const refreshImages = await mounted();
+            api.cache = NO_IMAGES;
+
+            refreshImages();
+            await flush();
+
+            expect(imageRows()).toEqual([]);
         });
 
         it("prunes unused images and shows what was freed", async () => {
@@ -212,14 +367,14 @@ describe("engine settings", () => {
 
             expect(api.pruneImages).toHaveBeenCalledOnce();
             expect(text("[data-images-total]")).toBe("Nothing downloaded");
-            expect(text("[data-images-note]")).toBe("Freed 1.3 GB");
+            expect(text("[data-images-note]")).toBe("Freed up to 1.3 GB");
         });
 
         it("refreshes when an approved run pulled an image", async () => {
             await mountEngineSettings(root, api);
             await flush();
 
-            api.cache = { images: [], totalSize: 0 };
+            api.cache = NO_IMAGES;
             api.imagesListener?.();
             await flush();
 
@@ -233,7 +388,7 @@ describe("engine settings", () => {
             expect(python()).toBe("Not downloaded · about 410 MB");
 
             api.setPresence("python:3", "foreign");
-            api.cache = { images: [], totalSize: 0 };
+            api.cache = NO_IMAGES;
             radio("docker-desktop")?.click();
             await flush();
 
@@ -256,7 +411,7 @@ describe("engine settings", () => {
             api.imageCache.mockImplementationOnce(() => new Promise(() => {}));
             radio("docker-desktop")?.click();
             await flush();
-            answer({ images: [], totalSize: 0 });
+            answer(NO_IMAGES);
             await flush();
 
             expect(text("[data-images-total]")).toBe(total);
@@ -275,15 +430,18 @@ describe("engine settings", () => {
             ).toBe("Not downloaded · about 570 MB");
         });
 
-        it("explains when the images can't be read", async () => {
+        it("explains when the images can't be read, and lists none that may be gone", async () => {
+            const refreshImages = await mounted();
+            expect(imageRows()).toHaveLength(2);
             api.imageCache.mockRejectedValueOnce("no container engine found");
 
-            await mountEngineSettings(root, api);
+            refreshImages();
             await flush();
 
             expect(text("[data-images-total]")).toBe(
                 "Could not read images: no container engine found",
             );
+            expect(imageRows()).toEqual([]);
         });
     });
 });

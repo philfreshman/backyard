@@ -25,6 +25,7 @@ const passed: HistoryJob = {
     state: { name: "finished", conclusion: "success" },
     interrupted: false,
     movedBecause: null,
+    image: "ghcr.io/catthehacker/ubuntu:act-24.04",
 };
 
 const cancelled: HistoryJob = {

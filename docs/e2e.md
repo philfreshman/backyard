@@ -340,6 +340,30 @@ hears of a change.
 5. Stop the container engine and push again.
    - [ ] The row says that the job didn't start and why, and the run continues on GitHub.
 
+## S. Delete one image (#64)
+
+Needs a linked repository whose workflow has one job that runs for a few minutes, and two images under **Settings ›
+Downloaded by Backyard**: the one that the job runs in, and another one that nothing uses. **Download** in **Images**
+gets you both. Don't use images of your own for this. No automated test covers a real job together with a real engine.
+
+1. Push, and open **Settings** once the job runs.
+   - [ ] The image of the job says **Last used** with today's date, and names the repository.
+   - [ ] The other image says **No use recorded yet**, unless a job ran in it before.
+2. Choose **Delete** for the image of the job while the job runs.
+   - [ ] The card says which job of which repository is using the image. The job goes on and passes.
+3. Choose **Delete** for the other image.
+   - [ ] It is gone from the list and from `docker images`. **Images** says **Not downloaded** for it. All other images
+         are still there.
+4. Once the job is over, choose **Delete** for its image, and push again.
+   - [ ] The image goes. The new job downloads it again and passes.
+5. Push again, and choose **Delete** for the image right away, before the job has started.
+   - [ ] Either the card names the job, or the job downloads the image again. The job never fails because its image is
+         missing.
+6. Name the other image in the workflow file as `image` in `pick`, push, and wait for the job to start. Then leave
+   **Settings** and open it again.
+   - [ ] That image says that jobs of the repository ran in it in the last 90 days.
+7. If you use Podman, do steps 1 to 4 with it as well.
+
 ## Clean up
 
 - Unlink the installation in the app, or remove `backyard-test` from the App's installation.

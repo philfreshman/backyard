@@ -31,6 +31,7 @@ export class SettingsPage implements Page {
     /** The cards that only read their settings while someone can see them. */
     private readonly cards: Page[];
     private isEngineLoaded = false;
+    private refreshImages = () => {};
 
     constructor(
         page: HTMLElement,
@@ -66,11 +67,20 @@ export class SettingsPage implements Page {
 
     /** Asks the engine when the page is first opened. From then on, its card follows it. */
     private loadEngine(): void {
-        if (this.isEngineLoaded) return;
+        if (this.isEngineLoaded) {
+            // Nobody tells the window that a job has started in one.
+            this.refreshImages();
+            return;
+        }
         this.isEngineLoaded = true;
-        mountEngineSettings(this.engine, this.api).catch((error: unknown) => {
-            this.engine.textContent = `Could not load settings: ${String(error)}`;
-        });
+        mountEngineSettings(this.engine, this.api).then(
+            (refreshImages) => {
+                this.refreshImages = refreshImages;
+            },
+            (error: unknown) => {
+                this.engine.textContent = `Could not load settings: ${String(error)}`;
+            },
+        );
     }
 }
 

@@ -5,14 +5,14 @@ use backyard_core::engine::{EngineChoice, EngineId};
 use backyard_core::executor::{CacheAccess, ContainerError, ContainerSpec, Containers};
 use backyard_core::image_catalogue::Processor;
 use backyard_core::image_download::OnProgress;
-use backyard_core::images::{ImageError, ImageStore, Removal};
+use backyard_core::images::{ImageContainer, ImageError, ImageStore, Removal};
 use backyard_core::job_log::{LogOutputStream, LogSource, LogSourceError};
 use backyard_core::jobs::{EngineInUse, Engines};
 use futures_util::{stream, StreamExt};
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore};
 
 const SOCKET: &str = "/made/up.sock";
 pub const PROCESSOR: Processor = Processor::Arm;
@@ -26,6 +26,12 @@ struct State {
     images: Mutex<BTreeSet<String>>,
     downloads: Mutex<Vec<String>>,
     next_download_hangs: AtomicBool,
+    next_runner_download_hangs: AtomicBool,
+    runner_download_ends: Notify,
+    next_job_does_not_start: AtomicBool,
+    next_removal_hangs: AtomicBool,
+    removal_ends: Notify,
+    removals: AtomicUsize,
     containers: Mutex<Vec<ContainerSpec>>,
     volumes: Mutex<Vec<String>>,
     /// One for each job that may end.
@@ -38,6 +44,12 @@ impl FakeEngine {
             images: Mutex::default(),
             downloads: Mutex::default(),
             next_download_hangs: AtomicBool::default(),
+            next_runner_download_hangs: AtomicBool::default(),
+            runner_download_ends: Notify::new(),
+            next_job_does_not_start: AtomicBool::default(),
+            next_removal_hangs: AtomicBool::default(),
+            removal_ends: Notify::new(),
+            removals: AtomicUsize::default(),
             containers: Mutex::default(),
             volumes: Mutex::default(),
             ends: Semaphore::new(0),
@@ -51,8 +63,41 @@ impl FakeEngine {
         }
     }
 
+    pub fn id() -> EngineId {
+        EngineId("made up".into())
+    }
+
     pub fn next_download_hangs(&self) {
         self.0.next_download_hangs.store(true, Ordering::Relaxed);
+    }
+
+    /// Holds up a job whose image is there already, until `runner_download_ends`.
+    pub fn next_runner_download_hangs(&self) {
+        let hangs = &self.0.next_runner_download_hangs;
+        hangs.store(true, Ordering::Relaxed);
+    }
+
+    pub fn runner_download_ends(&self) {
+        self.0.runner_download_ends.notify_one();
+    }
+
+    pub fn next_job_does_not_start(&self) {
+        let fails = &self.0.next_job_does_not_start;
+        fails.store(true, Ordering::Relaxed);
+    }
+
+    /// Holds up the engine until `removal_ends`.
+    pub fn next_removal_hangs(&self) {
+        self.0.next_removal_hangs.store(true, Ordering::Relaxed);
+    }
+
+    pub fn removal_ends(&self) {
+        self.0.removal_ends.notify_one();
+    }
+
+    /// How many images the engine was asked to remove.
+    pub fn removals(&self) -> usize {
+        self.0.removals.load(Ordering::Relaxed)
     }
 
     pub fn lets_a_job_end(&self) {
@@ -74,6 +119,16 @@ impl FakeEngine {
         let is_job = |spec: &&ContainerSpec| spec.runner_cache == CacheAccess::ReadOnly;
         containers.iter().filter(is_job).cloned().collect()
     }
+
+    /// How many containers downloaded the runner, or still do.
+    pub fn runner_downloads(&self) -> usize {
+        let containers = self.0.containers.lock().unwrap().len();
+        containers - self.job_containers().len()
+    }
+
+    fn is_job(&self, id: &str) -> bool {
+        self.job_containers().iter().any(|spec| spec.name == id)
+    }
 }
 
 impl Engines for FakeEngine {
@@ -91,7 +146,7 @@ impl Engines for FakeEngine {
             containers: self.clone(),
             caches: self.clone(),
             logs: self.clone(),
-            id: Ok(EngineId("made up".into())),
+            id: Ok(Self::id()),
             processor: PROCESSOR,
         })
     }
@@ -116,8 +171,20 @@ impl ImageStore for FakeEngine {
         Ok(())
     }
 
-    async fn remove(&self, _: &str) -> Result<Removal, ImageError> {
-        Ok(Removal::Missing)
+    async fn remove(&self, reference: &str) -> Result<Removal, ImageError> {
+        self.0.removals.fetch_add(1, Ordering::Relaxed);
+        if self.0.next_removal_hangs.swap(false, Ordering::Relaxed) {
+            self.0.removal_ends.notified().await;
+        }
+        Ok(match self.0.images.lock().unwrap().remove(reference) {
+            true => Removal::Removed { space_reclaimed: 1 },
+            false => Removal::Missing,
+        })
+    }
+
+    /// Never tells of one, so only what the app knows itself keeps an image.
+    async fn containers_of(&self, _: &str) -> Result<Vec<ImageContainer>, ImageError> {
+        Ok(Vec::new())
     }
 }
 
@@ -127,13 +194,20 @@ impl Containers for FakeEngine {
         Ok(spec.name.clone())
     }
 
-    async fn start(&self, _: &str) -> Result<(), ContainerError> {
+    async fn start(&self, id: &str) -> Result<(), ContainerError> {
+        let fails = &self.0.next_job_does_not_start;
+        if self.is_job(id) && fails.swap(false, Ordering::Relaxed) {
+            return Err(ContainerError("no space left on device".into()));
+        }
         Ok(())
     }
 
     async fn wait(&self, id: &str) -> Result<i64, ContainerError> {
-        if self.job_containers().iter().any(|spec| spec.name == id) {
+        let hangs = &self.0.next_runner_download_hangs;
+        if self.is_job(id) {
             self.0.ends.acquire().await.unwrap().forget();
+        } else if hangs.swap(false, Ordering::Relaxed) {
+            self.0.runner_download_ends.notified().await;
         }
         Ok(0)
     }

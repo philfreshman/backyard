@@ -178,22 +178,48 @@ impl<E: Engines> Jobs<E> {
     ) -> JobReport {
         let image = choose_image(settings, &job.repository, job.image.as_deref());
         log_events::job_starts(job.run_id, job.job_id, &image);
+        let images = engine.images(&self.app.image_pulls, PulledFor::Job);
+        // Nobody deletes the image until the container of the job is gone.
+        let _hold = images.hold(&image, job.job_id).await;
         let runner_version = self.app.runner_versions.latest().await;
         let live_logs = self.app.logs.live().clone();
+        let notes_start = self.notes_start(job.job_id, &image, &engine);
+        let containers = Followed::new(engine.containers, engine.logs, live_logs, job.job_id)
+            .on_start(notes_start);
         let (report, _) = executor::execute(
             job,
             &image,
             runner_version.map_err(|e| e.to_string()),
             &self.workspaces,
             Engine {
-                images: &engine.images(&self.app.image_pulls, PulledFor::Job),
-                containers: &Followed::new(engine.containers, engine.logs, live_logs, job.job_id),
+                images: &images,
+                containers: &containers,
                 caches: &engine.caches,
             },
         )
         .await;
         (self.changed)(Change::Caches);
         report
+    }
+
+    /// Notes that the container of a job has started in `image` on `engine`.
+    fn notes_start(
+        &self,
+        job_id: u64,
+        image: &str,
+        engine: &EngineInUse<E>,
+    ) -> impl Fn() + Send + Sync + 'static {
+        let (history, image_pulls) = (self.app.history.clone(), self.app.image_pulls.clone());
+        let (image, now) = (image.to_string(), self.app.now);
+        let (store, engine) = (engine.store.clone(), engine.id.clone().ok());
+        move || {
+            let now = now();
+            history.job_started(job_id, &image, now);
+            let Some(engine) = engine.clone() else { return };
+            let (image_pulls, store, image) = (image_pulls.clone(), store.clone(), image.clone());
+            // It asks the engine, and the job doesn't wait for that.
+            tokio::spawn(async move { image_pulls.note_use(&store, &engine, &image, now).await });
+        }
     }
 
     /// Tells everybody how a job ended. A change is announced only once it can be seen, and what
@@ -246,7 +272,11 @@ impl<E: Engines> Jobs<E> {
 }
 
 /// The image for a run or a job of `repository` that asks for `requested`.
-fn choose_image(settings: &Settings, repository: &str, requested: Option<&str>) -> String {
+pub(crate) fn choose_image(
+    settings: &Settings,
+    repository: &str,
+    requested: Option<&str>,
+) -> String {
     let default = settings.repository_images.get(repository);
     images::choose_image(requested, default.map(String::as_str))
 }

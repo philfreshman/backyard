@@ -6,10 +6,14 @@
 //! That is noted per engine: the user may have pulled the same image on another one.
 
 use crate::engine::EngineId;
+use crate::executor::JOB_ID_LABEL;
 use crate::image_catalogue::CATALOGUE;
 use crate::image_download::{Layers, OnProgress, PullProgress};
 use crate::json_file::{self, JsonFileError};
-use bollard::query_parameters::{CreateImageOptions, ListImagesOptions, RemoveImageOptions};
+use bollard::models::{ContainerSummary, ContainerSummaryStateEnum};
+use bollard::query_parameters::{
+    CreateImageOptions, ListContainersOptions, ListImagesOptions, RemoveImageOptions,
+};
 use bollard::Docker;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -93,7 +97,7 @@ fn begins_with_registry(reference: &str) -> bool {
         .is_some_and(|(first, _)| first.contains(['.', ':']) || first == "localhost")
 }
 
-fn short_names(references: &BTreeSet<String>) -> BTreeSet<String> {
+pub(crate) fn short_names(references: &BTreeSet<String>) -> BTreeSet<String> {
     references.iter().map(|name| short_name(name)).collect()
 }
 
@@ -103,6 +107,9 @@ pub enum ImageError {
     Cancelled,
     #[error("{0}")]
     Failed(String),
+    /// The app's own notes about its images, and not the engine.
+    #[error(transparent)]
+    Notes(#[from] JsonFileError),
 }
 
 impl ImageError {
@@ -136,16 +143,72 @@ pub trait ImageStore: Send + Sync {
     ) -> impl Future<Output = Result<(), ImageError>> + Send;
     /// Removes the image unless a container (running or stopped) uses it.
     fn remove(&self, reference: &str) -> impl Future<Output = Result<Removal, ImageError>> + Send;
+    /// The containers of the image with this ID, whatever name they know it by, also stopped ones.
+    fn containers_of(
+        &self,
+        id: &str,
+    ) -> impl Future<Output = Result<Vec<ImageContainer>, ImageError>> + Send;
+}
+
+/// A container on the engine, of the app or not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageContainer {
+    pub name: String,
+    pub is_running: bool,
+    /// The job that the app started it for.
+    pub job_id: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Removal {
     /// `space_reclaimed` is 0 when only a tag was removed and the image stays under another one.
     Removed { space_reclaimed: u64 },
-    /// A container uses the image, or it got a tag that would go with it.
+    /// A container uses the image.
     InUse,
+    /// Only asked for by its digest: the image has a tag, which would go with it.
+    HasTag,
     /// Not on the engine (any more).
     Missing,
+}
+
+/// What became of one image that the user wanted to delete.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "name",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Deletion<Job = u64> {
+    Deleted {
+        /// Bytes, including layers that stay because other images share them.
+        space_reclaimed: u64,
+    },
+    /// The app gave up its own names, if it could. The engine keeps the image under another name, or
+    /// because another image is built on it.
+    Kept,
+    UsedByJobs {
+        jobs: Vec<Job>,
+    },
+    /// By its name on the engine.
+    UsedByContainer {
+        container: String,
+    },
+    /// It isn't one of the app's images (any more).
+    Missing,
+}
+
+impl<Job> Deletion<Job> {
+    pub fn map_jobs<Named>(self, name: impl FnMut(Job) -> Named) -> Deletion<Named> {
+        match self {
+            Self::Deleted { space_reclaimed } => Deletion::Deleted { space_reclaimed },
+            Self::Kept => Deletion::Kept,
+            Self::UsedByJobs { jobs } => Deletion::UsedByJobs {
+                jobs: jobs.into_iter().map(name).collect(),
+            },
+            Self::UsedByContainer { container } => Deletion::UsedByContainer { container },
+            Self::Missing => Deletion::Missing,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,8 +249,7 @@ pub struct CachedImage {
     pub containers: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageCache {
     pub images: Vec<CachedImage>,
     /// The sum of the image sizes. Layers shared between images are counted for each of them,
@@ -222,32 +284,6 @@ pub struct Pruned {
     pub space_reclaimed: u64,
 }
 
-/// Removes the `pulled` images that no container uses, and returns the space freed and the
-/// references to forget: those removed and those already gone. Images in use, or that the
-/// engine failed to remove, are kept for the next prune.
-pub async fn prune(
-    store: &impl ImageStore,
-    pulled: &BTreeSet<String>,
-) -> (Pruned, BTreeSet<String>) {
-    let mut space_reclaimed = 0;
-    let mut forgotten = BTreeSet::new();
-    for reference in pulled {
-        match store.remove(reference).await {
-            Ok(Removal::Removed {
-                space_reclaimed: freed,
-            }) => {
-                space_reclaimed += freed;
-                forgotten.insert(reference.clone());
-            }
-            Ok(Removal::Missing) => {
-                forgotten.insert(reference.clone());
-            }
-            Ok(Removal::InUse) | Err(_) => {}
-        }
-    }
-    (Pruned { space_reclaimed }, forgotten)
-}
-
 /// The references of the images the app pulled on each engine, kept in `images.json` in the app's
 /// data folder.
 pub struct PulledImagesFile {
@@ -264,11 +300,17 @@ struct PulledImages {
     /// references.
     #[serde(default)]
     ids: BTreeMap<EngineId, BTreeMap<String, String>>,
+    #[serde(default, rename = "lastUsed")]
+    last_used: BTreeMap<EngineId, LastUses>,
 }
 
 /// The references of the app's images, and the ID of each. `None` if an earlier version of the app
 /// noted the image.
 pub type PulledIds = BTreeMap<String, Option<String>>;
+
+/// When a job last started in each of the app's images, in ms since 1970. One without an entry is
+/// new, or was last used before the app noted this.
+pub type LastUses = BTreeMap<String, u64>;
 
 impl PulledImagesFile {
     pub fn new(path: impl Into<PathBuf>) -> Self {
@@ -318,6 +360,41 @@ impl PulledImagesFile {
         }
     }
 
+    pub fn last_used(&self, engine: &EngineId) -> Result<LastUses, JsonFileError> {
+        let mut images = self.read()?;
+        Ok(images.last_used.remove(engine).unwrap_or_default())
+    }
+
+    /// Notes that a job started in `reference` at `now`, if that is one of the app's images. Without
+    /// the ID of the image, or without a noted one, only the name can tell.
+    pub fn note_use(
+        &self,
+        engine: &EngineId,
+        reference: &str,
+        id: Option<&str>,
+        now: u64,
+    ) -> Result<(), JsonFileError> {
+        let mut images = self.read()?;
+        let used = short_name(reference);
+        let ids = images.ids.get(engine);
+        let is_used = |noted: &&String| match (id, ids.and_then(|ids| ids.get(*noted))) {
+            (Some(id), Some(noted_id)) => is_same_image(id, noted_id),
+            _ => short_name(noted) == used,
+        };
+        let pulled = images.engines.get(engine).into_iter().flatten();
+        let noted: Vec<_> = pulled.filter(is_used).cloned().collect();
+        if noted.is_empty() {
+            return Ok(());
+        }
+        let last_used = images.last_used.entry(engine.clone()).or_default();
+        for reference in noted {
+            let at = last_used.entry(reference).or_default();
+            // The note of a job that started before can come later.
+            *at = now.max(*at);
+        }
+        json_file::write(&self.path, &images)
+    }
+
     /// Forgets them under every spelling, since a note that stays could cover an image of the user.
     pub fn forget(
         &self,
@@ -336,6 +413,9 @@ impl PulledImagesFile {
         }
         if let Some(ids) = images.ids.get_mut(engine) {
             ids.retain(|reference, _| !forgotten.contains(&short_name(reference)));
+        }
+        if let Some(last_used) = images.last_used.get_mut(engine) {
+            last_used.retain(|reference, _| !forgotten.contains(&short_name(reference)));
         }
         json_file::write(&self.path, &images)
     }
@@ -448,7 +528,7 @@ impl ImageStore for DockerImages {
         // app's own tags are pruned before, as they are sorted in front of the digests.
         let has_tags = image.repo_tags.is_some_and(|tags| !tags.is_empty());
         if reference.contains('@') && has_tags {
-            return Ok(Removal::InUse);
+            return Ok(Removal::HasTag);
         }
         let size = image.size.unwrap_or(0).max(0) as u64;
         match self
@@ -471,6 +551,43 @@ impl ImageStore for DockerImages {
                 status_code: 404, ..
             }) => Ok(Removal::Missing),
             Err(error) => Err(error.into()),
+        }
+    }
+
+    async fn containers_of(&self, id: &str) -> Result<Vec<ImageContainer>, ImageError> {
+        // Not with the filter `ancestor`, which also finds containers of images built on this one.
+        let options = ListContainersOptions {
+            all: true,
+            ..Default::default()
+        };
+        let containers = self.docker.list_containers(Some(options)).await?;
+        let has_image = |container: &ContainerSummary| {
+            let image = container.image_id.as_deref();
+            image.is_some_and(|image| is_same_image(image, id))
+        };
+        Ok(containers
+            .into_iter()
+            .filter(has_image)
+            .map(ImageContainer::from)
+            .collect())
+    }
+}
+
+/// Engines write an ID with or without the kind of hash in front.
+pub(crate) fn is_same_image(id: &str, other: &str) -> bool {
+    let hash = |id: &str| id.strip_prefix("sha256:").unwrap_or(id).to_string();
+    hash(id) == hash(other)
+}
+
+impl From<ContainerSummary> for ImageContainer {
+    fn from(container: ContainerSummary) -> Self {
+        let job_id = container.labels.unwrap_or_default().remove(JOB_ID_LABEL);
+        let name = container.names.unwrap_or_default().into_iter().next();
+        let name = name.map(|name| name.trim_start_matches('/').to_string());
+        Self {
+            name: name.or(container.id).unwrap_or_default(),
+            is_running: container.state == Some(ContainerSummaryStateEnum::RUNNING),
+            job_id: job_id.and_then(|id| id.parse().ok()),
         }
     }
 }
@@ -586,7 +703,6 @@ mod tests {
         pulls: AtomicUsize,
         /// So many pulls fail before one works.
         failing_pulls: usize,
-        in_use: HashSet<String>,
     }
 
     impl ImageStore for FakeStore {
@@ -611,20 +727,12 @@ mod tests {
             Ok(())
         }
 
-        async fn remove(&self, reference: &str) -> Result<Removal, ImageError> {
-            if reference.starts_with("broken") {
-                return Err(ImageError::new("engine error"));
-            }
-            if self.in_use.contains(reference) {
-                return Ok(Removal::InUse);
-            }
-            Ok(if self.cached.lock().unwrap().remove(reference) {
-                Removal::Removed {
-                    space_reclaimed: 100,
-                }
-            } else {
-                Removal::Missing
-            })
+        async fn remove(&self, _: &str) -> Result<Removal, ImageError> {
+            unreachable!("nothing here removes an image")
+        }
+
+        async fn containers_of(&self, _: &str) -> Result<Vec<ImageContainer>, ImageError> {
+            unreachable!("only a removal asks for them")
         }
     }
 
@@ -637,28 +745,6 @@ mod tests {
         images
             .map(|(reference, id)| (reference.to_string(), Some(id.to_string())))
             .collect()
-    }
-
-    #[tokio::test]
-    async fn prunes_only_the_images_it_pulled_that_no_container_uses() {
-        let store = FakeStore {
-            cached: Mutex::new(HashSet::from([
-                "node:22".to_string(),
-                "ruby:3".to_string(),
-                "my-own:dev".to_string(),
-            ])),
-            in_use: HashSet::from(["ruby:3".to_string()]),
-            ..Default::default()
-        };
-        let pulled = references(&["node:22", "ruby:3", "gone:1", "broken:1"]);
-
-        let (pruned, forgotten) = prune(&store, &pulled).await;
-
-        assert_eq!(pruned.space_reclaimed, 100);
-        assert_eq!(forgotten, references(&["node:22", "gone:1"]));
-        let cached = store.cached.lock().unwrap();
-        assert!(cached.contains("my-own:dev") && cached.contains("ruby:3"));
-        assert!(!cached.contains("node:22"));
     }
 
     #[test]
@@ -720,12 +806,17 @@ mod tests {
         assert_eq!(file.load(&engine).unwrap(), expected);
     }
 
+    /// The file as the first versions wrote it.
+    fn earlier_version_noted_node(dir: &tempfile::TempDir) -> PathBuf {
+        let path = dir.path().join("images.json");
+        std::fs::write(&path, r#"{"engines":{"orbstack":["node:22"]}}"#).unwrap();
+        path
+    }
+
     #[test]
     fn still_knows_the_images_that_an_earlier_version_noted() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("images.json");
-        std::fs::write(&path, r#"{"engines":{"orbstack":["node:22"]}}"#).unwrap();
-        let file = PulledImagesFile::new(path);
+        let file = PulledImagesFile::new(earlier_version_noted_node(&dir));
         let engine = EngineId("orbstack".into());
 
         file.record(&engine, "ruby:3", "sha256:b").unwrap();
@@ -743,27 +834,59 @@ mod tests {
         assert_eq!(file.load(&engine).unwrap(), expected);
     }
 
-    #[tokio::test]
-    async fn leaves_an_image_alone_that_it_pulled_on_another_engine() {
+    fn last_used(images: &[(&str, u64)]) -> LastUses {
+        let images = images.iter();
+        images
+            .map(|(reference, at)| (reference.to_string(), *at))
+            .collect()
+    }
+
+    #[test]
+    fn remembers_when_a_job_last_started_in_an_image_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = earlier_version_noted_node(&dir);
+        let file = PulledImagesFile::new(&path);
+        let (engine, other) = (EngineId("orbstack".into()), EngineId("docker".into()));
+        file.record(&engine, "ruby:3", "sha256:b").unwrap();
+        file.record(&other, "ruby:3", "sha256:b").unwrap();
+        // A download is no use.
+        assert_eq!(file.last_used(&engine).unwrap(), last_used(&[]));
+
+        let note = |reference, id, now| file.note_use(&engine, reference, id, now).unwrap();
+        // Noted without an ID.
+        note("docker.io/library/node:22", Some("sha256:a"), 5);
+        // The engine didn't say which image it is.
+        note("ruby:3", None, 7);
+        note("ruby:3", None, 6);
+        // One that the user pulled.
+        note("my-own:dev", Some("sha256:c"), 8);
+
+        let file = PulledImagesFile::new(&path);
+        let expected = last_used(&[("node:22", 5), ("ruby:3", 7)]);
+        assert_eq!(file.last_used(&engine).unwrap(), expected);
+        assert_eq!(file.last_used(&other).unwrap(), last_used(&[]));
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("my-own"));
+
+        file.forget(&engine, &references(&["docker.io/library/ruby:3"]))
+            .unwrap();
+        file.record(&engine, "ruby:3", "sha256:b").unwrap();
+        assert_eq!(
+            file.last_used(&engine).unwrap(),
+            last_used(&[("node:22", 5)])
+        );
+    }
+
+    #[test]
+    fn keeps_the_images_of_each_engine_apart() {
         let dir = tempfile::tempdir().unwrap();
         let file = PulledImagesFile::new(dir.path().join("images.json"));
         let (first, second) = (EngineId("orbstack".into()), EngineId("docker".into()));
         file.record(&first, "node:22", "sha256:a").unwrap();
         file.record(&second, "ruby:3", "sha256:b").unwrap();
-        // The user pulled node:22 on the second engine.
-        let store = FakeStore {
-            cached: Mutex::new(HashSet::from(["node:22".into(), "ruby:3".into()])),
-            ..Default::default()
-        };
 
-        let own = file.load(&second).unwrap().into_keys().collect();
-        let (_, forgotten) = prune(&store, &own).await;
-        file.forget(&second, &forgotten).unwrap();
+        file.forget(&second, &references(&["node:22", "ruby:3"]))
+            .unwrap();
 
-        assert_eq!(
-            *store.cached.lock().unwrap(),
-            HashSet::from(["node:22".to_string()])
-        );
         let expected = with_ids(&[("node:22", "sha256:a")]);
         assert_eq!(file.load(&first).unwrap(), expected);
         assert!(file.load(&second).unwrap().is_empty());
@@ -944,9 +1067,11 @@ mod tests {
                 assert_eq!(short_name(&name), IMAGE);
             }
         }
-        let (pruned, forgotten) = prune(&images, &references(&[IMAGE])).await;
-        assert_eq!(forgotten, references(&[IMAGE]));
-        println!("pruned: {pruned:?}");
+        let removal = images.remove(IMAGE).await.unwrap();
+        assert!(
+            matches!(removal, Removal::Removed { space_reclaimed } if space_reclaimed > 0),
+            "{removal:?}"
+        );
         assert!(!images.exists(IMAGE).await.unwrap());
     }
 }

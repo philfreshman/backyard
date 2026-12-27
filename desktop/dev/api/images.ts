@@ -1,10 +1,17 @@
-import type { CachedImage, CatalogueImage, EngineApi, ImagePull } from "../../src/api";
-import { DEFAULT_IMAGE, ENGINE, IMAGES, PULLS } from "../data/images";
+import type {
+    CachedImage,
+    CatalogueImage,
+    EngineApi,
+    ImageDeletion,
+    ImagePull,
+} from "../../src/api";
+import { DEFAULT_IMAGE, ENGINE, IMAGES, JOBS_IN_DEFAULT_IMAGE, PULLS, USES } from "../data/images";
 
 type ImageApi = Pick<
     EngineApi,
     | "imageCache"
     | "pruneImages"
+    | "deleteImage"
     | "onImagesChanged"
     | "imageCatalogue"
     | "imagePulls"
@@ -18,12 +25,16 @@ const PART_MS = 400;
 /** About how much bigger an image gets by unpacking it. */
 const UNPACKED = 3;
 
+const KEPT_DAYS = 90;
+const NO_USE = { chosenFor: [], ranFor: [], lastUsed: null };
+
 const wait = (duration: number) => new Promise((resolve) => setTimeout(resolve, duration));
 
 const cachedImage = ({ reference, downloadSize }: CatalogueImage): CachedImage => ({
     id: reference,
     tags: [reference],
     size: downloadSize * UNPACKED,
+    ...(USES[reference] ?? NO_USE),
 });
 
 const sizeOf = (images: CachedImage[]) => images.reduce((sum, { size }) => sum + size, 0);
@@ -72,12 +83,19 @@ export function imageApi(): ImageApi {
     return {
         imageCache: async () => {
             const cached = downloadedByApp();
-            return { images: cached, totalSize: sizeOf(cached) };
+            return { images: cached, totalSize: sizeOf(cached), keptDays: KEPT_DAYS };
         },
         pruneImages: async () => {
             const unused = downloadedByApp().filter(({ id }) => id !== DEFAULT_IMAGE);
             for (const { id } of unused) setPresence(id, "missing");
             return { spaceReclaimed: sizeOf(unused) };
+        },
+        deleteImage: async (id): Promise<ImageDeletion> => {
+            const image = downloadedByApp().find((one) => one.id === id);
+            if (!image) return { name: "missing" };
+            if (id === DEFAULT_IMAGE) return { name: "usedByJobs", jobs: JOBS_IN_DEFAULT_IMAGE };
+            setPresence(id, "missing");
+            return { name: "deleted", spaceReclaimed: image.size };
         },
         onImagesChanged: async (listener) => {
             tellChange = listener;

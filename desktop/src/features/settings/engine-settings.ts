@@ -4,8 +4,8 @@ import { mountCaches } from "./caches";
 import { mountDownloadedImages } from "./downloaded-images";
 import { mountCatalogue } from "./image-catalogue";
 
-/** Renders the container engine settings into `root`. */
-export async function mountEngineSettings(root: HTMLElement, api: EngineApi): Promise<void> {
+/** Renders the container engine settings into `root`. Returns how to look at the images again. */
+export async function mountEngineSettings(root: HTMLElement, api: EngineApi): Promise<() => void> {
     const initial = await api.engineStatus();
     root.replaceChildren(layout());
 
@@ -44,6 +44,7 @@ export async function mountEngineSettings(root: HTMLElement, api: EngineApi): Pr
     show(initial);
     await api.onImagesChanged(refreshImages);
     await mountCaches(root, api);
+    return refreshImages;
 }
 
 /** The images to choose from, and those that take up space. Returns how to look at the engine again. */
@@ -90,11 +91,12 @@ const layout = () =>
     <section class="card">
       <h2>Downloaded by Backyard</h2>
       <p class="hint">Every image that Backyard downloaded on this engine, also for jobs. Your own images are not listed, and Backyard never removes them.</p>
+      <p class="hint">An image that a workflow file names is used instead of the one you chose in Backyard. The next job that needs a deleted image downloads it again. Images can share parts, so deleting one can free less than its size.</p>
       <p class="hint" data-images-total></p>
-      <ul class="images" data-images></ul>
+      <ul class="images" tabindex="-1" aria-label="Images downloaded by Backyard" data-images></ul>
       <div class="actions">
         <button class="secondary" type="button" data-prune-images>Prune unused</button>
-        <span class="hint" data-images-note></span>
+        <span class="hint" role="status" data-images-note></span>
       </div>
     </section>
     <section class="card">

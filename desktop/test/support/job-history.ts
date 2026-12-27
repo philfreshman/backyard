@@ -21,6 +21,7 @@ export function pastJob(jobId: number, change: Partial<HistoryJob> = {}): Histor
         state: { name: "finished", conclusion: "success" },
         interrupted: false,
         movedBecause: null,
+        image: "node:lts",
         ...change,
     };
 }

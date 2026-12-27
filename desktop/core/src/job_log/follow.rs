@@ -44,6 +44,7 @@ pub struct Followed<C, S> {
     /// The container of the job itself, as opposed to the one that downloads the runner.
     job_container: Mutex<Option<String>>,
     following: Mutex<Option<JoinHandle<()>>>,
+    on_start: Box<dyn Fn() + Send + Sync>,
 }
 
 impl<C, S> Followed<C, S> {
@@ -55,6 +56,15 @@ impl<C, S> Followed<C, S> {
             job_id,
             job_container: Mutex::default(),
             following: Mutex::default(),
+            on_start: Box::new(|| {}),
+        }
+    }
+
+    /// `heard` is called once the container of the job itself has started.
+    pub fn on_start(self, heard: impl Fn() + Send + Sync + 'static) -> Self {
+        Self {
+            on_start: Box::new(heard),
+            ..self
         }
     }
 
@@ -80,6 +90,7 @@ impl<C: Containers, S: LogSource + 'static> Containers for Followed<C, S> {
             let (source, logs) = (self.source.clone(), self.logs.clone());
             let following = tokio::spawn(follow(source, id.into(), logs, self.job_id));
             *lock(&self.following) = Some(following);
+            (self.on_start)();
         }
         Ok(())
     }

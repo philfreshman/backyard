@@ -15,7 +15,7 @@ use backyard_core::engine::{EngineChoice, EngineHealth, EngineStatus};
 use backyard_core::executor::{execute, ContainerError, ContainerSpec, Containers, Engine};
 use backyard_core::github_log::JobLogSource;
 use backyard_core::image_download::OnProgress;
-use backyard_core::images::{ImageError, ImageStore, Removal};
+use backyard_core::images::{ImageContainer, ImageError, ImageStore, Removal};
 use backyard_core::log_events;
 use backyard_core::problem_report::{Facts, PartId, ProblemReports, ReportChoice};
 use backyard_core::settings::Settings;
@@ -132,6 +132,9 @@ impl ImageStore for EveryImage {
     }
     async fn remove(&self, _reference: &str) -> Result<Removal, ImageError> {
         Ok(Removal::Missing)
+    }
+    async fn containers_of(&self, _: &str) -> Result<Vec<ImageContainer>, ImageError> {
+        Ok(vec![])
     }
 }
 
