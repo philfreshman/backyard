@@ -365,25 +365,33 @@ impl PulledImagesFile {
         Ok(images.last_used.remove(engine).unwrap_or_default())
     }
 
-    /// Notes that a job started in `reference` at `now`, if that is one of the app's images.
+    /// Notes that a job started in `reference` at `now`, if that is one of the app's images. Without
+    /// the ID of the image, or without a noted one, only the name can tell.
     pub fn note_use(
         &self,
         engine: &EngineId,
         reference: &str,
+        id: Option<&str>,
         now: u64,
     ) -> Result<(), JsonFileError> {
         let mut images = self.read()?;
         let used = short_name(reference);
+        let ids = images.ids.get(engine);
+        let is_used = |noted: &&String| match (id, ids.and_then(|ids| ids.get(*noted))) {
+            (Some(id), Some(noted_id)) => is_same_image(id, noted_id),
+            _ => short_name(noted) == used,
+        };
         let pulled = images.engines.get(engine).into_iter().flatten();
-        let noted: Vec<_> = pulled
-            .filter(|reference| short_name(reference) == used)
-            .map(|reference| (reference.clone(), now))
-            .collect();
+        let noted: Vec<_> = pulled.filter(is_used).cloned().collect();
         if noted.is_empty() {
             return Ok(());
         }
         let last_used = images.last_used.entry(engine.clone()).or_default();
-        last_used.extend(noted);
+        for reference in noted {
+            let at = last_used.entry(reference).or_default();
+            // The note of a job that started before can come later.
+            *at = now.max(*at);
+        }
         json_file::write(&self.path, &images)
     }
 
@@ -844,12 +852,14 @@ mod tests {
         // A download is no use.
         assert_eq!(file.last_used(&engine).unwrap(), last_used(&[]));
 
-        file.note_use(&engine, "docker.io/library/node:22", 5)
-            .unwrap();
-        file.note_use(&engine, "ruby:3", 6).unwrap();
-        file.note_use(&engine, "ruby:3", 7).unwrap();
+        let note = |reference, id, now| file.note_use(&engine, reference, id, now).unwrap();
+        // Noted without an ID.
+        note("docker.io/library/node:22", Some("sha256:a"), 5);
+        // The engine didn't say which image it is.
+        note("ruby:3", None, 7);
+        note("ruby:3", None, 6);
         // One that the user pulled.
-        file.note_use(&engine, "my-own:dev", 8).unwrap();
+        note("my-own:dev", Some("sha256:c"), 8);
 
         let file = PulledImagesFile::new(&path);
         let expected = last_used(&[("node:22", 5), ("ruby:3", 7)]);

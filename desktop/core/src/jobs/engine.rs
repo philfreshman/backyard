@@ -12,7 +12,7 @@ use std::future::Future;
 /// Finds the engine in use. It is looked for again each time, because the user can start, stop or
 /// choose another one at any moment.
 pub trait Engines: Send + Sync + 'static {
-    type Images: ImageStore + Clone;
+    type Images: ImageStore + Clone + 'static;
     type Containers: Containers;
     type Caches: CacheStore;
     type Logs: LogSource + 'static;

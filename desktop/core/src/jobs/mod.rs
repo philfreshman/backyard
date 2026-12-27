@@ -14,7 +14,6 @@ use crate::cache::WorkspaceLeases;
 use crate::connection::{
     DeviceMessage, JobAssignment, JobOutcome, Outgoing, RunApproval, WorkerEvent,
 };
-use crate::engine::EngineId;
 use crate::executor::{self, Engine, JobReport};
 use crate::guide::Guide;
 use crate::history::JobHistory;
@@ -184,8 +183,9 @@ impl<E: Engines> Jobs<E> {
         let _hold = images.hold(&image, job.job_id).await;
         let runner_version = self.app.runner_versions.latest().await;
         let live_logs = self.app.logs.live().clone();
+        let notes_start = self.notes_start(job.job_id, &image, &engine);
         let containers = Followed::new(engine.containers, engine.logs, live_logs, job.job_id)
-            .on_start(self.notes_start(job.job_id, &image, engine.id.ok()));
+            .on_start(notes_start);
         let (report, _) = executor::execute(
             job,
             &image,
@@ -207,15 +207,18 @@ impl<E: Engines> Jobs<E> {
         &self,
         job_id: u64,
         image: &str,
-        engine: Option<EngineId>,
+        engine: &EngineInUse<E>,
     ) -> impl Fn() + Send + Sync + 'static {
         let (history, image_pulls) = (self.app.history.clone(), self.app.image_pulls.clone());
         let (image, now) = (image.to_string(), self.app.now);
+        let (store, engine) = (engine.store.clone(), engine.id.clone().ok());
         move || {
-            history.job_started(job_id, &image, now());
-            if let Some(engine) = &engine {
-                image_pulls.note_use(engine, &image, now());
-            }
+            let now = now();
+            history.job_started(job_id, &image, now);
+            let Some(engine) = engine.clone() else { return };
+            let (image_pulls, store, image) = (image_pulls.clone(), store.clone(), image.clone());
+            // It asks the engine, and the job doesn't wait for that.
+            tokio::spawn(async move { image_pulls.note_use(&store, &engine, &image, now).await });
         }
     }
 

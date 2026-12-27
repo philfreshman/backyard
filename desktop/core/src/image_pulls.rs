@@ -152,10 +152,20 @@ impl ImagePulls {
         self.own.lock().unwrap().last_used(engine)
     }
 
-    /// Notes that a job started in `reference` at `now`. If this fails, the last use stays older than
-    /// it is, which must not trouble the job.
-    pub fn note_use(&self, engine: &EngineId, reference: &str, now: u64) {
-        if let Err(error) = self.own.lock().unwrap().note_use(engine, reference, now) {
+    /// Notes that a job started in `reference` at `now`. The engine is asked which image that is,
+    /// because the app may have noted it under another name. If this fails, the last use stays older
+    /// than it is.
+    pub async fn note_use(
+        &self,
+        store: &impl ImageStore,
+        engine: &EngineId,
+        reference: &str,
+        now: u64,
+    ) {
+        let id = store.id(&with_default_tag(reference)).await;
+        let id = id.ok().flatten();
+        let own = self.own.lock().unwrap();
+        if let Err(error) = own.note_use(engine, reference, id.as_deref(), now) {
             app_log::error(format_args!(
                 "could not note that a job uses {reference}: {error}"
             ));
@@ -1338,6 +1348,30 @@ mod tests {
         assert_eq!(app.delete("sha256:gone").await, Deletion::Missing);
 
         assert_eq!(app.on_engine(), [PYTHON]);
+    }
+
+    #[tokio::test]
+    async fn notes_the_use_of_an_image_whatever_name_the_job_has_for_it() {
+        let app = App::with_two_images().await;
+        app.gets_by_hand(PYTHON_BY_DIGEST, OF_REGISTRY);
+        app.gets_by_hand("my-own:python", OF_REGISTRY);
+        app.gets_by_hand("my-own:dev", OF_USER);
+        let last_used = || app.pulls.last_used(&engine_id()).unwrap();
+        let note_use = async |name, at| {
+            let pulls = &app.pulls;
+            pulls.note_use(&app.engine, &engine_id(), name, at).await;
+        };
+
+        for (at, name) in [(5, PYTHON_BY_DIGEST), (6, "my-own:python"), (7, PYTHON)] {
+            note_use(name, at).await;
+            assert_eq!(last_used(), LastUses::from([(PYTHON.into(), at)]), "{name}");
+        }
+
+        note_use("my-own:dev", 8).await;
+        // The user built this one, and nobody has looked at it since.
+        app.gets_by_hand(PYTHON, OF_USER);
+        note_use(PYTHON, 9).await;
+        assert_eq!(last_used(), LastUses::from([(PYTHON.into(), 7)]));
     }
 
     #[tokio::test]
