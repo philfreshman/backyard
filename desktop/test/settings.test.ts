@@ -316,6 +316,18 @@ describe("engine settings", () => {
             expect(document.activeElement).toBe(button);
         });
 
+        it("leaves a row alone that is in its place, since a move takes the focus away", async () => {
+            const refreshImages = await mounted();
+            const list = root.querySelector("[data-images]") as HTMLElement;
+            const moves = vi.spyOn(list, "insertBefore");
+
+            refreshImages();
+            await flush();
+
+            expect(imageRows()).toHaveLength(2);
+            expect(moves).not.toHaveBeenCalled();
+        });
+
         it("moves the focus to the list when the image is gone", async () => {
             await mounted();
             const button = deleteButton(DEFAULT_IMAGE);
@@ -418,15 +430,18 @@ describe("engine settings", () => {
             ).toBe("Not downloaded · about 570 MB");
         });
 
-        it("explains when the images can't be read", async () => {
+        it("explains when the images can't be read, and lists none that may be gone", async () => {
+            const refreshImages = await mounted();
+            expect(imageRows()).toHaveLength(2);
             api.imageCache.mockRejectedValueOnce("no container engine found");
 
-            await mountEngineSettings(root, api);
+            refreshImages();
             await flush();
 
             expect(text("[data-images-total]")).toBe(
                 "Could not read images: no container engine found",
             );
+            expect(imageRows()).toEqual([]);
         });
     });
 });
