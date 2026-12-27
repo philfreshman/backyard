@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from "vitest";
 import { mountCatalogue } from "../src/features/settings/image-catalogue";
-import { FakeImages } from "./support/images";
+import { ADDED_IMAGE, FakeImages } from "./support/images";
 
 let api: FakeImages;
 let root: HTMLElement;
@@ -37,6 +37,11 @@ function row(reference: string) {
         error: node.querySelector("[role=alert]")?.textContent,
     };
 }
+
+const removeButton = (reference: string) =>
+    [...row(reference).node.querySelectorAll("button")].find(
+        ({ textContent }) => textContent === "Remove from list",
+    );
 
 const problem = () => root.querySelector<HTMLElement>(":scope > [role=alert]");
 
@@ -265,6 +270,59 @@ describe("the images that Backyard offers", () => {
         answerNew();
         await flush();
         expect(row("python:3").state).toMatch(/^Ready to use/);
+    });
+
+    it("lists an added image by its name, without a size that nobody knows", async () => {
+        api.catalogue.images.push({ ...ADDED_IMAGE, presence: "missing" });
+        await start();
+
+        const added = row("octo/ci:1");
+        expect(added.node.querySelector(".catalogue-title")?.textContent).toBe("octo/ci:1");
+        expect(added.node.querySelector("code")?.hidden).toBe(true);
+        expect(added.state).toBe("Not downloaded");
+        expect(added.button.getAttribute("aria-label")).toBe("Download octo/ci:1");
+        expect(removeButton("octo/ci:1")?.hidden).toBe(false);
+        expect(removeButton("python:3")?.hidden).toBe(true);
+
+        added.button.click();
+        expect(row("octo/ci:1").state).toBe("Downloading");
+        const progress = { name: "downloading", received: 5_000_000, total: 9_000_000 } as const;
+        api.progress({ reference: "octo/ci:1", progress: { ...progress, isEstimate: true } });
+        await flush();
+        expect(row("octo/ci:1").state).toBe("Downloading · 5 MB so far");
+        expect(row("octo/ci:1").bar.hasAttribute("value")).toBe(false);
+        // Its row has the button that cancels the download.
+        expect(removeButton("octo/ci:1")?.hidden).toBe(true);
+
+        api.catalogue.problem = "no container engine found";
+        api.setPresence("octo/ci:1", "unknown");
+        api.pulls.running = [];
+        api.endDownload();
+        await flush();
+        expect(row("octo/ci:1").state).toBe("Added by you");
+    });
+
+    it("removes an added image from the list", async () => {
+        api.catalogue.images.push(ADDED_IMAGE);
+        await start();
+        expect(row("octo/ci:1").state).toBe("Ready to use");
+        const button = removeButton("octo/ci:1");
+        expect(button?.getAttribute("aria-label")).toBe("Remove octo/ci:1 from the list");
+
+        api.removeAddedImage.mockRejectedValueOnce("the disk is full");
+        button?.focus();
+        button?.click();
+        await flush();
+        expect(problem()?.textContent).toBe(
+            "Could not remove octo/ci:1 from the list: the disk is full",
+        );
+
+        button?.click();
+        await flush();
+        expect(api.removeAddedImage).toHaveBeenLastCalledWith("octo/ci:1");
+        expect(root.querySelectorAll("li")).toHaveLength(3);
+        expect(document.activeElement).toBe(root.querySelector("ul"));
+        expect(problem()?.hidden).toBe(true);
     });
 
     it("explains when the images can't be read, and tries again", async () => {

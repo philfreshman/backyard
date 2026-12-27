@@ -1,4 +1,5 @@
-//! The images that Settings offers from the start, so that a new user sees what jobs can run in.
+//! The images that Settings lists: those that it offers from the start, so that a new user sees what
+//! jobs can run in, and after them those that the user added ([`crate::image_check`]).
 //!
 //! `.github/workflows/catalogue-images.yml` runs a job in each of them, on Intel and on ARM. Run it
 //! before a release (docs/releasing-app.md): the names stay the same, but what is behind them doesn't.
@@ -122,7 +123,14 @@ pub fn find(reference: &str) -> Option<&'static CatalogueImage> {
     CATALOGUE.iter().find(|image| image.reference == name)
 }
 
-/// What the window shows of the catalogue, apart from the downloads that are running.
+/// The name of the image in the list, if it is there under any spelling. `added` are the images that
+/// the user added.
+pub fn listed_name(reference: &str, added: &[String]) -> Option<String> {
+    let name = short_name(reference);
+    (find(&name).is_some() || added.contains(&name)).then_some(name)
+}
+
+/// What the window shows of the list, apart from the downloads that are running.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogueView {
@@ -136,10 +144,11 @@ pub struct CatalogueView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogueRow {
-    pub title: &'static str,
-    pub reference: &'static str,
-    /// About how many bytes the download has.
-    pub download_size: u64,
+    /// What it is for. `None` for an image that the user added, as nobody knows it.
+    pub title: Option<&'static str>,
+    pub reference: String,
+    /// About how many bytes the download has. `None` for an image that the user added.
+    pub download_size: Option<u64>,
     pub presence: Presence,
 }
 
@@ -155,12 +164,13 @@ pub enum Presence {
     Foreign,
 }
 
-/// The catalogue as it is on the engine of `images`.
+/// The list as it is on the engine of `images`. `added` are the images that the user added.
 pub async fn view(
     images: &AppImages<'_, impl ImageStore>,
     processor: Processor,
+    added: &[String],
 ) -> Result<CatalogueView, ImageError> {
-    let view = tokio::time::timeout(ANSWER_TIMEOUT, ask(images, processor)).await;
+    let view = tokio::time::timeout(ANSWER_TIMEOUT, ask(images, processor, added)).await;
     view.unwrap_or_else(|_| {
         let seconds = ANSWER_TIMEOUT.as_secs();
         Err(ImageError::new(format!("no answer within {seconds} s")))
@@ -170,6 +180,7 @@ pub async fn view(
 async fn ask(
     images: &AppImages<'_, impl ImageStore>,
     processor: Processor,
+    added: &[String],
 ) -> Result<CatalogueView, ImageError> {
     // Without the app's notes every image counts as the user's. If the engine is the trouble, the
     // questions below fail too.
@@ -178,47 +189,48 @@ async fn ask(
         BTreeSet::new()
     });
     let own: BTreeSet<_> = own.iter().map(|reference| short_name(reference)).collect();
-    let presences = CATALOGUE.map(|image| async move {
-        let is_there = images.exists(image.reference).await?;
-        Ok::<_, ImageError>((image.reference, is_there))
-    });
-    let presences = futures_util::future::try_join_all(presences).await?;
-    let presence = |reference: &str| {
-        let is_there = presences
-            .iter()
-            .any(|(name, is_there)| *name == reference && *is_there);
-        match (is_there, own.contains(reference)) {
+    let own = &own;
+    let rows = rows(processor, added).map(|row| async move {
+        let is_there = images.exists(&row.reference).await?;
+        let presence = match (is_there, own.contains(&row.reference)) {
             (false, _) => Presence::Missing,
             (true, true) => Presence::Own,
             (true, false) => Presence::Foreign,
-        }
-    };
+        };
+        Ok::<_, ImageError>(CatalogueRow { presence, ..row })
+    });
     Ok(CatalogueView {
-        images: rows(processor, presence),
+        images: futures_util::future::try_join_all(rows).await?,
         engine: images.engine_id().map(|id| id.0),
         problem: None,
     })
 }
 
-/// The catalogue while no engine answers.
-pub fn view_without_engine(problem: String) -> CatalogueView {
+/// The list while no engine answers.
+pub fn view_without_engine(problem: String, added: &[String]) -> CatalogueView {
     CatalogueView {
-        images: rows(Processor::of_this_machine(), |_| Presence::Unknown),
+        images: rows(Processor::of_this_machine(), added).collect(),
         engine: None,
         problem: Some(problem),
     }
 }
 
-fn rows(processor: Processor, presence: impl Fn(&str) -> Presence) -> Vec<CatalogueRow> {
-    CATALOGUE
-        .iter()
-        .map(|image| CatalogueRow {
-            title: image.title,
-            reference: image.reference,
-            download_size: image.download_size(processor),
-            presence: presence(image.reference),
-        })
-        .collect()
+/// The rows before anybody asked the engine.
+fn rows(processor: Processor, added: &[String]) -> impl Iterator<Item = CatalogueRow> + '_ {
+    let offered = CATALOGUE.iter().map(move |image| CatalogueRow {
+        title: Some(image.title),
+        reference: image.reference.to_string(),
+        download_size: Some(image.download_size(processor)),
+        presence: Presence::Unknown,
+    });
+    // A later version of the app can offer an image that the user has added before.
+    let added = added.iter().filter(|name| find(name).is_none());
+    offered.chain(added.map(|name| CatalogueRow {
+        title: None,
+        reference: name.clone(),
+        download_size: None,
+        presence: Presence::Unknown,
+    }))
 }
 
 #[cfg(test)]
@@ -250,20 +262,51 @@ mod tests {
 
     #[test]
     fn lists_every_image_while_no_engine_answers() {
-        let view = view_without_engine("no container engine found".into());
+        let view = view_without_engine("no container engine found".into(), &[]);
 
         assert_eq!(view.images.len(), 10);
         assert!(view
             .images
             .iter()
-            .all(|image| image.presence == Presence::Unknown && image.download_size > 0));
+            .all(|image| image.presence == Presence::Unknown && image.download_size.unwrap() > 0));
+    }
+
+    #[test]
+    fn lists_added_images_after_its_own_and_none_twice() {
+        let added = ["octo/ci:1".to_string(), DEFAULT_IMAGE.to_string()];
+
+        let images = view_without_engine("asleep".into(), &added).images;
+
+        assert_eq!(images.len(), 11);
+        assert_eq!(
+            images[10],
+            CatalogueRow {
+                title: None,
+                reference: "octo/ci:1".into(),
+                download_size: None,
+                presence: Presence::Unknown,
+            }
+        );
+    }
+
+    #[test]
+    fn finds_a_listed_image_under_any_spelling() {
+        let added = ["octo/ci:1".to_string()];
+        let listed = |reference| listed_name(reference, &added);
+
+        assert_eq!(
+            listed("docker.io/library/python:3").as_deref(),
+            Some("python:3")
+        );
+        assert_eq!(listed("docker.io/octo/ci:1").as_deref(), Some("octo/ci:1"));
+        assert_eq!(listed("octo/ci:2"), None);
     }
 
     #[test]
     fn serializes_for_the_window() {
-        let mut view = view_without_engine("asleep".into());
-        view.images.truncate(1);
-        view.images[0].download_size = 5;
+        let mut view = view_without_engine("asleep".into(), &["octo/ci:1".into()]);
+        view.images.drain(1..CATALOGUE.len());
+        view.images[0].download_size = Some(5);
 
         assert_eq!(
             serde_json::to_value(view).unwrap(),
@@ -272,6 +315,11 @@ mod tests {
                     "title": "General use",
                     "reference": DEFAULT_IMAGE,
                     "downloadSize": 5,
+                    "presence": "unknown"
+                }, {
+                    "title": null,
+                    "reference": "octo/ci:1",
+                    "downloadSize": null,
                     "presence": "unknown"
                 }],
                 "engine": null,

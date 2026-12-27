@@ -115,8 +115,15 @@
     color: #8ccb9c;
 }
 
+.catalogue-buttons {
+    display: flex;
+    /* Side by side, they would leave little room for the name in a narrow window. */
+    flex-direction: column;
+    gap: 6px;
+}
+
 .catalogue-image button {
-    align-self: center;
+    align-self: stretch;
     /* As wide for "Cancel" as for "Download", so that nothing moves. */
     min-width: 104px;
 }
@@ -127,6 +134,48 @@
 }
 
 /* It would leave a gap. */
-.catalogue-error:empty {
+.catalogue-error:empty,
+.add-image > p:empty {
     display: none;
+}
+
+.add-image {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.add-image-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 10px;
+    font-size: 14px;
+}
+
+.add-image-form > label,
+.add-image-form > p {
+    grid-column: 1 / -1;
+}
+
+.add-image-form > label {
+    font-weight: 600;
+}
+
+.add-image-form > button {
+    /* As wide for "Cancel" as for "Check and add", so that nothing moves. */
+    min-width: 134px;
+}
+
+.image-check {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.image-check[hidden] {
+    display: none;
+}
+
+.add-image > p {
+    overflow-wrap: anywhere;
 }

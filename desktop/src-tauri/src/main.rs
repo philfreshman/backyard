@@ -1,6 +1,7 @@
 // Hide the console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod added_images;
 #[cfg(target_os = "linux")]
 mod browser;
 mod job_history;
@@ -25,6 +26,7 @@ use backyard_core::github_page::{AccessPage, RepositoryPage};
 use backyard_core::guide::{ChosenRepository, Guide, GuideSnapshot, GuideView};
 use backyard_core::history::JobHistory;
 use backyard_core::image_catalogue::{self, CatalogueView};
+use backyard_core::image_check::ImageChecks;
 use backyard_core::image_pulls::{self, ImagePulls, PulledFor, PullsView};
 use backyard_core::image_use::{ImageUses, UsedImages, UsingJob};
 use backyard_core::images::{self, Deletion, Pruned, PulledImagesFile};
@@ -83,6 +85,7 @@ struct AppState {
     settings: SettingsFile,
     /// Every download of an image, and which images are the app's own: the only ones it prunes.
     image_pulls: Arc<ImagePulls>,
+    image_checks: ImageChecks,
     guide: Arc<Guide>,
     history: Arc<JobHistory>,
     logs: Arc<LogArchive>,
@@ -106,18 +109,19 @@ struct Dashboard {
     /// Default image per repository; repositories without one use `default_image`.
     repository_images: BTreeMap<String, String>,
     default_image: &'static str,
-    suggested_images: Vec<&'static str>,
+    suggested_images: Vec<String>,
 }
 
 #[tauri::command]
 fn dashboard(state: State<'_, AppState>) -> Result<Dashboard, String> {
+    let settings = load_settings(&state)?;
     Ok(Dashboard {
         status: *state.status.borrow(),
         device_id: state.device_id.clone(),
         links: state.linker.links().map_err(|e| e.to_string())?,
-        repository_images: load_settings(&state)?.repository_images,
+        repository_images: settings.repository_images,
         default_image: images::DEFAULT_IMAGE,
-        suggested_images: images::suggested_images(),
+        suggested_images: images::suggested_images(&settings.added_images),
     })
 }
 
@@ -512,17 +516,19 @@ async fn image_cache(state: State<'_, AppState>) -> Result<UsedImages, String> {
     Ok(ImageUses::new(&settings, &links, &jobs, &last_used).of(cache))
 }
 
-/// The images that the app offers, and which of them are there.
+/// The images that the app offers and those that the user added, and which of them are there.
 #[tauri::command]
 async fn image_catalogue(state: State<'_, AppState>) -> Result<CatalogueView, String> {
+    let added = load_settings(&state)?.added_images;
+    let without_engine = |problem| image_catalogue::view_without_engine(problem, &added);
     let engine = match engine_in_use(&state).await {
         Ok(engine) => engine,
-        Err(problem) => return Ok(image_catalogue::view_without_engine(problem)),
+        Err(problem) => return Ok(without_engine(problem)),
     };
     let processor = engine.processor;
     let images = engine.images(&state.image_pulls, PulledFor::User);
-    let view = image_catalogue::view(&images, processor).await;
-    Ok(view.unwrap_or_else(|error| image_catalogue::view_without_engine(error.to_string())))
+    let view = image_catalogue::view(&images, processor, &added).await;
+    Ok(view.unwrap_or_else(|error| without_engine(error.to_string())))
 }
 
 /// The downloads of images that are running. Doesn't ask the engine, which can be slow while it
@@ -532,16 +538,17 @@ fn image_pulls(state: State<'_, AppState>) -> PullsView {
     state.image_pulls.view()
 }
 
-/// Downloads an image of the catalogue. Ends with the download, also with one that failed or was
+/// Downloads an image of the list. Ends with the download, also with one that failed or was
 /// cancelled.
 #[tauri::command]
 async fn download_image(state: State<'_, AppState>, reference: String) -> Result<(), String> {
-    let image = image_catalogue::find(&reference)
+    let added = load_settings(&state)?.added_images;
+    let name = image_catalogue::listed_name(&reference, &added)
         .ok_or_else(|| format!("{reference} is not in the list of images"))?;
     let _work = state.activity.begin(Work::ImageDownload);
     let engine = engine_in_use(&state).await?;
     let images = engine.images(&state.image_pulls, PulledFor::User);
-    images.download(image.reference).await;
+    images.download(&name).await;
     Ok(())
 }
 
@@ -738,6 +745,9 @@ fn commands() -> impl Fn(Invoke) -> bool {
         image_pulls,
         download_image,
         cancel_image_download,
+        added_images::add_image,
+        added_images::cancel_image_check,
+        added_images::remove_added_image,
         prune_images,
         delete_image,
         cache_sizes,
@@ -871,7 +881,7 @@ fn app_state(
         history: history.clone(),
         logs: logs.clone(),
         image_pulls: image_pulls.clone(),
-        runner_versions: RunnerVersions::new(Url::parse(LATEST_RELEASE_URL)?),
+        runner_versions: latest_runner()?,
         activity: activity.clone(),
         updates: updates.clone(),
         to_worker,
@@ -888,6 +898,7 @@ fn app_state(
         status,
         settings,
         image_pulls,
+        image_checks: ImageChecks::new(latest_runner()?),
         guide,
         history,
         logs,
@@ -899,6 +910,11 @@ fn app_state(
         updater,
     };
     Ok((state, keep_window_closed))
+}
+
+/// Asks GitHub for the newest version of the runner.
+fn latest_runner() -> Result<RunnerVersions, url::ParseError> {
+    Ok(RunnerVersions::new(Url::parse(LATEST_RELEASE_URL)?))
 }
 
 fn load_guide(data_dir: &Path, links: &LinksFile) -> Guide {

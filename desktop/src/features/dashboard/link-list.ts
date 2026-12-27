@@ -13,15 +13,22 @@ export interface ImageControls {
 }
 
 /** The images that the fields of the repositories suggest. */
-export function imageSuggestions(images: string[]): HTMLDataListElement {
-    const list = element("datalist", "");
-    list.id = SUGGESTIONS_ID;
-    for (const image of images) {
-        const option = element("option", "");
-        option.value = image;
-        list.append(option);
+export class ImageSuggestions {
+    readonly element = element("datalist", "");
+
+    constructor(images: string[]) {
+        this.element.id = SUGGESTIONS_ID;
+        this.show(images);
     }
-    return list;
+
+    show(images: string[]): void {
+        const options = images.map((image) => {
+            const option = element("option", "");
+            option.value = image;
+            return option;
+        });
+        this.element.replaceChildren(...options);
+    }
 }
 
 /** One card for each installation, with its repositories. */

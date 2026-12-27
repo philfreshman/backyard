@@ -18,7 +18,7 @@ use std::future::Future;
 
 /// Docker volume that caches downloaded runner releases between jobs.
 pub const RUNNER_CACHE_VOLUME: &str = "backyard-ci-runners";
-const RUNNER_CACHE_PATH: &str = "/opt/backyard-ci/runners";
+pub(crate) const RUNNER_CACHE_PATH: &str = "/opt/backyard-ci/runners";
 /// Path of the job-started hook inside the container.
 pub const HOOK_PATH: &str = "/tmp/backyard-ci/job-started.sh";
 /// Says which job a container belongs to.
@@ -131,7 +131,7 @@ fn check_runner_version(runner_version: &str) -> Result<(), RefusedJob> {
 }
 
 /// Shell lines that set `arch`, `version` and `release` (the release's folder in the cache).
-fn release_location(runner_version: &str) -> String {
+pub(crate) fn release_location(runner_version: &str) -> String {
     format!(
         r#"case "$(uname -m)" in
   x86_64 | amd64) arch=x64 ;;
@@ -163,6 +163,17 @@ fi
     ))
 }
 
+/// Shell lines that copy the downloaded release to a scratch folder and go there.
+pub(crate) const COPY_RUNNER: &str = r#"work=$(mktemp -d /tmp/backyard-ci-runner.XXXXXX)
+cp -a "$release/." "$work"
+cd "$work""#;
+
+/// Shell lines with what the runner needs to start in any image.
+pub(crate) const RUNNER_ENVIRONMENT: &str = "if ! ldconfig -p 2>/dev/null | grep -q libicu; then
+  export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+fi
+export RUNNER_ALLOW_RUNASROOT=1";
+
 /// The job container's entry script: install the hook, copy the cached runner release to a
 /// scratch folder and start it with the JIT config.
 pub fn entry_script(expected: &Expected, runner_version: &str) -> Result<String, RefusedJob> {
@@ -174,13 +185,8 @@ pub fn entry_script(expected: &Expected, runner_version: &str) -> Result<String,
         r#"set -eu
 {install_hook}
 {release_location}
-work=$(mktemp -d /tmp/backyard-ci-runner.XXXXXX)
-cp -a "$release/." "$work"
-cd "$work"
-{cache_setup}if ! ldconfig -p 2>/dev/null | grep -q libicu; then
-  export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
-fi
-export RUNNER_ALLOW_RUNASROOT=1
+{COPY_RUNNER}
+{cache_setup}{RUNNER_ENVIRONMENT}
 export ACTIONS_RUNNER_HOOK_JOB_STARTED={HOOK_PATH}
 # Makes the runner name each step and its newest lines in its own trace, for the live log.
 export GITHUB_ACTIONS_RUNNER_TRACE=1
@@ -211,6 +217,8 @@ pub enum CacheAccess {
     /// For job containers: a job runs as root and must not be able to replace the runner that
     /// later jobs start.
     ReadOnly,
+    /// For the check of an image that the user wants to add. Nobody knows yet what is in it.
+    Unmounted,
 }
 
 /// Everything needed to create a job's container.
@@ -422,13 +430,18 @@ pub async fn run_job(containers: &impl Containers, spec: &ContainerSpec) -> JobR
             },
         },
     };
-    if let Err(error) = containers.remove(&id).await {
+    remove_container(containers, &id, spec).await;
+    report
+}
+
+/// If this fails, the container stays until the next one with its name.
+pub(crate) async fn remove_container(containers: &impl Containers, id: &str, spec: &ContainerSpec) {
+    if let Err(error) = containers.remove(id).await {
         app_log::error(format_args!(
             "could not remove container {}: {error}",
             spec.name
         ));
     }
-    report
 }
 
 /// Job containers on a Docker-compatible engine.
@@ -461,6 +474,9 @@ impl DockerContainers {
                 name,
                 Some(RemoveContainerOptions {
                     force: true,
+                    // The volumes without a name, which an image can ask for. Nobody else would
+                    // remove them.
+                    v: true,
                     ..Default::default()
                 }),
             )
@@ -483,17 +499,15 @@ fn mounts(spec: &ContainerSpec, runner_volume: &str) -> Vec<Mount> {
         read_only: Some(read_only),
         ..Default::default()
     };
-    std::iter::once(volume(
-        runner_volume,
-        RUNNER_CACHE_PATH,
-        spec.runner_cache == CacheAccess::ReadOnly,
-    ))
-    .chain(
-        spec.caches
-            .iter()
-            .map(|cache| volume(&cache.name, cache.kind.path(), false)),
-    )
-    .collect()
+    let runner = |read_only| volume(runner_volume, RUNNER_CACHE_PATH, read_only);
+    let runner = match spec.runner_cache {
+        CacheAccess::ReadWrite => Some(runner(false)),
+        CacheAccess::ReadOnly => Some(runner(true)),
+        CacheAccess::Unmounted => None,
+    };
+    let caches = spec.caches.iter();
+    let caches = caches.map(|cache| volume(&cache.name, cache.kind.path(), false));
+    runner.into_iter().chain(caches).collect()
 }
 
 impl Containers for DockerContainers {
@@ -786,6 +800,14 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn mounts_nothing_for_an_image_that_nobody_knows() {
+        let mut spec = download_spec(&job(), "img", "2.330.0").unwrap();
+        spec.runner_cache = CacheAccess::Unmounted;
+
+        assert_eq!(mounts(&spec, RUNNER_CACHE_VOLUME), []);
     }
 
     #[test]
@@ -1224,6 +1246,62 @@ mod tests {
         assert_eq!(no_runner.0.detail, "GitHub unreachable");
         assert!(refused.0.detail.contains("doesn't say who may trigger it"));
         assert!(containers.calls().is_empty());
+    }
+
+    /// Makes an image that asks for a volume, as those of databases do. Needs a running engine that
+    /// can pull from Docker Hub.
+    #[tokio::test]
+    #[ignore = "needs a running container engine"]
+    async fn real_engine_removes_the_volume_that_an_image_asks_for() {
+        use crate::images::DockerImages;
+        use bollard::models::ContainerConfig;
+        use bollard::query_parameters::{
+            CommitContainerOptionsBuilder, InspectContainerOptions, RemoveVolumeOptions,
+        };
+        // Names that no installed app uses on this engine.
+        const NAME: &str = "backyard-ci-test-volume";
+        const RUNNER_VOLUME: &str = "backyard-ci-test-volume-runners";
+        let socket = crate::real_engine::socket().await;
+        let docker = crate::engine::connect(&socket).unwrap();
+        let images = DockerImages::new(docker.clone());
+        crate::real_engine::image(&images, "busybox:1.36").await;
+        let containers = DockerContainers::new(docker.clone()).with_runner_volume(RUNNER_VOLUME);
+        let mut spec = download_spec(&job(), "busybox:1.36", "2.330.0").unwrap();
+        spec.name = NAME.into();
+        let base = containers.create(&spec).await.unwrap();
+        let with_volume = CommitContainerOptionsBuilder::default()
+            .container(&base)
+            .repo(NAME)
+            .tag("1")
+            .changes("VOLUME /data")
+            .build();
+        let commit = docker.commit_container(with_volume, ContainerConfig::default());
+        commit.await.unwrap();
+
+        // Also takes the place of the container above, as after a crash.
+        spec.image = format!("{NAME}:1");
+        let id = containers.create(&spec).await.unwrap();
+        let inspected = docker.inspect_container(&id, None::<InspectContainerOptions>);
+        let mounts = inspected.await.unwrap().mounts.unwrap();
+        let volume_at = |target: &str| {
+            let mount = mounts.iter();
+            let mut mount = mount.filter(|mount| mount.destination.as_deref() == Some(target));
+            mount.next().unwrap().name.clone().unwrap()
+        };
+        let (of_image, of_app) = (volume_at("/data"), volume_at(RUNNER_CACHE_PATH));
+        containers.remove(&id).await.unwrap();
+        let is_left = [&of_image, &of_app].map(|name| docker.inspect_volume(name));
+        let is_left = futures_util::future::join_all(is_left).await;
+        let is_left: Vec<_> = is_left.iter().map(Result::is_ok).collect();
+
+        images.remove(&spec.image).await.unwrap();
+        for volume in [&of_image, &of_app] {
+            let _ = docker
+                .remove_volume(volume, None::<RemoveVolumeOptions>)
+                .await;
+        }
+        assert_eq!(of_app, RUNNER_VOLUME);
+        assert_eq!(is_left, [false, true]);
     }
 
     /// Needs a running engine that can pull from Docker Hub.

@@ -125,6 +125,7 @@ impl<C: Containers> Containers for WithMadeUpJob<C> {
     async fn create(&self, spec: &ContainerSpec) -> Result<String, ContainerError> {
         let mut spec = spec.clone();
         match spec.runner_cache {
+            CacheAccess::Unmounted => unreachable!("only the check of an image does this"),
             CacheAccess::ReadWrite => spec.name = format!("{NAME}-download"),
             CacheAccess::ReadOnly => {
                 spec.name = NAME.into();

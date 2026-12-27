@@ -97,8 +97,8 @@ The [setup guide](setup-guide.md#the-default-image) downloads the third one befo
 **Settings → Images** lists ten images from the start: the default one, and one each for Python, Node.js, Go,
 Ruby, PHP, Java, Rust, .NET and browser tests. They are in `desktop/core/src/image_catalogue.rs`. Each is
 **Not downloaded**, **Downloading** or **Ready to use**. To let jobs run in one, set it as the repository's
-default image or in the workflow, as above. The dashboard suggests the same ten there, and takes any other
-name as well.
+default image or in the workflow, as above. The dashboard suggests the same ten there and
+[those that you added](#add-your-own-image), and takes any other name as well.
 
 - **The size** is shown before the download. It is what has to be downloaded, for the kind of processor that
   the engine has, and only roughly: it changes with every new version of the image. Layers that are already
@@ -113,6 +113,40 @@ name as well.
 
 Before a release, [every one of them has to run a real job](releasing-app.md#make-a-release) on Intel and on
 ARM. One that fails is replaced.
+
+### Add your own image
+
+Under the list, **Check and add** takes the name of any other image that can be downloaded without a login. The image
+joins the list only if a job can start in it. To find that out, Backyard downloads it and runs one container in it, named
+`backyard-ci-image-check`, which gets no volumes and no environment from Backyard. If the image itself asks for volumes,
+the engine makes new ones, which are removed with the container. There it does what a job does until the runner
+starts:
+
+1. The image has to run as root, and to have `curl` and `tar`. If its `tar` is the one of GNU, it also needs `gzip`.
+2. `curl` has to reach github.com. For that the image needs certificates, usually from the package `ca-certificates`.
+3. GitHub's runner is downloaded into the container and has to say its version. In images based on Alpine it doesn't
+   start.
+
+This takes some minutes, since the runner has about 200 MB, and is downloaded again for every check. **Cancel** ends the
+download of the image as well as the container. After 15 minutes the container is ended in any case. It is removed however
+the check ends. If Backyard is closed or crashes during a check, the container stays until the next check.
+
+- **If the image is refused**, the window says why. An image that doesn't exist and one that needs a login look the same
+  to Backyard, because registries don't tell which it is. A refused image stays on the engine. If Backyard downloaded it,
+  it is listed under **Downloaded by Backyard**, where you can delete it.
+- **If the check couldn't be done**, because no engine or not GitHub answers, for example, that is no verdict about the image.
+  It isn't added, and you can try again.
+- **An added image** is shown by its name and without a size. It can be downloaded like the others, and the dashboard
+  suggests it at once. If you delete it from the disk, it stays in the list as **Not downloaded**.
+- **Remove from list** takes only the name away. The image stays on the engine, and a repository that has it as its
+  default image keeps it.
+- **An image is in the list once**, [however you spell its name](#which-images-backyard-may-remove). The list can have 50
+  images of your own.
+
+The check is made only once. It doesn't promise that every job passes: a job can need other tools, such as Git, and
+somebody can publish another version of the image under the same name.
+
+The names are in `settings.json`. A version of the app that doesn't know this list yet drops it when it saves a setting.
 
 ### Which images Backyard may remove
 
@@ -183,8 +217,9 @@ runner exits:
    6 hours) with the job's just-in-time config. Before that, a separate short-lived container
    from the same image downloads the release into the `backyard-ci-runners` volume, once per
    version and architecture. Only that container can write the volume; job containers mount it
-   read-only, so a job can't replace the runner later jobs start. The image needs `curl` and
-   `tar`, which the ten images in Settings have.
+   read-only, so a job can't replace the runner later jobs start. The image has to run as
+   root, needs `curl`, `tar` and certificates, and can't be based on Alpine. The ten images in Settings are
+   like that, and [those that you add](#add-your-own-image) are checked for it.
 3. `ACTIONS_RUNNER_HOOK_JOB_STARTED` points at a check script that compares `GITHUB_RUN_ID`,
    `GITHUB_REPOSITORY` and `GITHUB_TRIGGERING_ACTOR` with the values the worker approved. On a
    mismatch it exits 1, so the job fails before any step runs. A job without those values is

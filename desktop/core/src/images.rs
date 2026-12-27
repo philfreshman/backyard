@@ -7,7 +7,7 @@
 
 use crate::engine::EngineId;
 use crate::executor::JOB_ID_LABEL;
-use crate::image_catalogue::CATALOGUE;
+use crate::image_catalogue::{find, CATALOGUE};
 use crate::image_download::{Layers, OnProgress, PullProgress};
 use crate::json_file::{self, JsonFileError};
 use bollard::models::{ContainerSummary, ContainerSummaryStateEnum};
@@ -28,10 +28,16 @@ pub const DEFAULT_IMAGE: &str = "ghcr.io/catthehacker/ubuntu:act-24.04";
 /// The same with far more tools. Too large for the catalogue, but worth a suggestion.
 const FULL_IMAGE: &str = "ghcr.io/catthehacker/ubuntu:full-24.04";
 
-/// Images to suggest for a repository's default.
-pub fn suggested_images() -> Vec<&'static str> {
+/// Images to suggest for a repository's default. `added` are those that the user added to the list.
+pub fn suggested_images(added: &[String]) -> Vec<String> {
     let offered = CATALOGUE.iter().map(|image| image.reference);
-    offered.chain([FULL_IMAGE]).collect()
+    let is_new = |name: &&str| find(name).is_none() && *name != FULL_IMAGE;
+    let added = added.iter().map(String::as_str).filter(is_new);
+    offered
+        .chain(added)
+        .chain([FULL_IMAGE])
+        .map(String::from)
+        .collect()
 }
 
 /// A plain image reference, as the worker accepts it from `pick` (docs/pick.md).
@@ -598,6 +604,20 @@ mod tests {
     use std::collections::HashSet;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
+
+    #[test]
+    fn suggests_each_image_once() {
+        let own = ["fedora:latest", DEFAULT_IMAGE, FULL_IMAGE].map(String::from);
+
+        let suggested = suggested_images(&own);
+
+        assert_eq!(suggested.len(), CATALOGUE.len() + 2);
+        assert_eq!(suggested[0], DEFAULT_IMAGE);
+        assert_eq!(
+            suggested[CATALOGUE.len()..],
+            ["fedora:latest", FULL_IMAGE].map(String::from)
+        );
+    }
 
     #[test]
     fn accepts_plain_image_references_only() {
