@@ -1,4 +1,6 @@
-import type { CatalogueImage, ImagePulls } from "../../src/api";
+import type { CachedImage, CatalogueImage, ImagePulls } from "../../src/api";
+import { ALSO_READY, LINKS, READY } from "./repositories";
+import { ago, DAY, MINUTE } from "./times";
 
 export const ENGINE = "orbstack";
 export const DEFAULT_IMAGE = "ghcr.io/catthehacker/ubuntu:act-24.04";
@@ -6,6 +8,7 @@ export const DEFAULT_IMAGE = "ghcr.io/catthehacker/ubuntu:act-24.04";
 const PYTHON = "python:3";
 const NODE = "node:lts";
 const GO = "golang:1";
+const RUBY = "ruby:4";
 
 /** One for every state. In the app, an image is `unknown` only while no engine answers, and then all are. */
 export const IMAGES: CatalogueImage[] = [
@@ -18,7 +21,7 @@ export const IMAGES: CatalogueImage[] = [
     { title: "Python", reference: PYTHON, downloadSize: 408_600_000, presence: "missing" },
     { title: "Node.js", reference: NODE, downloadSize: 435_900_000, presence: "missing" },
     { title: "Go", reference: GO, downloadSize: 309_300_000, presence: "missing" },
-    { title: "Ruby", reference: "ruby:4", downloadSize: 419_900_000, presence: "own" },
+    { title: "Ruby", reference: RUBY, downloadSize: 419_900_000, presence: "own" },
     { title: "PHP", reference: "php:8-cli", downloadSize: 180_100_000, presence: "unknown" },
     {
         title: "Java",
@@ -54,3 +57,16 @@ export const PULLS: ImagePulls = {
     ],
     failures: [{ engine: ENGINE, reference: GO, error: "no space left on device" }],
 };
+
+/** Who uses the images that Backyard downloaded. The others weren't used yet. */
+export const USES: Record<string, Pick<CachedImage, "chosenFor" | "ranFor" | "lastUsed">> = {
+    [DEFAULT_IMAGE]: {
+        chosenFor: LINKS.flatMap(({ repositories }) => repositories),
+        ranFor: [],
+        lastUsed: ago(2 * MINUTE),
+    },
+    [RUBY]: { chosenFor: [], ranFor: [ALSO_READY], lastUsed: ago(12 * DAY) },
+};
+
+/** So this image can't be deleted. */
+export const JOBS_IN_DEFAULT_IMAGE = [{ name: "test", repository: READY }];

@@ -6,13 +6,32 @@ export interface CachedImage {
     /** `name:tag`; empty for untagged images. */
     tags: string[];
     size: number;
+    /** The linked repositories whose jobs get it unless their workflow names another. */
+    chosenFor: string[];
+    /** Other repositories whose jobs ran in it in the last `keptDays`. */
+    ranFor: string[];
+    /** When a job last started in it, in ms. Null if nothing was noted yet. */
+    lastUsed: number | null;
 }
 
 export interface ImageCache {
     images: CachedImage[];
     /** Sum of image sizes; shared layers count once per image, so disk use is at most this. */
     totalSize: number;
+    keptDays: number;
 }
+
+/** What became of one image that the user wanted to delete. */
+export type ImageDeletion =
+    /** The bytes include parts that stay because other images share them. */
+    | { name: "deleted"; spaceReclaimed: number }
+    /** The engine has it under another name too, or built another image on it. */
+    | { name: "kept" }
+    /** `repository` is null if the job isn't in the history. */
+    | { name: "usedByJobs"; jobs: { name: string; repository: string | null }[] }
+    | { name: "usedByContainer"; container: string }
+    /** It isn't one of the app's images any more. */
+    | { name: "missing" };
 
 /** Disk use of one kind of cache, over every repository. */
 export interface CacheGroupSize {
@@ -113,6 +132,8 @@ export interface EngineApi {
     imageCache(): Promise<ImageCache>;
     /** Removes the images that the app downloaded and no container uses. */
     pruneImages(): Promise<{ spaceReclaimed: number }>;
+    /** Removes one image that the app downloaded, unless a job or another container uses it. */
+    deleteImage(id: string): Promise<ImageDeletion>;
     /** A download of an image ended, whoever started it. */
     onImagesChanged(listener: () => void): Promise<void>;
     imageCatalogue(): Promise<ImageCatalogue>;
@@ -135,6 +156,7 @@ export const engineApi: EngineApi = {
     setEngine: (choice) => invoke("set_engine", { choice }),
     imageCache: () => invoke("image_cache"),
     pruneImages: () => invoke("prune_images"),
+    deleteImage: (id) => invoke("delete_image", { id }),
     onImagesChanged: (listener) => on("images-changed", listener),
     imageCatalogue: () => invoke("image_catalogue"),
     imagePulls: () => invoke("image_pulls"),

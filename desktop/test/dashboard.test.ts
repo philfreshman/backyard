@@ -38,8 +38,9 @@ class FakeApi
 {
     engineStatus = vi.fn(async () => engineStatus);
     setEngine = vi.fn(async () => engineStatus);
-    imageCache = vi.fn(async () => ({ images: [], totalSize: 0 }));
+    imageCache = vi.fn(async () => ({ images: [], totalSize: 0, keptDays: 90 }));
     pruneImages = vi.fn(async () => ({ spaceReclaimed: 0 }));
+    deleteImage = vi.fn(async () => ({ name: "missing" }) as const);
     async onImagesChanged() {}
     private readonly images = new FakeImages();
     imageCatalogue = this.images.imageCatalogue;
@@ -439,6 +440,21 @@ describe("dashboard", () => {
         nav("settings")?.click();
         expect(api.engineStatus).toHaveBeenCalledOnce();
         expect(page("settings")?.hidden).toBe(false);
+    });
+
+    it("asks again when the images were last used each time the settings are opened", async () => {
+        await mountApp(root, api);
+        const open = async (page: string) => {
+            root.querySelector<HTMLElement>(`[data-nav="${page}"]`)?.click();
+            await flush();
+        };
+        await open("settings");
+        const asked = api.imageCache.mock.calls.length;
+
+        await open("dashboard");
+        expect(api.imageCache).toHaveBeenCalledTimes(asked);
+        await open("settings");
+        expect(api.imageCache).toHaveBeenCalledTimes(asked + 1);
     });
 
     it("says why the engine settings can't be read", async () => {
