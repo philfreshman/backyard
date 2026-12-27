@@ -97,7 +97,7 @@ fn begins_with_registry(reference: &str) -> bool {
         .is_some_and(|(first, _)| first.contains(['.', ':']) || first == "localhost")
 }
 
-fn short_names(references: &BTreeSet<String>) -> BTreeSet<String> {
+pub(crate) fn short_names(references: &BTreeSet<String>) -> BTreeSet<String> {
     references.iter().map(|name| short_name(name)).collect()
 }
 

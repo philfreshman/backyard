@@ -906,6 +906,25 @@ async fn a_job_waits_until_its_image_is_deleted_and_then_downloads_it_again() {
 }
 
 #[tokio::test]
+async fn a_job_does_not_wait_for_the_removal_of_another_image() {
+    let app = App::start(512).await;
+    app.run_is_approved(Some("ruby:4"));
+    until("the image", || app.engine.downloads().len() == 1).await;
+    app.is_idle().await;
+    app.engine.next_removal_hangs();
+    let meanwhile = async {
+        until("the removal", || app.engine.removals() == 1).await;
+        app.job_arrives(Some("python:3"));
+        app.runs_containers(1).await;
+        app.engine.removal_ends();
+    };
+
+    let (deleted, ()) = tokio::join!(app.delete("ruby:4"), meanwhile);
+
+    assert_eq!(deleted, Deletion::Deleted { space_reclaimed: 1 });
+}
+
+#[tokio::test]
 async fn two_jobs_at_once_do_not_share_the_work_folder() {
     let app = App::start(504).await;
 

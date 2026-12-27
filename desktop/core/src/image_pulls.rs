@@ -14,7 +14,7 @@ use crate::app_log;
 use crate::engine::{EngineId, HEALTH_TIMEOUT};
 use crate::image_catalogue::{self, Processor};
 use crate::image_download::{ImageDownload, OnProgress, PullProgress};
-use crate::image_holds::{ImageHold, ImageHolds};
+use crate::image_holds::{ImageHold, ImageHolds, ImageRemoval};
 use crate::images::{
     ensure, is_same_image, short_name, with_default_tag, Deletion, Ensured, ImageContainer,
     ImageError, ImageStore, LastUses, Pruned, PulledIds, PulledImagesFile, Removal,
@@ -365,12 +365,30 @@ impl<S: ImageStore> AppImages<'_, S> {
         .ok()
     }
 
-    /// Keeps `reference` on the engine for the job until the returned value is dropped.
+    /// Keeps `reference` on the engine for the job until the returned value is dropped. If just this
+    /// image is being removed, that ends first, so that the job doesn't count on an image that is
+    /// about to go.
     pub async fn hold(&self, reference: &str, job_id: u64) -> ImageHold<'_> {
+        let reference = with_default_tag(reference);
         let holds = &self.pulls.holds;
-        holds
-            .hold(self.engine_id(), with_default_tag(reference), job_id)
-            .await
+        let (hold, removal) = holds.hold(self.engine_id(), reference.clone(), job_id);
+        if let Some(removal) = removal {
+            if self.may_remove(&removal, &reference).await {
+                removal.ended().await;
+            }
+        }
+        hold
+    }
+
+    /// Whether `reference` stands for the image that is being removed, or can't be told.
+    async fn may_remove(&self, removal: &ImageRemoval, reference: &str) -> bool {
+        if removal.takes(reference) {
+            return true;
+        }
+        match self.store.id(reference).await {
+            Ok(id) => id.is_some_and(|id| is_same_image(&id, &removal.id)),
+            Err(_) => true,
+        }
     }
 
     /// Deletes the app's image with this ID, unless a job or another container uses it.
@@ -400,7 +418,7 @@ impl<S: ImageStore> AppImages<'_, S> {
         Ok(pruned)
     }
 
-    /// Removes the image under all names that the app has for it. No job can begin to use it
+    /// Removes the image under all names that the app has for it. A job that needs it waits
     /// meanwhile.
     async fn remove_unused(
         &self,
@@ -408,7 +426,7 @@ impl<S: ImageStore> AppImages<'_, S> {
         id: &str,
         names: &BTreeSet<String>,
     ) -> Result<Deletion, ImageError> {
-        let _removing = self.pulls.holds.lock_for_removal().await;
+        let _removing = self.pulls.holds.begin_removal(engine, id, names).await;
         // Docker takes away one of several names also while a container runs, so it has to be asked.
         if let Some(in_use) = self.use_of(engine, id).await? {
             return Ok(in_use);
@@ -591,6 +609,7 @@ mod tests {
         CreateContainerOptions, RemoveContainerOptions, StartContainerOptions,
         StopContainerOptions, TagImageOptions,
     };
+    use futures_util::FutureExt;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     const PYTHON: &str = "python:3";
@@ -651,6 +670,8 @@ mod tests {
         hangs_after_removal: bool,
         removals: AtomicUsize,
         lists_no_images: AtomicBool,
+        /// Says nothing about the image under this name.
+        silent_about: Mutex<Option<&'static str>>,
         /// The containers of each image, by its ID.
         containers: Mutex<BTreeMap<String, ImageContainer>>,
         /// A container of the image with this ID starts just before the image is removed.
@@ -668,6 +689,9 @@ mod tests {
 
     impl ImageStore for Arc<FakeEngine> {
         async fn id(&self, reference: &str) -> Result<Option<String>, ImageError> {
+            if *self.silent_about.lock().unwrap() == Some(reference) {
+                return Err(ImageError::new("server error"));
+            }
             let images = self.images.lock().unwrap();
             Ok(images.get(as_docker_lists_it(reference)).cloned())
         }
@@ -762,6 +786,14 @@ mod tests {
     impl App {
         fn start() -> Self {
             Self::start_in(Arc::new(tempfile::tempdir().unwrap()), Arc::default())
+        }
+
+        fn on_engine_that_hangs_after_a_removal() -> Self {
+            let engine = FakeEngine {
+                hangs_after_removal: true,
+                ..Default::default()
+            };
+            Self::start_in(Arc::new(tempfile::tempdir().unwrap()), Arc::new(engine))
         }
 
         fn start_in(folder: Arc<tempfile::TempDir>, engine: Arc<FakeEngine>) -> Self {
@@ -1275,11 +1307,7 @@ mod tests {
 
     #[tokio::test]
     async fn quitting_during_a_prune_leaves_no_note_of_a_removed_image() {
-        let engine = FakeEngine {
-            hangs_after_removal: true,
-            ..Default::default()
-        };
-        let app = App::start_in(Arc::new(tempfile::tempdir().unwrap()), Arc::new(engine));
+        let app = App::on_engine_that_hangs_after_a_removal();
         for reference in [PYTHON, "ruby:4"] {
             app.images(PulledFor::User).download(reference).await;
         }
@@ -1410,6 +1438,44 @@ mod tests {
         let elsewhere = on(Ok(EngineId("docker".into())));
         let _hold = elsewhere.hold(PYTHON, 8).await;
         assert_eq!(app.delete(OF_REGISTRY).await, DELETED);
+    }
+
+    #[tokio::test]
+    async fn a_job_waits_only_for_the_removal_of_its_own_image() {
+        // The removal hangs after the first of the two names.
+        let app = App::on_engine_that_hangs_after_a_removal();
+        for reference in [PYTHON, "python:3.14", RUBY] {
+            app.images(PulledFor::Job).download(reference).await;
+        }
+        app.gets_by_hand(PYTHON_BY_DIGEST, OF_REGISTRY);
+        *app.engine.silent_about.lock().unwrap() = Some("quiet:1");
+        let of_user = app.images(PulledFor::User);
+        let mut removal = Box::pin(of_user.delete(OF_REGISTRY));
+        assert!(futures_util::poll!(&mut removal).is_pending());
+        assert!(!app.on_engine().contains(&PYTHON.to_string()));
+
+        let job = app.images(PulledFor::Job);
+        let needed = [PYTHON, "docker.io/library/python:3.14", PYTHON_BY_DIGEST];
+        let mut waiting = Vec::new();
+        for reference in needed.into_iter().chain(["quiet:1"]) {
+            let mut hold = Box::pin(job.hold(reference, 7));
+            assert!(futures_util::poll!(&mut hold).is_pending(), "{reference}");
+            waiting.push(hold);
+        }
+        // Another image, and one that isn't there.
+        for reference in [RUBY, "golang:1"] {
+            assert!(job.hold(reference, 8).now_or_never().is_some());
+        }
+        let elsewhere = AppImages {
+            engine: Ok(EngineId("docker".into())),
+            ..app.images(PulledFor::Job)
+        };
+        assert!(elsewhere.hold(PYTHON, 9).now_or_never().is_some());
+
+        drop(removal);
+        for hold in waiting {
+            assert!(hold.now_or_never().is_some());
+        }
     }
 
     #[tokio::test]

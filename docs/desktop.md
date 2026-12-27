@@ -166,8 +166,9 @@ less than its size. For each image, the list says:
 downloads it again, so the default image can be deleted too. An image stays in these cases:
 
 - **A job uses it**, from the moment the job knows its image, also while the image is still being downloaded or the
-  container is being made. **Delete** then says which job of which repository. A job that arrives during the removal waits for it,
-  and downloads the image again if it is gone.
+  container is being made. **Delete** then says which job of which repository. A job that arrives while its image is
+  being removed waits for that, and downloads the image again if it is gone. The removal of another image holds up no
+  job.
 - **Another container uses it**, also a stopped one. **Delete** says which.
 - **It also has a name that isn't Backyard's, or another image is built on it.** Backyard then only takes its own name
   away, if it can, and says that the image stays.
