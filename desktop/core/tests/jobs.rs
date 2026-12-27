@@ -17,7 +17,7 @@ use backyard_core::history::{JobHistory, JobState};
 use backyard_core::image_catalogue;
 use backyard_core::image_download::{ImageDownload, PullProgress};
 use backyard_core::image_pulls::{ImagePulls, PulledFor};
-use backyard_core::images::PulledImagesFile;
+use backyard_core::images::{Deletion, PulledImagesFile};
 use backyard_core::job_log::{Frame, WantedLines};
 use backyard_core::jobs::{Change, Engines, Jobs, Setup};
 use backyard_core::links::LinkedInstallation;
@@ -366,6 +366,13 @@ impl App {
     async fn runs_runner_downloads(&self, count: usize) {
         let are_there = || self.engine.runner_downloads() == count;
         until("the downloads of the runner", are_there).await;
+    }
+
+    /// What "Delete" does. On this engine, the ID of an image is its name.
+    async fn delete(&self, image: &str) -> Deletion {
+        let engine = self.engine.in_use(&FakeEngine::choice()).await.unwrap();
+        let images = engine.images(&self.image_pulls, PulledFor::User);
+        images.delete(image).await.unwrap()
     }
 
     async fn is_idle(&self) {
@@ -848,6 +855,54 @@ async fn the_history_has_no_image_of_a_job_that_did_not_start() {
 
     assert_eq!(app.next_report().await.0, JobOutcome::NotStarted);
     assert_eq!(app.history.job(508).unwrap().image, None);
+}
+
+#[tokio::test]
+async fn an_image_is_not_deleted_while_a_job_needs_it() {
+    let mut app = App::start(510).await;
+    let used = || Deletion::UsedByJobs { jobs: vec![510] };
+    app.engine.next_runner_download_hangs();
+
+    app.job_arrives(Some("python:3"));
+    app.runs_runner_downloads(1).await;
+    assert_eq!(app.delete("python:3").await, used(), "it is made ready");
+
+    app.engine.runner_download_ends();
+    app.runs_containers(1).await;
+    assert_eq!(app.delete("python:3").await, used(), "it is running");
+    assert_eq!(app.engine.removals(), 0);
+
+    app.engine.lets_a_job_end();
+    app.next_report().await;
+    let deleted = Deletion::Deleted { space_reclaimed: 1 };
+    assert_eq!(app.delete("python:3").await, deleted);
+}
+
+#[tokio::test]
+async fn a_job_waits_until_its_image_is_deleted_and_then_downloads_it_again() {
+    let app = App::start(511).await;
+    app.run_is_approved(Some("python:3"));
+    until("the image", || app.engine.downloads().len() == 1).await;
+    app.is_idle().await;
+    app.engine.next_removal_hangs();
+    let deletes = async {
+        let deleted = Deletion::Deleted { space_reclaimed: 1 };
+        assert_eq!(app.delete("python:3").await, deleted);
+    };
+    let meanwhile = async {
+        until("the removal", || app.engine.removals() == 1).await;
+        app.job_arrives(Some("python:3"));
+        // It would find the image and count on it.
+        logged("job 511 of run 10511: starts in python:3").await;
+        tokio::time::sleep(LOOK_AGAIN_AFTER).await;
+        assert_eq!(app.engine.runner_downloads(), 0);
+        app.engine.removal_ends();
+    };
+
+    tokio::join!(deletes, meanwhile);
+
+    app.runs_containers(1).await;
+    assert_eq!(app.engine.downloads(), ["python:3", "python:3"]);
 }
 
 #[tokio::test]

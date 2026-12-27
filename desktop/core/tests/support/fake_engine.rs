@@ -5,12 +5,12 @@ use backyard_core::engine::{EngineChoice, EngineId};
 use backyard_core::executor::{CacheAccess, ContainerError, ContainerSpec, Containers};
 use backyard_core::image_catalogue::Processor;
 use backyard_core::image_download::OnProgress;
-use backyard_core::images::{ImageError, ImageStore, Removal};
+use backyard_core::images::{ImageContainer, ImageError, ImageStore, Removal};
 use backyard_core::job_log::{LogOutputStream, LogSource, LogSourceError};
 use backyard_core::jobs::{EngineInUse, Engines};
 use futures_util::{stream, StreamExt};
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, Semaphore};
 
@@ -29,6 +29,9 @@ struct State {
     next_runner_download_hangs: AtomicBool,
     runner_download_ends: Notify,
     next_job_does_not_start: AtomicBool,
+    next_removal_hangs: AtomicBool,
+    removal_ends: Notify,
+    removals: AtomicUsize,
     containers: Mutex<Vec<ContainerSpec>>,
     volumes: Mutex<Vec<String>>,
     /// One for each job that may end.
@@ -44,6 +47,9 @@ impl FakeEngine {
             next_runner_download_hangs: AtomicBool::default(),
             runner_download_ends: Notify::new(),
             next_job_does_not_start: AtomicBool::default(),
+            next_removal_hangs: AtomicBool::default(),
+            removal_ends: Notify::new(),
+            removals: AtomicUsize::default(),
             containers: Mutex::default(),
             volumes: Mutex::default(),
             ends: Semaphore::new(0),
@@ -78,6 +84,20 @@ impl FakeEngine {
     pub fn next_job_does_not_start(&self) {
         let fails = &self.0.next_job_does_not_start;
         fails.store(true, Ordering::Relaxed);
+    }
+
+    /// Holds up the engine until `removal_ends`.
+    pub fn next_removal_hangs(&self) {
+        self.0.next_removal_hangs.store(true, Ordering::Relaxed);
+    }
+
+    pub fn removal_ends(&self) {
+        self.0.removal_ends.notify_one();
+    }
+
+    /// How many images the engine was asked to remove.
+    pub fn removals(&self) -> usize {
+        self.0.removals.load(Ordering::Relaxed)
     }
 
     pub fn lets_a_job_end(&self) {
@@ -151,8 +171,20 @@ impl ImageStore for FakeEngine {
         Ok(())
     }
 
-    async fn remove(&self, _: &str) -> Result<Removal, ImageError> {
-        Ok(Removal::Missing)
+    async fn remove(&self, reference: &str) -> Result<Removal, ImageError> {
+        self.0.removals.fetch_add(1, Ordering::Relaxed);
+        if self.0.next_removal_hangs.swap(false, Ordering::Relaxed) {
+            self.0.removal_ends.notified().await;
+        }
+        Ok(match self.0.images.lock().unwrap().remove(reference) {
+            true => Removal::Removed { space_reclaimed: 1 },
+            false => Removal::Missing,
+        })
+    }
+
+    /// Never tells of one, so only what the app knows itself keeps an image.
+    async fn containers_of(&self, _: &str) -> Result<Vec<ImageContainer>, ImageError> {
+        Ok(Vec::new())
     }
 }
 

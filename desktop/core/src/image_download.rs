@@ -222,7 +222,7 @@ mod tests {
     use crate::engine::EngineId;
     use crate::image_catalogue::Processor;
     use crate::image_pulls::{ImagePulls, PulledFor};
-    use crate::images::{ImageError, PulledImagesFile, Removal};
+    use crate::images::{ImageContainer, ImageError, PulledImagesFile, Removal};
     use std::collections::BTreeSet;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
@@ -394,6 +394,10 @@ mod tests {
         async fn remove(&self, _reference: &str) -> Result<Removal, ImageError> {
             unreachable!("the guide never removes images")
         }
+
+        async fn containers_of(&self, _: &str) -> Result<Vec<ImageContainer>, ImageError> {
+            unreachable!("only a removal asks for them")
+        }
     }
 
     fn images<S>(store: S, pulls: &ImagePulls) -> AppImages<'_, S> {
@@ -539,6 +543,9 @@ mod tests {
                 Ok(())
             }
             async fn remove(&self, _: &str) -> Result<Removal, ImageError> {
+                unreachable!()
+            }
+            async fn containers_of(&self, _: &str) -> Result<Vec<ImageContainer>, ImageError> {
                 unreachable!()
             }
         }

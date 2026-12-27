@@ -26,7 +26,8 @@ use backyard_core::guide::{ChosenRepository, Guide, GuideSnapshot, GuideView};
 use backyard_core::history::JobHistory;
 use backyard_core::image_catalogue::{self, CatalogueView};
 use backyard_core::image_pulls::{self, ImagePulls, PulledFor, PullsView};
-use backyard_core::images::{self, ImageCache, Pruned, PulledImagesFile};
+use backyard_core::image_use::UsingJob;
+use backyard_core::images::{self, Deletion, ImageCache, Pruned, PulledImagesFile};
 use backyard_core::install::InstallFlow;
 use backyard_core::jobs::{self, DockerEngines, EngineInUse, Engines, Jobs};
 use backyard_core::linking::Linker;
@@ -552,6 +553,19 @@ async fn prune_images(state: State<'_, AppState>) -> Result<Pruned, String> {
     images.prune().await.map_err(|e| e.to_string())
 }
 
+/// Deletes one image that the app pulled, unless a job or another container uses it.
+#[tauri::command]
+async fn delete_image(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Deletion<UsingJob>, String> {
+    let _work = state.activity.begin(Work::Request);
+    let engine = engine_in_use(&state).await?;
+    let images = engine.images(&state.image_pulls, PulledFor::User);
+    let deletion = images.delete(&id).await.map_err(|e| e.to_string())?;
+    Ok(deletion.map_jobs(|job_id| UsingJob::find(job_id, &state.history)))
+}
+
 /// Disk use of the repositories' cache volumes.
 #[tauri::command]
 async fn cache_sizes(state: State<'_, AppState>) -> Result<CacheSizes, String> {
@@ -719,6 +733,7 @@ fn commands() -> impl Fn(Invoke) -> bool {
         download_image,
         cancel_image_download,
         prune_images,
+        delete_image,
         cache_sizes,
         clear_cache,
         job_history::job_history,

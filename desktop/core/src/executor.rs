@@ -21,6 +21,8 @@ pub const RUNNER_CACHE_VOLUME: &str = "backyard-ci-runners";
 const RUNNER_CACHE_PATH: &str = "/opt/backyard-ci/runners";
 /// Path of the job-started hook inside the container.
 pub const HOOK_PATH: &str = "/tmp/backyard-ci/job-started.sh";
+/// Says which job a container belongs to.
+pub(crate) const JOB_ID_LABEL: &str = "dev.backyard-ci.job-id";
 /// Carries the JIT config into the container; the entry script unsets it before the runner starts.
 const JIT_CONFIG_ENV: &str = "BACKYARD_CI_JIT_CONFIG";
 
@@ -259,7 +261,7 @@ pub fn download_spec(
 fn labels(job: &JobAssignment) -> HashMap<String, String> {
     HashMap::from([
         ("dev.backyard-ci.run-id".into(), job.run_id.to_string()),
-        ("dev.backyard-ci.job-id".into(), job.job_id.to_string()),
+        (JOB_ID_LABEL.into(), job.job_id.to_string()),
         ("dev.backyard-ci.repository".into(), job.repository.clone()),
     ])
 }
@@ -1021,6 +1023,12 @@ mod tests {
             _reference: &str,
         ) -> Result<crate::images::Removal, crate::images::ImageError> {
             unreachable!("jobs never remove images")
+        }
+        async fn containers_of(
+            &self,
+            _id: &str,
+        ) -> Result<Vec<crate::images::ImageContainer>, crate::images::ImageError> {
+            unreachable!("only a removal asks for them")
         }
     }
 

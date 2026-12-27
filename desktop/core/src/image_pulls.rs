@@ -14,9 +14,10 @@ use crate::app_log;
 use crate::engine::{EngineId, HEALTH_TIMEOUT};
 use crate::image_catalogue::{self, Processor};
 use crate::image_download::{ImageDownload, OnProgress, PullProgress};
+use crate::image_holds::{ImageHold, ImageHolds};
 use crate::images::{
-    self, ensure, short_name, with_default_tag, Ensured, ImageError, ImageStore, LastUses, Pruned,
-    PulledIds, PulledImagesFile, Removal,
+    ensure, is_same_image, short_name, with_default_tag, Deletion, Ensured, ImageContainer,
+    ImageError, ImageStore, LastUses, Pruned, PulledIds, PulledImagesFile, Removal,
 };
 use crate::json_file::JsonFileError;
 use serde::Serialize;
@@ -98,6 +99,7 @@ type OnChange = dyn Fn(Change) + Send + Sync;
 pub struct ImagePulls {
     pulls: Mutex<Pulls>,
     own: Mutex<PulledImagesFile>,
+    holds: ImageHolds,
     changed: Box<OnChange>,
 }
 
@@ -107,6 +109,7 @@ impl ImagePulls {
         Self {
             pulls: Mutex::default(),
             own: Mutex::new(own),
+            holds: ImageHolds::default(),
             changed: Box::new(changed),
         }
     }
@@ -310,8 +313,7 @@ impl<S: ImageStore> AppImages<'_, S> {
         let Ok(engine) = &self.engine else {
             return Ok(BTreeMap::new());
         };
-        let noted = self.pulls.load_own(engine);
-        let noted = noted.map_err(|error| ImageError::new(error.to_string()))?;
+        let noted = self.pulls.load_own(engine)?;
         let (mut own, mut gone) = (BTreeMap::new(), BTreeSet::new());
         for (reference, noted_id) in noted {
             match self.store.id(&reference).await? {
@@ -353,25 +355,105 @@ impl<S: ImageStore> AppImages<'_, S> {
         .ok()
     }
 
-    /// Removes the app's own images that no container uses.
+    /// Keeps `reference` on the engine for the job until the returned value is dropped.
+    pub async fn hold(&self, reference: &str, job_id: u64) -> ImageHold<'_> {
+        let holds = &self.pulls.holds;
+        holds
+            .hold(self.engine_id(), with_default_tag(reference), job_id)
+            .await
+    }
+
+    /// Deletes the app's image with this ID, unless a job or another container uses it.
+    pub async fn delete(&self, id: &str) -> Result<Deletion, ImageError> {
+        let engine = self.engine.clone().map_err(ImageError::new)?;
+        let own = by_id(self.own_ids().await?);
+        match own.iter().find(|(own_id, _)| is_same_image(own_id, id)) {
+            Some((id, names)) => self.remove_unused(&engine, id, names).await,
+            None => Ok(Deletion::Missing),
+        }
+    }
+
+    /// Removes the app's own images that no job and no other container uses.
     pub async fn prune(&self) -> Result<Pruned, ImageError> {
         let engine = self.engine.clone().map_err(ImageError::new)?;
-        let mut space_reclaimed = 0;
-        for (reference, id) in self.own_ids().await? {
-            // Removing the ones before it takes time, in which the user can put another image under
-            // this name.
-            if !matches!(self.store.id(&reference).await, Ok(Some(now)) if now == id) {
-                continue;
+        let mut pruned = Pruned { space_reclaimed: 0 };
+        for (id, names) in by_id(self.own_ids().await?) {
+            match self.remove_unused(&engine, &id, &names).await {
+                Ok(Deletion::Deleted { space_reclaimed }) => {
+                    pruned.space_reclaimed += space_reclaimed;
+                }
+                Err(error @ ImageError::Notes(_)) => return Err(error),
+                // One image that has to stay doesn't keep the others.
+                Ok(_) | Err(_) => {}
             }
-            let one = BTreeSet::from([reference]);
-            let (pruned, forgotten) = images::prune(&self.store, &one).await;
-            space_reclaimed += pruned.space_reclaimed;
+        }
+        Ok(pruned)
+    }
+
+    /// Removes the image under all names that the app has for it. No job can begin to use it
+    /// meanwhile.
+    async fn remove_unused(
+        &self,
+        engine: &EngineId,
+        id: &str,
+        names: &BTreeSet<String>,
+    ) -> Result<Deletion, ImageError> {
+        let _removing = self.pulls.holds.lock_for_removal().await;
+        // Docker takes away one of several names also while a container runs, so it has to be asked.
+        if let Some(in_use) = self.use_of(engine, id).await? {
+            return Ok(in_use);
+        }
+        let mut result = Deletion::Missing;
+        for name in tags_first(names) {
+            match self.remove_name(name, id).await? {
+                Removal::Removed { space_reclaimed: 0 } => result = Deletion::Kept,
+                Removal::Removed { space_reclaimed } => {
+                    result = Deletion::Deleted { space_reclaimed };
+                }
+                Removal::Missing => {}
+                Removal::HasTag => return Ok(Deletion::Kept),
+                Removal::InUse => {
+                    let in_use = self.use_of(engine, id).await?;
+                    return Ok(in_use.unwrap_or(Deletion::Kept));
+                }
+            }
             // Not after the last one: if the app is closed before that, the note would cover what the
             // user gets under this name.
-            let saved = self.pulls.forget(&engine, &forgotten);
-            saved.map_err(|error| ImageError::new(error.to_string()))?;
+            let forgotten = BTreeSet::from([name.clone()]);
+            self.pulls.forget(engine, &forgotten)?;
         }
-        Ok(Pruned { space_reclaimed })
+        Ok(result)
+    }
+
+    async fn remove_name(&self, name: &str, id: &str) -> Result<Removal, ImageError> {
+        // Whatever came before takes time, in which the user can put another image under this name.
+        if self.store.id(name).await?.is_none_or(|now| now != id) {
+            return Ok(Removal::Missing);
+        }
+        self.store.remove(name).await
+    }
+
+    /// Who needs the image. A job counts before it has a container.
+    async fn use_of(&self, engine: &EngineId, id: &str) -> Result<Option<Deletion>, ImageError> {
+        let mut jobs = BTreeSet::new();
+        for (job_id, reference) in self.pulls.holds.on(engine) {
+            let held = self.store.id(&reference).await?;
+            if held.is_some_and(|held| is_same_image(&held, id)) {
+                jobs.insert(job_id);
+            }
+        }
+        let containers = self.store.containers_of(id).await?;
+        // After a crash of the app, a job can go on that nobody here holds an image for.
+        let running = containers.iter().filter(|container| container.is_running);
+        jobs.extend(running.filter_map(|container| container.job_id));
+        if !jobs.is_empty() {
+            let jobs = jobs.into_iter().collect();
+            return Ok(Some(Deletion::UsedByJobs { jobs }));
+        }
+        let container = containers.into_iter().next();
+        Ok(container.map(|container| Deletion::UsedByContainer {
+            container: container.name,
+        }))
     }
 
     /// If this fails, the image is known by its name only, as before.
@@ -415,6 +497,21 @@ impl<S: ImageStore> AppImages<'_, S> {
             ));
         }
     }
+}
+
+/// The names of each image, by its ID.
+fn by_id(own: BTreeMap<String, String>) -> BTreeMap<String, BTreeSet<String>> {
+    let mut images = BTreeMap::<_, BTreeSet<_>>::new();
+    for (name, id) in own {
+        images.entry(id).or_default().insert(name);
+    }
+    images
+}
+
+/// An image isn't removed by its digest while it has a tag, so the app's own tags have to go before.
+fn tags_first(names: &BTreeSet<String>) -> impl Iterator<Item = &String> {
+    let (digests, tags): (Vec<_>, Vec<_>) = names.iter().partition(|name| name.contains('@'));
+    tags.into_iter().chain(digests)
 }
 
 impl<S: ImageStore> ImageStore for AppImages<'_, S> {
@@ -467,13 +564,23 @@ impl<S: ImageStore> ImageStore for AppImages<'_, S> {
     async fn remove(&self, reference: &str) -> Result<Removal, ImageError> {
         self.store.remove(reference).await
     }
+
+    async fn containers_of(&self, id: &str) -> Result<Vec<ImageContainer>, ImageError> {
+        self.store.containers_of(id).await
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::executor::JOB_ID_LABEL;
     use crate::image_catalogue::{view, Presence};
     use crate::images::{DockerImages, DEFAULT_IMAGE};
+    use bollard::models::ContainerCreateBody;
+    use bollard::query_parameters::{
+        CreateContainerOptions, RemoveContainerOptions, StartContainerOptions,
+        StopContainerOptions, TagImageOptions,
+    };
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     const PYTHON: &str = "python:3";
@@ -497,6 +604,15 @@ mod tests {
     /// The ID of an image that was downloaded, and of one that the user built.
     const OF_REGISTRY: &str = "sha256:registry";
     const OF_USER: &str = "sha256:user";
+    const RUBY: &str = "ruby:4";
+    const RUBY_OF_REGISTRY: &str = "sha256:ruby-of-registry";
+
+    fn id_on_registry(reference: &str) -> &'static str {
+        if reference == RUBY {
+            return RUBY_OF_REGISTRY;
+        }
+        OF_REGISTRY
+    }
 
     /// How a download on the [`FakeEngine`] ends.
     #[derive(Clone, Copy, Default, PartialEq)]
@@ -525,6 +641,10 @@ mod tests {
         hangs_after_removal: bool,
         removals: AtomicUsize,
         lists_no_images: AtomicBool,
+        /// The containers of each image, by its ID.
+        containers: Mutex<BTreeMap<String, ImageContainer>>,
+        /// A container of the image with this ID starts just before the image is removed.
+        starts_before_removal: Mutex<Option<(String, ImageContainer)>>,
     }
 
     struct CountsIfDropped<'a>(&'a AtomicUsize, bool);
@@ -571,7 +691,8 @@ mod tests {
                 Outcome::EngineStops => {}
                 Outcome::Complete | Outcome::Waits => {
                     let mut images = self.images.lock().unwrap();
-                    images.insert(as_docker_lists_it(reference).into(), OF_REGISTRY.into());
+                    let id = id_on_registry(reference);
+                    images.insert(as_docker_lists_it(reference).into(), id.into());
                 }
             }
             Ok(())
@@ -583,19 +704,38 @@ mod tests {
             }
             self.removals.fetch_add(1, Ordering::SeqCst);
             let reference = as_docker_lists_it(reference);
+            let starts = self.starts_before_removal.lock().unwrap().take();
+            self.containers.lock().unwrap().extend(starts);
             let mut images = self.images.lock().unwrap();
-            let removed = images.remove(reference);
+            let Some(id) = images.get(reference).cloned() else {
+                return Ok(Removal::Missing);
+            };
+            let mut left = images.clone();
+            left.remove(reference);
             // With the last tag, Docker also removes what the user downloaded by digest.
             let repository = reference.split(':').next().unwrap();
             let is_tag = |name: &str| name.starts_with(&format!("{repository}:"));
-            if !images.keys().any(|name| is_tag(name)) {
-                images.retain(|name, _| !name.starts_with(&format!("{repository}@")));
+            if !left.keys().any(|name| is_tag(name)) {
+                left.retain(|name, _| !name.starts_with(&format!("{repository}@")));
             }
-            images.extend(self.put_during_removal.lock().unwrap().take());
-            Ok(match removed {
-                Some(_) => Removal::Removed { space_reclaimed: 1 },
-                None => Removal::Missing,
+            let stays = left.values().any(|other| *other == id);
+            if reference.contains('@') && stays {
+                return Ok(Removal::HasTag);
+            }
+            // Docker only takes a name away if there is another.
+            if !stays && self.containers.lock().unwrap().contains_key(&id) {
+                return Ok(Removal::InUse);
+            }
+            left.extend(self.put_during_removal.lock().unwrap().take());
+            *images = left;
+            Ok(Removal::Removed {
+                space_reclaimed: u64::from(!stays),
             })
+        }
+
+        async fn containers_of(&self, id: &str) -> Result<Vec<ImageContainer>, ImageError> {
+            let containers = self.containers.lock().unwrap();
+            Ok(containers.get(id).cloned().into_iter().collect())
         }
     }
 
@@ -722,6 +862,25 @@ mod tests {
         async fn prune(&self) -> Vec<String> {
             self.images(PulledFor::User).prune().await.unwrap();
             self.on_engine()
+        }
+
+        /// Python and Ruby, downloaded by the app.
+        async fn with_two_images() -> Self {
+            let app = Self::start();
+            for reference in [PYTHON, RUBY] {
+                app.can_download(reference).await;
+            }
+            app
+        }
+
+        /// What "Delete" does.
+        async fn delete(&self, id: &str) -> Deletion {
+            self.images(PulledFor::User).delete(id).await.unwrap()
+        }
+
+        fn runs_container(&self, id: &str, container: ImageContainer) {
+            let mut containers = self.engine.containers.lock().unwrap();
+            containers.insert(id.into(), container);
         }
 
         fn on_engine(&self) -> Vec<String> {
@@ -1128,6 +1287,152 @@ mod tests {
         assert_eq!(app.presence(PYTHON).await, Presence::Foreign);
     }
 
+    const DELETED: Deletion = Deletion::Deleted { space_reclaimed: 1 };
+
+    fn used_by_job(job_id: u64) -> Deletion {
+        Deletion::UsedByJobs { jobs: vec![job_id] }
+    }
+
+    fn container(job_id: Option<u64>, is_running: bool) -> ImageContainer {
+        ImageContainer {
+            name: "quiet_otter".into(),
+            is_running,
+            job_id,
+        }
+    }
+
+    #[tokio::test]
+    async fn deletes_one_image_and_leaves_the_others() {
+        for id in [OF_REGISTRY, "registry"] {
+            let app = App::with_two_images().await;
+
+            assert_eq!(app.delete(id).await, DELETED);
+
+            assert_eq!(app.on_engine(), [RUBY]);
+            assert_eq!(app.presence(RUBY).await, Presence::Own);
+            // The note went with it.
+            app.gets_by_hand(PYTHON, OF_REGISTRY);
+            assert_eq!(app.presence(PYTHON).await, Presence::Foreign);
+        }
+    }
+
+    #[tokio::test]
+    async fn deletes_an_image_under_every_name_that_the_app_has_for_it() {
+        let app = App::start();
+        for reference in [PYTHON_BY_DIGEST, PYTHON, "python:3.14"] {
+            app.images(PulledFor::Job).download(reference).await;
+        }
+
+        assert_eq!(app.delete(OF_REGISTRY).await, DELETED);
+
+        assert!(app.on_engine().is_empty());
+        let own = app.images(PulledFor::User).own_images().await.unwrap();
+        assert!(own.is_empty());
+    }
+
+    #[tokio::test]
+    async fn deletes_no_image_that_is_not_its_own() {
+        let app = App::start().has_images(&[PYTHON]);
+
+        assert_eq!(app.delete(OF_REGISTRY).await, Deletion::Missing);
+        assert_eq!(app.delete("sha256:gone").await, Deletion::Missing);
+
+        assert_eq!(app.on_engine(), [PYTHON]);
+    }
+
+    #[tokio::test]
+    async fn an_image_that_a_job_holds_stays() {
+        let app = App::with_two_images().await;
+        // The same image under the app's name, under another spelling and under another name.
+        app.gets_by_hand("my-own:python", OF_REGISTRY);
+        for held in [PYTHON, "docker.io/library/python:3", "my-own:python"] {
+            let job = app.images(PulledFor::Job);
+            let hold = job.hold(held, 7).await;
+
+            assert_eq!(app.delete(OF_REGISTRY).await, used_by_job(7), "{held}");
+            app.images(PulledFor::User).prune().await.unwrap();
+            assert_eq!(app.presence(PYTHON).await, Presence::Own, "{held}");
+            // Ruby isn't held.
+            assert_eq!(app.presence(RUBY).await, Presence::Missing);
+            drop(hold);
+            app.can_download(RUBY).await;
+        }
+
+        assert_eq!(app.delete(OF_REGISTRY).await, Deletion::Kept);
+    }
+
+    #[tokio::test]
+    async fn a_job_holds_an_image_only_where_it_runs() {
+        let app = App::with_two_images().await;
+        let on = |engine: Result<EngineId, String>| AppImages {
+            engine,
+            ..app.images(PulledFor::Job)
+        };
+        let nobody_knows_where = on(Err("no answer".into()));
+        let hold = nobody_knows_where.hold(PYTHON, 7).await;
+        assert_eq!(app.delete(OF_REGISTRY).await, used_by_job(7));
+        drop(hold);
+
+        let elsewhere = on(Ok(EngineId("docker".into())));
+        let _hold = elsewhere.hold(PYTHON, 8).await;
+        assert_eq!(app.delete(OF_REGISTRY).await, DELETED);
+    }
+
+    #[tokio::test]
+    async fn an_image_with_a_container_stays_under_all_its_names() {
+        let of_container = Deletion::UsedByContainer {
+            container: "quiet_otter".into(),
+        };
+        for (container, expected) in [
+            (container(Some(7), true), used_by_job(7)),
+            // It is left over from a crash.
+            (container(Some(7), false), of_container.clone()),
+            (container(None, true), of_container.clone()),
+            (container(None, false), of_container),
+        ] {
+            let app = App::with_two_images().await;
+            app.images(PulledFor::Job).download("python:3.14").await;
+            app.runs_container(OF_REGISTRY, container);
+
+            assert_eq!(app.delete(OF_REGISTRY).await, expected);
+            assert_eq!(app.on_engine(), [PYTHON, "python:3.14", RUBY]);
+
+            assert_eq!(app.prune().await, [PYTHON, "python:3.14"]);
+            assert_eq!(app.presence(PYTHON).await, Presence::Own);
+        }
+    }
+
+    #[tokio::test]
+    async fn names_a_container_that_starts_as_the_image_is_removed() {
+        let app = App::with_two_images().await;
+        let starts = (OF_REGISTRY.to_string(), container(None, true));
+        *app.engine.starts_before_removal.lock().unwrap() = Some(starts);
+
+        let of_container = Deletion::UsedByContainer {
+            container: "quiet_otter".into(),
+        };
+        assert_eq!(app.delete(OF_REGISTRY).await, of_container);
+        assert_eq!(app.presence(PYTHON).await, Presence::Own);
+    }
+
+    #[tokio::test]
+    async fn an_image_stays_under_a_name_that_the_user_gave_it() {
+        let app = App::with_two_images().await;
+        app.gets_by_hand("my-own:python", OF_REGISTRY);
+
+        assert_eq!(app.delete(OF_REGISTRY).await, Deletion::Kept);
+
+        assert_eq!(app.on_engine(), ["my-own:python", RUBY]);
+        assert_eq!(app.delete(OF_REGISTRY).await, Deletion::Missing);
+
+        // By its digest, the engine would take the user's name away too.
+        let app = App::start();
+        app.images(PulledFor::Job).download(PYTHON_BY_DIGEST).await;
+        app.gets_by_hand(PYTHON, OF_REGISTRY);
+        assert_eq!(app.delete(OF_REGISTRY).await, Deletion::Kept);
+        assert_eq!(app.on_engine(), [PYTHON, PYTHON_BY_DIGEST]);
+    }
+
     #[tokio::test]
     async fn a_download_that_fails_leaves_no_old_note() {
         for name_before in [PYTHON, "docker.io/library/python:3"] {
@@ -1173,6 +1478,9 @@ mod tests {
         impl ImageStore for Silent {
             async fn id(&self, _: &str) -> Result<Option<String>, ImageError> {
                 std::future::pending().await
+            }
+            async fn containers_of(&self, _: &str) -> Result<Vec<ImageContainer>, ImageError> {
+                unreachable!()
             }
             async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
                 unreachable!()
@@ -1313,29 +1621,47 @@ mod tests {
         is_cancelled.into_inner()
     }
 
+    async fn real_engine_without(image: &str) -> bollard::Docker {
+        let socket = crate::real_engine::socket().await;
+        let docker = crate::engine::connect(&socket).unwrap();
+        let store = DockerImages::new(docker.clone());
+        assert!(
+            !store.exists(image).await.unwrap(),
+            "{image} was already there. If you don't need it, remove it and run this again"
+        );
+        docker
+    }
+
+    fn without_own_images() -> (tempfile::TempDir, ImagePulls) {
+        let folder = tempfile::tempdir().unwrap();
+        let own = PulledImagesFile::new(folder.path().join("images.json"));
+        (folder, ImagePulls::new(own, |_| {}))
+    }
+
+    fn on_real_engine<'a>(
+        docker: &bollard::Docker,
+        pulls: &'a ImagePulls,
+        pulled_for: PulledFor,
+    ) -> AppImages<'a, DockerImages> {
+        AppImages {
+            store: DockerImages::new(docker.clone()),
+            pulls,
+            engine: Ok(engine_id()),
+            processor: Processor::of_this_machine(),
+            pulled_for,
+        }
+    }
+
     /// Cancels real downloads. Needs an engine and the internet, and an image of its own that no
     /// other test uses, and that it doesn't touch if it was there before.
     #[tokio::test]
     #[ignore = "needs a running container engine"]
     async fn real_engine_cancels_a_download() {
         const IMAGE: &str = "python:3.13-slim";
-        let socket = crate::real_engine::socket().await;
-        let docker = crate::engine::connect(&socket).unwrap();
+        let docker = real_engine_without(IMAGE).await;
         let store = DockerImages::new(docker.clone());
-        assert!(
-            !store.exists(IMAGE).await.unwrap(),
-            "{IMAGE} was already there. If you don't need it, remove it and run this again"
-        );
-        let folder = tempfile::tempdir().unwrap();
-        let own = PulledImagesFile::new(folder.path().join("images.json"));
-        let pulls = ImagePulls::new(own, |_| {});
-        let images = |pulled_for| AppImages {
-            store: DockerImages::new(docker.clone()),
-            pulls: &pulls,
-            engine: Ok(engine_id()),
-            processor: Processor::of_this_machine(),
-            pulled_for,
-        };
+        let (_folder, pulls) = without_own_images();
+        let images = |pulled_for| on_real_engine(&docker, &pulls, pulled_for);
         let (user, job) = (images(PulledFor::User), images(PulledFor::Job));
         let bytes_arrive = until(&pulls, |running| {
             let mut progress = running.iter().map(|pull| &pull.progress);
@@ -1386,16 +1712,8 @@ mod tests {
                 "{name} was already there. If you don't need it, remove it and run this again"
             );
         }
-        let folder = tempfile::tempdir().unwrap();
-        let own = PulledImagesFile::new(folder.path().join("images.json"));
-        let pulls = ImagePulls::new(own, |_| {});
-        let of_app = AppImages {
-            store: DockerImages::new(docker),
-            pulls: &pulls,
-            engine: Ok(engine_id()),
-            processor: Processor::of_this_machine(),
-            pulled_for: PulledFor::Job,
-        };
+        let (_folder, pulls) = without_own_images();
+        let of_app = on_real_engine(&docker, &pulls, PulledFor::Job);
 
         // The user has it by its digest, and the app downloads the tag.
         crate::real_engine::image(&of_user, &digest).await;
@@ -1415,5 +1733,65 @@ mod tests {
         for name in [TAG, &digest] {
             of_user.remove(name).await.unwrap();
         }
+    }
+
+    /// Deletes one image on a real engine. Needs the internet, and an image of its own, as above.
+    #[tokio::test]
+    #[ignore = "needs a running container engine"]
+    async fn real_engine_deletes_an_image_that_nothing_uses() {
+        const IMAGE: &str = "busybox:1.36.1-glibc";
+        const NAME_OF_USER: &str = "backyard-ci-test-of-user:1";
+        const JOB: u64 = 7;
+        let docker = real_engine_without(IMAGE).await;
+        let store = DockerImages::new(docker.clone());
+        let (_folder, pulls) = without_own_images();
+        let images = on_real_engine(&docker, &pulls, PulledFor::Job);
+        crate::real_engine::image(&images, IMAGE).await;
+        let id = store.id(IMAGE).await.unwrap().unwrap();
+        let tag = TagImageOptions {
+            repo: Some("backyard-ci-test-of-user".into()),
+            tag: Some("1".into()),
+        };
+        docker.tag_image(IMAGE, Some(tag)).await.unwrap();
+        let body = ContainerCreateBody {
+            image: Some(NAME_OF_USER.into()),
+            cmd: Some(vec!["sleep".into(), "300".into()]),
+            labels: Some([(JOB_ID_LABEL.to_string(), JOB.to_string())].into()),
+            ..Default::default()
+        };
+        let options = None::<CreateContainerOptions>;
+        let container = docker.create_container(options, body).await.unwrap().id;
+        let options = None::<StartContainerOptions>;
+        docker.start_container(&container, options).await.unwrap();
+
+        let while_running = images.delete(&id).await;
+        let kill = StopContainerOptions {
+            t: Some(0),
+            ..Default::default()
+        };
+        docker.stop_container(&container, Some(kill)).await.unwrap();
+        let while_stopped = images.delete(&id).await;
+        let kept_by_container = store.exists(IMAGE).await.unwrap();
+        let options = None::<RemoveContainerOptions>;
+        docker.remove_container(&container, options).await.unwrap();
+        let with_name_of_user = images.delete(&id).await;
+        let names_left = [IMAGE, NAME_OF_USER].map(|name| store.exists(name));
+        let names_left = futures_util::future::join_all(names_left).await;
+        store.remove(NAME_OF_USER).await.unwrap();
+        crate::real_engine::image(&images, IMAGE).await;
+        let alone = images.delete(&id).await;
+
+        assert_eq!(while_running.unwrap(), used_by_job(JOB));
+        assert!(
+            matches!(while_stopped.unwrap(), Deletion::UsedByContainer { container } if !container.is_empty())
+        );
+        assert!(kept_by_container);
+        assert_eq!(with_name_of_user.unwrap(), Deletion::Kept);
+        let names_left: Vec<_> = names_left.into_iter().map(Result::unwrap).collect();
+        assert_eq!(names_left, [false, true]);
+        assert!(
+            matches!(alone.unwrap(), Deletion::Deleted { space_reclaimed } if space_reclaimed > 0)
+        );
+        assert!(!store.exists(IMAGE).await.unwrap());
     }
 }

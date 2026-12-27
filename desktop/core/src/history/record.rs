@@ -96,7 +96,12 @@ impl JobRecord {
     /// The name that the user sees, also if GitHub didn't say one.
     pub fn shown_name(&self) -> String {
         let name = self.name.clone();
-        name.unwrap_or_else(|| format!("Job {}", self.job_id))
+        name.unwrap_or_else(|| Self::name_without_record(self.job_id))
+    }
+
+    /// The name of a job that nothing else is known of.
+    pub fn name_without_record(job_id: u64) -> String {
+        format!("Job {job_id}")
     }
 
     /// Whether it is known how the job ended, which doesn't change any more.

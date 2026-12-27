@@ -179,8 +179,10 @@ impl<E: Engines> Jobs<E> {
     ) -> JobReport {
         let image = choose_image(settings, &job.repository, job.image.as_deref());
         log_events::job_starts(job.run_id, job.job_id, &image);
-        let runner_version = self.app.runner_versions.latest().await;
         let images = engine.images(&self.app.image_pulls, PulledFor::Job);
+        // Nobody deletes the image until the container of the job is gone.
+        let _hold = images.hold(&image, job.job_id).await;
+        let runner_version = self.app.runner_versions.latest().await;
         let live_logs = self.app.logs.live().clone();
         let containers = Followed::new(engine.containers, engine.logs, live_logs, job.job_id)
             .on_start(self.notes_start(job.job_id, &image, engine.id.ok()));
