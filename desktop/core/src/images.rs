@@ -249,8 +249,7 @@ pub struct CachedImage {
     pub containers: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageCache {
     pub images: Vec<CachedImage>,
     /// The sum of the image sizes. Layers shared between images are counted for each of them,

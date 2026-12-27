@@ -269,7 +269,11 @@ impl<E: Engines> Jobs<E> {
 }
 
 /// The image for a run or a job of `repository` that asks for `requested`.
-fn choose_image(settings: &Settings, repository: &str, requested: Option<&str>) -> String {
+pub(crate) fn choose_image(
+    settings: &Settings,
+    repository: &str,
+    requested: Option<&str>,
+) -> String {
     let default = settings.repository_images.get(repository);
     images::choose_image(requested, default.map(String::as_str))
 }

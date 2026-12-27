@@ -26,8 +26,8 @@ use backyard_core::guide::{ChosenRepository, Guide, GuideSnapshot, GuideView};
 use backyard_core::history::JobHistory;
 use backyard_core::image_catalogue::{self, CatalogueView};
 use backyard_core::image_pulls::{self, ImagePulls, PulledFor, PullsView};
-use backyard_core::image_use::UsingJob;
-use backyard_core::images::{self, Deletion, ImageCache, Pruned, PulledImagesFile};
+use backyard_core::image_use::{ImageUses, UsedImages, UsingJob};
+use backyard_core::images::{self, Deletion, Pruned, PulledImagesFile};
 use backyard_core::install::InstallFlow;
 use backyard_core::jobs::{self, DockerEngines, EngineInUse, Engines, Jobs};
 use backyard_core::linking::Linker;
@@ -498,12 +498,18 @@ fn set_repository_image(
 }
 
 #[tauri::command]
-async fn image_cache(state: State<'_, AppState>) -> Result<ImageCache, String> {
+async fn image_cache(state: State<'_, AppState>) -> Result<UsedImages, String> {
     let engine = engine_in_use(&state).await?;
-    engine.id.clone()?;
+    let id = engine.id.clone()?;
     let images = engine.images(&state.image_pulls, PulledFor::User);
     let own = images.own_images().await.map_err(|e| e.to_string())?;
-    images.store.cache(&own).await.map_err(|e| e.to_string())
+    let cache = images.store.cache(&own).await.map_err(|e| e.to_string())?;
+    let settings = load_settings(&state)?;
+    let links = state.linker.links().map_err(|e| e.to_string())?;
+    let jobs = state.history.view(now_ms()).jobs;
+    let last_used = state.image_pulls.last_used(&id);
+    let last_used = last_used.map_err(|e| e.to_string())?;
+    Ok(ImageUses::new(&settings, &links, &jobs, &last_used).of(cache))
 }
 
 /// The images that the app offers, and which of them are there.
