@@ -634,6 +634,7 @@ mod tests {
     const OF_REGISTRY: &str = "sha256:registry";
     const OF_USER: &str = "sha256:user";
     const RUBY: &str = "ruby:4";
+    const ADDED: &str = "octo/ci:1";
     const RUBY_OF_REGISTRY: &str = "sha256:ruby-of-registry";
 
     fn id_on_registry(reference: &str) -> &'static str {
@@ -896,9 +897,11 @@ mod tests {
             assert_eq!(self.presence(reference).await, Presence::Own);
         }
 
+        /// As it is in the list, to which the user added [`ADDED`].
         async fn presence(&self, reference: &str) -> Presence {
             let images = self.images(PulledFor::User);
-            let view = view(&images, Processor::Arm).await.unwrap();
+            let added = [ADDED.to_string()];
+            let view = view(&images, Processor::Arm, &added).await.unwrap();
             let mut rows = view.images.into_iter();
             rows.find(|row| row.reference == reference)
                 .unwrap()
@@ -966,6 +969,18 @@ mod tests {
         assert_eq!(app.presence(PYTHON).await, Presence::Own);
         assert!(app.prune().await.is_empty());
         assert_eq!(app.presence(PYTHON).await, Presence::Missing);
+    }
+
+    #[tokio::test]
+    async fn an_added_image_stays_in_the_list_after_it_was_deleted() {
+        let app = App::start();
+        app.can_download(ADDED).await;
+
+        let deletion = app.delete(OF_REGISTRY).await;
+
+        assert_eq!(deletion, Deletion::Deleted { space_reclaimed: 1 });
+        assert_eq!(app.presence(ADDED).await, Presence::Missing);
+        app.can_download(ADDED).await;
     }
 
     #[tokio::test]
@@ -1638,7 +1653,7 @@ mod tests {
             pulled_for: PulledFor::User,
         };
 
-        let error = view(&images, Processor::Arm).await.unwrap_err();
+        let error = view(&images, Processor::Arm, &[]).await.unwrap_err();
 
         assert_eq!(error.to_string(), "no answer within 30 s");
     }

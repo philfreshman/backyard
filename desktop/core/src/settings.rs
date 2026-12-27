@@ -2,7 +2,7 @@
 
 use crate::engine::EngineChoice;
 use crate::history::KEPT_DAYS;
-use crate::images::is_valid_reference;
+use crate::images::{is_valid_reference, short_name};
 use crate::json_file::{self, JsonFileError};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -22,7 +22,12 @@ pub struct Settings {
     pub notifications: BTreeMap<String, NotifyWhen>,
     /// For how many days the logs of jobs stay on this machine.
     pub keep_logs_days: u32,
+    /// The images that the user added to the list, by their [`short_name`].
+    pub added_images: Vec<String>,
 }
+
+/// Together with the longest name of an image, this limits the size of the file.
+const MAX_ADDED_IMAGES: usize = 50;
 
 const DEFAULT_LOG_DAYS: u32 = 14;
 /// What the window offers. A log can't stay longer than its job stays in the history.
@@ -46,6 +51,7 @@ impl Default for Settings {
             automatic_updates: true,
             notifications: BTreeMap::new(),
             keep_logs_days: DEFAULT_LOG_DAYS,
+            added_images: Vec::new(),
         }
     }
 }
@@ -68,6 +74,32 @@ impl Settings {
             Some(image) => return Err(InvalidImage(image.to_string())),
         }
         Ok(())
+    }
+
+    /// Adds an image to the list, unless it is there under any spelling.
+    pub fn add_image(&mut self, reference: &str) -> Result<(), SettingsError> {
+        if !is_valid_reference(reference) {
+            return Err(InvalidImage(reference.to_string()).into());
+        }
+        let name = short_name(reference);
+        if !self.added_images.contains(&name) {
+            self.require_room_for_image()?;
+            self.added_images.push(name);
+        }
+        Ok(())
+    }
+
+    pub fn require_room_for_image(&self) -> Result<(), TooManyImages> {
+        if self.added_images.len() < MAX_ADDED_IMAGES {
+            Ok(())
+        } else {
+            Err(TooManyImages)
+        }
+    }
+
+    pub fn remove_image(&mut self, reference: &str) {
+        let name = short_name(reference);
+        self.added_images.retain(|added| *added != name);
     }
 
     pub fn notify_when(&self, repository: &str) -> NotifyWhen {
@@ -95,6 +127,10 @@ impl Settings {
 pub struct InvalidImage(pub String);
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the list can have {MAX_ADDED_IMAGES} images of your own at most, so remove one first")]
+pub struct TooManyImages;
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 #[error("logs can't be kept for {0} days")]
 pub struct InvalidLogDays(pub u32);
 
@@ -105,6 +141,8 @@ pub enum SettingsError {
     File(#[from] JsonFileError),
     #[error(transparent)]
     Image(#[from] InvalidImage),
+    #[error(transparent)]
+    TooManyImages(#[from] TooManyImages),
     #[error(transparent)]
     LogDays(#[from] InvalidLogDays),
 }
@@ -174,6 +212,7 @@ mod tests {
             automatic_updates: false,
             notifications: BTreeMap::from([("octo/repo".into(), NotifyWhen::Never)]),
             keep_logs_days: 30,
+            added_images: vec!["fedora:latest".into()],
         };
 
         file.change(|saved| {
@@ -280,6 +319,58 @@ mod tests {
         }
 
         assert_eq!(file.load().unwrap().keep_logs_days, 7);
+    }
+
+    #[test]
+    fn an_older_version_added_no_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = saved_by_an_older_version(&dir);
+        assert!(file.load().unwrap().added_images.is_empty());
+
+        file.change(|settings| settings.add_image("fedora"))
+            .unwrap();
+
+        assert_eq!(file.load().unwrap().added_images, ["fedora:latest"]);
+    }
+
+    #[test]
+    fn has_an_added_image_once_whatever_its_spelling() {
+        let mut settings = Settings::default();
+
+        for spelling in ["octo/ci:1", "docker.io/octo/ci:1", "ghcr.io/octo/ci:1"] {
+            settings.add_image(spelling).unwrap();
+        }
+        assert_eq!(settings.added_images, ["octo/ci:1", "ghcr.io/octo/ci:1"]);
+
+        settings.remove_image("index.docker.io/octo/ci:1");
+        assert_eq!(settings.added_images, ["ghcr.io/octo/ci:1"]);
+    }
+
+    #[test]
+    fn refuses_to_add_more_images_than_the_list_can_have() {
+        let mut settings = Settings::default();
+        for number in 0..MAX_ADDED_IMAGES {
+            settings.add_image(&format!("octo/ci:{number}")).unwrap();
+        }
+
+        let refused = settings.add_image("octo/one-more").unwrap_err();
+        assert!(matches!(refused, SettingsError::TooManyImages(_)));
+        // One that is there needs no room.
+        settings.add_image("octo/ci:0").unwrap();
+
+        assert_eq!(settings.added_images.len(), MAX_ADDED_IMAGES);
+        settings.remove_image("octo/ci:0");
+        settings.add_image("octo/one-more").unwrap();
+    }
+
+    #[test]
+    fn adds_no_image_with_an_invalid_name() {
+        let mut settings = Settings::default();
+
+        let refused = settings.add_image("node 22").unwrap_err();
+
+        assert_eq!(refused.to_string(), "\"node 22\" is not an image reference");
+        assert_eq!(settings, Settings::default());
     }
 
     #[test]
