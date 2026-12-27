@@ -119,6 +119,10 @@ class FakeApi
     openInstallPage = vi.fn(async () => {});
     openOnGithub = vi.fn(async () => {});
     statusListener?: (status: ConnectionStatus) => void;
+    suggestedImagesListener?: (images: string[]) => void;
+    async onSuggestedImages(listener: (images: string[]) => void) {
+        this.suggestedImagesListener = listener;
+    }
     linksListener?: (links: LinkedInstallation[]) => void;
     errorListener?: (message: string) => void;
 
@@ -701,13 +705,26 @@ describe("dashboard", () => {
             expect(imageInput("octo/two")?.value).toBe("node:22");
         });
 
+        const suggestions = () =>
+            [...root.querySelectorAll("datalist option")].map((o) => o.getAttribute("value"));
+
+        it("suggests an image as soon as the user added it", async () => {
+            await mountApp(root, api);
+            const input = imageInput("octo/one");
+            if (input) input.value = "fed";
+
+            api.suggestedImagesListener?.(["python:3", "fedora:latest"]);
+
+            expect(suggestions()).toEqual(["python:3", "fedora:latest"]);
+            expect(root.querySelectorAll("datalist")).toHaveLength(1);
+            expect(imageInput("octo/one")).toBe(input);
+            expect(input?.value).toBe("fed");
+        });
+
         it("suggests the catthehacker images", async () => {
             await mountApp(root, api);
 
-            const options = [...root.querySelectorAll("datalist option")].map((o) =>
-                o.getAttribute("value"),
-            );
-            expect(options).toEqual(api.state.suggestedImages);
+            expect(suggestions()).toEqual(api.state.suggestedImages);
             expect(imageInput("octo/one")?.getAttribute("list")).toBe(
                 root.querySelector("datalist")?.id,
             );

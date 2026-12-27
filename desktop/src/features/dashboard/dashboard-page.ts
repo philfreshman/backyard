@@ -13,7 +13,7 @@ import { ErrorLine } from "../../shared/error-line";
 import type { Page } from "../../shared/page";
 import { UpdateBanner } from "../updates/updates";
 import { type CannotAsk, WorkflowChecks } from "../workflows/workflows";
-import { type ImageControls, imageSuggestions, linkList } from "./link-list";
+import { type ImageControls, ImageSuggestions, linkList } from "./link-list";
 
 type DashboardApi = Pick<DeviceApi, "startLink" | "unlink" | "setRepositoryImage"> &
     WorkflowApi &
@@ -40,6 +40,7 @@ export class DashboardPage implements Page {
     private readonly list: HTMLElement;
     private readonly workflows: WorkflowChecks;
     private readonly images: ImageControls;
+    private readonly suggestions: ImageSuggestions;
     private links: LinkedInstallation[];
     private repositoryImages: Record<string, string>;
     /** Drawing the list checks its workflows, so it waits until someone wants to know. */
@@ -62,7 +63,8 @@ export class DashboardPage implements Page {
         this.updateBanner = new UpdateBanner(() => events.onShowUpdate());
         this.error.element.dataset.error = "";
 
-        page.replaceChildren(layout(), imageSuggestions(initial.suggestedImages));
+        this.suggestions = new ImageSuggestions(initial.suggestedImages);
+        page.replaceChildren(layout(), this.suggestions.element);
         required(page, "header").after(this.error.element, this.updateBanner.element);
         this.list = required(page, "[data-links]");
         this.guideBanner = required(page, "[data-guide-banner]");
@@ -71,6 +73,11 @@ export class DashboardPage implements Page {
 
     get repositories(): string[] {
         return this.links.flatMap(({ repositories }) => repositories);
+    }
+
+    /** The fields of the repositories stay as they are, with what the user typed. */
+    suggestImages(images: string[]): void {
+        this.suggestions.show(images);
     }
 
     setShown(isShown: boolean): void {

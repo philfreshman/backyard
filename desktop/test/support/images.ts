@@ -60,6 +60,7 @@ export class FakeImages {
         const images = this.catalogue.images.filter((one) => one.reference !== reference);
         this.catalogue = { ...this.catalogue, images };
     });
+    async onSuggestedImages(_listener: (images: string[]) => void) {}
     private readonly progressListeners: (() => void)[] = [];
     async onImageProgress(listener: () => void) {
         this.progressListeners.push(listener);

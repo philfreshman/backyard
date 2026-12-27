@@ -175,6 +175,8 @@ export interface EngineApi {
     cancelImageCheck(): Promise<void>;
     /** Takes an image that the user added out of the list. It stays on the engine. */
     removeAddedImage(reference: string): Promise<void>;
+    /** The user added an image or removed one. Gets every image to suggest from now on. */
+    onSuggestedImages(listener: (images: string[]) => void): Promise<void>;
     cacheSizes(): Promise<CacheSizes>;
     /** Removes the group's cache volumes of every repository, except those a job uses. */
     clearCache(group: CacheGroup): Promise<ClearedCaches>;
@@ -197,6 +199,7 @@ export const engineApi: EngineApi = {
     addImage: (name) => invoke("add_image", { name }),
     cancelImageCheck: () => invoke("cancel_image_check"),
     removeAddedImage: (reference) => invoke("remove_added_image", { reference }),
+    onSuggestedImages: (listener) => on("suggested-images-changed", listener),
     cacheSizes: () => invoke("cache_sizes"),
     clearCache: (group) => invoke("clear_cache", { group }),
     onCachesChanged: (listener) => on("caches-changed", listener),

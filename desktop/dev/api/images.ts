@@ -31,6 +31,7 @@ type ImageApi = Pick<
     | "addImage"
     | "cancelImageCheck"
     | "removeAddedImage"
+    | "onSuggestedImages"
 >;
 
 const DOWNLOAD_PARTS = 10;
@@ -59,6 +60,7 @@ export function imageApi(): ImageApi {
     let images = IMAGES;
     let { running, failures } = PULLS;
     let lastId = Math.max(...running.map(({ id }) => id));
+    let tellSuggestions = (_images: string[]) => {};
     let isCheckCancelled = false;
     const progressListeners: (() => void)[] = [];
     const tellProgress = () => {
@@ -70,6 +72,11 @@ export function imageApi(): ImageApi {
         images.filter(({ presence }) => presence === "own").map(cachedImage);
     const setPresence = (reference: string, presence: CatalogueImage["presence"]) => {
         images = images.map((one) => (one.reference === reference ? { ...one, presence } : one));
+    };
+    const changeList = (listed: CatalogueImage[]) => {
+        images = listed;
+        tellChange();
+        tellSuggestions(listed.map(({ reference }) => reference));
     };
     const show = (pull: ImagePull) => {
         running = [...running.filter(({ id }) => id !== pull.id), pull];
@@ -110,8 +117,7 @@ export function imageApi(): ImageApi {
             await wait(PART_MS);
             if (isCheckCancelled) return { name: "cancelled" };
         }
-        images = [...images, { title: null, reference, downloadSize: null, presence: "own" }];
-        tellChange();
+        changeList([...images, { title: null, reference, downloadSize: null, presence: "own" }]);
         return { name: "added", reference };
     };
 
@@ -159,8 +165,10 @@ export function imageApi(): ImageApi {
             tellProgress();
         },
         removeAddedImage: async (reference) => {
-            images = images.filter((one) => one.reference !== reference);
-            tellChange();
+            changeList(images.filter((one) => one.reference !== reference));
+        },
+        onSuggestedImages: async (listener) => {
+            tellSuggestions = listener;
         },
     };
 }
