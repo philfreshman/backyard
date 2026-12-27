@@ -1,5 +1,11 @@
 import { vi } from "vitest";
-import type { CatalogueImage, ImageCatalogue, ImagePull, ImagePulls } from "../../src/api";
+import type {
+    CatalogueImage,
+    ImageAddition,
+    ImageCatalogue,
+    ImagePull,
+    ImagePulls,
+} from "../../src/api";
 
 const image = (
     title: string,
@@ -7,6 +13,14 @@ const image = (
     downloadSize: number,
     presence: CatalogueImage["presence"] = "missing",
 ): CatalogueImage => ({ title, reference, downloadSize, presence });
+
+/** One that the user added. */
+export const ADDED_IMAGE: CatalogueImage = {
+    title: null,
+    reference: "octo/ci:1",
+    downloadSize: null,
+    presence: "own",
+};
 
 /** The images that the app offers, on an engine where a test decides what happens. */
 export class FakeImages {
@@ -31,9 +45,27 @@ export class FakeImages {
             }),
     );
     cancelImageDownload = vi.fn(async (_id: number) => {});
-    imageProgressListener?: () => void;
+    /** Let `addImage` end. */
+    endCheck: (addition: ImageAddition) => void = () => {};
+    failCheck: (error: string) => void = () => {};
+    addImage = vi.fn(
+        (_name: string) =>
+            new Promise<ImageAddition>((resolve, reject) => {
+                this.endCheck = resolve;
+                this.failCheck = reject;
+            }),
+    );
+    cancelImageCheck = vi.fn(async () => {});
+    removeAddedImage = vi.fn(async (reference: string) => {
+        const images = this.catalogue.images.filter((one) => one.reference !== reference);
+        this.catalogue = { ...this.catalogue, images };
+    });
+    private readonly progressListeners: (() => void)[] = [];
     async onImageProgress(listener: () => void) {
-        this.imageProgressListener = listener;
+        this.progressListeners.push(listener);
+    }
+    tellProgress(): void {
+        for (const listener of this.progressListeners) listener();
     }
 
     setPresence(reference: string, presence: CatalogueImage["presence"]): void {
@@ -60,6 +92,6 @@ export class FakeImages {
         };
         const others = this.pulls.running.filter((one) => one.id !== running.id);
         this.pulls = { ...this.pulls, running: [...others, running] };
-        this.imageProgressListener?.();
+        this.tellProgress();
     }
 }

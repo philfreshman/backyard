@@ -13,7 +13,7 @@ import type {
 import { cacheSizeLabel, clearedLabel } from "../src/features/settings/caches";
 import { mountEngineSettings } from "../src/features/settings/engine-settings";
 import { formatBytes } from "../src/shared/format-bytes";
-import { FakeImages } from "./support/images";
+import { ADDED_IMAGE, FakeImages } from "./support/images";
 
 const engines: EngineStatus["engines"] = [
     { kind: "orbstack", label: "OrbStack", socket: "/Users/me/.orbstack/run/docker.sock" },
@@ -379,6 +379,20 @@ describe("engine settings", () => {
             await flush();
 
             expect(text("[data-images-total]")).toBe("Nothing downloaded");
+        });
+
+        it("lists an image that the user adds", async () => {
+            await mountEngineSettings(root, api);
+            const input = root.querySelector<HTMLInputElement>("#add-image");
+            if (input) input.value = "octo/ci:1";
+            root.querySelector<HTMLButtonElement>("[data-check-image]")?.click();
+            expect(api.addImage).toHaveBeenCalledExactlyOnceWith("octo/ci:1");
+
+            api.catalogue.images.push(ADDED_IMAGE);
+            api.imagesListener?.();
+            await flush();
+
+            expect(root.querySelector('[data-catalogue-image="octo/ci:1"]')).not.toBeNull();
         });
 
         it("looks at the images of the engine that was picked", async () => {

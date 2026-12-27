@@ -5,7 +5,12 @@ import { oneAtATime } from "../../shared/one-at-a-time";
 
 type CatalogueApi = Pick<
     EngineApi,
-    "imageCatalogue" | "imagePulls" | "downloadImage" | "cancelImageDownload" | "onImageProgress"
+    | "imageCatalogue"
+    | "imagePulls"
+    | "downloadImage"
+    | "cancelImageDownload"
+    | "onImageProgress"
+    | "removeAddedImage"
 >;
 
 /** What a row shows of its image. */
@@ -18,14 +23,17 @@ interface RowState {
 }
 
 /**
- * Lists the images that Backyard offers, and downloads them. Returns how to look again at what is on
- * the engine.
+ * Lists the images that Backyard offers and those that the user added, and downloads them. Returns how
+ * to look again at what is on the engine.
  */
 export function mountCatalogue(root: HTMLElement, api: CatalogueApi): () => void {
     const problem = element("p", "error");
     problem.setAttribute("role", "alert");
     problem.hidden = true;
     const list = element("ul", "catalogue-images");
+    list.setAttribute("aria-label", "Images for jobs");
+    // For the focus, once the row that had it is gone.
+    list.tabIndex = -1;
     root.replaceChildren(problem, list);
 
     const rows = new Map<string, Row>();
@@ -47,6 +55,7 @@ export function mountCatalogue(root: HTMLElement, api: CatalogueApi): () => void
         const isHere = (on: { engine: string | null }) =>
             catalogue?.problem !== null || on.engine === engine;
         showProblem(catalogue.problem && `No container engine answers: ${catalogue.problem}`);
+        dropRowsExcept(new Set(images.map(({ reference }) => reference)));
         for (const image of images) {
             const isThisOne = (one: { engine: string | null; reference: string }) =>
                 one.reference === image.reference && isHere(one);
@@ -66,11 +75,19 @@ export function mountCatalogue(root: HTMLElement, api: CatalogueApi): () => void
     const rowOf = (reference: string): Row => {
         let row = rows.get(reference);
         if (!row) {
-            row = new Row(download, cancel);
+            row = new Row(download, cancel, remove);
             rows.set(reference, row);
             list.append(row.node);
         }
         return row;
+    };
+    const dropRowsExcept = (listed: Set<string>) => {
+        for (const [reference, { node }] of rows) {
+            if (listed.has(reference)) continue;
+            if (node.contains(document.activeElement)) list.focus();
+            node.remove();
+            rows.delete(reference);
+        }
     };
 
     const refresh = oneAtATime(async () => {
@@ -123,6 +140,11 @@ export function mountCatalogue(root: HTMLElement, api: CatalogueApi): () => void
             showProblem(`Could not cancel the download: ${String(error)}`),
         );
     };
+    const remove = (reference: string) => {
+        api.removeAddedImage(reference).then(refreshAll, (error: unknown) =>
+            showProblem(`Could not remove ${reference} from the list: ${String(error)}`),
+        );
+    };
 
     api.onImageProgress(refresh).catch((error: unknown) => showProblem(String(error)));
     return refreshAll;
@@ -135,6 +157,7 @@ class Row {
     private readonly reference = element("code", "");
     private readonly state = element("span", "hint");
     private readonly button = element("button", "secondary");
+    private readonly removeButton = element("button", "secondary", "Remove from list");
     private readonly bar = element("progress", "");
     private readonly error = element("p", "catalogue-error");
     private press = () => {};
@@ -142,41 +165,47 @@ class Row {
     constructor(
         private readonly download: (reference: string) => void,
         private readonly cancel: (id: number) => void,
+        remove: (reference: string) => void,
     ) {
         this.button.type = "button";
         this.button.addEventListener("click", () => this.press());
+        this.removeButton.type = "button";
+        this.removeButton.addEventListener("click", () => remove(this.reference.textContent));
         this.error.setAttribute("role", "alert");
         // For the focus, once the button is gone.
         this.node.tabIndex = -1;
         const text = element("div", "catalogue-text");
         text.append(this.title, this.reference, this.state);
-        this.node.append(text, this.button, this.bar, this.error);
+        const buttons = element("div", "catalogue-buttons");
+        buttons.append(this.button, this.removeButton);
+        this.node.append(text, buttons, this.bar, this.error);
     }
 
     show(state: RowState): void {
         const { image, pull, isStarting, error } = state;
         this.node.dataset.catalogueImage = image.reference;
         this.node.dataset.state = stateName(state);
-        this.title.textContent = image.title;
+        this.title.textContent = nameOf(image);
         this.reference.textContent = image.reference;
+        this.reference.hidden = image.title === null;
         this.state.textContent = stateText(state);
-        this.bar.setAttribute("aria-label", `Download of ${image.title}`);
+        this.bar.setAttribute("aria-label", `Download of ${nameOf(image)}`);
         this.bar.hidden = !pull;
-        if (pull) showProgress(this.bar, pull.progress);
+        if (pull) showProgress(this.bar, pull.progress, image.downloadSize !== null);
         // An old failure says nothing about an image that is there by now.
         const isOld = pull !== undefined || isStarting || !isMissing(image);
         setText(this.error, isOld || !error ? "" : `The download failed: ${error}`);
         this.showButton(state);
+        this.showRemoveButton(state);
     }
 
     private showButton({ image, pull, isStarting }: RowState): void {
         const isUseful = pull ? pull.pulledFor === "user" : isMissing(image);
-        if (!isUseful && document.activeElement === this.button) this.node.focus();
-        this.button.hidden = !isUseful;
+        this.setShown(this.button, isUseful);
         this.button.textContent = pull ? "Cancel" : "Download";
         this.button.setAttribute(
             "aria-label",
-            pull ? `Cancel the download of ${image.title}` : `Download ${image.title}`,
+            pull ? `Cancel the download of ${nameOf(image)}` : `Download ${nameOf(image)}`,
         );
         // Not `disabled`, which would take the focus away while the download begins.
         const isWaiting = !pull && (isStarting || image.presence === "unknown");
@@ -186,7 +215,20 @@ class Row {
             else if (!isWaiting) this.download(image.reference);
         };
     }
+
+    private showRemoveButton({ image, pull, isStarting }: RowState): void {
+        // Without its row, nobody could cancel the download.
+        this.setShown(this.removeButton, image.title === null && !pull && !isStarting);
+        this.removeButton.setAttribute("aria-label", `Remove ${nameOf(image)} from the list`);
+    }
+
+    private setShown(button: HTMLButtonElement, isShown: boolean): void {
+        if (!isShown && document.activeElement === button) this.node.focus();
+        button.hidden = !isShown;
+    }
 }
+
+const nameOf = (image: CatalogueImage) => image.title ?? image.reference;
 
 /** As far as anybody knows. */
 const isMissing = (image: CatalogueImage) =>
@@ -200,24 +242,29 @@ const PULLED_FOR = {
     user: "Downloading",
     job: "Downloading for a job",
     guide: "Downloading for the setup guide",
+    check: "Downloading for the check",
 } as const;
 
 function stateText({ image, pull, isStarting }: RowState): string {
     if (pull) {
         const { progress } = pull;
-        const step = progress.name === "downloading" ? downloaded(progress) : "unpacking";
+        const step =
+            progress.name === "downloading"
+                ? downloaded(progress, image.downloadSize !== null)
+                : "unpacking";
         return `${PULLED_FOR[pull.pulledFor]} · ${step}`;
     }
-    const size = aboutSize(image.downloadSize);
-    if (isStarting) return `Downloading · ${size}`;
+    const size = image.downloadSize === null ? null : aboutSize(image.downloadSize);
+    const withSize = (text: string) => (size === null ? text : `${text} · ${size}`);
+    if (isStarting) return withSize("Downloading");
     switch (image.presence) {
         case "own":
             return "Ready to use";
         case "foreign":
             return "Ready to use · yours, so Backyard never removes it";
         case "missing":
-            return `Not downloaded · ${size}`;
+            return withSize("Not downloaded");
         case "unknown":
-            return `Download of ${size}`;
+            return size === null ? "Added by you" : `Download of ${size}`;
     }
 }

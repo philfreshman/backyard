@@ -2,10 +2,20 @@ import type {
     CachedImage,
     CatalogueImage,
     EngineApi,
+    ImageAddition,
     ImageDeletion,
     ImagePull,
 } from "../../src/api";
-import { DEFAULT_IMAGE, ENGINE, IMAGES, JOBS_IN_DEFAULT_IMAGE, PULLS, USES } from "../data/images";
+import {
+    DEFAULT_IMAGE,
+    ENGINE,
+    IMAGES,
+    JOBS_IN_DEFAULT_IMAGE,
+    PULLS,
+    REFUSED_IMAGES,
+    UNKNOWN_SIZE,
+    USES,
+} from "../data/images";
 
 type ImageApi = Pick<
     EngineApi,
@@ -18,10 +28,15 @@ type ImageApi = Pick<
     | "downloadImage"
     | "cancelImageDownload"
     | "onImageProgress"
+    | "addImage"
+    | "cancelImageCheck"
+    | "removeAddedImage"
 >;
 
 const DOWNLOAD_PARTS = 10;
 const PART_MS = 400;
+/** The part of a check that runs in a container. */
+const CHECK_PARTS = 10;
 /** About how much bigger an image gets by unpacking it. */
 const UNPACKED = 3;
 
@@ -33,7 +48,7 @@ const wait = (duration: number) => new Promise((resolve) => setTimeout(resolve, 
 const cachedImage = ({ reference, downloadSize }: CatalogueImage): CachedImage => ({
     id: reference,
     tags: [reference],
-    size: downloadSize * UNPACKED,
+    size: (downloadSize ?? UNKNOWN_SIZE) * UNPACKED,
     ...(USES[reference] ?? NO_USE),
 });
 
@@ -44,7 +59,11 @@ export function imageApi(): ImageApi {
     let images = IMAGES;
     let { running, failures } = PULLS;
     let lastId = Math.max(...running.map(({ id }) => id));
-    let tellProgress = () => {};
+    let isCheckCancelled = false;
+    const progressListeners: (() => void)[] = [];
+    const tellProgress = () => {
+        for (const listener of progressListeners) listener();
+    };
     let tellChange = () => {};
 
     const downloadedByApp = () =>
@@ -61,10 +80,15 @@ export function imageApi(): ImageApi {
         tellProgress();
     };
 
-    const download = async ({ reference, downloadSize: total }: CatalogueImage) => {
+    /** Whether it wasn't cancelled. */
+    const download = async (
+        reference: string,
+        total: number,
+        pulledFor: ImagePull["pulledFor"],
+    ): Promise<boolean> => {
         lastId += 1;
         const id = lastId;
-        const pull = { id, engine: ENGINE, reference, pulledFor: "user" } as const;
+        const pull = { id, engine: ENGINE, reference, pulledFor };
         for (let part = 0; part < DOWNLOAD_PARTS; part += 1) {
             const received = (total * part) / DOWNLOAD_PARTS;
             show({
@@ -73,11 +97,22 @@ export function imageApi(): ImageApi {
             });
             await wait(PART_MS);
             const isCancelled = !running.some((one) => one.id === id);
-            if (isCancelled) return;
+            if (isCancelled) return false;
         }
         setPresence(reference, "own");
         end(id);
         tellChange();
+        return true;
+    };
+    const check = async (reference: string): Promise<ImageAddition> => {
+        if (!(await download(reference, UNKNOWN_SIZE, "check"))) return { name: "cancelled" };
+        for (let part = 0; part < CHECK_PARTS; part += 1) {
+            await wait(PART_MS);
+            if (isCheckCancelled) return { name: "cancelled" };
+        }
+        images = [...images, { title: null, reference, downloadSize: null, presence: "own" }];
+        tellChange();
+        return { name: "added", reference };
     };
 
     return {
@@ -105,11 +140,27 @@ export function imageApi(): ImageApi {
         downloadImage: async (reference) => {
             failures = failures.filter((failure) => failure.reference !== reference);
             const image = images.find((one) => one.reference === reference);
-            if (image) await download(image);
+            if (image) await download(reference, image.downloadSize ?? UNKNOWN_SIZE, "user");
         },
         cancelImageDownload: async (id) => end(id),
         onImageProgress: async (listener) => {
-            tellProgress = listener;
+            progressListeners.push(listener);
+        },
+        addImage: async (name) => {
+            isCheckCancelled = false;
+            if (images.some(({ reference }) => reference === name)) {
+                return { name: "alreadyListed", reference: name };
+            }
+            return REFUSED_IMAGES[name] ?? check(name);
+        },
+        cancelImageCheck: async () => {
+            isCheckCancelled = true;
+            running = running.filter(({ pulledFor }) => pulledFor !== "check");
+            tellProgress();
+        },
+        removeAddedImage: async (reference) => {
+            images = images.filter((one) => one.reference !== reference);
+            tellChange();
         },
     };
 }

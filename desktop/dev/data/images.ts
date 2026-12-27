@@ -1,4 +1,10 @@
-import type { CachedImage, CatalogueImage, ImagePulls } from "../../src/api";
+import type {
+    CachedImage,
+    CatalogueImage,
+    ImageAddition,
+    ImageProblem,
+    ImagePulls,
+} from "../../src/api";
 import { ALSO_READY, LINKS, READY } from "./repositories";
 import { ago, DAY, MINUTE } from "./times";
 
@@ -30,7 +36,25 @@ export const IMAGES: CatalogueImage[] = [
         presence: "missing",
     },
     { title: "Rust", reference: "rust:1", downloadSize: 559_700_000, presence: "foreign" },
+    {
+        title: null,
+        reference: "ghcr.io/octo-org/mobile-ci:3",
+        downloadSize: null,
+        presence: "missing",
+    },
 ];
+
+/** An image that nobody knows, such as one that the user added. */
+export const UNKNOWN_SIZE = 240_000_000;
+
+const unfit = (problem: ImageProblem): ImageAddition => ({ name: "unfit", problem });
+
+/** How the check of these images ends. Every other one is added. */
+export const REFUSED_IMAGES: Record<string, ImageAddition> = {
+    "ubuntu:24.04": unfit("noCurl"),
+    "nginx:alpine": unfit("runnerDoesNotStart"),
+    "octo-org/private": { name: "notFound" },
+};
 
 /** These stand still, so that there is time to look at them. */
 export const PULLS: ImagePulls = {

@@ -1,5 +1,6 @@
 import type { EngineApi, EngineChoice, EngineHealth, EngineStatus } from "../../api";
 import { element, fromMarkup, required } from "../../shared/dom";
+import { mountAddImage } from "./add-image";
 import { mountCaches } from "./caches";
 import { mountDownloadedImages } from "./downloaded-images";
 import { mountCatalogue } from "./image-catalogue";
@@ -49,6 +50,7 @@ export async function mountEngineSettings(root: HTMLElement, api: EngineApi): Pr
 
 /** The images to choose from, and those that take up space. Returns how to look at the engine again. */
 function mountImages(root: HTMLElement, api: EngineApi): () => void {
+    mountAddImage(required(root, "[data-add-image]"), api);
     const refreshCatalogue = mountCatalogue(required(root, "[data-catalogue]"), api);
     const refreshDownloaded = mountDownloadedImages(root, api, () => refreshCatalogue());
     return () => {
@@ -87,6 +89,7 @@ const layout = () =>
       <h2>Images</h2>
       <p class="hint">A job runs in an image: a small Linux system with tools. Jobs use the first one unless you choose another. An image is downloaded once, and takes more space once it is unpacked.</p>
       <div class="catalogue" data-catalogue></div>
+      <div class="add-image" data-add-image></div>
     </section>
     <section class="card">
       <h2>Downloaded by Backyard</h2>

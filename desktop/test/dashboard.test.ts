@@ -48,6 +48,9 @@ class FakeApi
     downloadImage = this.images.downloadImage;
     cancelImageDownload = this.images.cancelImageDownload;
     async onImageProgress() {}
+    addImage = this.images.addImage;
+    cancelImageCheck = this.images.cancelImageCheck;
+    removeAddedImage = this.images.removeAddedImage;
     cacheSizes = vi.fn(async () => ({
         tools: { volumes: 0, size: 0 },
         gitAndPackages: { volumes: 0, size: 0 },

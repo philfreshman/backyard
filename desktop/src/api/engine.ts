@@ -91,13 +91,16 @@ export type ImageDownload =
 /** `foreign`: it is there, but the app didn't download it, so it never removes it. */
 type ImagePresence = "unknown" | "missing" | "own" | "foreign";
 
-/** An image that the app offers from the start. */
+/** An image that the app offers from the start, or one that the user added. */
 export interface CatalogueImage {
-    /** What it is for. */
-    title: string;
+    /** What it is for. Null for an image that the user added. */
+    title: string | null;
     reference: string;
-    /** About how many bytes the download has, for the engine's kind of processor. */
-    downloadSize: number;
+    /**
+     * About how many bytes the download has, for the engine's kind of processor. Null for an image that
+     * the user added.
+     */
+    downloadSize: number | null;
     presence: ImagePresence;
 }
 
@@ -115,7 +118,7 @@ export interface ImagePull {
     engine: string | null;
     reference: string;
     /** Only a download for the user can be cancelled. */
-    pulledFor: "user" | "job" | "guide";
+    pulledFor: "user" | "job" | "guide" | "check";
     progress: ImageDownload;
 }
 
@@ -124,6 +127,28 @@ export interface ImagePulls {
     running: ImagePull[];
     failures: { engine: string | null; reference: string; error: string }[];
 }
+
+/** Why no job can start in an image. */
+export type ImageProblem =
+    | "noShell"
+    | "notRoot"
+    | "noCurl"
+    | "noTar"
+    | "noCurlAndNoTar"
+    | "noGzip"
+    | "noCertificates"
+    | "runnerDoesNotStart";
+
+/** What became of an image that the user wanted to add to the list. */
+export type ImageAddition =
+    /** `reference` is its name in the list. */
+    | { name: "added"; reference: string }
+    | { name: "alreadyListed"; reference: string }
+    | { name: "cancelled" }
+    /** Or it needs a login: registries don't tell which. */
+    | { name: "notFound" }
+    | { name: "wrongProcessor" }
+    | { name: "unfit"; problem: ImageProblem };
 
 /** What the engine settings need from the app shell. */
 export interface EngineApi {
@@ -144,6 +169,12 @@ export interface EngineApi {
     cancelImageDownload(id: number): Promise<void>;
     /** A download of an image began or got further. */
     onImageProgress(listener: () => void): Promise<void>;
+    /** Adds an image to the list if a job can start in it. Finding that out can take minutes. */
+    addImage(name: string): Promise<ImageAddition>;
+    /** Ends the `addImage` that is running. */
+    cancelImageCheck(): Promise<void>;
+    /** Takes an image that the user added out of the list. It stays on the engine. */
+    removeAddedImage(reference: string): Promise<void>;
     cacheSizes(): Promise<CacheSizes>;
     /** Removes the group's cache volumes of every repository, except those a job uses. */
     clearCache(group: CacheGroup): Promise<ClearedCaches>;
@@ -163,6 +194,9 @@ export const engineApi: EngineApi = {
     downloadImage: (reference) => invoke("download_image", { reference }),
     cancelImageDownload: (id) => invoke("cancel_image_download", { id }),
     onImageProgress: (listener) => on("image-progress", listener),
+    addImage: (name) => invoke("add_image", { name }),
+    cancelImageCheck: () => invoke("cancel_image_check"),
+    removeAddedImage: (reference) => invoke("remove_added_image", { reference }),
     cacheSizes: () => invoke("cache_sizes"),
     clearCache: (group) => invoke("clear_cache", { group }),
     onCachesChanged: (listener) => on("caches-changed", listener),
