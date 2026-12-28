@@ -16,14 +16,15 @@ Repository permissions only. No organization or account permissions.
 | -------------- | ------------ | ---------------------------------------------------------------------------------------------------- |
 | Actions        | Read & write | Read workflow runs, their jobs and where their logs are; cancel refused runs and re-run offline ones |
 | Administration | Read & write | Generate just-in-time (JIT) runner configs for approved runs                                         |
-| Contents       | Read         | Read the workflow files, or what kind of project it is if none                                       |
+| Contents       | Read         | Read the workflow files, and see which language the project uses                                     |
 | Metadata       | Read         | Mandatory for every GitHub App                                                                       |
 
 The worker uses Contents only when the linked device asks for the
 [workflow check](workflow-check.md) or for a [workflow change](workflow-setup.md), with a token limited to that one repository. It reads the
-files in `.github/workflows/`. Only if there are none, it lists the main folder for the
-[starter workflow](starter-workflow.md) and reads `package.json`, and no other file. The files are
-passed on to the device and not stored ([security](security.md#which-files-backyard-reads)).
+files in `.github/workflows/` and lists the names in the main folder. Only if there are no workflows, it also
+reads `package.json` for the [starter workflow](starter-workflow.md), and no other file. The files, and those names
+that are on a fixed list, are passed on to the device and not stored
+([security](security.md#which-files-backyard-reads)).
 
 The worker looks for the jobs and logs of a run only when the linked device asks for them, with a token limited to that one
 repository and to `actions: read`. It passes on where a log is and never reads it

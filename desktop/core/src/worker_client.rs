@@ -60,8 +60,8 @@ pub enum WorkflowFiles {
         #[serde(rename = "defaultBranch")]
         default_branch: Option<String>,
         files: Vec<WorkflowFile>,
-        /// Only for a repository without workflows, and missing with a worker that doesn't look
-        /// at the root folder yet.
+        /// Missing if the worker couldn't list the root folder, or is too old to look at it. An
+        /// older one looks only if there are no workflows.
         project: Option<ProjectFiles>,
     },
     /// The App isn't installed on this repository (anymore).

@@ -13,8 +13,10 @@ import {
 } from "./run-jobs";
 import {
     type DirectoryEntry,
+    type PlannedFile,
     planReads,
     WORKFLOW_FOLDER,
+    type WorkflowFile,
     type WorkflowFolder,
 } from "./workflow-files";
 
@@ -224,8 +226,8 @@ export class GitHubAppClient {
 
     /**
      * The files in the default branch's `.github/workflows`, or nothing if the installation doesn't
-     * cover the repository. If there are none, also what kind of project the repository has. Their
-     * text is only passed on: never store or log it.
+     * cover the repository. Also what kind of project the repository has: only file names, unless it
+     * has no workflow. The text of files is only passed on: never store or log it.
      */
     async readWorkflows(
         installationId: number,
@@ -237,19 +239,44 @@ export class GitHubAppClient {
         });
         if (access === undefined) return undefined;
         const { token, defaultBranch } = access;
-        const files = await Promise.all(
-            planReads(await this.listFolder(token, repository, WORKFLOW_FOLDER)).map(
-                async (file) =>
-                    "skipped" in file
-                        ? file
-                        : {
-                              name: file.name,
-                              text: await this.readBlob(token, repository, file.sha),
-                          },
-            ),
-        );
-        if (files.length > 0) return { defaultBranch, files };
-        return { defaultBranch, files, project: await this.readProject(token, repository) };
+        const planned = planReads(await this.listFolder(token, repository, WORKFLOW_FOLDER));
+        if (planned.length === 0) {
+            const project = await this.readProject(token, repository);
+            return { defaultBranch, files: [], project };
+        }
+        const [files, project] = await Promise.all([
+            Promise.all(planned.map((file) => this.readPlanned(token, repository, file))),
+            this.listProject(token, repository),
+        ]);
+        return { defaultBranch, files, project };
+    }
+
+    private async readPlanned(
+        token: string,
+        repository: string,
+        file: PlannedFile,
+    ): Promise<WorkflowFile> {
+        if ("skipped" in file) return file;
+        return { name: file.name, text: await this.readBlob(token, repository, file.sha) };
+    }
+
+    /**
+     * Only the names of the telling files. Nothing if GitHub doesn't list them: the app can do
+     * without them, but not without the workflows.
+     */
+    private async listProject(
+        token: string,
+        repository: string,
+    ): Promise<ProjectFiles | undefined> {
+        try {
+            const entries = tellingFiles(await this.listFolder(token, repository, ROOT_FOLDER));
+            return { files: entries.map(({ name }) => name) };
+        } catch (error) {
+            // Not the error itself, as its text names the repository.
+            const reason = error instanceof GitHubApiError ? `status ${error.status}` : "no answer";
+            console.error(`listing the main folder of a repository failed: ${reason}`);
+            return undefined;
+        }
     }
 
     private async readProject(token: string, repository: string): Promise<ProjectFiles> {

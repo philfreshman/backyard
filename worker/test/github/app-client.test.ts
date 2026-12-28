@@ -506,11 +506,52 @@ describe("GitHubAppClient.readWorkflows", () => {
         });
     });
 
-    it("doesn't look at the root folder of a repository that has a workflow", async () => {
-        const github = fakeRepository([entry("huge.yml", { size: 256 * 1024 + 1 })]);
+    describe("in a repository with workflows", () => {
+        const ROOT_ENTRIES = [
+            entry("package.json"),
+            entry("customers.csv"),
+            entry("go.mod", { type: "dir" }),
+        ];
 
-        expect(await readFolder(github.fetchFn)).not.toHaveProperty("project");
-        expect(github.requests).toHaveLength(2);
+        it("names the files that say something about the language, and reads none", async () => {
+            const github = fakeRepository([entry("ci.yml")], {
+                [ROOT]: Response.json(ROOT_ENTRIES),
+            });
+
+            expect(await readFolder(github.fetchFn)).toEqual({
+                defaultBranch: "trunk",
+                files: [{ name: "ci.yml", text: "text of sha-ci.yml" }],
+                project: { files: ["package.json"] },
+            });
+            const blobs = github.requests.filter(({ url }) => url.includes("/git/blobs/"));
+            expect(blobs.map(({ url }) => url.split("/").at(-1))).toEqual(["sha-ci.yml"]);
+        });
+
+        it("names them too if every workflow was too large to read", async () => {
+            const github = fakeRepository([entry("huge.yml", { size: 256 * 1024 + 1 })], {
+                [ROOT]: Response.json(ROOT_ENTRIES),
+            });
+
+            expect(await readFolder(github.fetchFn)).toMatchObject({
+                files: [{ name: "huge.yml", skipped: "too_large" }],
+                project: { files: ["package.json"] },
+            });
+        });
+
+        it("still answers when GitHub refuses the listing of the main folder", async () => {
+            const log = vi.spyOn(console, "error").mockImplementation(() => {});
+            const github = fakeRepository([entry("ci.yml")], {
+                [ROOT]: new Response("no", { status: 503 }),
+            });
+
+            const folder = await readFolder(github.fetchFn);
+
+            expect(folder?.files).toEqual([{ name: "ci.yml", text: "text of sha-ci.yml" }]);
+            expect(folder?.project).toBeUndefined();
+            expect(log).toHaveBeenCalledOnce();
+            expect(log.mock.calls.flat().join(" ")).toContain("503");
+            expect(log.mock.calls.flat().join(" ")).not.toContain("octo/repo");
+        });
     });
 
     it("uses a token that can only read the contents of this repository", async () => {
@@ -523,9 +564,10 @@ describe("GitHubAppClient.readWorkflows", () => {
             repositories: ["repo"],
             permissions: { contents: "read" },
         });
-        expect(reads.map((request) => request.method)).toEqual(["GET", "GET"]);
-        expect(reads[1]?.headers.get("authorization")).toBe("Bearer ghs_installation");
-        expect(reads[1]?.headers.get("accept")).toBe("application/vnd.github.raw+json");
+        expect(reads.map((request) => request.method)).toEqual(["GET", "GET", "GET"]);
+        const blob = reads.find(({ url }) => url.includes("/git/blobs/"));
+        expect(blob?.headers.get("authorization")).toBe("Bearer ghs_installation");
+        expect(blob?.headers.get("accept")).toBe("application/vnd.github.raw+json");
     });
 
     it("leaves out everything that isn't a workflow file", async () => {
@@ -572,7 +614,7 @@ describe("GitHubAppClient.readWorkflows", () => {
         expect(files).toHaveLength(42);
         expect(files.filter((file) => "text" in file)).toHaveLength(40);
         expect(files.at(-1)).toEqual({ name: "w41.yml", skipped: "too_many_files" });
-        expect(github.requests).toHaveLength(42); // the token, the listing and 40 files
+        expect(github.requests).toHaveLength(43); // the token, the two folders and 40 files
     });
 
     it("reads at most 2 MiB in total", async () => {
