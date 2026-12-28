@@ -1,16 +1,18 @@
 //! An engine without containers. A job on it runs until the test lets it end.
 
 use backyard_core::cache::{CacheError, CacheStore, CacheUsage, CacheVolume, VolumeRemoval};
-use backyard_core::engine::{EngineChoice, EngineId};
+use backyard_core::engine::{EngineChoice, EngineId, Os, Platform};
 use backyard_core::executor::{CacheAccess, ContainerError, ContainerSpec, Containers};
 use backyard_core::image_catalogue::Processor;
 use backyard_core::image_download::OnProgress;
 use backyard_core::images::{ImageContainer, ImageError, ImageStore, Removal};
 use backyard_core::job_log::{LogOutputStream, LogSource, LogSourceError};
 use backyard_core::jobs::{EngineInUse, Engines};
-use backyard_core::registry_login::RegistryLogin;
+use backyard_core::registry_login::{LoginTool, Places, RegistryLogin, RegistryLogins};
 use futures_util::{stream, StreamExt};
 use std::collections::BTreeSet;
+use std::ffi::OsString;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, Semaphore};
@@ -26,6 +28,12 @@ pub struct FakeEngine(Arc<State>);
 struct State {
     images: Mutex<BTreeSet<String>>,
     downloads: Mutex<Vec<String>>,
+    /// Images that nobody gets without a login.
+    private_images: Mutex<BTreeSet<String>>,
+    /// The images that were downloaded with one.
+    logins_sent_for: Mutex<Vec<String>>,
+    /// Where the user keeps their logins.
+    home: Mutex<PathBuf>,
     next_download_hangs: AtomicBool,
     next_runner_download_hangs: AtomicBool,
     runner_download_ends: Notify,
@@ -44,6 +52,9 @@ impl FakeEngine {
         Self(Arc::new(State {
             images: Mutex::default(),
             downloads: Mutex::default(),
+            private_images: Mutex::default(),
+            logins_sent_for: Mutex::default(),
+            home: Mutex::new("/nowhere".into()),
             next_download_hangs: AtomicBool::default(),
             next_runner_download_hangs: AtomicBool::default(),
             runner_download_ends: Notify::new(),
@@ -66,6 +77,29 @@ impl FakeEngine {
 
     pub fn id() -> EngineId {
         EngineId("made up".into())
+    }
+
+    /// The image is there for whoever has a login.
+    pub fn has_private_image(&self, name: &str) {
+        self.0.private_images.lock().unwrap().insert(name.into());
+    }
+
+    pub fn finds_logins_in(&self, home: PathBuf) {
+        *self.0.home.lock().unwrap() = home;
+    }
+
+    fn logins(&self) -> RegistryLogins {
+        let platform = Platform {
+            os: Os::MacOs,
+            home: self.0.home.lock().unwrap().clone(),
+            runtime_dir: None,
+        };
+        let places = Places {
+            platform,
+            docker_config: None,
+            path: OsString::new(),
+        };
+        RegistryLogins::new(LoginTool::Docker, &places)
     }
 
     pub fn next_download_hangs(&self) {
@@ -110,6 +144,11 @@ impl FakeEngine {
         self.0.downloads.lock().unwrap().clone()
     }
 
+    /// Every download that came with a login.
+    pub fn logins_sent_for(&self) -> Vec<String> {
+        self.0.logins_sent_for.lock().unwrap().clone()
+    }
+
     pub fn volumes(&self) -> Vec<String> {
         self.0.volumes.lock().unwrap().clone()
     }
@@ -149,6 +188,7 @@ impl Engines for FakeEngine {
             logs: self.clone(),
             id: Ok(Self::id()),
             processor: PROCESSOR,
+            logins: self.logins(),
         })
     }
 }
@@ -166,10 +206,17 @@ impl ImageStore for FakeEngine {
     async fn pull(
         &self,
         reference: &str,
-        _: Option<&RegistryLogin>,
+        login: Option<&RegistryLogin>,
         _: &OnProgress<'_>,
     ) -> Result<(), ImageError> {
         self.0.downloads.lock().unwrap().push(reference.into());
+        let is_private = self.0.private_images.lock().unwrap().contains(reference);
+        if login.is_some() {
+            let mut sent_for = self.0.logins_sent_for.lock().unwrap();
+            sent_for.push(reference.into());
+        } else if is_private {
+            return Err(ImageError::new("error from registry: denied"));
+        }
         if self.0.next_download_hangs.swap(false, Ordering::Relaxed) {
             std::future::pending::<()>().await;
         }

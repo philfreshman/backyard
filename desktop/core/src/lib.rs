@@ -28,6 +28,7 @@ pub mod github_log;
 pub mod github_page;
 pub mod guide;
 pub mod history;
+pub mod image_access;
 pub mod image_catalogue;
 pub mod image_check;
 pub mod image_download;

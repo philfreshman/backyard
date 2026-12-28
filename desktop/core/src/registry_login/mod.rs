@@ -3,7 +3,7 @@
 //! read again for each download (docs/security.md).
 
 #[cfg(test)]
-mod fakes;
+pub(crate) mod fakes;
 mod files;
 mod helper;
 #[cfg(all(test, unix))]

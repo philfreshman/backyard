@@ -49,6 +49,8 @@ const RUN_IDS_FROM: u64 = 10_000;
 /// Not where home folders usually are: those are hidden in any case.
 const HOME: &str = "/srv/mira";
 const REPOSITORY: &str = "octo/repo";
+const REGISTRY_USER: &str = "mira";
+const REGISTRY_WORDS: &str = "correct-horse/batteries";
 const LATEST_RUNNER: &str = "https://github.com/actions/runner/releases/tag/v2.330.0";
 /// Long enough for a slow machine, and no test that passes waits for it.
 const PATIENCE: Duration = Duration::from_secs(8);
@@ -143,7 +145,10 @@ struct App {
     _github: MockServer,
     run_id: u64,
     job_id: u64,
+    /// The app's data folder.
     dir: TempDir,
+    /// The home folder of the user.
+    home: TempDir,
 }
 
 impl Drop for App {
@@ -294,11 +299,22 @@ impl App {
             run_id,
             job_id,
             dir,
+            home: tempfile::tempdir().unwrap(),
         }
     }
 
     fn change_settings(&self, change: impl FnOnce(&mut Settings)) {
         change(self.settings.lock().unwrap().as_mut().unwrap());
+    }
+
+    /// What `docker login` leaves for the registry of [`PRIVATE_IMAGE`].
+    fn logs_in(&self) {
+        let login = json!({ "username": REGISTRY_USER, "password": REGISTRY_WORDS });
+        let folder = self.home.path().join(".docker");
+        std::fs::create_dir(&folder).unwrap();
+        let logins = json!({ "auths": { PRIVATE_REGISTRY: login } }).to_string();
+        std::fs::write(folder.join("config.json"), logins).unwrap();
+        self.engine.finds_logins_in(self.home.path().into());
     }
 
     fn settings_are_unreadable(&self, problem: &str) {
@@ -760,6 +776,73 @@ async fn a_run_and_its_job_use_the_same_image() {
         assert_eq!(app.engine.job_containers()[0].image, gets);
         assert_eq!(app.engine.downloads(), [gets]);
     }
+}
+
+const PRIVATE_REGISTRY: &str = "ghcr.io";
+const PRIVATE_IMAGE: &str = "ghcr.io/octo/private:1";
+
+/// The app with a registry that gives out [`PRIVATE_IMAGE`] only for a login.
+async fn start_with_private_image(job_id: u64) -> App {
+    let app = App::start(job_id).await;
+    app.engine.has_private_image(PRIVATE_IMAGE);
+    app
+}
+
+#[tokio::test]
+async fn an_image_that_the_user_chose_is_downloaded_with_their_login() {
+    let choose_default =
+        |settings: &mut Settings| settings.set_repository_image(REPOSITORY, Some(PRIVATE_IMAGE));
+    let add = |settings: &mut Settings| settings.add_image(PRIVATE_IMAGE);
+    let is_default = start_with_private_image(520).await;
+    is_default.change_settings(|settings| choose_default(settings).unwrap());
+    let is_added = start_with_private_image(521).await;
+    is_added.change_settings(|settings| add(settings).unwrap());
+
+    for (app, asks_for) in [(is_default, None), (is_added, Some(PRIVATE_IMAGE))] {
+        app.logs_in();
+        app.run_is_approved(asks_for);
+        until("the download", || !app.engine.downloads().is_empty()).await;
+        app.is_idle().await;
+        assert_eq!(app.engine.logins_sent_for(), [PRIVATE_IMAGE]);
+
+        app.delete(PRIVATE_IMAGE).await;
+        app.job_arrives(asks_for);
+        app.runs_containers(1).await;
+        assert_eq!(app.engine.logins_sent_for(), [PRIVATE_IMAGE; 2]);
+    }
+}
+
+#[tokio::test]
+async fn a_job_without_a_login_for_its_image_does_not_start() {
+    let mut app = start_with_private_image(522).await;
+    app.change_settings(|settings| settings.add_image(PRIVATE_IMAGE).unwrap());
+
+    app.job_arrives(Some(PRIVATE_IMAGE));
+
+    let reason = "could not pull ghcr.io/octo/private:1: ghcr.io/octo/private:1 doesn't exist, or needs a login to ghcr.io. Run `docker login ghcr.io`.";
+    let expected = (JobOutcome::NotStarted, reason.to_string());
+    assert_eq!(app.next_report().await, expected);
+}
+
+#[tokio::test]
+async fn a_workflow_cannot_use_the_login_for_an_image_of_its_choice() {
+    let mut app = start_with_private_image(523).await;
+    app.logs_in();
+    // The login is for the jobs of that repository.
+    let other = "octo/other";
+    app.change_settings(|settings| {
+        let set = settings.set_repository_image(other, Some(PRIVATE_IMAGE));
+        set.unwrap();
+    });
+
+    app.run_is_approved(Some(PRIVATE_IMAGE));
+    logged("could not pull the image for run 10523: ghcr.io/octo/private:1 doesn't exist").await;
+    app.job_arrives(Some(PRIVATE_IMAGE));
+
+    let (outcome, reason) = app.next_report().await;
+    assert_eq!(outcome, JobOutcome::NotStarted);
+    assert!(reason.contains("add it in Settings"), "{reason}");
+    assert!(app.engine.logins_sent_for().is_empty());
 }
 
 #[tokio::test]

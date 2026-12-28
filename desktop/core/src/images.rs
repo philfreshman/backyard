@@ -544,8 +544,12 @@ impl ImageStore for DockerImages {
             from_image: Some(reference.to_string()),
             ..Default::default()
         };
-        let credentials = login.map(RegistryLogin::credentials);
-        let mut lines = self.docker.create_image(Some(options), None, credentials);
+        // Never without any: Podman would then use its own logins, also for an image that may not
+        // have one. Empty ones keep it from that, and mean no login to Docker.
+        let credentials = login.map_or_else(Default::default, RegistryLogin::credentials);
+        let mut lines = self
+            .docker
+            .create_image(Some(options), None, Some(credentials));
         let mut layers = Layers::default();
         while let Some(line) = lines.next().await {
             on_progress(layers.update(&line?));

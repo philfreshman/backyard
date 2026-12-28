@@ -16,7 +16,7 @@ use crate::images::{ensure, is_valid_reference, short_name, ImageError, ImageSto
 use crate::runner_version::{RunnerVersionError, RunnerVersions};
 use crate::settings::{InvalidImage, SettingsError, SettingsFile};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -54,8 +54,10 @@ pub enum Addition {
         reference: String,
     },
     Cancelled,
-    /// Or it needs a login: registries don't tell which.
-    NotFound,
+    /// The registry doesn't give it out.
+    Refused {
+        reason: String,
+    },
     /// There is none for the processor that the engine runs containers for.
     WrongProcessor,
     Unfit {
@@ -158,7 +160,7 @@ impl ImageCheck<'_> {
         self,
         name: &str,
         settings: &SettingsFile,
-        images: &AppImages<'_, impl ImageStore>,
+        images: AppImages<'_, impl ImageStore>,
         containers: &impl Containers,
     ) -> Result<Addition, AddError> {
         if !is_valid_reference(name) {
@@ -171,8 +173,10 @@ impl ImageCheck<'_> {
         saved
             .require_room_for_image()
             .map_err(SettingsError::from)?;
+        // Whoever adds an image has chosen it, so its download may use their login.
+        let images = images.with_login_for(&BTreeSet::from([name.to_string()]));
         // Checked by the name that jobs will use.
-        let addition = self.check(short_name(name), images, containers).await?;
+        let addition = self.check(short_name(name), &images, containers).await?;
         if let Addition::Added { reference } = &addition {
             settings.change(|settings| settings.add_image(reference))?;
         }
@@ -209,10 +213,13 @@ impl ImageCheck<'_> {
 
 /// Why there is no such image for the user, if that is what the error says.
 fn refusal(error: &ImageError) -> Option<Addition> {
+    if let ImageError::Refused(refused) = error {
+        let reason = refused.to_string();
+        return Some(Addition::Refused { reason });
+    }
     match Refusal::of(error)? {
         Refusal::WrongProcessor => Some(Addition::WrongProcessor),
-        Refusal::NoAccess => Some(Addition::NotFound),
-        Refusal::RateLimit => None,
+        Refusal::NoAccess | Refusal::RateLimit => None,
     }
 }
 
@@ -324,12 +331,13 @@ fn verdict(code: i64, reference: &str) -> Result<Addition, AddError> {
 mod tests {
     use super::*;
     use crate::engine::EngineId;
+    use crate::image_access::ImageAccess;
     use crate::image_catalogue::Processor;
     use crate::image_download::OnProgress;
     use crate::image_pulls::{ImagePulls, PulledFor};
     use crate::images::{ImageContainer, PulledImagesFile, Removal, DEFAULT_IMAGE};
+    use crate::registry_login::fakes::no_logins;
     use crate::registry_login::RegistryLogin;
-    use std::collections::BTreeSet;
     use std::os::unix::fs::{symlink, PermissionsExt};
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -589,6 +597,11 @@ mod tests {
             }),
             serde_json::json!({ "name": "unfit", "problem": "noCurlAndNoTar" })
         );
+        let reason = "no login".into();
+        assert_eq!(
+            json(Addition::Refused { reason }),
+            serde_json::json!({ "name": "refused", "reason": "no login" })
+        );
     }
 
     /// How something on the fake engine ends.
@@ -750,13 +763,15 @@ mod tests {
                 engine: Ok(EngineId("orbstack".into())),
                 processor: Processor::Arm,
                 pulled_for: PulledFor::Check,
+                access: ImageAccess::new(no_logins()),
             }
         }
 
         async fn add(&self, name: &str) -> Result<Addition, AddError> {
-            let images = self.images();
             let check = self.checks.begin()?;
-            check.add(name, &self.settings, &images, &self.engine).await
+            check
+                .add(name, &self.settings, self.images(), &self.engine)
+                .await
         }
 
         fn list(&self) -> Vec<String> {
@@ -821,9 +836,17 @@ mod tests {
         };
 
         let app = App::on(cannot_download("manifest unknown")).await;
-        assert_eq!(app.add(IMAGE).await.unwrap(), Addition::NotFound);
+        let reason =
+            "octo/ci:1 doesn't exist, or needs a login to docker.io. Run `docker login docker.io`.";
+        let refused = Addition::Refused {
+            reason: reason.into(),
+        };
+        assert_eq!(app.add(IMAGE).await.unwrap(), refused);
         assert_eq!(app.engine.calls(), ["pull octo/ci:1"]);
         assert!(app.list().is_empty());
+
+        let app = App::on(cannot_download("no matching manifest for linux/arm64")).await;
+        assert_eq!(app.add(IMAGE).await.unwrap(), Addition::WrongProcessor);
 
         let app = App::on(cannot_download("no space left on device")).await;
         assert_eq!(
@@ -894,11 +917,11 @@ mod tests {
             ..Default::default()
         };
         let app = App::on(checking).await;
-        let images = app.images();
 
         let check = app.checks.begin().unwrap();
         app.checks.cancel();
-        let addition = check.add(IMAGE, &app.settings, &images, &app.engine).await;
+        let addition = check.add(IMAGE, &app.settings, app.images(), &app.engine);
+        let addition = addition.await;
 
         assert_eq!(addition.unwrap(), Addition::Cancelled);
         assert!(app.list().is_empty());

@@ -145,8 +145,8 @@ export type ImageAddition =
     | { name: "added"; reference: string }
     | { name: "alreadyListed"; reference: string }
     | { name: "cancelled" }
-    /** Or it needs a login: registries don't tell which. */
-    | { name: "notFound" }
+    /** The registry doesn't give it out. `reason` is a text for the user. */
+    | { name: "refused"; reason: string }
     | { name: "wrongProcessor" }
     | { name: "unfit"; problem: ImageProblem };
 

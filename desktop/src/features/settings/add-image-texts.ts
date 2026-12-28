@@ -22,8 +22,8 @@ export function additionText(name: string, addition: ImageAddition): string {
             return `${addition.reference} is already in the list.`;
         case "cancelled":
             return `Cancelled. ${name} was not added.`;
-        case "notFound":
-            return `${name} doesn't exist, or needs a login. Backyard downloads images without one.`;
+        case "refused":
+            return addition.reason;
         case "wrongProcessor":
             return `${name} doesn't exist for the kind of processor that this machine has.`;
         case "unfit":

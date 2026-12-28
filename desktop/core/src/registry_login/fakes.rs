@@ -4,6 +4,21 @@ use super::{LoginTool, Places, RegistryLogins};
 use crate::engine::{Os, Platform};
 use std::ffi::OsString;
 
+/// For tests that are not about logins.
+pub fn no_logins() -> RegistryLogins {
+    let platform = Platform {
+        os: Os::MacOs,
+        home: "/nowhere".into(),
+        runtime_dir: None,
+    };
+    let places = Places {
+        platform,
+        docker_config: None,
+        path: OsString::new(),
+    };
+    RegistryLogins::new(LoginTool::Docker, &places)
+}
+
 #[cfg(unix)]
 pub use machine::*;
 

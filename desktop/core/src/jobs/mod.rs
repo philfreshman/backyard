@@ -144,7 +144,9 @@ impl<E: Engines> Jobs<E> {
     async fn download_image(&self, approval: &RunApproval) -> Result<(), String> {
         let (settings, engine) = self.settings_and_engine().await?;
         let image = choose_image(&settings, &approval.repository, approval.image.as_deref());
+        let may_use_login = settings.images_with_login(&approval.repository);
         let images = engine.images(&self.app.image_pulls, PulledFor::Job);
+        let images = images.with_login_for(&may_use_login);
         let prepared = images.prepare(&image, &|_| {}).await;
         prepared.map(drop).map_err(|e| e.to_string())
     }
@@ -178,7 +180,9 @@ impl<E: Engines> Jobs<E> {
     ) -> JobReport {
         let image = choose_image(settings, &job.repository, job.image.as_deref());
         log_events::job_starts(job.run_id, job.job_id, &image);
+        let may_use_login = settings.images_with_login(&job.repository);
         let images = engine.images(&self.app.image_pulls, PulledFor::Job);
+        let images = images.with_login_for(&may_use_login);
         // Nobody deletes the image until the container of the job is gone.
         let _hold = images.hold(&image, job.job_id).await;
         let runner_version = self.app.runner_versions.latest().await;

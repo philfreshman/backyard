@@ -20,7 +20,7 @@ pub async fn add_image(
     let engine = engine_in_use(&state).await?;
     let images = engine.images(&state.image_pulls, PulledFor::Check);
     let addition = check
-        .add(&name, &state.settings, &images, &engine.containers)
+        .add(&name, &state.settings, images, &engine.containers)
         .await
         .map_err(|e| e.to_string())?;
     if let Addition::Added { .. } = addition {

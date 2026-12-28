@@ -12,6 +12,7 @@
 
 use crate::app_log;
 use crate::engine::{EngineId, HEALTH_TIMEOUT};
+use crate::image_access::ImageAccess;
 use crate::image_catalogue::{self, Processor};
 use crate::image_download::{ImageDownload, OnProgress, PullProgress};
 use crate::image_holds::{ImageHold, ImageHolds, ImageRemoval};
@@ -284,9 +285,16 @@ pub struct AppImages<'a, S> {
     pub engine: Result<EngineId, String>,
     pub processor: Processor,
     pub pulled_for: PulledFor,
+    pub access: ImageAccess,
 }
 
 impl<S: ImageStore> AppImages<'_, S> {
+    /// Lets these images use the user's login to their registry.
+    pub fn with_login_for(mut self, images: &BTreeSet<String>) -> Self {
+        self.access.choose(images);
+        self
+    }
+
     pub fn engine_id(&self) -> Option<EngineId> {
         self.engine.clone().ok()
     }
@@ -554,10 +562,11 @@ impl<S: ImageStore> ImageStore for AppImages<'_, S> {
         self.store.ids().await
     }
 
+    /// Looks for the login itself.
     async fn pull(
         &self,
         reference: &str,
-        login: Option<&RegistryLogin>,
+        _: Option<&RegistryLogin>,
         on_progress: &OnProgress<'_>,
     ) -> Result<(), ImageError> {
         // It is only pulled if it isn't there. An old note must not outlive a pull that fails, or it
@@ -574,7 +583,7 @@ impl<S: ImageStore> ImageStore for AppImages<'_, S> {
         };
         let download = async {
             let ids_of_user = self.ids_of_user().await;
-            self.store.pull(reference, login, &show).await?;
+            self.access.pull(&self.store, reference, &show).await?;
             Ok::<_, ImageError>(ids_of_user)
         };
         let ids_of_user = tokio::select! {
@@ -612,6 +621,7 @@ mod tests {
     use crate::executor::JOB_ID_LABEL;
     use crate::image_catalogue::{view, Presence};
     use crate::images::{DockerImages, DEFAULT_IMAGE};
+    use crate::registry_login::fakes::no_logins;
     use bollard::models::ContainerCreateBody;
     use bollard::query_parameters::{
         CreateContainerOptions, RemoveContainerOptions, StartContainerOptions,
@@ -963,6 +973,7 @@ mod tests {
             engine: Ok(engine_id()),
             processor: Processor::Arm,
             pulled_for,
+            access: ImageAccess::new(no_logins()),
         }
     }
 
@@ -1665,6 +1676,7 @@ mod tests {
             engine: Ok(engine_id()),
             processor: Processor::Arm,
             pulled_for: PulledFor::User,
+            access: ImageAccess::new(no_logins()),
         };
 
         let error = view(&images, Processor::Arm, &[]).await.unwrap_err();
@@ -1815,6 +1827,7 @@ mod tests {
             engine: Ok(engine_id()),
             processor: Processor::of_this_machine(),
             pulled_for,
+            access: ImageAccess::new(no_logins()),
         }
     }
 
