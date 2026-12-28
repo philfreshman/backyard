@@ -31,7 +31,7 @@ pub struct WorkflowFolder {
     /// Unknown with a worker that doesn't name it yet.
     pub default_branch: Option<String>,
     pub files: Vec<WorkflowFile>,
-    /// What the root folder has, if there are no workflows and the worker looks at it.
+    /// What the root folder has, if the worker says so.
     pub project: Option<ProjectFiles>,
 }
 

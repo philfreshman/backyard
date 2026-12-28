@@ -11,14 +11,14 @@ const MAX_TOTAL_BYTES = 2 * 1024 * 1024;
 type SkipReason = "too_large" | "too_many_files";
 
 /** A workflow file as the desktop app gets it: its text, or why that was left out. */
-type WorkflowFile = { name: string; text: string } | { name: string; skipped: SkipReason };
+export type WorkflowFile = { name: string; text: string } | { name: string; skipped: SkipReason };
 
 /** What the app gets to know about a repository's workflows. */
 export interface WorkflowFolder {
     /** The branch the files are from, if GitHub names it. */
     defaultBranch?: string;
     files: WorkflowFile[];
-    /** Only for a repository without workflows. */
+    /** Missing if there are workflows and GitHub didn't list the main folder. */
     project?: ProjectFiles;
 }
 
@@ -31,7 +31,7 @@ export interface DirectoryEntry {
 }
 
 /** What to do with a file: read its blob, or tell the app why not. */
-type PlannedFile = { name: string; sha: string } | { name: string; skipped: SkipReason };
+export type PlannedFile = { name: string; sha: string } | { name: string; skipped: SkipReason };
 
 /** Picks the workflow files out of a listing, up to the limits. */
 export function planReads(entries: DirectoryEntry[]): PlannedFile[] {

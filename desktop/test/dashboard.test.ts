@@ -67,6 +67,7 @@ class FakeApi
             "ghcr.io/catthehacker/ubuntu:act-24.04",
             "ghcr.io/catthehacker/ubuntu:full-24.04",
         ],
+        dismissedImages: [],
     };
     setRepositoryImage = vi.fn(async (repository: string, image: string | null) => {
         const images = { ...this.state.repositoryImages };
@@ -75,10 +76,16 @@ class FakeApi
         this.state.repositoryImages = images;
         return images;
     });
+    dismissImageSuggestion = vi.fn(async (repository: string) => {
+        const dismissed = [...this.state.dismissedImages, repository.toLowerCase()];
+        this.state.dismissedImages = dismissed;
+        return dismissed;
+    });
     checkWorkflows = vi.fn(async (): Promise<RepositoryCheck> => ({
         state: "not_set_up",
         workflows: [],
         starter: null,
+        image: null,
     }));
     proposeWorkflow = vi.fn(async () => Promise.reject("not expected"));
     editWorkflowOnGithub = vi.fn(async () => Promise.reject("not expected"));
@@ -220,6 +227,7 @@ describe("dashboard", () => {
                 },
             ],
             starter: null,
+            image: null,
         });
         await mountApp(root, api);
 
@@ -616,6 +624,7 @@ describe("dashboard", () => {
                 state: "ready",
                 workflows: [{ name: "ci.yml", outcome: { checked }, setup: null }],
                 starter: null,
+                image: null,
             });
             await mountApp(root, api);
             await flush();
@@ -770,6 +779,183 @@ describe("dashboard", () => {
             submit("octo/one");
             await flush();
             expect(isErrorShown()).toBe(false);
+        });
+    });
+
+    describe("suggested images", () => {
+        const GO_PROJECT: RepositoryCheck = {
+            state: "not_set_up",
+            workflows: [],
+            starter: null,
+            image: { language: "go", reference: "golang:1" },
+        };
+        const field = (repository: string) =>
+            root.querySelector<HTMLInputElement>(`[data-image-for="${repository}"]`);
+        const offerFor = (repository: string) =>
+            field(repository)?.closest("li")?.querySelector<HTMLElement>("[data-image-offer]");
+        const isOffered = (repository: string) => offerFor(repository)?.hidden === false;
+        const offerButton = (repository: string, name: string) =>
+            [...(offerFor(repository)?.querySelectorAll("button") ?? [])].find(
+                (candidate) => candidate.textContent === name,
+            );
+        const press = async (repository: string, name: string) => {
+            offerButton(repository, name)?.click();
+            await flush();
+        };
+        const checkAgain = async (repository: string) => {
+            const row = field(repository)?.closest("li");
+            row?.querySelector<HTMLElement>(".check-head button")?.click();
+            await flush();
+        };
+        const saveInField = async (repository: string, image: string) => {
+            const input = field(repository);
+            if (input) input.value = image;
+            input?.form?.requestSubmit();
+            await flush();
+        };
+        const open = async () => {
+            await mountApp(root, api);
+            await flush();
+        };
+
+        beforeEach(() => {
+            api.state.links = [{ installationId: 5, repositories: ["Octo/One", "octo/two"] }];
+            api.checkWorkflows.mockResolvedValue(GO_PROJECT);
+        });
+
+        it("offers the image that fits, and changes nothing before a click", async () => {
+            await open();
+            await checkAgain("Octo/One");
+
+            expect(offerFor("Octo/One")?.querySelector("p")?.textContent).toBe(
+                "This looks like a Go project. Use golang:1 as its default image? It may lack tools that ubuntu-latest has.",
+            );
+            expect(offerButton("Octo/One", "Use")?.ariaLabel).toBe("Use golang:1 for Octo/One");
+            expect(offerButton("Octo/One", "Dismiss")?.ariaLabel).toBe(
+                "Dismiss golang:1 for Octo/One",
+            );
+            expect(field("Octo/One")?.value).toBe("");
+            expect(api.setRepositoryImage).not.toHaveBeenCalled();
+            expect(api.dismissImageSuggestion).not.toHaveBeenCalled();
+        });
+
+        it("saves the image after Use, for this repository only", async () => {
+            await open();
+
+            await press("Octo/One", "Use");
+
+            expect(api.setRepositoryImage).toHaveBeenCalledExactlyOnceWith("Octo/One", "golang:1");
+            expect(api.dismissImageSuggestion).not.toHaveBeenCalled();
+            expect(field("Octo/One")?.value).toBe("golang:1");
+            expect(document.activeElement).toBe(field("Octo/One"));
+            expect(isOffered("Octo/One")).toBe(false);
+            expect(isOffered("octo/two")).toBe(true);
+        });
+
+        it("doesn't come back after Dismiss, neither with a new check nor with a restart", async () => {
+            await open();
+
+            await press("Octo/One", "Dismiss");
+
+            expect(api.dismissImageSuggestion).toHaveBeenCalledExactlyOnceWith("Octo/One");
+            expect(api.setRepositoryImage).not.toHaveBeenCalled();
+            expect(document.activeElement).toBe(field("Octo/One"));
+            expect(isOffered("Octo/One")).toBe(false);
+            await checkAgain("Octo/One");
+            expect(isOffered("Octo/One")).toBe(false);
+            await open();
+            expect(isOffered("Octo/One")).toBe(false);
+            expect(isOffered("octo/two")).toBe(true);
+        });
+
+        it("stays when the image can't be saved", async () => {
+            api.setRepositoryImage.mockRejectedValueOnce("the disk is full");
+            await open();
+
+            await press("Octo/One", "Use");
+
+            expect(text("[data-error]")).toBe("the disk is full");
+            expect(isOffered("Octo/One")).toBe(true);
+            expect(field("Octo/One")?.value).toBe("");
+            await press("Octo/One", "Use");
+            expect(isErrorShown()).toBe(false);
+            expect(isOffered("Octo/One")).toBe(false);
+        });
+
+        it("stays when the dismissal can't be saved", async () => {
+            api.dismissImageSuggestion.mockRejectedValueOnce("the disk is full");
+            await open();
+
+            await press("Octo/One", "Dismiss");
+
+            expect(text("[data-error]")).toBe("the disk is full");
+            expect(isOffered("Octo/One")).toBe(true);
+            await press("Octo/One", "Dismiss");
+            expect(isErrorShown()).toBe(false);
+            expect(isOffered("Octo/One")).toBe(false);
+        });
+
+        it("isn't there while the repository has an image of its own", async () => {
+            api.state.repositoryImages = { "octo/two": "node:22" };
+            await open();
+            expect(isOffered("octo/two")).toBe(false);
+
+            await saveInField("octo/two", "");
+            expect(isOffered("octo/two")).toBe(true);
+
+            await saveInField("octo/two", "node:24");
+            expect(isOffered("octo/two")).toBe(false);
+        });
+
+        it("isn't there if an image was saved while the check ran", async () => {
+            let finish = (_result: RepositoryCheck) => {};
+            api.checkWorkflows.mockReturnValueOnce(
+                new Promise((resolve) => {
+                    finish = resolve;
+                }),
+            );
+            await open();
+            await saveInField("Octo/One", "node:24");
+
+            finish(GO_PROJECT);
+            await flush();
+
+            expect(isOffered("Octo/One")).toBe(false);
+            expect(isOffered("octo/two")).toBe(true);
+        });
+
+        it("keeps the focus on its button while other checks finish", async () => {
+            await open();
+            const use = offerButton("Octo/One", "Use");
+            use?.focus();
+
+            await checkAgain("octo/two");
+
+            expect(document.activeElement).toBe(use);
+        });
+
+        it("goes away when a new check finds no image that fits, or fails", async () => {
+            await open();
+
+            api.checkWorkflows.mockResolvedValueOnce({ ...GO_PROJECT, image: null });
+            await checkAgain("Octo/One");
+            expect(isOffered("Octo/One")).toBe(false);
+
+            await checkAgain("Octo/One");
+            expect(isOffered("Octo/One")).toBe(true);
+            api.checkWorkflows.mockRejectedValueOnce("no connection");
+            await checkAgain("Octo/One");
+            expect(isOffered("Octo/One")).toBe(false);
+        });
+
+        it("is still there when the list is drawn again", async () => {
+            await open();
+
+            api.linksListener?.([{ installationId: 5, repositories: ["Octo/One"] }]);
+
+            expect(isOffered("Octo/One")).toBe(true);
+            await press("Octo/One", "Dismiss");
+            expect(isOffered("Octo/One")).toBe(false);
         });
     });
 });

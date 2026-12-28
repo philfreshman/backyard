@@ -3,6 +3,7 @@
 use super::check_workflow;
 use super::setup::{setup_options, SetupOptions};
 use super::starter::Starter;
+use super::suggested_image::SuggestedImage;
 use super::verdict::{SetupState, WorkflowCheck};
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +53,8 @@ pub struct RepositoryCheck {
     pub workflows: Vec<FileCheck>,
     /// A workflow to start with. Only for a repository that has none.
     pub starter: Option<Starter>,
+    /// The default image that fits the repository, unless a workflow names one.
+    pub image: Option<SuggestedImage>,
 }
 
 pub fn check_repository(files: Vec<WorkflowFile>) -> RepositoryCheck {
@@ -76,6 +79,7 @@ pub fn check_repository(files: Vec<WorkflowFile>) -> RepositoryCheck {
         state: overall_state(&workflows),
         workflows,
         starter: None,
+        image: None,
     }
 }
 

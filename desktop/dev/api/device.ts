@@ -8,6 +8,7 @@ const FULL_IMAGE = "ghcr.io/catthehacker/ubuntu:full-24.04";
 export function deviceApi(): DeviceApi {
     let links = LINKS;
     let repositoryImages: DashboardState["repositoryImages"] = { [READY]: "node:lts" };
+    let dismissedImages: string[] = [];
     return {
         dashboard: async () => ({
             status: "online",
@@ -16,6 +17,7 @@ export function deviceApi(): DeviceApi {
             repositoryImages,
             defaultImage: DEFAULT_IMAGE,
             suggestedImages: [DEFAULT_IMAGE, FULL_IMAGE],
+            dismissedImages,
         }),
         startLink: nothing,
         unlink: async (installationId) => {
@@ -27,6 +29,10 @@ export function deviceApi(): DeviceApi {
             const { [repository]: _before, ...others } = repositoryImages;
             repositoryImages = image === null ? others : { ...others, [repository]: image };
             return repositoryImages;
+        },
+        dismissImageSuggestion: async (repository) => {
+            dismissedImages = [...dismissedImages, repository.toLowerCase()];
+            return dismissedImages;
         },
         onStatus: nothing,
         onLinks: nothing,

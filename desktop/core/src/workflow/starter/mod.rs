@@ -9,12 +9,13 @@ use super::setup::propose_setup;
 pub use language::Language;
 use serde::{Deserialize, Serialize};
 
-/// What the worker says about the root folder of a repository without a workflow.
+/// What the worker says about the root folder of a repository.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectFiles {
     /// Only the names that say something about the language.
     pub files: Vec<String>,
+    /// Only for a repository without a workflow.
     pub package_json: Option<String>,
 }
 

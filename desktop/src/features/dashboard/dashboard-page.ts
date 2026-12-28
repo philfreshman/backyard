@@ -5,6 +5,7 @@ import type {
     GithubPagesApi,
     LinkedInstallation,
     PullRequestApi,
+    SuggestedImage,
     UpdateView,
     WorkflowApi,
 } from "../../api";
@@ -13,9 +14,13 @@ import { ErrorLine } from "../../shared/error-line";
 import type { Page } from "../../shared/page";
 import { UpdateBanner } from "../updates/updates";
 import { type CannotAsk, WorkflowChecks } from "../workflows/workflows";
+import { ImageOffers } from "./image-offer";
 import { type ImageControls, ImageSuggestions, linkList } from "./link-list";
 
-type DashboardApi = Pick<DeviceApi, "startLink" | "unlink" | "setRepositoryImage"> &
+type DashboardApi = Pick<
+    DeviceApi,
+    "startLink" | "unlink" | "setRepositoryImage" | "dismissImageSuggestion"
+> &
     WorkflowApi &
     GithubPagesApi &
     PullRequestApi &
@@ -41,8 +46,11 @@ export class DashboardPage implements Page {
     private readonly workflows: WorkflowChecks;
     private readonly images: ImageControls;
     private readonly suggestions: ImageSuggestions;
+    private readonly offers: ImageOffers;
     private links: LinkedInstallation[];
     private repositoryImages: Record<string, string>;
+    /** The repositories whose offer the user dismissed, in lower case. */
+    private dismissedImages: string[];
     /** Drawing the list checks its workflows, so it waits until someone wants to know. */
     private isListDrawn = false;
 
@@ -54,12 +62,21 @@ export class DashboardPage implements Page {
     ) {
         this.links = initial.links;
         this.repositoryImages = initial.repositoryImages;
+        this.dismissedImages = initial.dismissedImages;
         this.images = {
             current: (repository) => this.repositoryImages[repository] ?? "",
             placeholder: initial.defaultImage,
             save: (repository, image) => this.saveImage(repository, image),
         };
-        this.workflows = new WorkflowChecks(api, () => events.onChecks(this.workflows.cannotAsk()));
+        this.offers = new ImageOffers({
+            offered: (installationId, repository) => this.imageToOffer(installationId, repository),
+            save: (repository, image) => this.saveImage(repository, image),
+            dismiss: (repository) => this.dismissImage(repository),
+        });
+        this.workflows = new WorkflowChecks(api, () => {
+            events.onChecks(this.workflows.cannotAsk());
+            this.offers.refresh();
+        });
         this.updateBanner = new UpdateBanner(() => events.onShowUpdate());
         this.error.element.dataset.error = "";
 
@@ -128,7 +145,10 @@ export class DashboardPage implements Page {
     private drawLinks(): void {
         this.workflows.keepOnly(this.links);
         const unlink = (installationId: number) => void this.unlink(installationId);
-        this.list.replaceChildren(...linkList(this.links, unlink, this.images, this.workflows));
+        this.offers.clear();
+        this.list.replaceChildren(
+            ...linkList(this.links, unlink, this.images, this.workflows, this.offers),
+        );
     }
 
     private async unlink(installationId: number): Promise<void> {
@@ -143,10 +163,31 @@ export class DashboardPage implements Page {
         try {
             this.repositoryImages = await this.api.setRepositoryImage(repository, image);
             this.error.clear();
+            this.offers.refresh();
             return this.repositoryImages[repository] ?? "";
         } catch (failure) {
             this.showError(failure);
             return undefined;
+        }
+    }
+
+    /** Decided anew each time, as the user may have chosen an image while a check was running. */
+    private imageToOffer(installationId: number, repository: string): SuggestedImage | null {
+        const hasImage = Boolean(this.repositoryImages[repository]);
+        const isDismissed = this.dismissedImages.includes(repository.toLowerCase());
+        if (hasImage || isDismissed) return null;
+        return this.workflows.suggestedImage(installationId, repository);
+    }
+
+    private async dismissImage(repository: string): Promise<boolean> {
+        try {
+            this.dismissedImages = await this.api.dismissImageSuggestion(repository);
+            this.error.clear();
+            this.offers.refresh();
+            return true;
+        } catch (failure) {
+            this.showError(failure);
+            return false;
         }
     }
 }

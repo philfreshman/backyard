@@ -121,11 +121,14 @@ The dashboard shows whether a repository's workflows can use your machine
 ([workflow check](workflow-check.md)). For that the worker reads the files in
 `.github/workflows/` of the default branch.
 
-Only if there are none, it also looks at the main folder, to suggest a
-[first workflow](starter-workflow.md). It lists the names there, and tells the app only which files
-from [a fixed list](../worker/src/github/project-files.ts) it found, such as `Cargo.toml` or `yarn.lock`.
-The one file it reads there is `package.json`, for the test script and the package manager. It passes on
-its text unless it is larger than 256 KiB. It reads nothing else in the repository.
+It also lists the names in the main folder, so that the app knows which language the repository uses. It
+tells the app only which files from [a fixed list](../worker/src/github/project-files.ts) it found, such as
+`Cargo.toml` or `yarn.lock`, and nothing about any other file.
+
+If the repository has a workflow, the worker reads no file in the main folder. Only if there is none, it reads
+one, `package.json`, to suggest a [first workflow](starter-workflow.md) with the right test script and
+package manager. It passes on its text unless it is larger than 256 KiB. It reads nothing else in the
+repository.
 
 For all of this:
 
@@ -301,7 +304,8 @@ Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
   in the OS keychain too, until you sign out.
 - In the app's data folder: `links.json` (linked installations and their repositories),
   `settings.json` (engine, default image per repository, whether updates install by themselves,
-  which repositories send notifications, for how long logs stay, the names of the images that you added),
+  which repositories send notifications, for how long logs stay, the names of the images that you added,
+  the names of at most 500 repositories for which you dismissed the suggested image),
   `update.json` (the update that is being installed, or that failed), `images.json` (images the app downloaded, with their IDs,
   for you or for a job, and on which engine, so [it only ever removes those](desktop.md#which-images-backyard-may-remove),
   and when a job last started in each) and `guide.json` (the [setup guide](setup-guide.md)'s repository,

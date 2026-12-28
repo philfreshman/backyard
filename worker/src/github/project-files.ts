@@ -1,6 +1,9 @@
 import type { DirectoryEntry } from "./workflow-files";
 
-/** The only file of the root folder that is read: it alone says how a project's tests run. */
+/**
+ * The only file of the root folder that is read, and only in a repository without workflows: it
+ * alone says how a project's tests run.
+ */
 const PACKAGE_JSON = "package.json";
 const MAX_PACKAGE_JSON_BYTES = 256 * 1024;
 
@@ -30,11 +33,11 @@ const TELLING_NAMES = new Set([
     "Cargo.toml",
 ]);
 
-/** What the app gets to know about the root folder of a repository without workflows. */
+/** What the app gets to know about the root folder of a repository. */
 export interface ProjectFiles {
     /** Which of the telling names are there. */
     files: string[];
-    /** The text of package.json, unless there is none or it is too large. */
+    /** The text of package.json. Missing if there is none, it is too large or there are workflows. */
     packageJson?: string;
 }
 

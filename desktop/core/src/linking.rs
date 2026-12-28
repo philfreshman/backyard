@@ -10,7 +10,7 @@ use crate::worker_client::{
     JobLogAnswer, LinkState, RunJobsAnswer, WorkerClient, WorkerError, WorkflowFiles,
 };
 use crate::workflow::{
-    check_repository, suggest_starter, FileContent, RepositoryCheck, WorkflowFile,
+    check_repository, suggest_image, suggest_starter, FileContent, RepositoryCheck, WorkflowFile,
 };
 use crate::workflow_edit::{
     version_of, GithubPage, PreparedEdit, SetupAnswer, SetupOutcome, WorkflowChoice, WorkflowFolder,
@@ -131,7 +131,7 @@ impl Linker {
     }
 
     /// Whether the repository's workflows can use Backyard, or a workflow to start with if there is
-    /// none. The text of the files isn't kept.
+    /// none, and the image that fits. The text of the files isn't kept.
     pub async fn check_workflows(
         &self,
         installation_id: u64,
@@ -145,8 +145,10 @@ impl Linker {
             .files
             .is_empty()
             .then(|| suggest_starter(folder.project.as_ref(), folder.default_branch.as_deref()));
+        let image = suggest_image(folder.project.as_ref(), &folder.files, starter.as_ref());
         Ok(RepositoryCheck {
             starter,
+            image,
             ..check_repository(folder.files)
         })
     }
@@ -589,14 +591,17 @@ mod tests {
         assert_eq!(check.workflows[0].name, "ci.yml");
     }
 
+    /// What the app finds in a repository about which the worker gives this answer.
+    async fn check_of(answer: serde_json::Value) -> RepositoryCheck {
+        let f = fixture().await;
+        reply(&f.server, "/links/workflows", 555, workflow_files(answer)).await;
+        let check = f.linker.check_workflows(555, "octo/one", NOW).await;
+        check.unwrap()
+    }
+
     #[tokio::test]
     async fn suggests_a_workflow_only_where_there_is_none() {
-        let starter_for = async |answer| {
-            let f = fixture().await;
-            reply(&f.server, "/links/workflows", 555, workflow_files(answer)).await;
-            let check = f.linker.check_workflows(555, "octo/one", NOW).await;
-            check.unwrap().starter
-        };
+        let starter_for = async |answer| check_of(answer).await.starter;
 
         let of_rust = starter_for(json!({
             "state": "linked",
@@ -614,6 +619,32 @@ mod tests {
 
         let has_one = json!({ "state": "linked", "files": [{ "name": "ci.yml", "text": "" }] });
         assert_eq!(starter_for(has_one).await, None);
+    }
+
+    #[tokio::test]
+    async fn suggests_an_image_that_fits_the_files_on_github() {
+        let image_for = async |answer| check_of(answer).await.image.map(|it| it.reference);
+        let with_workflow = |text: &str, project: serde_json::Value| {
+            json!({
+                "state": "linked",
+                "files": [{ "name": "ci.yml", "text": text }],
+                "project": project,
+            })
+        };
+
+        let of_go = with_workflow(WORKFLOW, json!({ "files": ["go.mod"] }));
+        assert_eq!(image_for(of_go).await, Some("golang:1"));
+        // An older worker says nothing about the root folder next to a workflow.
+        assert_eq!(image_for(with_workflow(WORKFLOW, json!(null))).await, None);
+
+        let sets_up_python = WORKFLOW.replace("run: make", "uses: actions/setup-python@v7");
+        let of_python = with_workflow(&sets_up_python, json!({ "files": ["setup.py"] }));
+        assert_eq!(image_for(of_python).await, None);
+
+        // The workflow that the app suggests sets up Python as well.
+        let project = json!({ "files": ["setup.py"] });
+        let without_workflow = json!({ "state": "linked", "files": [], "project": project });
+        assert_eq!(image_for(without_workflow).await, None);
     }
 
     #[tokio::test]

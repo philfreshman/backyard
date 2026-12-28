@@ -3,10 +3,12 @@
 use super::expression::{expressions, only_reference, references, whole_expression};
 use super::yaml::Node;
 
-/// The published action. GitHub doesn't tell upper and lower case apart in it.
+/// The published action.
 const PICK_ACTION: &str = "philfreshman/backyard-ci";
 /// The action's output that names the runner.
 const RUNNER_OUTPUT: &str = "runner";
+/// The action's input that names the image for the run's jobs.
+const IMAGE_INPUT: &str = "image";
 
 /// Whether one of the job's steps runs Backyard's action, whatever the job is called.
 pub fn is_pick_job(job: &Node) -> bool {
@@ -15,12 +17,31 @@ pub fn is_pick_job(job: &Node) -> bool {
 
 /// The step that runs Backyard's action.
 pub fn pick_step(job: &Node) -> Option<&Node> {
-    job.get("steps")?.items().iter().find(|step| {
+    steps_that_use(job, PICK_ACTION).next()
+}
+
+/// The steps that run an action in any version. GitHub doesn't tell upper and lower case apart in
+/// its name.
+pub fn steps_that_use<'a>(job: &'a Node, action: &'a str) -> impl Iterator<Item = &'a Node> {
+    let steps = job.get("steps").map(Node::items).unwrap_or_default();
+    steps.iter().filter(move |step| {
         step.get("uses")
             .and_then(Node::text)
             .and_then(|uses| uses.split_once('@'))
-            .is_some_and(|(action, _version)| action.eq_ignore_ascii_case(PICK_ACTION))
+            .is_some_and(|(used, _version)| used.eq_ignore_ascii_case(action))
     })
+}
+
+/// Whether a step tells Backyard which image to use, also if only GitHub can tell which one that is.
+pub fn names_image(job: &Node) -> bool {
+    steps_that_use(job, PICK_ACTION)
+        .filter_map(|step| step.get("with"))
+        .flat_map(Node::entries)
+        .any(|(name, value)| {
+            // GitHub doesn't tell upper and lower case apart in the names of inputs either.
+            let is_image = |name: &str| name.eq_ignore_ascii_case(IMAGE_INPUT);
+            name.text().is_some_and(is_image) && !value.is_empty()
+        })
 }
 
 /// The names of the job's outputs that hand on the runner Backyard picked.
