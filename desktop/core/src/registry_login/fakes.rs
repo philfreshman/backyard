@@ -10,13 +10,21 @@ pub use machine::*;
 #[cfg(unix)]
 mod machine {
     use super::*;
+    use bollard::{Docker, API_DEFAULT_VERSION};
     use serde_json::json;
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
     use tempfile::TempDir;
+    use wiremock::MockServer;
 
     /// No helper that somebody has installed is called this.
     pub const HELPER: &str = "made-up-for-backyard";
+
+    /// Talks to a server that plays an engine.
+    pub fn connect(engine: &MockServer) -> Docker {
+        const SECONDS: u64 = 10;
+        Docker::connect_with_http(&engine.uri(), SECONDS, API_DEFAULT_VERSION).unwrap()
+    }
 
     /// Has a home folder of its own. The helper in it is a script.
     pub struct Machine {

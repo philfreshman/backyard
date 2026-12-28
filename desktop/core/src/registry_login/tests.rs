@@ -1,8 +1,9 @@
 //! Looks for logins on a [`Machine`] that is made for each test, never on the real one.
 
-use super::fakes::{Machine, HELPER};
+use super::fakes::{connect, Machine, HELPER};
 use super::*;
 use serde_json::{json, Value};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const USER: &str = "mira";
 // Whatever a test in this program remembers as a secret is hidden from all others, so nobody else
@@ -160,6 +161,28 @@ async fn the_logins_of_docker_count_for_podman_but_not_the_other_way_round() {
     let docker = has_both(LoginTool::Docker);
     assert_eq!(finds(&docker, IMAGE).await, login("ghcr.io", OTHER_WORDS));
     assert_eq!(finds(&docker, "quay.io/octo/ci").await, Ok(None));
+}
+
+#[tokio::test]
+async fn whose_logins_count_depends_on_the_engine() {
+    let machine = Machine::with(LoginTool::Docker)
+        .has(PODMAN_FILE, json!({ "auths": { "ghcr.io": entry(WORDS) } }));
+    for (component, tool, expected) in [
+        ("Podman Engine", LoginTool::Podman, login("ghcr.io", WORDS)),
+        ("Engine", LoginTool::Docker, Ok(None)),
+    ] {
+        let engine = MockServer::start().await;
+        let version = json!({ "Components": [{ "Name": component, "Version": "5" }] });
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(200).set_body_json(version))
+            .mount(&engine)
+            .await;
+
+        let logins = RegistryLogins::of_engine(&connect(&engine), &machine.places()).await;
+
+        assert_eq!(logins.tool(), tool);
+        assert_eq!(found(&logins, IMAGE).await, expected, "{component}");
+    }
 }
 
 #[tokio::test]

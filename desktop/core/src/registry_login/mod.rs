@@ -133,7 +133,7 @@ pub struct Places {
 }
 
 impl Places {
-    fn current() -> Self {
+    pub fn current() -> Self {
         let docker_config = std::env::var_os("DOCKER_CONFIG").filter(|folder| !folder.is_empty());
         Self {
             platform: Platform::current(),
@@ -199,12 +199,12 @@ impl RegistryLogins {
         }
     }
 
-    pub async fn of_engine(docker: &Docker) -> Self {
+    pub async fn of_engine(docker: &Docker, places: &Places) -> Self {
         let tool = match engine::is_podman(docker).await {
             true => LoginTool::Podman,
             false => LoginTool::Docker,
         };
-        Self::new(tool, &Places::current())
+        Self::new(tool, places)
     }
 
     pub fn tool(&self) -> LoginTool {
