@@ -1,89 +1,28 @@
-//! Looks for logins in a home folder that is made for each test. The helpers are scripts in it, so
-//! none of these tests reads a login of whoever runs them.
+//! Looks for logins on a [`Machine`] that is made for each test, never on the real one.
 
+use super::fakes::{Machine, HELPER};
 use super::*;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde_json::{json, Value};
-use std::os::unix::fs::PermissionsExt;
-use tempfile::TempDir;
 
 const USER: &str = "mira";
-const WORDS: &str = "correct-horse/batteries";
-const OTHER_WORDS: &str = "staple-lighthouse/pebble";
+// Whatever a test in this program remembers as a secret is hidden from all others, so nobody else
+// uses these words.
+const WORDS: &str = "lantern-orchard/biscuit";
+const OTHER_WORDS: &str = "velvet-harbor/thimble";
 const IMAGE: &str = "ghcr.io/octo/ci:1";
-/// No helper that somebody has installed is called this.
-const HELPER: &str = "made-up-for-backyard";
 
 /// What `docker login` writes for a user without a helper.
 fn entry(words: &str) -> Value {
     json!({ "auth": STANDARD.encode(format!("{USER}:{words}")) })
 }
 
-struct Machine {
-    home: TempDir,
-    os: Os,
-    tool: LoginTool,
-}
-
-impl Machine {
-    fn with(tool: LoginTool) -> Self {
-        let home = tempfile::tempdir().unwrap();
-        let os = Os::MacOs;
-        Self { home, os, tool }
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.home.path().join(name)
-    }
-
-    fn has(self, file: &str, contents: impl ToString) -> Self {
-        let path = self.path(file);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, contents.to_string()).unwrap();
-        self
-    }
-
-    fn has_docker_file(self, contents: impl ToString) -> Self {
-        self.has(".docker/config.json", contents)
-    }
-
-    /// In the script, `$folder` is one where it can leave files.
-    fn has_helper(self, script: &str) -> Self {
-        let file = format!(".docker/bin/docker-credential-{HELPER}");
-        let start = format!("#!/bin/sh\nfolder='{}'\n", self.home.path().display());
-        let machine = self.has(&file, start + script);
-        let runs = std::fs::Permissions::from_mode(0o755);
-        std::fs::set_permissions(machine.path(&file), runs).unwrap();
-        machine
-    }
-
-    /// The helper has all logins, and does this when it is asked.
-    fn with_helper(script: &str) -> Self {
-        Self::with(LoginTool::Docker)
-            .has_docker_file(json!({ "auths": { "ghcr.io": {} }, "credsStore": HELPER }))
-            .has_helper(script)
-    }
-
-    fn places(&self) -> Places {
-        Places {
-            platform: Platform {
-                os: self.os,
-                home: self.home.path().into(),
-                runtime_dir: Some(self.path("runtime")),
-            },
-            docker_config: None,
-            path: OsString::new(),
-        }
-    }
-
-    fn logins(&self) -> RegistryLogins {
-        RegistryLogins::new(self.tool, &self.places())
-    }
-
-    async fn finds(&self, reference: &str) -> Result<Option<DockerCredentials>, LoginProblem> {
-        found(&self.logins(), reference).await
-    }
+async fn finds(
+    machine: &Machine,
+    reference: &str,
+) -> Result<Option<DockerCredentials>, LoginProblem> {
+    found(&machine.logins(), reference).await
 }
 
 async fn found(
@@ -114,9 +53,9 @@ fn token_login(address: &str, words: &str) -> Result<Option<DockerCredentials>, 
 #[tokio::test]
 async fn finds_nothing_on_a_machine_without_logins() {
     for tool in [LoginTool::Docker, LoginTool::Podman] {
-        assert_eq!(Machine::with(tool).finds(IMAGE).await, Ok(None));
+        assert_eq!(finds(&Machine::with(tool), IMAGE).await, Ok(None));
         let logged_out = Machine::with(tool).has_docker_file("{}");
-        assert_eq!(logged_out.finds(IMAGE).await, Ok(None));
+        assert_eq!(finds(&logged_out, IMAGE).await, Ok(None));
     }
 }
 
@@ -151,7 +90,7 @@ async fn reads_a_login_from_the_file_of_docker() {
         ("Octo/ci", Ok(None)),
         ("ghcr.io.example.com/ci", Ok(None)),
     ] {
-        assert_eq!(machine.finds(reference).await, expected, "{reference}");
+        assert_eq!(finds(&machine, reference).await, expected, "{reference}");
     }
 }
 
@@ -197,7 +136,7 @@ async fn podman_takes_the_login_for_the_smallest_part_of_a_registry() {
         ("python:3", login(DOCKER_HUB_ADDRESS, WORDS)),
         ("ruby:4", login(DOCKER_HUB_ADDRESS, OTHER_WORDS)),
     ] {
-        assert_eq!(machine.finds(reference).await, expected, "{reference}");
+        assert_eq!(finds(&machine, reference).await, expected, "{reference}");
     }
 }
 
@@ -216,32 +155,32 @@ async fn the_logins_of_docker_count_for_podman_but_not_the_other_way_round() {
     };
 
     let podman = has_both(LoginTool::Podman);
-    assert_eq!(podman.finds(IMAGE).await, login("ghcr.io", WORDS));
+    assert_eq!(finds(&podman, IMAGE).await, login("ghcr.io", WORDS));
     let on_docker_hub = login(DOCKER_HUB_ADDRESS, OTHER_WORDS);
-    assert_eq!(podman.finds("octo/ci").await, on_docker_hub);
+    assert_eq!(finds(&podman, "octo/ci").await, on_docker_hub);
 
     let docker = has_both(LoginTool::Docker);
-    assert_eq!(docker.finds(IMAGE).await, login("ghcr.io", OTHER_WORDS));
-    assert_eq!(docker.finds("quay.io/octo/ci").await, Ok(None));
+    assert_eq!(finds(&docker, IMAGE).await, login("ghcr.io", OTHER_WORDS));
+    assert_eq!(finds(&docker, "quay.io/octo/ci").await, Ok(None));
 }
 
 #[tokio::test]
 async fn podman_on_linux_keeps_its_logins_for_the_session() {
     let auths = json!({ "auths": { "ghcr.io": entry(WORDS) } });
     let mut machine = Machine::with(LoginTool::Podman).has("runtime/containers/auth.json", auths);
-    assert_eq!(machine.finds(IMAGE).await, Ok(None));
+    assert_eq!(finds(&machine, IMAGE).await, Ok(None));
 
     machine.os = Os::Linux;
 
-    assert_eq!(machine.finds(IMAGE).await, login("ghcr.io", WORDS));
+    assert_eq!(finds(&machine, IMAGE).await, login("ghcr.io", WORDS));
 }
 
 /// Answers like a real one, with a login for `ghcr.io` and a token for Docker Hub.
 const ANSWERS: &str = r#"
 [ "$1" = get ] || exit 2
 case "$(cat)" in
-  ghcr.io) printf '{"ServerURL":"ghcr.io","Username":"mira","Secret":"correct-horse/batteries"}' ;;
-  https://index.docker.io/v1/) printf '{"Username":"<token>","Secret":"staple-lighthouse/pebble"}' ;;
+  ghcr.io) printf '{"ServerURL":"ghcr.io","Username":"mira","Secret":"lantern-orchard/biscuit"}' ;;
+  https://index.docker.io/v1/) printf '{"Username":"<token>","Secret":"velvet-harbor/thimble"}' ;;
   *) echo 'credentials not found in native keychain'; exit 1 ;;
 esac
 "#;
@@ -250,10 +189,10 @@ esac
 async fn asks_the_helper_for_all_registries() {
     let machine = Machine::with_helper(ANSWERS);
 
-    assert_eq!(machine.finds(IMAGE).await, login("ghcr.io", WORDS));
+    assert_eq!(finds(&machine, IMAGE).await, login("ghcr.io", WORDS));
     let token = token_login(DOCKER_HUB_ADDRESS, OTHER_WORDS);
-    assert_eq!(machine.finds("octo/ci").await, token);
-    assert_eq!(machine.finds("quay.io/octo/ci").await, Ok(None));
+    assert_eq!(finds(&machine, "octo/ci").await, token);
+    assert_eq!(finds(&machine, "quay.io/octo/ci").await, Ok(None));
 }
 
 #[tokio::test]
@@ -266,12 +205,12 @@ async fn asks_the_helper_of_one_registry_first() {
         }))
         .has_helper(ANSWERS);
 
-    assert_eq!(machine.finds(IMAGE).await, login("ghcr.io", WORDS));
+    assert_eq!(finds(&machine, IMAGE).await, login("ghcr.io", WORDS));
     // Without a name, the login is in the file.
     let in_file = login("quay.io", WORDS);
-    assert_eq!(machine.finds("quay.io/octo/ci").await, in_file);
+    assert_eq!(finds(&machine, "quay.io/octo/ci").await, in_file);
     let missing = LoginProblem::HelperMissing("docker-credential-not-installed".into());
-    assert_eq!(machine.finds("octo/ci").await, Err(missing));
+    assert_eq!(finds(&machine, "octo/ci").await, Err(missing));
 }
 
 fn helper_name() -> String {
@@ -289,7 +228,7 @@ async fn never_repeats_what_a_helper_or_a_file_says() {
             LoginProblem::HelperAnswer(helper_name()),
         ),
     ] {
-        let problem = Machine::with_helper(&says(script)).finds(IMAGE).await;
+        let problem = finds(&Machine::with_helper(&says(script)), IMAGE).await;
         assert_eq!(problem, Err(expected), "{script}");
     }
 
@@ -298,7 +237,7 @@ async fn never_repeats_what_a_helper_or_a_file_says() {
     for contents in [not_base64, no_text] {
         let machine = Machine::with(LoginTool::Docker).has_docker_file(contents);
         let file = machine.path(".docker/config.json");
-        assert_eq!(machine.finds(IMAGE).await, Err(LoginProblem::File(file)));
+        assert_eq!(finds(&machine, IMAGE).await, Err(LoginProblem::File(file)));
     }
 }
 
@@ -308,7 +247,7 @@ async fn starts_nothing_but_a_helper() {
         Machine::with(LoginTool::Docker).has_docker_file(json!({ "credsStore": "../../bin/sh" }));
     let file = machine.path(".docker/config.json");
 
-    let problem = machine.finds(IMAGE).await;
+    let problem = finds(&machine, IMAGE).await;
 
     assert_eq!(problem, Err(LoginProblem::HelperName(file)));
 }
@@ -317,11 +256,11 @@ async fn starts_nothing_but_a_helper() {
 async fn a_file_that_cannot_be_read_does_not_hide_the_next_one() {
     let machine = Machine::with(LoginTool::Podman).has(PODMAN_FILE, "{");
     let file = machine.path(PODMAN_FILE);
-    assert_eq!(machine.finds(IMAGE).await, Err(LoginProblem::File(file)));
+    assert_eq!(finds(&machine, IMAGE).await, Err(LoginProblem::File(file)));
 
     let machine = machine.has_docker_file(json!({ "auths": { "ghcr.io": entry(WORDS) } }));
 
-    assert_eq!(machine.finds(IMAGE).await, login("ghcr.io", WORDS));
+    assert_eq!(finds(&machine, IMAGE).await, login("ghcr.io", WORDS));
 }
 
 /// Would leave a file after a while, if nobody ended it.
@@ -359,7 +298,7 @@ async fn a_helper_ends_when_nobody_waits_for_it_any_more() {
     };
 
     tokio::select! {
-        _ = machine.finds(IMAGE) => panic!("answered"),
+        _ = finds(&machine, IMAGE) => panic!("answered"),
         () = started => {}
     }
 
@@ -380,9 +319,9 @@ async fn what_it_finds_is_never_logged() {
     );
 
     let machine = Machine::with(LoginTool::Docker).has_docker_file(auths);
-    machine.finds(IMAGE).await.unwrap().unwrap();
+    finds(&machine, IMAGE).await.unwrap().unwrap();
     let machine = Machine::with_helper(&helper);
-    machine.finds(IMAGE).await.unwrap().unwrap();
+    finds(&machine, IMAGE).await.unwrap().unwrap();
 
     assert_eq!(
         redact::without_secrets(&secrets),

@@ -2,6 +2,8 @@
 //! private image. The app has none of its own, asks for none, and never stores or logs one: it is
 //! read again for each download (docs/security.md).
 
+#[cfg(test)]
+mod fakes;
 mod files;
 mod helper;
 #[cfg(all(test, unix))]
