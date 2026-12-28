@@ -26,7 +26,7 @@ impl Refusal {
             "too many requests",
             "status code 429: error from registry",
         ];
-        const NO_ACCESS: [&str; 9] = [
+        const NO_ACCESS: [&str; 12] = [
             "denied",
             "unauthorized",
             "authentication required",
@@ -37,6 +37,10 @@ impl Refusal {
             // Docker's API passes on that a registry wants a login, whatever words the registry has for it.
             "status code 401: error from registry",
             "status code 403: error from registry",
+            // Podman, where it leaves out what the registry said.
+            "status code from registry 403",
+            "unexpected http status: 403",
+            "statuscode: 403",
         ];
         // The engine's own trouble with the disk or the socket.
         const NOT_ABOUT_THE_IMAGE: &str = "permission denied";
@@ -51,8 +55,15 @@ impl Refusal {
         if has(&RATE_LIMIT) {
             return Some(Self::RateLimit);
         }
-        has(&NO_ACCESS).then_some(Self::NoAccess)
+        (has(&NO_ACCESS) || is_forbidden_by_registry(&text)).then_some(Self::NoAccess)
     }
+}
+
+/// How containerd passes on a 403, with the address in the middle. The end alone could also come
+/// from a program between the app and the engine.
+fn is_forbidden_by_registry(text: &str) -> bool {
+    let answer = text.split_once("unexpected status from ");
+    answer.is_some_and(|(_, request)| request.contains(": 403 forbidden"))
 }
 
 /// An image that the registry didn't give out. The text has nothing that a registry or a helper
@@ -146,6 +157,16 @@ mod tests {
             let refusal = Refusal::of(&ImageError::new(text));
             assert_eq!(refusal, Some(Refusal::NoAccess), "{text}");
         }
+        // GitHub's registry answers with 403 already when it is asked for a token. Podman, and older
+        // versions of Docker with images in containerd, leave out what it said.
+        for text in [
+            "initializing source docker://ghcr.io/octo/ci:1: Requesting bearer token: invalid status code from registry 403 (Forbidden)",
+            "initializing source docker://ghcr.io/octo/ci:1: Requesting bearer token: received unexpected HTTP status: 403 Forbidden",
+            "reading manifest 1 in registry.example.com/ci: StatusCode: 403, \"<html>\"",
+            "failed to resolve reference \"ghcr.io/octo/ci:1\": failed to authorize: failed to fetch anonymous token: unexpected status from GET request to https://ghcr.io/token?scope=repository%3Aocto%2Fci%3Apull&service=ghcr.io: 403 Forbidden",
+        ] {
+            assert_eq!(Refusal::of(&answer(500, text)), Some(Refusal::NoAccess), "{text}");
+        }
         // The registries of GitLab, Google and Red Hat, each in its own words.
         for (status_code, message) in [
             (403, "error from registry: access forbidden"),
@@ -189,6 +210,9 @@ mod tests {
             (500, "error from registry: try again later"),
             // The engine itself, and not the registry.
             (403, "authorization by plugin failed"),
+            // A program between the app and the engine, which limits what the app may ask for.
+            (403, "403 Forbidden"),
+            (500, "failed to fetch anonymous token: unexpected status from GET request to https://ghcr.io/token: 503 Service Unavailable"),
         ] {
             assert_eq!(
                 Refusal::of(&answer(status_code, message)),
