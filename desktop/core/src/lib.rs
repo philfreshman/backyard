@@ -48,6 +48,7 @@ pub mod messages;
 pub mod notifications;
 pub mod private_file;
 pub mod problem_report;
+mod process;
 pub mod pull_request;
 pub mod redact;
 pub mod report_detail;

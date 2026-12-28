@@ -1,8 +1,8 @@
 //! Where Claude Code is installed, and how it is started: without tools, settings or memory.
 
-use super::process::{self, Ended, Limits, RunError, Stop};
 use crate::engine::{Os, Platform};
 use crate::engine_start::{search_path, TOOL_FOLDERS};
+use crate::process::{self, Ended, Limits, RunError, Stop};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use tokio::process::Command;
