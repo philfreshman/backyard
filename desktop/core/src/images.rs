@@ -9,6 +9,7 @@ use crate::engine::EngineId;
 use crate::executor::JOB_ID_LABEL;
 use crate::image_catalogue::{find, CATALOGUE};
 use crate::image_download::{Layers, OnProgress, PullProgress};
+use crate::image_refusal::RefusedImage;
 use crate::json_file::{self, JsonFileError};
 use bollard::models::{ContainerSummary, ContainerSummaryStateEnum};
 use bollard::query_parameters::{
@@ -143,6 +144,9 @@ pub enum ImageError {
     Cancelled,
     #[error("{0}")]
     Failed(String),
+    /// The registry didn't give it out.
+    #[error(transparent)]
+    Refused(#[from] RefusedImage),
     /// The app's own notes about its images, and not the engine.
     #[error(transparent)]
     Notes(#[from] JsonFileError),

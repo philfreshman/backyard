@@ -11,6 +11,7 @@ use crate::executor::{
 };
 use crate::image_catalogue::listed_name;
 use crate::image_pulls::AppImages;
+use crate::image_refusal::Refusal;
 use crate::images::{ensure, is_valid_reference, short_name, ImageError, ImageStore};
 use crate::runner_version::{RunnerVersionError, RunnerVersions};
 use crate::settings::{InvalidImage, SettingsError, SettingsFile};
@@ -206,30 +207,13 @@ impl ImageCheck<'_> {
     }
 }
 
-/// Why there is no such image for the user, if that is what the error says. Engines and registries
-/// have only texts for this, each its own.
+/// Why there is no such image for the user, if that is what the error says.
 fn refusal(error: &ImageError) -> Option<Addition> {
-    const WRONG_PROCESSOR: &str = "no matching manifest";
-    const NOT_FOUND: [&str; 6] = [
-        "denied",
-        "unauthorized",
-        "manifest unknown",
-        ": not found",
-        // Docker's API passes on that a registry wants a login, whatever words the registry has for it.
-        "status code 401: error from registry",
-        "status code 403: error from registry",
-    ];
-    // The engine's own trouble with the disk or the socket.
-    const NOT_ABOUT_THE_IMAGE: &str = "permission denied";
-
-    let text = error.to_string().to_lowercase();
-    // First, because Docker goes on with ": not found".
-    if text.contains(WRONG_PROCESSOR) {
-        return Some(Addition::WrongProcessor);
+    match Refusal::of(error)? {
+        Refusal::WrongProcessor => Some(Addition::WrongProcessor),
+        Refusal::NoAccess => Some(Addition::NotFound),
+        Refusal::RateLimit => None,
     }
-    let text = text.replace(NOT_ABOUT_THE_IMAGE, "");
-    let is_missing = NOT_FOUND.iter().any(|sign| text.contains(sign));
-    is_missing.then_some(Addition::NotFound)
 }
 
 fn check_spec(reference: &str, runner_version: &str) -> Result<ContainerSpec, RefusedJob> {
@@ -588,60 +572,6 @@ mod tests {
         assert!(spec.caches.is_empty());
         assert!(spec.env.is_empty());
         assert!(check_spec(IMAGE, "2.330.0; rm").is_err());
-    }
-
-    #[test]
-    fn knows_the_errors_of_images_that_nobody_can_get() {
-        let answer = |status_code, message: &str| {
-            let message = message.into();
-            let answer = bollard::errors::Error::DockerResponseServerError {
-                status_code,
-                message,
-            };
-            refusal(&answer.into())
-        };
-        let refusal = |text: &str| refusal(&ImageError::new(text));
-
-        for text in [
-            "pull access denied for octo/ci, repository does not exist or may require 'docker login'",
-            "error from registry: denied\ndenied",
-            "unexpected status from HEAD request to https://quay.io/v2/octo/ci/manifests/1: 401 Unauthorized",
-            "manifest unknown",
-            "failed to resolve reference \"docker.io/octo/ci:1\": docker.io/octo/ci:1: not found",
-        ] {
-            assert_eq!(refusal(text), Some(Addition::NotFound), "{text}");
-        }
-        // The registries of GitLab, Google and Red Hat, each in its own words.
-        for (status_code, message) in [
-            (403, "error from registry: access forbidden"),
-            (403, "error from registry: Unauthenticated request. Unauthenticated requests do not have permission"),
-            (401, "error from registry: Please login to the Red Hat Registry using your Customer Portal credentials."),
-        ] {
-            assert_eq!(answer(status_code, message), Some(Addition::NotFound), "{message}");
-        }
-        for (status_code, message) in [
-            (
-                429,
-                "error from registry: You have reached your unauthenticated pull rate limit",
-            ),
-            (500, "error from registry: try again later"),
-            // The engine itself, and not the registry.
-            (403, "authorization by plugin failed"),
-        ] {
-            assert_eq!(answer(status_code, message), None, "{message}");
-        }
-        assert_eq!(
-            refusal("no matching manifest for linux/arm64/v8 in the manifest list entries: no match for platform in manifest: not found"),
-            Some(Addition::WrongProcessor)
-        );
-        for text in [
-            "no space left on device",
-            "failed to do request: Head \"https://registry-1.docker.io/v2/\": Bad Gateway",
-            "mkdir /var/lib/docker/tmp: permission denied",
-            "toomanyrequests: You have reached your unauthenticated pull rate limit",
-        ] {
-            assert_eq!(refusal(text), None, "{text}");
-        }
     }
 
     #[test]
