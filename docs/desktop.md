@@ -204,7 +204,8 @@ a job didn't start:
 - **Backyard uses your login only for images that you chose:** add the image in Settings.
 
 An app that you start from the desktop doesn't see a `DOCKER_CONFIG` that is only set in your terminal. It then looks in
-`~/.docker`.
+`~/.docker`. Podman's file can also be moved, with `REGISTRY_AUTH_FILE` or `XDG_CONFIG_HOME`. Backyard doesn't look at these, so
+it finds a login only in the [usual places](security.md#logins-for-private-images).
 
 ### Which images Backyard may remove
 
