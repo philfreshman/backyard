@@ -16,8 +16,5 @@
             "Bash(git push *--tags*)",
             "Bash(git push *--follow-tags*)"
         ]
-    },
-    "env": {
-        "FACTORY_JEV": "log"
     }
 }
