@@ -100,9 +100,38 @@ on macOS and Windows run containers inside a Linux VM.
 **The check of [an image that you add](desktop.md#add-your-own-image)** runs a container too, but no job. Nobody knows yet
 what is in the image, so the container gets no volumes of Backyard, not even the one with the runner, no environment and no
 credentials. An image can ask for volumes itself: the engine then makes new ones, which are removed with the
-container. It has the engine's default isolation and network access, like a job. The image is downloaded without a login.
+container. It has the engine's default isolation and network access, like a job. The download of the image can use
+[your login to its registry](#logins-for-private-images), but the container doesn't get it.
 Its name goes to the registry that it names, and GitHub sees the download of the runner. Nothing about it goes to the
 Backyard server.
+
+## Logins for private images
+
+Some images can only be downloaded with a login to their registry. Backyard has none of its own and never asks for a
+password. It uses the login that `docker login` or `podman login` left on this machine ([private images](desktop.md#private-images)).
+
+- **When it reads a login:** only after the registry refused an image, or reported its limit for downloads without a login.
+  Every download is tried without one first, so for most public images none is read.
+- **What it reads:** Docker's `config.json`, in `~/.docker` or the folder that `DOCKER_CONFIG` names. If the engine is Podman, it
+  first reads Podman's `containers/auth.json`, in `~/.config` and on Linux also in the session's folder. If one of these files says
+  that a credential helper has the login, such as the one for the keychain, Backyard starts that helper and asks it for this one
+  registry. The system may then ask you to allow it.
+- **Where the login goes:** to your container engine, with the full name of the image, and the engine logs in to the registry
+  of the image with it. It doesn't go to the Backyard server or into a container.
+- **For which images:** only those that you chose in the app. A job can use it for the default image of its own repository
+  and for the images that you added in Settings. A download that you start yourself can use it for every image in one of these places.
+  Any other image that a workflow names is downloaded without a login, because its steps could read and upload what is in it.
+  That includes the default image of another repository, and another version of an image that you chose.
+- **What stays:** nothing on the disk. Backyard reads the login again for each download that needs it. It keeps the
+  password in memory, but only for [the filter](#the-apps-log-and-problem-reports), which hides it if the engine repeats it in an error.
+  [A test](../desktop/core/tests/jobs.rs) has an engine that does so, and checks the app's log, its files, the job history, the
+  message to the worker and a problem report. The filter doesn't hide your user name at the registry, or a password with
+  fewer than six characters.
+
+**These rules are about downloads, not about who can run a job in an image.** A workflow in any repository that you linked can
+name an image that is already on your engine, also a private one, and its steps can then read what is in it. An image that you added
+in Settings can also be downloaded with your login by all of these workflows. So while a private image is on the engine or in
+the list, each of them can get at it.
 
 ## Your device's identity
 
@@ -236,7 +265,8 @@ through it once more:
 
 - **What the app knows is secret** is remembered at the moment the app gets it, and replaced wherever it
   turns up: the device key in every usual spelling, the runner credential of each job, the tokens for
-  pull requests, the codes of a sign-in and of a link, and what gives access in the address of a log on GitHub. This also works if one is cut off, broken into
+  pull requests, the codes of a sign-in and of a link, the password or token of [a login to a
+  registry](#logins-for-private-images), and what gives access in the address of a log on GitHub. This also works if one is cut off, broken into
   lines or escaped, as long as fifteen of its letters and digits follow each other. Up to three characters
   can stay at each end of such a piece.
 - **What looks like a secret** is replaced too: tokens of GitHub, Docker and GitLab, long codes, private keys,
