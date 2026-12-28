@@ -18,6 +18,7 @@ use backyard_core::image_download::OnProgress;
 use backyard_core::images::{ImageContainer, ImageError, ImageStore, Removal};
 use backyard_core::log_events;
 use backyard_core::problem_report::{Facts, PartId, ProblemReports, ReportChoice};
+use backyard_core::registry_login::RegistryLogin;
 use backyard_core::settings::Settings;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
@@ -127,7 +128,12 @@ impl ImageStore for EveryImage {
     async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
         Ok(BTreeSet::from(["sha256:any".into()]))
     }
-    async fn pull(&self, _: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {
+    async fn pull(
+        &self,
+        _: &str,
+        _: Option<&RegistryLogin>,
+        _: &OnProgress<'_>,
+    ) -> Result<(), ImageError> {
         Ok(())
     }
     async fn remove(&self, _reference: &str) -> Result<Removal, ImageError> {

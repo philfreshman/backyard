@@ -328,6 +328,7 @@ mod tests {
     use crate::image_download::OnProgress;
     use crate::image_pulls::{ImagePulls, PulledFor};
     use crate::images::{ImageContainer, PulledImagesFile, Removal, DEFAULT_IMAGE};
+    use crate::registry_login::RegistryLogin;
     use std::collections::BTreeSet;
     use std::os::unix::fs::{symlink, PermissionsExt};
     use std::path::{Path, PathBuf};
@@ -651,13 +652,18 @@ mod tests {
             Ok(pulled.then(|| "sha256:a".into()))
         }
 
-        async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
-            Ok(BTreeSet::new())
-        }
-
-        async fn pull(&self, reference: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {
+        async fn pull(
+            &self,
+            reference: &str,
+            _: Option<&RegistryLogin>,
+            _: &OnProgress<'_>,
+        ) -> Result<(), ImageError> {
             self.record(format!("pull {reference}"));
             self.download.wait().await.map_err(ImageError::new)
+        }
+
+        async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
+            Ok(BTreeSet::new())
         }
 
         async fn remove(&self, _: &str) -> Result<Removal, ImageError> {

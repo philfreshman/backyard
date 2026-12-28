@@ -11,6 +11,7 @@ use crate::image_catalogue::{find, CATALOGUE};
 use crate::image_download::{Layers, OnProgress, PullProgress};
 use crate::image_refusal::RefusedImage;
 use crate::json_file::{self, JsonFileError};
+use crate::registry_login::RegistryLogin;
 use bollard::models::{ContainerSummary, ContainerSummaryStateEnum};
 use bollard::query_parameters::{
     CreateImageOptions, ListContainersOptions, ListImagesOptions, RemoveImageOptions,
@@ -176,9 +177,11 @@ pub trait ImageStore: Send + Sync {
     }
     /// The ID of every image, also of those without a name.
     fn ids(&self) -> impl Future<Output = Result<BTreeSet<String>, ImageError>> + Send;
+    /// Without a `login`, the image has to be one that everybody can get.
     fn pull(
         &self,
         reference: &str,
+        login: Option<&RegistryLogin>,
         on_progress: &OnProgress<'_>,
     ) -> impl Future<Output = Result<(), ImageError>> + Send;
     /// Removes the image unless a container (running or stopped) uses it.
@@ -269,7 +272,7 @@ pub async fn ensure(
         return Ok(Ensured::Cached);
     }
     on_progress(PullProgress::START);
-    store.pull(&reference, on_progress).await?;
+    store.pull(&reference, None, on_progress).await?;
     Ok(Ensured::Pulled)
 }
 
@@ -531,12 +534,18 @@ impl ImageStore for DockerImages {
         Ok(summaries.into_iter().map(|image| image.id).collect())
     }
 
-    async fn pull(&self, reference: &str, on_progress: &OnProgress<'_>) -> Result<(), ImageError> {
+    async fn pull(
+        &self,
+        reference: &str,
+        login: Option<&RegistryLogin>,
+        on_progress: &OnProgress<'_>,
+    ) -> Result<(), ImageError> {
         let options = CreateImageOptions {
             from_image: Some(reference.to_string()),
             ..Default::default()
         };
-        let mut lines = self.docker.create_image(Some(options), None, None);
+        let credentials = login.map(RegistryLogin::credentials);
+        let mut lines = self.docker.create_image(Some(options), None, credentials);
         let mut layers = Layers::default();
         while let Some(line) = lines.next().await {
             on_progress(layers.update(&line?));
@@ -788,7 +797,12 @@ mod tests {
             unreachable!("only a download that is noted asks for them")
         }
 
-        async fn pull(&self, reference: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {
+        async fn pull(
+            &self,
+            reference: &str,
+            _: Option<&RegistryLogin>,
+            _: &OnProgress<'_>,
+        ) -> Result<(), ImageError> {
             let earlier_pulls = self.pulls.fetch_add(1, Ordering::SeqCst);
             if reference.starts_with("missing") {
                 return Err(ImageError::new("manifest unknown"));
@@ -1051,7 +1065,9 @@ mod tests {
         let images = DockerImages::new(crate::engine::connect(socket.to_str().unwrap()).unwrap());
         let seen = Mutex::new(vec![]);
         let result = images
-            .pull("node:22", &|progress| seen.lock().unwrap().push(progress))
+            .pull("node:22", None, &|progress| {
+                seen.lock().unwrap().push(progress)
+            })
             .await;
         (result, seen.into_inner().unwrap())
     }

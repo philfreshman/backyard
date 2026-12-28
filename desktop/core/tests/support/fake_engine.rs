@@ -8,6 +8,7 @@ use backyard_core::image_download::OnProgress;
 use backyard_core::images::{ImageContainer, ImageError, ImageStore, Removal};
 use backyard_core::job_log::{LogOutputStream, LogSource, LogSourceError};
 use backyard_core::jobs::{EngineInUse, Engines};
+use backyard_core::registry_login::RegistryLogin;
 use futures_util::{stream, StreamExt};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -162,7 +163,12 @@ impl ImageStore for FakeEngine {
         Ok(self.0.images.lock().unwrap().clone())
     }
 
-    async fn pull(&self, reference: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {
+    async fn pull(
+        &self,
+        reference: &str,
+        _: Option<&RegistryLogin>,
+        _: &OnProgress<'_>,
+    ) -> Result<(), ImageError> {
         self.0.downloads.lock().unwrap().push(reference.into());
         if self.0.next_download_hangs.swap(false, Ordering::Relaxed) {
             std::future::pending::<()>().await;

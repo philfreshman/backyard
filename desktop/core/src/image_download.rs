@@ -223,6 +223,7 @@ mod tests {
     use crate::image_catalogue::Processor;
     use crate::image_pulls::{ImagePulls, PulledFor};
     use crate::images::{ImageContainer, ImageError, PulledImagesFile, Removal};
+    use crate::registry_login::RegistryLogin;
     use std::collections::BTreeSet;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
@@ -376,6 +377,7 @@ mod tests {
         async fn pull(
             &self,
             reference: &str,
+            _: Option<&RegistryLogin>,
             on_progress: &OnProgress<'_>,
         ) -> Result<(), ImageError> {
             assert_eq!(reference, DEFAULT_IMAGE);
@@ -538,7 +540,12 @@ mod tests {
             async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
                 Ok(BTreeSet::new())
             }
-            async fn pull(&self, _: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {
+            async fn pull(
+                &self,
+                _: &str,
+                _: Option<&RegistryLogin>,
+                _: &OnProgress<'_>,
+            ) -> Result<(), ImageError> {
                 self.0.notified().await;
                 Ok(())
             }

@@ -20,6 +20,7 @@ use crate::images::{
     ImageError, ImageStore, LastUses, Pruned, PulledIds, PulledImagesFile, Removal,
 };
 use crate::json_file::JsonFileError;
+use crate::registry_login::RegistryLogin;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -553,7 +554,12 @@ impl<S: ImageStore> ImageStore for AppImages<'_, S> {
         self.store.ids().await
     }
 
-    async fn pull(&self, reference: &str, on_progress: &OnProgress<'_>) -> Result<(), ImageError> {
+    async fn pull(
+        &self,
+        reference: &str,
+        login: Option<&RegistryLogin>,
+        on_progress: &OnProgress<'_>,
+    ) -> Result<(), ImageError> {
         // It is only pulled if it isn't there. An old note must not outlive a pull that fails, or it
         // would cover the image that the user gets instead.
         self.forget(&BTreeSet::from([with_default_tag(reference)]));
@@ -568,7 +574,7 @@ impl<S: ImageStore> ImageStore for AppImages<'_, S> {
         };
         let download = async {
             let ids_of_user = self.ids_of_user().await;
-            self.store.pull(reference, &show).await?;
+            self.store.pull(reference, login, &show).await?;
             Ok::<_, ImageError>(ids_of_user)
         };
         let ids_of_user = tokio::select! {
@@ -711,6 +717,7 @@ mod tests {
         async fn pull(
             &self,
             reference: &str,
+            _: Option<&RegistryLogin>,
             on_progress: &OnProgress<'_>,
         ) -> Result<(), ImageError> {
             let mut open = CountsIfDropped(&self.dropped, false);
@@ -1639,7 +1646,12 @@ mod tests {
             async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
                 unreachable!()
             }
-            async fn pull(&self, _: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {
+            async fn pull(
+                &self,
+                _: &str,
+                _: Option<&RegistryLogin>,
+                _: &OnProgress<'_>,
+            ) -> Result<(), ImageError> {
                 unreachable!()
             }
             async fn remove(&self, _: &str) -> Result<Removal, ImageError> {
@@ -1881,7 +1893,7 @@ mod tests {
 
         // The app has it by its digest, and the user downloads the tag later.
         crate::real_engine::image(&of_app, &digest).await;
-        of_user.pull(TAG, &|_| {}).await.unwrap();
+        of_user.pull(TAG, None, &|_| {}).await.unwrap();
         of_app.prune().await.unwrap();
         assert!(of_user.exists(TAG).await.unwrap());
         for name in [TAG, &digest] {
