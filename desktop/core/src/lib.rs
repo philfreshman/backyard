@@ -51,6 +51,7 @@ pub mod problem_report;
 mod process;
 pub mod pull_request;
 pub mod redact;
+pub mod registry_login;
 pub mod report_detail;
 pub mod runner;
 pub mod runner_version;
