@@ -67,6 +67,7 @@ class FakeApi
             "ghcr.io/catthehacker/ubuntu:act-24.04",
             "ghcr.io/catthehacker/ubuntu:full-24.04",
         ],
+        dismissedImages: [],
     };
     setRepositoryImage = vi.fn(async (repository: string, image: string | null) => {
         const images = { ...this.state.repositoryImages };
@@ -74,6 +75,11 @@ class FakeApi
         else delete images[repository];
         this.state.repositoryImages = images;
         return images;
+    });
+    dismissImageSuggestion = vi.fn(async (repository: string) => {
+        const dismissed = [...this.state.dismissedImages, repository.toLowerCase()];
+        this.state.dismissedImages = dismissed;
+        return dismissed;
     });
     checkWorkflows = vi.fn(async (): Promise<RepositoryCheck> => ({
         state: "not_set_up",

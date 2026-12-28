@@ -217,7 +217,9 @@ const GITHUB_PAGES: [&str; 5] = ["app", "apps", "login", "settings", "user"];
 fn all_repositories(facts: &Facts, texts: &[&str]) -> Vec<(String, String)> {
     let configured = facts.settings.iter().flat_map(|settings| {
         let with_image = settings.repository_images.keys();
-        with_image.chain(settings.notifications.keys())
+        with_image
+            .chain(settings.notifications.keys())
+            .chain(&settings.dismissed_images)
     });
     let known = facts.repositories.iter().chain(configured).cloned();
     let named = texts.iter().flat_map(|text| named_repositories(text));
@@ -569,12 +571,8 @@ mod tests {
         assert!(text(&report, PartId::Settings).contains("acme-labs/ledger"));
     }
 
-    #[test]
-    fn hides_a_repository_that_only_the_choice_of_notifications_names() {
-        // Unlinked long ago, and its jobs have left the history and the log.
-        let mut settings = Settings::default();
-        settings.set_notifications("octo/tidepool", NotifyWhen::Never);
-
+    /// `shown` is what stands in the hidden settings instead of the name.
+    fn hides_the_name_in(settings: Settings, shown: &str) {
         let report = ProblemReports::default().prepare(Facts {
             settings: Ok(settings),
             ..facts()
@@ -582,10 +580,27 @@ mod tests {
 
         assert!(text(&report, PartId::Settings).contains("octo/tidepool"));
         let hidden = all_without_names(&report);
-        assert!(hidden.contains(r#""repository-1": "never""#), "{hidden}");
+        assert!(hidden.contains(shown), "{hidden}");
         for name in ["octo", "tidepool"] {
             assert!(!hidden.contains(name), "{name} in\n{hidden}");
         }
+    }
+
+    #[test]
+    fn hides_a_repository_that_only_the_choice_of_notifications_names() {
+        // Unlinked long ago, and its jobs have left the history and the log.
+        let mut settings = Settings::default();
+        settings.set_notifications("octo/tidepool", NotifyWhen::Never);
+
+        hides_the_name_in(settings, r#""repository-1": "never""#);
+    }
+
+    #[test]
+    fn hides_a_repository_that_only_a_dismissed_image_names() {
+        let mut settings = Settings::default();
+        settings.dismiss_image("octo/tidepool");
+
+        hides_the_name_in(settings, r#""repository-1""#);
     }
 
     #[test]

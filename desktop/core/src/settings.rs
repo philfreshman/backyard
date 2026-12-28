@@ -24,10 +24,15 @@ pub struct Settings {
     pub keep_logs_days: u32,
     /// The images that the user added to the list, by their [`short_name`].
     pub added_images: Vec<String>,
+    /// The repositories (`owner/name`, lowercase like in `notifications`) for which the user
+    /// dismissed the suggested image, the latest last.
+    pub dismissed_images: Vec<String>,
 }
 
 /// Together with the longest name of an image, this limits the size of the file.
 const MAX_ADDED_IMAGES: usize = 50;
+/// Also limits the size of the file, as GitHub limits the length of a name.
+const MAX_DISMISSED_IMAGES: usize = 500;
 
 const DEFAULT_LOG_DAYS: u32 = 14;
 /// What the window offers. A log can't stay longer than its job stays in the history.
@@ -52,6 +57,7 @@ impl Default for Settings {
             notifications: BTreeMap::new(),
             keep_logs_days: DEFAULT_LOG_DAYS,
             added_images: Vec::new(),
+            dismissed_images: Vec::new(),
         }
     }
 }
@@ -100,6 +106,21 @@ impl Settings {
     pub fn remove_image(&mut self, reference: &str) {
         let name = short_name(reference);
         self.added_images.retain(|added| *added != name);
+    }
+
+    /// Remembers never to suggest an image for the repository again. If there are too many, the one
+    /// dismissed first is forgotten.
+    pub fn dismiss_image(&mut self, repository: &str) {
+        let name = repository.to_lowercase();
+        if self.dismissed_images.contains(&name) {
+            return;
+        }
+        self.dismissed_images.push(name);
+        let surplus = self
+            .dismissed_images
+            .len()
+            .saturating_sub(MAX_DISMISSED_IMAGES);
+        self.dismissed_images.drain(..surplus);
     }
 
     pub fn notify_when(&self, repository: &str) -> NotifyWhen {
@@ -213,6 +234,7 @@ mod tests {
             notifications: BTreeMap::from([("octo/repo".into(), NotifyWhen::Never)]),
             keep_logs_days: 30,
             added_images: vec!["fedora:latest".into()],
+            dismissed_images: vec!["octo/other".into()],
         };
 
         file.change(|saved| {
@@ -371,6 +393,40 @@ mod tests {
 
         assert_eq!(refused.to_string(), "\"node 22\" is not an image reference");
         assert_eq!(settings, Settings::default());
+    }
+
+    #[test]
+    fn remembers_a_dismissed_image_whatever_the_case_of_the_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = saved_by_an_older_version(&dir);
+        assert!(file.load().unwrap().dismissed_images.is_empty());
+
+        for spelling in ["Octo/Repo", "octo/repo", "octo/other"] {
+            file.change(|settings| {
+                settings.dismiss_image(spelling);
+                Ok(())
+            })
+            .unwrap();
+        }
+
+        assert_eq!(
+            file.load().unwrap().dismissed_images,
+            ["octo/repo", "octo/other"]
+        );
+    }
+
+    #[test]
+    fn forgets_the_oldest_dismissed_image_when_there_are_too_many() {
+        let mut settings = Settings::default();
+
+        for number in 0..=MAX_DISMISSED_IMAGES {
+            settings.dismiss_image(&format!("octo/{number}"));
+        }
+
+        assert_eq!(settings.dismissed_images.len(), MAX_DISMISSED_IMAGES);
+        assert_eq!(settings.dismissed_images[0], "octo/1");
+        let latest = format!("octo/{MAX_DISMISSED_IMAGES}");
+        assert_eq!(settings.dismissed_images.last(), Some(&latest));
     }
 
     #[test]

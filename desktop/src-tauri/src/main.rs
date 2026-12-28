@@ -110,6 +110,8 @@ struct Dashboard {
     repository_images: BTreeMap<String, String>,
     default_image: &'static str,
     suggested_images: Vec<String>,
+    /// The repositories that get no suggestion for their image any more, lowercase.
+    dismissed_images: Vec<String>,
 }
 
 #[tauri::command]
@@ -122,6 +124,7 @@ fn dashboard(state: State<'_, AppState>) -> Result<Dashboard, String> {
         repository_images: settings.repository_images,
         default_image: images::DEFAULT_IMAGE,
         suggested_images: images::suggested_images(&settings.added_images),
+        dismissed_images: settings.dismissed_images,
     })
 }
 
@@ -501,6 +504,23 @@ fn set_repository_image(
     Ok(settings.repository_images)
 }
 
+/// Remembers that the user doesn't want a suggestion for this repository's image, and returns all
+/// such repositories.
+#[tauri::command]
+fn dismiss_image_suggestion(
+    state: State<'_, AppState>,
+    repository: String,
+) -> Result<Vec<String>, String> {
+    let settings = state
+        .settings
+        .change(|settings| {
+            settings.dismiss_image(&repository);
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(settings.dismissed_images)
+}
+
 #[tauri::command]
 async fn image_cache(state: State<'_, AppState>) -> Result<UsedImages, String> {
     let engine = engine_in_use(&state).await?;
@@ -740,6 +760,7 @@ fn commands() -> impl Fn(Invoke) -> bool {
         engine_status,
         set_engine,
         set_repository_image,
+        dismiss_image_suggestion,
         image_cache,
         image_catalogue,
         image_pulls,
