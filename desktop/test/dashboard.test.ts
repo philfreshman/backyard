@@ -79,6 +79,7 @@ class FakeApi
         state: "not_set_up",
         workflows: [],
         starter: null,
+        image: null,
     }));
     proposeWorkflow = vi.fn(async () => Promise.reject("not expected"));
     editWorkflowOnGithub = vi.fn(async () => Promise.reject("not expected"));
@@ -220,6 +221,7 @@ describe("dashboard", () => {
                 },
             ],
             starter: null,
+            image: null,
         });
         await mountApp(root, api);
 
@@ -616,6 +618,7 @@ describe("dashboard", () => {
                 state: "ready",
                 workflows: [{ name: "ci.yml", outcome: { checked }, setup: null }],
                 starter: null,
+                image: null,
             });
             await mountApp(root, api);
             await flush();

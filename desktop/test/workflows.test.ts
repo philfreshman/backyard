@@ -38,6 +38,7 @@ const oneFile = (check: Partial<WorkflowCheck>, name = "ci.yml"): RepositoryChec
         state: checked.state,
         workflows: [{ name, outcome: { checked }, setup: null }],
         starter: null,
+        image: null,
     };
 };
 
@@ -67,6 +68,7 @@ const withStarter = (starter: Partial<Starter> = {}): RepositoryCheck => ({
     state: "not_set_up",
     workflows: [],
     starter: { ...RUST_STARTER, ...starter },
+    image: null,
 });
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -125,7 +127,12 @@ describe("workflow panel", () => {
             ...oneFile({ state: "ready" }, "ready.yml").workflows,
             ...oneFile({ state: "needs_fix", problems: [problem({})] }, "broken.yml").workflows,
         ];
-        const panel = await panelFor({ state: "needs_fix", workflows: files, starter: null });
+        const panel = await panelFor({
+            state: "needs_fix",
+            workflows: files,
+            starter: null,
+            image: null,
+        });
 
         const isOpen = [...panel.querySelectorAll("details")].map((details) => details.open);
         expect(isOpen).toEqual([false, true]);
@@ -192,6 +199,7 @@ describe("workflow panel", () => {
             state: null,
             workflows: [{ name: "huge.yml", outcome: { skipped: "too_large" }, setup: null }],
             starter: null,
+            image: null,
         });
 
         expect(text(panel, "[data-check-state]")).toBe("Not checked");

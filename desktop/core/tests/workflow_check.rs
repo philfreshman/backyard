@@ -846,6 +846,7 @@ fn the_app_gets_the_result_with_stable_names() {
         json,
         serde_json::json!({
             "starter": null,
+            "image": null,
             "state": "needs_fix",
             "workflows": [{
                 "name": "follows-pick-with-services.yml",

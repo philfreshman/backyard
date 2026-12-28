@@ -14,6 +14,7 @@ mod repository;
 mod runs_on;
 mod setup;
 mod starter;
+mod suggested_image;
 mod verdict;
 mod yaml;
 
@@ -30,6 +31,7 @@ pub use setup::{
     NoteCode, Proposal, Refusal, RefusalCode, Reviewed, Row, RuleCode, SetupOptions,
 };
 pub use starter::{suggest_starter, Language, ProjectFiles, Starter};
+pub use suggested_image::{suggest_image, SuggestedImage};
 pub use verdict::{JobCheck, Placement, Problem, ProblemCode, SetupState, WorkflowCheck};
 use yaml::Node;
 

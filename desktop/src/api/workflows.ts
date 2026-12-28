@@ -167,9 +167,17 @@ export interface RepositoryCheck {
     workflows: WorkflowFileCheck[];
     /** A workflow to start with; null if the repository has one. */
     starter: Starter | null;
+    /** The default image that fits; null if none does or if a workflow names one. */
+    image: SuggestedImage | null;
 }
 
 export type Language = "node" | "python" | "ruby" | "go" | "rust";
+
+/** An image of the list in the settings that fits the only language of a repository. */
+interface SuggestedImage {
+    language: Language;
+    reference: string;
+}
 
 /** A workflow for a repository that has none. */
 export interface Starter {

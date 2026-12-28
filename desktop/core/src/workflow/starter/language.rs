@@ -17,7 +17,7 @@ pub enum Language {
 impl Language {
     const ALL: [Self; 5] = [Self::Node, Self::Python, Self::Ruby, Self::Go, Self::Rust];
 
-    pub(super) fn all_in(project: &ProjectFiles) -> Vec<Self> {
+    pub(in crate::workflow) fn all_in(project: &ProjectFiles) -> Vec<Self> {
         let is_there = |language: &Self| language.is_in(project);
         Self::ALL.into_iter().filter(is_there).collect()
     }

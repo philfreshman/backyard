@@ -30,6 +30,7 @@ const check = (...states: ("ready" | "not_set_up" | "needs_fix")[]): RepositoryC
         setup: null,
     })),
     starter: null,
+    image: null,
 });
 const run = (name: "approved" | "running"): RunView => ({
     runId: 1,

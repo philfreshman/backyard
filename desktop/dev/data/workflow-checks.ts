@@ -62,6 +62,7 @@ const ready: RepositoryCheck = {
         ),
     ],
     starter: null,
+    image: null,
 };
 
 const needsFix: RepositoryCheck = {
@@ -78,6 +79,7 @@ const needsFix: RepositoryCheck = {
         { name: "generated.yml", outcome: { skipped: "too_large" }, setup: null },
     ],
     starter: null,
+    image: null,
 };
 
 /** The file of workflow-change.diff, as it is before the change. */
@@ -108,9 +110,15 @@ const notSetUp: RepositoryCheck = {
         ),
     ],
     starter: null,
+    image: null,
 };
 
-const withoutWorkflow: RepositoryCheck = { state: "not_set_up", workflows: [], starter: STARTER };
+const withoutWorkflow: RepositoryCheck = {
+    state: "not_set_up",
+    workflows: [],
+    starter: STARTER,
+    image: { language: "node", reference: "node:lts" },
+};
 
 /** What the app finds in each repository. */
 export const CHECKS: ReadonlyMap<string, RepositoryCheck> = new Map([
@@ -118,5 +126,5 @@ export const CHECKS: ReadonlyMap<string, RepositoryCheck> = new Map([
     [NEEDS_FIX, needsFix],
     [NOT_SET_UP, notSetUp],
     [WITHOUT_WORKFLOW, withoutWorkflow],
-    [ALSO_READY, ready],
+    [ALSO_READY, { ...ready, image: { language: "rust", reference: "rust:1" } }],
 ]);

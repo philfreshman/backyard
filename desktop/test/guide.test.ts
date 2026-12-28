@@ -45,6 +45,7 @@ const workflows = (state: "ready" | "not_set_up"): RepositoryCheck => ({
         },
     ],
     starter: null,
+    image: null,
 });
 const STARTER: Starter = {
     file: "ci.yml",
@@ -53,7 +54,12 @@ const STARTER: Starter = {
     languages: ["go"],
     withoutTests: [],
 };
-const NO_WORKFLOW: RepositoryCheck = { state: "not_set_up", workflows: [], starter: STARTER };
+const NO_WORKFLOW: RepositoryCheck = {
+    state: "not_set_up",
+    workflows: [],
+    starter: STARTER,
+    image: null,
+};
 const PROPOSAL: SetupAnswer = {
     version: "v1",
     claudeCanTry: false,
