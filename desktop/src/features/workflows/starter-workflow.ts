@@ -5,7 +5,7 @@ import { type AfterHandover, CHECK_AGAIN } from "./workflow-setup";
 
 export type StarterApi = Pick<WorkflowApi, "createWorkflowOnGithub">;
 
-const LANGUAGE_NAMES: Record<Language, string> = {
+export const LANGUAGE_NAMES: Record<Language, string> = {
     node: "JavaScript or TypeScript",
     python: "Python",
     ruby: "Ruby",

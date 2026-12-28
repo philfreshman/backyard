@@ -174,7 +174,7 @@ export interface RepositoryCheck {
 export type Language = "node" | "python" | "ruby" | "go" | "rust";
 
 /** An image of the list in the settings that fits the only language of a repository. */
-interface SuggestedImage {
+export interface SuggestedImage {
     language: Language;
     reference: string;
 }

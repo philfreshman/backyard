@@ -417,6 +417,36 @@ describe("suggested workflow", () => {
     });
 });
 
+describe("the image that fits a repository", () => {
+    const GO_IMAGE = { language: "go", reference: "golang:1" } as const;
+
+    it("is known from the last check, until that fails or the repository is unlinked", async () => {
+        const onChange = vi.fn();
+        const answer = vi.fn<Check>(async () => ({ ...oneFile({}), image: GO_IMAGE }));
+        const checks = checksWith(answer, undefined, onChange);
+        const panel = checks.panel(5, "octo/one");
+        expect(checks.suggestedImage(5, "octo/one")).toBeNull();
+        const checkAgain = async () => {
+            againButton(panel)?.click();
+            await flush();
+        };
+
+        await flush();
+        expect(onChange).toHaveBeenCalled();
+        expect(checks.suggestedImage(5, "octo/one")).toEqual(GO_IMAGE);
+        expect(checks.suggestedImage(5, "octo/two")).toBeNull();
+
+        answer.mockRejectedValueOnce("no connection");
+        await checkAgain();
+        expect(checks.suggestedImage(5, "octo/one")).toBeNull();
+
+        await checkAgain();
+        expect(checks.suggestedImage(5, "octo/one")).toEqual(GO_IMAGE);
+        checks.keepOnly([]);
+        expect(checks.suggestedImage(5, "octo/one")).toBeNull();
+    });
+});
+
 describe("workflows that can't ask Backyard", () => {
     const lacksPermission = oneFile(
         {

@@ -1,6 +1,7 @@
 import type { LinkedInstallation } from "../../api";
 import { element } from "../../shared/dom";
 import type { WorkflowChecks } from "../workflows/workflows";
+import type { ImageOffers } from "./image-offer";
 
 const SUGGESTIONS_ID = "image-suggestions";
 
@@ -37,6 +38,7 @@ export function linkList(
     unlink: (installationId: number) => void,
     images: ImageControls,
     workflows: WorkflowChecks,
+    offers: ImageOffers,
 ): HTMLElement[] {
     if (installations.length === 0) {
         const empty = element(
@@ -54,7 +56,9 @@ export function linkList(
         const repositories = element("ul", "repositories");
         for (const name of installation.repositories) {
             const panel = workflows.panel(installation.installationId, name);
-            repositories.append(repositoryRow(name, images, panel));
+            const offerFor = (field: HTMLInputElement) =>
+                offers.add(installation.installationId, name, field);
+            repositories.append(repositoryRow(name, images, offerFor, panel));
         }
         if (installation.repositories.length === 0) {
             repositories.append(element("li", "hint", "Repositories not loaded yet"));
@@ -73,6 +77,7 @@ export function linkList(
 function repositoryRow(
     repository: string,
     images: ImageControls,
+    offerFor: (field: HTMLInputElement) => HTMLElement,
     workflowPanel: HTMLElement,
 ): HTMLElement {
     const name = element("span", "repository-name", repository);
@@ -98,6 +103,6 @@ function repositoryRow(
     });
 
     const row = element("li", "repository");
-    row.append(name, form, workflowPanel);
+    row.append(name, form, offerFor(input), workflowPanel);
     return row;
 }

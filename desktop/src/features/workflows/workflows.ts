@@ -1,4 +1,10 @@
-import type { LinkedInstallation, RepositoryCheck, SetupState, WorkflowApi } from "../../api";
+import type {
+    LinkedInstallation,
+    RepositoryCheck,
+    SetupState,
+    SuggestedImage,
+    WorkflowApi,
+} from "../../api";
 import { element } from "../../shared/dom";
 import { fileDetails } from "./file-details";
 import { type StarterApi, starterView } from "./starter-workflow";
@@ -18,24 +24,37 @@ export interface CannotAsk {
     job: string;
 }
 
+/** What other parts of the window want to know from a check. */
+interface CheckResult {
+    cannotAsk: CannotAsk[];
+    image: SuggestedImage | null;
+}
+
+const NOTHING_FOUND: CheckResult = { cannotAsk: [], image: null };
+
 /** Checks the workflows of linked repositories and keeps one panel with the result for each. */
 export class WorkflowChecks {
     private readonly panels = new Map<string, HTMLElement>();
     /** By panel, what the last check of its repository found. */
-    private readonly results = new Map<string, CannotAsk[]>();
+    private readonly results = new Map<string, CheckResult>();
     private readonly waiting: (() => Promise<void>)[] = [];
     private running = 0;
     private automaticChecks = 0;
 
     constructor(
         private readonly api: ChecksApi,
-        /** What `cannotAsk` returns may have changed. */
+        /** What `cannotAsk` and `suggestedImage` return may have changed. */
         private readonly onChange: () => void = () => {},
     ) {}
 
     /** The workflows whose pick job lacks the permission to ask, as of their last check. */
     cannotAsk(): CannotAsk[] {
-        return [...this.results.values()].flat();
+        return [...this.results.values()].flatMap(({ cannotAsk }) => cannotAsk);
+    }
+
+    /** The image that fits a repository, as of its last check. The user may not want it. */
+    suggestedImage(installationId: number, repository: string): SuggestedImage | null {
+        return this.results.get(panelKey(installationId, repository))?.image ?? null;
     }
 
     /** The panel of a repository. The same one each time, so drawing the list again checks nothing. */
@@ -85,11 +104,14 @@ export class WorkflowChecks {
                     (result) => {
                         view.showResult(result);
                         if (isLinked())
-                            this.remember(owner, workflowsWithoutPermission(repository, result));
+                            this.remember(owner, {
+                                cannotAsk: workflowsWithoutPermission(repository, result),
+                                image: result.image,
+                            });
                     },
                     (error: unknown) => {
                         view.showFailure(error);
-                        this.remember(owner, []);
+                        this.remember(owner, NOTHING_FOUND);
                     },
                 );
             });
@@ -102,9 +124,9 @@ export class WorkflowChecks {
 
     private remember(
         { installationId, repository }: { installationId: number; repository: string },
-        workflows: CannotAsk[],
+        result: CheckResult,
     ): void {
-        this.results.set(panelKey(installationId, repository), workflows);
+        this.results.set(panelKey(installationId, repository), result);
         this.onChange();
     }
 
