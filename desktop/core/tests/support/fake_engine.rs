@@ -9,6 +9,8 @@ use backyard_core::images::{ImageContainer, ImageError, ImageStore, Removal};
 use backyard_core::job_log::{LogOutputStream, LogSource, LogSourceError};
 use backyard_core::jobs::{EngineInUse, Engines};
 use backyard_core::registry_login::{LoginTool, Places, RegistryLogin, RegistryLogins};
+use base64::engine::general_purpose::{STANDARD, URL_SAFE};
+use base64::Engine as _;
 use futures_util::{stream, StreamExt};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -34,6 +36,7 @@ struct State {
     logins_sent_for: Mutex<Vec<String>>,
     /// Where the user keeps their logins.
     home: Mutex<PathBuf>,
+    repeats_logins: AtomicBool,
     next_download_hangs: AtomicBool,
     next_runner_download_hangs: AtomicBool,
     runner_download_ends: Notify,
@@ -55,6 +58,7 @@ impl FakeEngine {
             private_images: Mutex::default(),
             logins_sent_for: Mutex::default(),
             home: Mutex::new("/nowhere".into()),
+            repeats_logins: AtomicBool::default(),
             next_download_hangs: AtomicBool::default(),
             next_runner_download_hangs: AtomicBool::default(),
             runner_download_ends: Notify::new(),
@@ -86,6 +90,11 @@ impl FakeEngine {
 
     pub fn finds_logins_in(&self, home: PathBuf) {
         *self.0.home.lock().unwrap() = home;
+    }
+
+    /// From now on, a download with a login fails with [`login_in_all_forms`] in its error.
+    pub fn repeats_logins(&self) {
+        self.0.repeats_logins.store(true, Ordering::Relaxed);
     }
 
     fn logins(&self) -> RegistryLogins {
@@ -171,6 +180,25 @@ impl FakeEngine {
     }
 }
 
+/// The password as it is, as the engine gets it, and as a registry does.
+pub fn login_in_all_forms(user: &str, password: &str, registry: &str) -> [String; 3] {
+    let for_engine = serde_json::json!({
+        "username": user, "password": password, "serveraddress": registry,
+    });
+    [
+        password.into(),
+        URL_SAFE.encode(for_engine.to_string()),
+        STANDARD.encode(format!("{user}:{password}")),
+    ]
+}
+
+fn error_with(login: &RegistryLogin) -> ImageError {
+    let login = login.credentials();
+    let [user, password, registry] = [login.username, login.password, login.serveraddress];
+    let forms = login_in_all_forms(&user.unwrap(), &password.unwrap(), &registry.unwrap());
+    ImageError::new(format!("bad header: {}", forms.join(" ")))
+}
+
 impl Engines for FakeEngine {
     type Images = Self;
     type Containers = Self;
@@ -211,9 +239,12 @@ impl ImageStore for FakeEngine {
     ) -> Result<(), ImageError> {
         self.0.downloads.lock().unwrap().push(reference.into());
         let is_private = self.0.private_images.lock().unwrap().contains(reference);
-        if login.is_some() {
+        if let Some(login) = login {
             let mut sent_for = self.0.logins_sent_for.lock().unwrap();
             sent_for.push(reference.into());
+            if self.0.repeats_logins.load(Ordering::Relaxed) {
+                return Err(error_with(login));
+            }
         } else if is_private {
             return Err(ImageError::new("error from registry: denied"));
         }

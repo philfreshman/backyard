@@ -11,7 +11,7 @@ use backyard_core::app_log;
 use backyard_core::connection::{
     ConnectionStatus, DeviceMessage, JobOutcome, Outgoing, WorkerEvent,
 };
-use backyard_core::engine::EngineChoice;
+use backyard_core::engine::{EngineChoice, EngineHealth, EngineStatus};
 use backyard_core::guide::Guide;
 use backyard_core::history::{JobHistory, JobState};
 use backyard_core::image_catalogue;
@@ -22,15 +22,17 @@ use backyard_core::job_log::{Frame, WantedLines};
 use backyard_core::jobs::{Change, Engines, Jobs, Setup};
 use backyard_core::links::LinkedInstallation;
 use backyard_core::log_archive::LogArchive;
+use backyard_core::problem_report::{Facts, PartId, ProblemReports, ReportChoice};
 use backyard_core::runner_version::RunnerVersions;
 use backyard_core::runs::RunState;
 use backyard_core::settings::Settings;
 use backyard_core::updates::{
     self, DownloadError, LastUpdate, Offer, Place, RecordFile, Updater, Updates, WindowUse,
 };
-use fake_engine::{FakeEngine, PROCESSOR};
+use fake_engine::{login_in_all_forms, FakeEngine, PROCESSOR};
 use serde_json::json;
 use std::future::Future;
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -315,6 +317,48 @@ impl App {
         let logins = json!({ "auths": { PRIVATE_REGISTRY: login } }).to_string();
         std::fs::write(folder.join("config.json"), logins).unwrap();
         self.engine.finds_logins_in(self.home.path().into());
+    }
+
+    /// What "Download" does in Settings.
+    async fn download(&self, image: &str) {
+        let engine = self.engine.in_use(&FakeEngine::choice()).await.unwrap();
+        let images = engine.images(&self.image_pulls, PulledFor::User);
+        let chosen = self
+            .settings
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap()
+            .chosen_images();
+        images.with_login_for(&chosen).download(image).await;
+    }
+
+    /// The problem report that the user can save, with everything that may be in one.
+    fn problem_report(&self) -> String {
+        let reports = ProblemReports::default();
+        let report = reports.prepare(Facts {
+            app_version: "0.1.0".into(),
+            system: "macOS".into(),
+            status: ConnectionStatus::Online,
+            engine: EngineStatus {
+                choice: FakeEngine::choice(),
+                engines: vec![],
+                socket: None,
+                health: EngineHealth::Unreachable {
+                    error: "stopped".into(),
+                },
+            },
+            settings: self.settings.lock().unwrap().clone(),
+            log: app_log::read(),
+            repositories: vec![REPOSITORY.into()],
+            home: HOME.into(),
+        });
+        let choice = ReportChoice {
+            id: report.id,
+            parts: vec![PartId::Settings, PartId::Log],
+            hide_repositories: false,
+        };
+        reports.file(&choice).unwrap()
     }
 
     fn settings_are_unreadable(&self, problem: &str) {
@@ -843,6 +887,70 @@ async fn a_workflow_cannot_use_the_login_for_an_image_of_its_choice() {
     assert_eq!(outcome, JobOutcome::NotStarted);
     assert!(reason.contains("add it in Settings"), "{reason}");
     assert!(app.engine.logins_sent_for().is_empty());
+}
+
+/// The path and the contents of each file in `folder`, also in the folders in it.
+fn files_in(folder: &Path) -> Vec<(String, String)> {
+    let entries = std::fs::read_dir(folder).unwrap();
+    let paths = entries.map(|entry| entry.unwrap().path());
+    let files = paths.flat_map(|path| match path.is_dir() {
+        true => files_in(&path),
+        false => {
+            let contents = std::fs::read(&path).unwrap();
+            let contents = String::from_utf8_lossy(&contents).into_owned();
+            vec![(path.display().to_string(), contents)]
+        }
+    });
+    files.collect()
+}
+
+/// The promise of docs/security.md, with an engine that repeats the login in its errors.
+#[tokio::test]
+async fn a_login_is_in_no_file_log_message_or_report() {
+    let mut app = start_with_private_image(524).await;
+    app.logs_in();
+    app.engine.repeats_logins();
+    app.change_settings(|settings| settings.add_image(PRIVATE_IMAGE).unwrap());
+
+    app.run_is_approved(Some(PRIVATE_IMAGE));
+    logged("could not pull the image for run 10524: bad header").await;
+    app.is_idle().await;
+    app.download(PRIVATE_IMAGE).await;
+    app.job_arrives(Some(PRIVATE_IMAGE));
+    let (_, to_worker) = app.next_report().await;
+    app.is_idle().await;
+
+    assert_eq!(app.engine.logins_sent_for(), [PRIVATE_IMAGE; 3]);
+    let texts = |texts: [(&str, String); 5]| texts.map(|(name, text)| (name.to_string(), text));
+    let have_the_error = texts([
+        ("the message to the worker", to_worker),
+        ("the app's log", app_log::read()),
+        ("a problem report", app.problem_report()),
+        (
+            "the downloads in the window",
+            serde_json::to_string(&app.image_pulls.view()).unwrap(),
+        ),
+        (
+            "the job history",
+            serde_json::to_string(&app.history.view(NOW)).unwrap(),
+        ),
+    ]);
+    for (name, text) in &have_the_error {
+        assert!(
+            text.contains("bad header"),
+            "{name} lacks the error: {text}"
+        );
+    }
+    let files = files_in(app.dir.path());
+    let has_error = |(name, text): &(String, String)| {
+        name.ends_with("jobs.json") && text.contains("bad header")
+    };
+    assert!(files.iter().any(has_error), "{files:?}");
+    for (name, text) in have_the_error.iter().chain(&files) {
+        for form in login_in_all_forms(REGISTRY_USER, REGISTRY_WORDS, PRIVATE_REGISTRY) {
+            assert!(!text.contains(&form), "{form} is in {name}: {text}");
+        }
+    }
 }
 
 #[tokio::test]
