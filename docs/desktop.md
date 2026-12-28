@@ -92,6 +92,38 @@ no second download of an image that is already on its way. A reference without t
 
 The [setup guide](setup-guide.md#the-default-image) downloads the third one before the first run.
 
+### The image that fits a repository
+
+The dashboard can offer one of [the ten images](#images-to-choose-from) for a repository, such as `golang:1` for a
+project with a `go.mod`. **Use** saves it as the default image. **Dismiss** hides the offer for this repository for good,
+also if its language changes. Nothing changes without one of these clicks. To go back after **Use**, clear the field and
+save.
+
+| Language                 | Found by                                         | Image      |
+| ------------------------ | ------------------------------------------------ | ---------- |
+| JavaScript or TypeScript | `package.json`                                   | `node:lts` |
+| Python                   | `pyproject.toml`, `setup.py`, `requirements.txt` | `python:3` |
+| Ruby                     | `Gemfile`                                        | `ruby:4`   |
+| Go                       | `go.mod`                                         | `golang:1` |
+| Rust                     | `Cargo.toml`                                     | `rust:1`   |
+
+There is no offer if:
+
+- the repository has a default image, or a `pick` step in one of its workflows names an `image`, also with an expression;
+- the main folder has files of several of these languages, because the default image applies to all jobs, or of none;
+- a workflow file was too large to read or isn't YAML that GitHub accepts, as it may be the one that names an image;
+- a job uses `actions/setup-python` (for `python:3`) or `ruby/setup-ruby` (for `ruby:4`), because these actions
+  probably don't work in those images. For a repository without a workflow, this holds for the
+  [suggested one](starter-workflow.md), so Python and Ruby get no offer there. An action that is only used inside a reusable
+  workflow or a composite action isn't noticed;
+- the last [workflow check](workflow-check.md) failed, or the worker didn't say which files are in the main folder. An
+  older worker never says it for a repository with a workflow.
+
+Jobs that need a tool that the image lacks fail after **Use**. Backyard doesn't look at what the steps need.
+
+`settings.json` keeps for which repositories you dismissed an offer, for the last 500. The offer can come back if the
+repository is renamed, or if a version of the app that doesn't know this list yet saves a setting.
+
 ### Images to choose from
 
 **Settings → Images** lists ten images from the start: the default one, and one each for Python, Node.js, Go,

@@ -97,7 +97,8 @@ their reason.
 The app asks the worker ([route](linking.md#reading-a-repositorys-workflows)), which reads
 `.github/workflows/` with a token that can only read that repository's contents, and passes the
 files on without storing them. It also says which files of a fixed list are in the main folder. From these
-the app knows the language, for example for a [starter workflow](starter-workflow.md). The app checks the files in memory and keeps only the result, until it
+the app knows the language, for [an image that fits](desktop.md#the-image-that-fits-a-repository) and, if there is no
+workflow, for a [starter workflow](starter-workflow.md). The app checks the files in memory and keeps only the result, until it
 is closed. A change that you asked for stays in the window while it is shown.
 
 The app checks the first 25 repositories when the dashboard is first shown. **Check again** repeats the check, for

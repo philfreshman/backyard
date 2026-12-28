@@ -398,6 +398,29 @@ the window to a real engine.
    - [ ] `hello-world` is refused because it has no shell. Podman words its errors itself, so only this shows that Backyard
          understands them.
 
+## U. The image that fits a repository (#66)
+
+Needs the worker with this feature deployed, and two linked repositories of yours without a default image: one with a
+`go.mod` in its main folder and a workflow whose `pick` names no image, and one with a `requirements.txt` and such a
+workflow that uses `actions/setup-python` as well. No automated test covers what real GitHub lists together with the way from the window to
+`settings.json`. The installed Backyard uses the same folder.
+
+1. Open the dashboard and wait for the checks.
+   - [ ] The Go repository offers `golang:1`. Its image field is empty. The Python repository offers nothing.
+2. Push without a click on the offer.
+   - [ ] The job runs in the usual image: `docker ps` shows it next to the job's container.
+3. Choose **Use**, and push again.
+   - [ ] The offer is gone, and the field says `golang:1`. `docker ps` shows that the job runs in that
+         image. A step can fail if the image lacks a tool.
+4. Clear the field and choose **Save**.
+   - [ ] The offer is back.
+5. Choose **Dismiss**. Then choose **Check again**, and quit Backyard and start it again.
+   - [ ] The offer stays away each time, and the field stays empty.
+6. Take `actions/setup-python` out of the workflow of the Python repository, commit, and choose **Check again**.
+   - [ ] It offers `python:3`.
+7. Add `with: { image: "node:22" }` to its `pick` step, commit, and choose **Check again**.
+   - [ ] The offer is gone.
+
 ## Clean up
 
 - Unlink the installation in the app, or remove `backyard-test` from the App's installation.

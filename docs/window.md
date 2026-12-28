@@ -42,7 +42,7 @@ can't start in a browser because the Rust side is missing.
 
 - **Dashboard:** repositories whose workflow is ready, needs a fix, isn't set up, or is missing. To see the change of
   a workflow, open `ci.yml` of `octo-org/mobile-app`, tick `test` and press **Show the change**. With `browsers` ticked
-  as well, it offers to ask Claude.
+  as well, it offers to ask Claude. `octo-org/handbook` and `octo-lab/parser` offer an image that fits.
 - **Runs:** jobs that passed, failed, were cancelled and are running, each with a log, and a run that went to GitHub.
   The step "Print odd lines" of the passed job has the lines from
   [`log-lines.json`](../desktop/test/support/log-lines.json).
