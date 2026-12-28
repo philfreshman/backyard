@@ -3,6 +3,7 @@
 //! a virtual machine is left to the user's terminal.
 
 use crate::engine::{EngineKind, Os, Platform};
+use crate::process;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -231,18 +232,11 @@ impl StartCommand {
     }
 
     fn command(&self) -> tokio::process::Command {
-        let mut command = tokio::process::Command::new(&self.program);
-        #[cfg(target_os = "linux")]
-        if let Some(app_image) = crate::app_image::AppImage::running() {
-            app_image.restore_environment(command.as_std_mut());
-        }
+        let mut command = process::command(&self.program);
         command
             .args(&self.args)
-            .env("PATH", search_path(&self.program))
             .stdin(Stdio::null())
             .stdout(Stdio::null());
-        #[cfg(windows)]
-        command.creation_flags(CREATE_NO_WINDOW);
         command
     }
 }

@@ -1,5 +1,7 @@
 //! Runs a program for a limited time, and leaves none of its processes behind.
 
+use crate::engine_start::search_path;
+use std::path::Path;
 use std::process::{ExitStatus, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -33,6 +35,20 @@ impl From<std::io::Error> for RunError {
     fn from(error: std::io::Error) -> Self {
         Self::Io(error.to_string())
     }
+}
+
+/// Starts the user's own `program` as if the user had started it, without a window. It can be a
+/// script that starts other programs.
+pub fn command(program: &Path) -> Command {
+    let mut command = Command::new(program);
+    #[cfg(target_os = "linux")]
+    if let Some(app_image) = crate::app_image::AppImage::running() {
+        app_image.restore_environment(command.as_std_mut());
+    }
+    #[cfg(windows)]
+    command.creation_flags(crate::engine_start::CREATE_NO_WINDOW);
+    command.env("PATH", search_path(program));
+    command
 }
 
 /// Ends a program from outside, now or as soon as it starts.
