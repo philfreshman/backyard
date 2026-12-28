@@ -5,7 +5,7 @@ use crate::history::KEPT_DAYS;
 use crate::images::{is_valid_reference, short_name};
 use crate::json_file::{self, JsonFileError};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -80,6 +80,23 @@ impl Settings {
             Some(image) => return Err(InvalidImage(image.to_string())),
         }
         Ok(())
+    }
+
+    /// The images that jobs of `repository` may download with the user's login. The default image of
+    /// another repository isn't one, so a workflow can't get at it by its name.
+    pub fn images_with_login(&self, repository: &str) -> BTreeSet<String> {
+        let default = self.repository_images.get(repository);
+        default
+            .into_iter()
+            .chain(&self.added_images)
+            .cloned()
+            .collect()
+    }
+
+    /// Every image that the user chose, for a download that they start themselves.
+    pub fn chosen_images(&self) -> BTreeSet<String> {
+        let defaults = self.repository_images.values();
+        defaults.chain(&self.added_images).cloned().collect()
     }
 
     /// Adds an image to the list, unless it is there under any spelling.
@@ -259,6 +276,23 @@ mod tests {
             .set_repository_image("octo/repo", Some(""))
             .unwrap();
         assert!(settings.repository_images.is_empty());
+    }
+
+    #[test]
+    fn a_login_is_for_the_images_that_the_user_chose() {
+        let mut settings = Settings::default();
+        for (repository, image) in [("octo/a", "ghcr.io/octo/a"), ("octo/b", "ghcr.io/octo/b")] {
+            let set = settings.set_repository_image(repository, Some(image));
+            set.unwrap();
+        }
+        settings.add_image("fedora:43").unwrap();
+        let images = |names: &[&str]| names.iter().map(ToString::to_string).collect();
+
+        let of_a: BTreeSet<String> = images(&["ghcr.io/octo/a", "fedora:43"]);
+        assert_eq!(settings.images_with_login("octo/a"), of_a);
+        assert_eq!(settings.images_with_login("octo/c"), images(&["fedora:43"]));
+        let of_all = images(&["ghcr.io/octo/a", "ghcr.io/octo/b", "fedora:43"]);
+        assert_eq!(settings.chosen_images(), of_all);
     }
 
     #[test]
