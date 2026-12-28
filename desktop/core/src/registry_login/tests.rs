@@ -2,8 +2,6 @@
 
 use super::fakes::{Machine, HELPER};
 use super::*;
-use base64::engine::general_purpose::STANDARD;
-use base64::Engine;
 use serde_json::{json, Value};
 
 const USER: &str = "mira";
@@ -327,6 +325,19 @@ async fn what_it_finds_is_never_logged() {
         redact::without_secrets(&secrets),
         "[hidden] [hidden] [hidden]"
     );
+}
+
+#[tokio::test]
+async fn the_login_of_a_helper_is_also_hidden_as_registries_get_it() {
+    let words = "old-lamp";
+    let as_header = STANDARD.encode(format!("{USER}:{words}"));
+    assert_ne!(redact::without_secrets(&as_header), "[hidden]");
+    let helper = format!(r#"echo '{{"Username":"{USER}","Secret":"{words}"}}'"#);
+
+    let machine = Machine::with_helper(&helper);
+    finds(&machine, IMAGE).await.unwrap().unwrap();
+
+    assert_eq!(redact::without_secrets(&as_header), "[hidden]");
 }
 
 #[test]

@@ -14,6 +14,8 @@ use crate::engine_start::TOOL_FOLDERS;
 use crate::images::{registry, DOCKER_HUB};
 use crate::process::Limits;
 use crate::redact;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use bollard::auth::DockerCredentials;
 use bollard::Docker;
 use files::{Kept, LoginFile};
@@ -66,6 +68,8 @@ enum Secret {
 impl Secret {
     fn password(user: String, password: String) -> Self {
         redact::remember(&password);
+        // How registries get it.
+        redact::remember(&STANDARD.encode(format!("{user}:{password}")));
         Self::Password { user, password }
     }
 
