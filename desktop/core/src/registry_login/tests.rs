@@ -351,6 +351,18 @@ async fn what_it_finds_is_never_logged() {
 }
 
 #[tokio::test]
+async fn a_login_that_it_cannot_read_is_not_logged_either() {
+    let not_in_base64 = "mira:tin-whistle";
+    assert_ne!(redact::without_secrets(not_in_base64), "[hidden]");
+    let auths = json!({ "auths": { "ghcr.io": { "auth": not_in_base64 } } });
+
+    let machine = Machine::with(LoginTool::Docker).has_docker_file(auths);
+    assert!(finds(&machine, IMAGE).await.is_err());
+
+    assert_eq!(redact::without_secrets(not_in_base64), "[hidden]");
+}
+
+#[tokio::test]
 async fn the_login_of_a_helper_is_also_hidden_as_registries_get_it() {
     let words = "old-lamp";
     let as_header = STANDARD.encode(format!("{USER}:{words}"));
