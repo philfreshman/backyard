@@ -157,7 +157,7 @@ class Row {
         text.append(this.name, this.details);
         const buttons = element("div", "downloaded-image-buttons");
         buttons.append(this.updateButton.node, this.deleteButton.node);
-        this.question = new TightDownloadQuestion("Update", this.updateButton.node);
+        this.question = new TightDownloadQuestion(this.node, "Update", this.updateButton.node);
         this.node.append(text, buttons, this.question.node);
     }
 

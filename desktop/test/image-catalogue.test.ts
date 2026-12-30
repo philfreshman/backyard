@@ -144,6 +144,7 @@ describe("the images that Backyard offers", () => {
                 maximum: 20_000_000_000,
             };
             await start();
+            row("python:3").button.focus();
             row("python:3").button.click();
             await flush();
         });
@@ -266,6 +267,18 @@ describe("the images that Backyard offers", () => {
             await flush();
 
             expect(row("python:3").node.textContent).toContain("your maximum is 50 GB");
+        });
+
+        it("leaves the focus where the user went meanwhile", async () => {
+            const elsewhere = document.createElement("input");
+            document.body.append(elsewhere);
+            elsewhere.focus();
+
+            answer(TIGHT);
+            await flush();
+
+            expect(row("python:3").node.textContent).toContain("your maximum is 20 GB");
+            expect(document.activeElement).toBe(elsewhere);
         });
 
         it("asks only once if the user presses the button again", async () => {

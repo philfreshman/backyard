@@ -1,5 +1,5 @@
 import type { EngineApi, SpaceItem, SpaceLimit, SpaceLimitApi, SpaceUsage } from "../../api";
-import { actionButton, paragraph, plainList } from "../../shared/controls";
+import { actionButton, focusFrom, paragraph, plainList } from "../../shared/controls";
 import { element, setText } from "../../shared/dom";
 import { ErrorLine } from "../../shared/error-line";
 import { formatBytes } from "../../shared/format-bytes";
@@ -124,7 +124,7 @@ export class SpaceLimitCard {
             return;
         }
         this.forgetChoice();
-        this.focus(this.maximum);
+        focusFrom(this.card, this.maximum);
         this.refresh();
     }
 
@@ -159,14 +159,7 @@ export class SpaceLimitCard {
             answers,
         );
         // The answer that does no harm.
-        this.focus(keep);
-    }
-
-    /** Not if the user went on to something else: an answer can take minutes. */
-    private focus(control: HTMLElement): void {
-        const { activeElement, body } = document;
-        const isElsewhere = activeElement !== body && !this.card.contains(activeElement);
-        if (!isElsewhere) control.focus();
+        focusFrom(this.card, keep);
     }
 
     private fail(failure: unknown): void {

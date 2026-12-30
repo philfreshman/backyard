@@ -204,7 +204,7 @@ class Row {
     private readonly removeButton = element("button", "secondary", "Remove from list");
     private readonly bar = element("progress", "");
     private readonly error = element("p", "catalogue-error");
-    private readonly question = new TightDownloadQuestion("Download", this.button);
+    private readonly question = new TightDownloadQuestion(this.node, "Download", this.button);
     private press = () => {};
     /** Whether the image is missing, and nobody downloads it. */
     offersDownload = false;
