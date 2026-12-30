@@ -35,6 +35,7 @@ pub mod image_download;
 pub mod image_holds;
 pub mod image_pulls;
 pub mod image_refusal;
+pub mod image_updates;
 pub mod image_use;
 pub mod images;
 pub mod install;

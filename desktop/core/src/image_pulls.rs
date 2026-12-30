@@ -16,6 +16,7 @@ use crate::image_access::ImageAccess;
 use crate::image_catalogue::{self, Processor};
 use crate::image_download::{ImageDownload, OnProgress, PullProgress};
 use crate::image_holds::{ImageHold, ImageHolds, ImageRemoval};
+use crate::image_updates::Lookups;
 use crate::images::{
     ensure, is_same_image, short_name, with_default_tag, Deletion, Ensured, ImageContainer,
     ImageError, ImageStore, LastUses, Pruned, PulledIds, PulledImagesFile, Removal,
@@ -104,6 +105,7 @@ pub struct ImagePulls {
     pulls: Mutex<Pulls>,
     own: Mutex<PulledImagesFile>,
     holds: ImageHolds,
+    pub(crate) lookups: Lookups,
     changed: Box<OnChange>,
 }
 
@@ -114,6 +116,7 @@ impl ImagePulls {
             pulls: Mutex::default(),
             own: Mutex::new(own),
             holds: ImageHolds::default(),
+            lookups: Lookups::default(),
             changed: Box::new(changed),
         }
     }
@@ -516,7 +519,7 @@ impl<S: ImageStore> AppImages<'_, S> {
         }
     }
 
-    fn image(&self, reference: &str) -> ImageOnEngine {
+    pub(crate) fn image(&self, reference: &str) -> ImageOnEngine {
         ImageOnEngine {
             engine: self.engine_id().map(|id| id.0),
             reference: short_name(reference),
@@ -602,7 +605,9 @@ impl<S: ImageStore> ImageStore for AppImages<'_, S> {
         if ids_of_user.is_some_and(|ids| !ids.contains(&id)) {
             self.note_as_own(reference, &id);
         }
-        self.pulls.clear_failure(&self.image(reference));
+        let image = self.image(reference);
+        self.pulls.clear_failure(&image);
+        self.pulls.lookups.forget(&image);
         Ok(())
     }
 
