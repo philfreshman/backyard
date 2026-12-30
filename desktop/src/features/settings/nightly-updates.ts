@@ -10,7 +10,7 @@ export function nightlyUpdates(
     const choice = checkboxWithHint(
         "automatic-image-updates",
         "Update these images at night",
-        "From 2 o'clock on, while no job is running. A night that your computer slept through is made up for later, and Backyard never wakes it or keeps it awake. Images that need a login to their registry are left out.",
+        "From 2 o'clock on, while no job is running. A night that your computer slept through is made up for later, and Backyard never wakes it or keeps it awake. Images that need a login to their registry are left out: choose Update for those yourself.",
     );
     const { input } = choice;
     const error = new ErrorLine();

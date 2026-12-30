@@ -216,9 +216,9 @@ turn it on.
 - **A missed night:** if the computer slept or the app was closed, the update runs at the next quiet moment, also by day. Backyard
   never wakes the computer for it and never keeps it awake. It also doesn't start a container engine: it waits until one runs.
 - **Turning it on** starts nothing at once. The first update comes with the next night.
-- **Private images are left out:** the nightly update uses none of your logins to registries. It updates what a registry gives
-  out without one, and the rest stays as it is. Settings still shows an update for a private image that you chose, and
-  **Update** there may use your login.
+- **Private images are left out:** for updates, your login to a registry is only used while you are in Settings, never at
+  night. The nightly update installs what a registry gives out without a login, and the rest stays as it is. Settings shows an
+  update for a private image that you chose, and you install it with **Update** there.
 - **If an image can't be updated,** it stays as it is until the next night, and the others still get their turn. The app's log has the
   reason. An image that takes more than two hours is given up on.
 
@@ -246,6 +246,9 @@ a job didn't start:
 - **Backyard couldn't get the login:** the message names the file or the helper program with the problem. A helper has a minute to
   answer, for example while the system asks you to unlock the keychain. A job waits that long as well.
 - **Backyard uses your login only for images that you chose:** add the image in Settings.
+
+The app's log can also say that **the nightly update uses no login**. [Choose **Update** in Settings](#update-an-image) for that
+image.
 
 An app that you start from the desktop doesn't see a `DOCKER_CONFIG` that is only set in your terminal. It then looks in
 `~/.docker`. Podman's file can also be moved, with `REGISTRY_AUTH_FILE` or `XDG_CONFIG_HOME`. Backyard doesn't look at these, so
