@@ -12,7 +12,7 @@ import type {
 import { fromMarkup, required } from "../../shared/dom";
 import type { Page } from "../../shared/page";
 import { UpdateSettings } from "../updates/updates";
-import { mountEngineSettings } from "./engine-settings";
+import { type EngineSettings, mountEngineSettings } from "./engine-settings";
 import { NotificationSettingsCard } from "./notification-settings";
 import { ProblemReportCard } from "./problem-report";
 import { PullRequestSettings } from "./pull-request-settings";
@@ -39,7 +39,7 @@ export class SettingsPage implements Page {
     private isPageShown = false;
     private isWindowShown = true;
     private isEngineLoaded = false;
-    private refreshImages = () => {};
+    private engineSettings: EngineSettings | undefined;
 
     constructor(
         page: HTMLElement,
@@ -51,7 +51,9 @@ export class SettingsPage implements Page {
         this.engine = required(page, "[data-settings]");
         this.updates = new UpdateSettings(required(page, "[data-updates]"), api);
         this.pullRequests = new PullRequestSettings(required(page, "[data-pull-requests]"), api);
-        this.spaceLimit = new SpaceLimitCard(required(page, "[data-space-limit]"), api);
+        this.spaceLimit = new SpaceLimitCard(required(page, "[data-space-limit]"), api, () =>
+            this.engineSettings?.maximumChanged(),
+        );
         this.cards = [
             this.spaceLimit,
             new NotificationSettingsCard(required(page, "[data-notifications]"), api, repositories),
@@ -96,13 +98,13 @@ export class SettingsPage implements Page {
     private loadEngine(): void {
         if (this.isEngineLoaded) {
             // Nobody tells the window that a job has started in one.
-            this.refreshImages();
+            this.engineSettings?.refreshImages();
             return;
         }
         this.isEngineLoaded = true;
         mountEngineSettings(this.engine, this.api, this.isVisible).then(
-            (refreshImages) => {
-                this.refreshImages = refreshImages;
+            (engineSettings) => {
+                this.engineSettings = engineSettings;
             },
             (error: unknown) => {
                 this.engine.textContent = `Could not load settings: ${String(error)}`;

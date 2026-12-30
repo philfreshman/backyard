@@ -18,7 +18,7 @@ beforeEach(async () => {
     space = new FakeSpaceLimit();
     card = document.createElement("section");
     document.body.replaceChildren(card);
-    settings = new SpaceLimitCard(card, space.api);
+    settings = new SpaceLimitCard(card, space.api, () => {});
     await settings.listen();
     await show();
 });

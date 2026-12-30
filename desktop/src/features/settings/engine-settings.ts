@@ -8,15 +8,22 @@ import { type ImageList, ImageUpdates } from "./image-updates";
 import { nightlyUpdates } from "./nightly-updates";
 import type { TightDownloadApi } from "./tight-download";
 
+/** How the rest of the page tells the engine settings what happened. */
+export interface EngineSettings {
+    /** Looks at the images again. */
+    refreshImages(): void;
+    maximumChanged(): void;
+}
+
 /**
- * Renders the container engine settings into `root`. Returns how to look at the images again.
+ * Renders the container engine settings into `root`.
  * `isVisible` tells whether someone can see them.
  */
 export async function mountEngineSettings(
     root: HTMLElement,
     api: EngineApi & TightDownloadApi,
     isVisible: () => boolean,
-): Promise<() => void> {
+): Promise<EngineSettings> {
     const initial = await api.engineStatus();
     root.replaceChildren(layout());
 
@@ -62,7 +69,12 @@ export async function mountEngineSettings(
     show(initial);
     await api.onImagesChanged(refreshImages);
     await mountCaches(root, api);
-    return refreshImages;
+    return {
+        refreshImages,
+        maximumChanged: () => {
+            for (const list of images) list.maximumChanged();
+        },
+    };
 }
 
 /** The images to choose from, and those that take up space. */

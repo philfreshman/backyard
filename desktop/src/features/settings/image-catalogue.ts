@@ -11,7 +11,7 @@ import { element, setText } from "../../shared/dom";
 import { aboutSize, downloaded, showProgress } from "../../shared/image-progress";
 import { oneAtATime } from "../../shared/one-at-a-time";
 import { type ImageList, UPDATE_AVAILABLE } from "./image-updates";
-import { type TightDownloadApi, TightDownloadQuestion, warningBefore } from "./tight-download";
+import { DownloadWarnings, type TightDownloadApi, TightDownloadQuestion } from "./tight-download";
 
 type CatalogueApi = Pick<
     EngineApi,
@@ -47,6 +47,7 @@ export function mountCatalogue(root: HTMLElement, api: CatalogueApi): ImageList 
     root.replaceChildren(problem, list);
 
     const rows = new Map<string, Row>();
+    const warnings = new DownloadWarnings(api);
     const starting = new Set<string>();
     /** Why a download couldn't even begin, and on which engine that was. */
     const refused = new Map<string, { engine: string | null; error: string }>();
@@ -145,7 +146,7 @@ export function mountCatalogue(root: HTMLElement, api: CatalogueApi): ImageList 
         refused.delete(reference);
         show();
         const clickedOn = { engine: catalogue?.engine ?? null };
-        const warning = await warningBefore(api, [reference]);
+        const warning = await warnings.before([reference]);
         starting.delete(reference);
         show();
         // Meanwhile a job can have asked for the image, or the user chosen another engine.
@@ -185,6 +186,10 @@ export function mountCatalogue(root: HTMLElement, api: CatalogueApi): ImageList 
             const available = updates.filter(({ state }) => state === "available");
             outdated = new Set(available.map(({ reference }) => reference));
             show();
+        },
+        maximumChanged: () => {
+            warnings.maximumChanged();
+            closeQuestions();
         },
     };
 }

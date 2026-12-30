@@ -526,7 +526,8 @@ an empty cache.
 maximum. How much an image takes up unpacked is only known afterwards, so Backyard counts four times
 [the size of its download](#images-to-choose-from) as an estimate. You can go on anyway. The image itself can then be
 among what goes: a new one if everything else has to stay, for example, and an updated one because it keeps its
-date. The window doesn't ask about an image whose download size it doesn't know, or if the engine doesn't say in
+date. If you set another maximum while the window asks, the question goes, because it is about the one before. The
+window doesn't ask about an image whose download size it doesn't know, or if the engine doesn't say in
 time how much is used.
 
 ## The app's log

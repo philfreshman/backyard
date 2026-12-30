@@ -5,11 +5,24 @@ import { type DownloadVerb, tightDownloadText } from "./space-limit-texts";
 
 export type TightDownloadApi = Pick<SpaceLimitApi, "tightDownload">;
 
-/** What the user should know before the download. Not knowing it is no reason to refuse one. */
-export const warningBefore = (
-    api: TightDownloadApi,
-    names: string[],
-): Promise<TightDownload | null> => api.tightDownload(names).catch(() => null);
+/** Finds out what the user should know before a download. */
+export class DownloadWarnings {
+    /** Counts the changes of the maximum, so that an answer about an earlier one is noticed. */
+    private changes = 0;
+
+    constructor(private readonly api: TightDownloadApi) {}
+
+    async before(names: string[]): Promise<TightDownload | null> {
+        const { changes } = this;
+        // Not knowing it is no reason to refuse a download.
+        const warning = await this.api.tightDownload(names).catch(() => null);
+        return changes === this.changes ? warning : this.before(names);
+    }
+
+    maximumChanged(): void {
+        this.changes += 1;
+    }
+}
 
 /** Asks in the row of an image whether to go on with a download that may not fit. */
 export class TightDownloadQuestion {

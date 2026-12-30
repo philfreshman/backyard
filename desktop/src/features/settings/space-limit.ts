@@ -42,6 +42,7 @@ export class SpaceLimitCard {
     constructor(
         private readonly card: HTMLElement,
         private readonly api: SpaceApi,
+        private readonly maximumChanged: () => void,
     ) {
         this.used.setAttribute("role", "status");
         this.question.hidden = true;
@@ -110,7 +111,10 @@ export class SpaceLimitCard {
         this.setSaving(true);
         try {
             toConfirm = await this.api.setMaxSpace(maximum, keys);
-            if (toConfirm === null) this.saved = maximum;
+            if (toConfirm === null) {
+                this.saved = maximum;
+                this.maximumChanged();
+            }
         } catch (failure) {
             this.error.show(failure);
         }

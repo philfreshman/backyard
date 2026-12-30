@@ -12,7 +12,7 @@ import {
     useTexts,
 } from "./downloaded-image-texts";
 import { type ImageList, UPDATE_AVAILABLE } from "./image-updates";
-import { type TightDownloadApi, TightDownloadQuestion, warningBefore } from "./tight-download";
+import { DownloadWarnings, type TightDownloadApi, TightDownloadQuestion } from "./tight-download";
 
 /** What Backyard downloaded, how much space it takes, who uses it, updating it, and removing it again. */
 export function mountDownloadedImages(
@@ -24,6 +24,7 @@ export function mountDownloadedImages(
     const total = required(root, "[data-images-total]");
     const note = required(root, "[data-images-note]");
     const rows = new Map<string, Row>();
+    const warnings = new DownloadWarnings(api);
     let shown: ImageCache | undefined;
     let updates: ImageUpdate[] = [];
 
@@ -93,7 +94,9 @@ export function mountDownloadedImages(
         return change(task, `Could not delete ${name}`);
     };
     const updateImage = async (image: CachedImage) => {
-        const warning = await warningBefore(api, image.tags);
+        // Its answer would do nothing while the button is busy.
+        rows.get(image.id)?.closeQuestion();
+        const warning = await warnings.before(image.tags);
         const row = rows.get(image.id);
         // Meanwhile it can have been updated, or the user chosen another engine.
         if (!row?.offersUpdate) return;
@@ -121,6 +124,10 @@ export function mountDownloadedImages(
         showUpdates: (found) => {
             updates = found;
             if (shown) show(shown);
+        },
+        maximumChanged: () => {
+            warnings.maximumChanged();
+            for (const row of rows.values()) row.closeQuestion();
         },
     };
 }
@@ -157,6 +164,10 @@ class Row {
     /** Before an update whose download may not fit. */
     ask(warning: TightDownload, update: () => Promise<void>): void {
         this.question.ask(warning, () => void this.updateButton.run(update));
+    }
+
+    closeQuestion(): void {
+        this.question.close();
     }
 
     show(image: CachedImage, keptDays: number, update: ImageUpdate["state"] | undefined): void {

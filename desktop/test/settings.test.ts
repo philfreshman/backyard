@@ -13,7 +13,7 @@ import type {
     TightDownload,
 } from "../src/api";
 import { cacheSizeLabel, clearedLabel } from "../src/features/settings/caches";
-import { mountEngineSettings } from "../src/features/settings/engine-settings";
+import { type EngineSettings, mountEngineSettings } from "../src/features/settings/engine-settings";
 import { SettingsPage } from "../src/features/settings/settings-page";
 import { formatBytes } from "../src/shared/format-bytes";
 import { ADDED_IMAGE, FakeImages } from "./support/images";
@@ -127,8 +127,7 @@ const text = (selector: string) => root.querySelector(selector)?.textContent?.tr
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("the settings page", () => {
-    it("measures the space once it is shown, and again after a change", async () => {
-        const space = new FakeSpaceLimit();
+    const pageWith = (space: FakeSpaceLimit) => {
         const wholeApi = {
             ...pullRequestApi(),
             ...problemReportApi(),
@@ -137,7 +136,35 @@ describe("the settings page", () => {
             ...new FakeSavedLogs().api,
             onWindowShown: async () => {},
         };
-        const page = new SettingsPage(root, Object.assign(api, wholeApi, space.api), () => []);
+        return new SettingsPage(root, Object.assign(api, wholeApi, space.api), () => []);
+    };
+
+    it("asks no more about a download once the user set another maximum", async () => {
+        const space = new FakeSpaceLimit();
+        space.limit = { ...space.limit, maximum: 20 * GB };
+        space.api.tightDownload.mockResolvedValue({
+            used: 45 * GB,
+            estimate: 2 * GB,
+            maximum: 20 * GB,
+        });
+        pageWith(space).setShown(true);
+        await flush();
+        const questions = () => root.querySelectorAll(".tight-download:not([hidden])");
+        root.querySelector<HTMLElement>('[data-catalogue-image="python:3"] button')?.click();
+        await flush();
+        expect(questions()).toHaveLength(1);
+
+        const maximum = root.querySelector<HTMLSelectElement>("[data-space-limit] select")!;
+        maximum.value = "";
+        maximum.dispatchEvent(new Event("change"));
+        await flush();
+
+        expect(questions()).toHaveLength(0);
+    });
+
+    it("measures the space once it is shown, and again after a change", async () => {
+        const space = new FakeSpaceLimit();
+        const page = pageWith(space);
         await page.listen();
         const used = () => text("[data-space-limit] [role=status]");
         await flush();
@@ -261,7 +288,7 @@ describe("engine settings", () => {
             root.querySelector<HTMLButtonElement>(`[aria-label="Delete ${image}"]`);
         const DEFAULT_IMAGE = "ghcr.io/catthehacker/ubuntu:act-24.04";
         const mounted = async () => {
-            const refreshImages = await mountEngineSettings(root, api, () => true);
+            const { refreshImages } = await mountEngineSettings(root, api, () => true);
             await flush();
             return refreshImages;
         };
@@ -504,6 +531,84 @@ describe("engine settings", () => {
             expect(question()).toBeNull();
             expect(api.updateImage).toHaveBeenCalledExactlyOnceWith("sha256:a");
             expect(updateButton()?.textContent).toBe("Updating…");
+        });
+
+        describe("the question before an update", () => {
+            const TIGHT = { used: 19 * GB, estimate: 2 * GB, maximum: 20 * GB };
+            const question = () => root.querySelector(".tight-download:not([hidden])");
+            const answerLater = () => {
+                let answer = (_: TightDownload | null) => {};
+                const late = new Promise<TightDownload | null>((resolve) => (answer = resolve));
+                api.tightDownload.mockReturnValueOnce(late);
+                return answer;
+            };
+            let settings: EngineSettings;
+
+            beforeEach(async () => {
+                hasUpdate("available");
+                api.tight = TIGHT;
+                settings = await mountEngineSettings(root, api, () => true);
+                await flush();
+            });
+
+            it("stays while other images change", async () => {
+                updateButton()?.click();
+                await flush();
+
+                settings.refreshImages();
+                await flush();
+
+                expect(question()).not.toBeNull();
+            });
+
+            it("is not there while the app looks again", async () => {
+                updateButton()?.click();
+                await flush();
+                const answer = answerLater();
+
+                updateButton()?.click();
+                await flush();
+                expect(question()).toBeNull();
+                answer(TIGHT);
+                await flush();
+
+                expect(question()).not.toBeNull();
+            });
+
+            it("goes once the maximum is another one", async () => {
+                updateButton()?.click();
+                await flush();
+
+                settings.maximumChanged();
+
+                expect(question()).toBeNull();
+            });
+
+            it("is about the maximum that the user set meanwhile", async () => {
+                const answer = answerLater();
+                updateButton()?.click();
+                api.tight = { ...TIGHT, maximum: 50 * GB };
+
+                settings.maximumChanged();
+                answer(null);
+                await flush();
+
+                expect(question()?.textContent).toContain("your maximum is 50 GB");
+                expect(api.updateImage).not.toHaveBeenCalled();
+            });
+
+            it("isn't asked if the image is gone by the time of the answer", async () => {
+                const answer = answerLater();
+                updateButton()?.click();
+                deleteButton(DEFAULT_IMAGE)?.click();
+                await flush();
+
+                answer(null);
+                await flush();
+
+                expect(question()).toBeNull();
+                expect(api.updateImage).not.toHaveBeenCalled();
+            });
         });
 
         describe("an update that is no longer offered", () => {

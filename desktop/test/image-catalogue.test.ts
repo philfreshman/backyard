@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ImageUpdate, TightDownload } from "../src/api";
 import { mountCatalogue } from "../src/features/settings/image-catalogue";
+import type { ImageList } from "../src/features/settings/image-updates";
 import { ADDED_IMAGE, FakeImages } from "./support/images";
 import { GB } from "./support/space-limit";
 
@@ -9,6 +10,7 @@ let api: FakeImages;
 let root: HTMLElement;
 let refresh: () => void;
 let showUpdates: (updates: ImageUpdate[]) => void;
+let maximumChanged: ImageList["maximumChanged"];
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -17,7 +19,7 @@ beforeEach(async () => {
     document.body.innerHTML = "";
     root = document.createElement("div");
     document.body.append(root);
-    ({ refresh, showUpdates } = mountCatalogue(root, api));
+    ({ refresh, showUpdates, maximumChanged } = mountCatalogue(root, api));
 });
 
 const start = () => {
@@ -187,6 +189,31 @@ describe("the images that Backyard offers", () => {
             expect(question()).toBeNull();
         });
 
+        it("keeps asking while other images change", async () => {
+            api.setPresence("ruby:4", "own");
+            await start();
+
+            expect(question()).not.toBeNull();
+        });
+
+        it("asks once more, with new numbers, if the user presses the button again", async () => {
+            row("python:3").button.click();
+            expect(question()).toBeNull();
+            await flush();
+            expect(api.tightDownload).toHaveBeenCalledTimes(2);
+
+            answer("Download anyway")?.click();
+            await flush();
+
+            expect(api.downloadImage).toHaveBeenCalledExactlyOnceWith("python:3");
+        });
+
+        it("asks no more once the maximum is another one", () => {
+            maximumChanged();
+
+            expect(question()).toBeNull();
+        });
+
         it("asks no more once another engine is in use", async () => {
             api.catalogue.engine = "docker-desktop";
             await start();
@@ -230,6 +257,24 @@ describe("the images that Backyard offers", () => {
 
             expect(row("python:3").node.querySelector(".tight-download:not([hidden])")).toBeNull();
             expect(api.downloadImage).not.toHaveBeenCalled();
+        });
+
+        it("looks again if the maximum changes meanwhile", async () => {
+            api.tight = { ...TIGHT, maximum: 50 * GB };
+            maximumChanged();
+            answer(TIGHT);
+            await flush();
+
+            expect(row("python:3").node.textContent).toContain("your maximum is 50 GB");
+        });
+
+        it("asks only once if the user presses the button again", async () => {
+            row("python:3").button.click();
+            answer(null);
+            await flush();
+
+            expect(api.tightDownload).toHaveBeenCalledOnce();
+            expect(api.downloadImage).toHaveBeenCalledOnce();
         });
 
         it("says why a download can't begin if no engine answers any more", async () => {
