@@ -1,0 +1,400 @@
+//! Keeps the images and caches of the engine in use below the maximum that the user set. What goes, and
+//! in which order, says [`crate::space`].
+//!
+//! A pass takes a while, in which jobs, downloads and the user go on. So everything that speaks for an
+//! item is looked at again right before each request that removes something.
+
+use crate::app_log;
+use crate::cache::{AppCaches, CacheContent, CacheError, CacheStore, CacheUsage, VolumeRemoval};
+use crate::engine::EngineId;
+use crate::image_pulls::{by_id, tags_first, AppImages, ImagePulls, PulledFor};
+use crate::images::{
+    is_same_image, short_names, with_default_tag, Deletion, ImageError, ImageStore,
+};
+use crate::jobs::{EngineInUse, Engines};
+use crate::json_file::JsonFileError;
+use crate::settings::Settings;
+use crate::space::{choose, Content, Item, ItemKey, Stays};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+type LoadSettings = dyn Fn() -> Result<Settings, String> + Send + Sync;
+
+/// What the limit shares with the rest of the app.
+pub struct Setup<E> {
+    pub engines: E,
+    /// Asked again before each removal, because the user can change the settings meanwhile.
+    pub settings: Box<LoadSettings>,
+    pub image_pulls: Arc<ImagePulls>,
+    pub caches: Arc<AppCaches>,
+    /// The time in ms since 1970.
+    pub now: fn() -> u64,
+}
+
+pub struct SpaceLimit<E> {
+    app: Setup<E>,
+}
+
+/// What Backyard may remove on an engine.
+struct Space<E: Engines> {
+    engine: EngineInUse<E>,
+    engine_id: EngineId,
+    items: Vec<Item>,
+}
+
+/// How the removal of one item went.
+enum Attempt {
+    /// Also if the user was faster, or if the engine keeps it only as an image of the user.
+    Gone,
+    Stays(Stays),
+    /// A job started with it in between, so it isn't its turn any more.
+    UsedAt(u64),
+    /// The user chose another maximum or engine.
+    Outdated,
+}
+
+#[derive(Debug, thiserror::Error)]
+enum RemovalError {
+    #[error(transparent)]
+    Image(#[from] ImageError),
+    #[error(transparent)]
+    Cache(#[from] CacheError),
+    #[error(transparent)]
+    Notes(#[from] JsonFileError),
+}
+
+impl RemovalError {
+    /// The app's own notes say whose an image is, and what was used when.
+    fn is_about_notes(&self) -> bool {
+        matches!(self, Self::Notes(_) | Self::Image(ImageError::Notes(_)))
+    }
+}
+
+impl<E: Engines> SpaceLimit<E> {
+    pub fn new(app: Setup<E>) -> Self {
+        Self { app }
+    }
+
+    /// Removes what was unused the longest, until the rest is below the maximum. An error says why
+    /// nothing more could go.
+    pub async fn apply(&self) -> Result<(), String> {
+        let settings = (self.app.settings)()?;
+        let Some(maximum) = settings.max_space else {
+            return Ok(());
+        };
+        let mut space = self.measure(&settings).await?;
+        loop {
+            let next = choose(&space.items, maximum).goes.first().copied().cloned();
+            let Some(next) = next else { return Ok(()) };
+            let attempt = self.remove(&space, &settings, &next).await;
+            let attempt = match attempt {
+                Ok(attempt) => attempt,
+                Err(error) => {
+                    app_log::error(format_args!("could not make space: {error}"));
+                    if error.is_about_notes() {
+                        return Err(error.to_string());
+                    }
+                    self.app.engines.in_use(&settings.engine).await?;
+                    Attempt::Stays(Stays::Failed)
+                }
+            };
+            match attempt {
+                Attempt::Gone => space.items.retain(|item| item.key != next.key),
+                Attempt::Stays(why) => space.item(&next.key).stays = Some(why),
+                Attempt::UsedAt(date) => space.item(&next.key).unused_since = Some(date),
+                Attempt::Outdated => return Ok(()),
+            }
+        }
+    }
+
+    async fn measure(&self, settings: &Settings) -> Result<Space<E>, String> {
+        let engine = self.app.engines.in_use(&settings.engine).await?;
+        let engine_id = engine.id.clone()?;
+        let mut space = Space {
+            engine,
+            engine_id,
+            items: Vec::new(),
+        };
+        let caches = self.caches(&space).await.map_err(|e| e.to_string())?;
+        let images = self.images(&space, settings).await;
+        space.items = images.map_err(|e| e.to_string())?;
+        space.items.extend(caches);
+        Ok(space)
+    }
+
+    /// Those whose size the engine tells. Another one can't be weighed against the maximum.
+    async fn caches(&self, space: &Space<E>) -> Result<Vec<Item>, RemovalError> {
+        let volumes = space.engine.caches.list().await?;
+        let dates = &self.app.caches.dates;
+        let dates = dates.unused_since(&space.engine_id, &volumes, (self.app.now)())?;
+        let marked = self.app.image_pulls.marks.volumes();
+        let item = |volume: CacheUsage| {
+            let stays = match () {
+                () if self.app.caches.holds.is_held(&volume.name) => Some(Stays::UsedByJob),
+                () if marked.contains(&volume.name) => Some(Stays::NeededSoon),
+                () => None,
+            };
+            Some(Item {
+                size: volume.size?,
+                unused_since: dates.get(&volume.name).copied(),
+                content: content_of(volume.content),
+                key: ItemKey::Cache(volume.name),
+                stays,
+            })
+        };
+        Ok(volumes.into_iter().filter_map(item).collect())
+    }
+
+    /// The app's own images, and the versions that an update replaced and that are still there.
+    async fn images(
+        &self,
+        space: &Space<E>,
+        settings: &Settings,
+    ) -> Result<Vec<Item>, RemovalError> {
+        let images = space.images(&self.app.image_pulls);
+        let engine = &space.engine_id;
+        let own = by_id(images.own_ids().await?);
+        let replaced = images.replaced_and_not_own().await?;
+        let now = (self.app.now)();
+        let dates = self.app.image_pulls.unused_since(engine, now)?;
+        let sizes = images.store.sizes().await?;
+        let mut items = Vec::new();
+        for (id, names) in own {
+            let Some(size) = size_of(&sizes, &id) else {
+                continue;
+            };
+            items.push(Item {
+                size,
+                unused_since: Some(latest(&dates, &names).unwrap_or(now)),
+                stays: images.need_of(engine, &id, &names, settings).await?,
+                content: Content::Image {
+                    names: short_names(&names).into_iter().collect(),
+                },
+                key: ItemKey::Image(id),
+            });
+        }
+        for (id, name) in replaced {
+            let Some(size) = size_of(&sizes, &id) else {
+                continue;
+            };
+            let in_use = images.use_of_version(engine, &id, &name).await?;
+            items.push(Item {
+                size,
+                unused_since: None,
+                stays: in_use.and_then(reason),
+                content: Content::OldImage { name },
+                key: ItemKey::Image(id),
+            });
+        }
+        Ok(items)
+    }
+
+    async fn remove(
+        &self,
+        space: &Space<E>,
+        settings: &Settings,
+        item: &Item,
+    ) -> Result<Attempt, RemovalError> {
+        match (&item.key, &item.content) {
+            (ItemKey::Image(id), Content::OldImage { name }) => {
+                self.remove_old_image(space, settings, id, name).await
+            }
+            (ItemKey::Image(id), _) => {
+                let removal = self.remove_image(space, settings, id, item.unused_since);
+                removal.await
+            }
+            (ItemKey::Cache(name), _) => {
+                let removal = self.remove_cache(space, settings, name, item.unused_since);
+                removal.await
+            }
+        }
+    }
+
+    async fn remove_old_image(
+        &self,
+        space: &Space<E>,
+        settings: &Settings,
+        id: &str,
+        name: &str,
+    ) -> Result<Attempt, RemovalError> {
+        if self.current_settings(settings).is_none() {
+            return Ok(Attempt::Outdated);
+        }
+        let images = space.images(&self.app.image_pulls);
+        let engine = &space.engine_id;
+        if images
+            .remove_replaced_version(engine, id, name)
+            .await?
+            .is_some()
+        {
+            return Ok(Attempt::Gone);
+        }
+        let in_use = images.use_of_version(engine, id, name).await?;
+        let why = in_use.and_then(reason).unwrap_or(Stays::KeptByEngine);
+        Ok(Attempt::Stays(why))
+    }
+
+    async fn remove_image(
+        &self,
+        space: &Space<E>,
+        settings: &Settings,
+        id: &str,
+        unused_since: Option<u64>,
+    ) -> Result<Attempt, RemovalError> {
+        let images = space.images(&self.app.image_pulls);
+        let engine = &space.engine_id;
+        let Some(names) = by_id(images.own_ids().await?).remove(id) else {
+            return Ok(Attempt::Gone);
+        };
+        // From here on, whoever needs the image waits, or is noticed below.
+        let _removing = images.begin_removal(engine, id, &names).await;
+        for name in tags_first(&names) {
+            let Some(settings) = self.current_settings(settings) else {
+                return Ok(Attempt::Outdated);
+            };
+            let dates = self
+                .app
+                .image_pulls
+                .unused_since(engine, (self.app.now)())?;
+            if let Some(date) = latest(&dates, &names).filter(|date| Some(*date) > unused_since) {
+                return Ok(Attempt::UsedAt(date));
+            }
+            if let Some(why) = images.need_of(engine, id, &names, &settings).await? {
+                return Ok(Attempt::Stays(why));
+            }
+            let one_name = BTreeSet::from([name.clone()]);
+            let deletion = images.remove_names(engine, id, &one_name).await?;
+            if let Some(why) = reason(deletion) {
+                return Ok(Attempt::Stays(why));
+            }
+        }
+        // The engine can keep it for an image that is built on it, or under a name of the user.
+        let noted = self.app.image_pulls.load_own(engine)?;
+        Ok(match names.iter().any(|name| noted.contains_key(name)) {
+            true => Attempt::Stays(Stays::KeptByEngine),
+            false => Attempt::Gone,
+        })
+    }
+
+    async fn remove_cache(
+        &self,
+        space: &Space<E>,
+        settings: &Settings,
+        name: &str,
+        unused_since: Option<u64>,
+    ) -> Result<Attempt, RemovalError> {
+        // From here on, a job that needs the volume waits, and a run is noticed below.
+        let Some(_removing) = self.app.caches.holds.begin_removal(name).await else {
+            return Ok(Attempt::Stays(Stays::UsedByJob));
+        };
+        if self.current_settings(settings).is_none() {
+            return Ok(Attempt::Outdated);
+        }
+        let date = self.app.caches.dates.date(&space.engine_id, name)?;
+        if let Some(date) = date.filter(|date| Some(*date) > unused_since) {
+            return Ok(Attempt::UsedAt(date));
+        }
+        if self.app.image_pulls.marks.volumes().contains(name) {
+            return Ok(Attempt::Stays(Stays::NeededSoon));
+        }
+        Ok(match space.engine.caches.remove(name).await? {
+            VolumeRemoval::Removed => Attempt::Gone,
+            VolumeRemoval::InUse => Attempt::Stays(Stays::UsedByContainer { container: None }),
+        })
+    }
+
+    /// The settings of now, unless the user chose another maximum or engine since `before`.
+    fn current_settings(&self, before: &Settings) -> Option<Settings> {
+        let now = (self.app.settings)().ok()?;
+        let is_same = now.max_space == before.max_space && now.engine == before.engine;
+        is_same.then_some(now)
+    }
+}
+
+impl<E: Engines> Space<E> {
+    fn images<'a>(&self, pulls: &'a ImagePulls) -> AppImages<'a, E::Images> {
+        self.engine.images(pulls, PulledFor::User)
+    }
+
+    fn item(&mut self, key: &ItemKey) -> &mut Item {
+        let item = self.items.iter_mut().find(|item| item.key == *key);
+        item.expect("only a removed item is taken out")
+    }
+}
+
+impl<S: ImageStore> AppImages<'_, S> {
+    /// Why the image with this ID and these `names` has to stay, as far as the app and the engine know.
+    async fn need_of(
+        &self,
+        engine: &EngineId,
+        id: &str,
+        names: &BTreeSet<String>,
+        settings: &Settings,
+    ) -> Result<Option<Stays>, ImageError> {
+        if let Some(in_use) = self.use_of(engine, id).await? {
+            return Ok(reason(in_use));
+        }
+        if self.is_marked(id, names, settings).await? {
+            return Ok(Some(Stays::NeededSoon));
+        }
+        let mut images = names.iter().map(|name| self.image(name));
+        let is_claimed = images.any(|image| self.pulls.is_claimed(&image));
+        Ok(is_claimed.then_some(Stays::Downloading))
+    }
+
+    /// Whether a run, a job or a check will ask for the image, by one of its names or another one.
+    async fn is_marked(
+        &self,
+        id: &str,
+        names: &BTreeSet<String>,
+        settings: &Settings,
+    ) -> Result<bool, ImageError> {
+        let marked = self.pulls.marks.images(settings);
+        if !short_names(&marked).is_disjoint(&short_names(names)) {
+            return Ok(true);
+        }
+        for reference in marked {
+            let marked_id = self.store.id(&with_default_tag(&reference)).await?;
+            if marked_id.is_some_and(|marked_id| is_same_image(&marked_id, id)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// Why a deletion that didn't happen has to wait. `None` if nothing needs the image.
+fn reason(deletion: Deletion) -> Option<Stays> {
+    match deletion {
+        Deletion::UsedByJobs { .. } => Some(Stays::UsedByJob),
+        Deletion::UsedByContainer { container } => Some(Stays::UsedByContainer {
+            container: Some(container),
+        }),
+        Deletion::Deleted { .. } | Deletion::Kept | Deletion::Missing => None,
+    }
+}
+
+fn content_of(content: CacheContent) -> Content {
+    match content {
+        CacheContent::OfRepository { repository, kind } => Content::Cache {
+            repository,
+            cache: kind,
+        },
+        CacheContent::Runners => Content::Runners,
+    }
+}
+
+/// `None` if the image is gone.
+fn size_of(sizes: &BTreeMap<String, u64>, id: &str) -> Option<u64> {
+    let same = sizes.iter().find(|(listed, _)| is_same_image(listed, id));
+    same.map(|(_, size)| *size)
+}
+
+/// An image with several names was used when a job last used one of them.
+fn latest(dates: &BTreeMap<String, u64>, names: &BTreeSet<String>) -> Option<u64> {
+    names
+        .iter()
+        .filter_map(|name| dates.get(name))
+        .max()
+        .copied()
+}

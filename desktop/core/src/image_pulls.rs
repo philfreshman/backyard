@@ -18,7 +18,7 @@ use crate::engine::{EngineId, HEALTH_TIMEOUT};
 use crate::image_access::ImageAccess;
 use crate::image_catalogue::{self, Processor};
 use crate::image_download::{ImageDownload, OnProgress, PullProgress};
-use crate::image_holds::{ImageHold, ImageHolds, ImageRemoval};
+use crate::image_holds::{ImageHold, ImageHolds, ImageRemoval, Removing};
 use crate::image_updates::Lookups;
 use crate::images::{
     ensure, is_same_image, short_name, with_default_tag, Deletion, Ensured, ImageContainer,
@@ -159,7 +159,7 @@ impl ImagePulls {
     }
 
     /// What the app noted about `engine`. See [`AppImages::own_images`] for what still holds.
-    fn load_own(&self, engine: &EngineId) -> Result<PulledIds, JsonFileError> {
+    pub(crate) fn load_own(&self, engine: &EngineId) -> Result<PulledIds, JsonFileError> {
         self.own.lock().unwrap().load(engine)
     }
 
@@ -197,6 +197,15 @@ impl ImagePulls {
         }
     }
 
+    /// See [`PulledImagesFile::unused_since`].
+    pub(crate) fn unused_since(
+        &self,
+        engine: &EngineId,
+        now: u64,
+    ) -> Result<BTreeMap<String, u64>, JsonFileError> {
+        self.own.lock().unwrap().unused_since(engine, now)
+    }
+
     fn forget(
         &self,
         engine: &EngineId,
@@ -219,7 +228,7 @@ impl ImagePulls {
         })
     }
 
-    fn is_claimed(&self, image: &ImageOnEngine) -> bool {
+    pub(crate) fn is_claimed(&self, image: &ImageOnEngine) -> bool {
         self.pulls.lock().unwrap().claimed.contains(image)
     }
 
@@ -378,6 +387,7 @@ impl<S: ImageStore> AppImages<'_, S> {
         let Some(_claim) = self.pulls.claim(&self.image(reference)) else {
             return Ok(false);
         };
+        self.wait_for_removal(reference).await;
         let Some(old_id) = self.own_ids().await?.remove(reference) else {
             return Ok(false);
         };
@@ -610,25 +620,35 @@ impl<S: ImageStore> AppImages<'_, S> {
         });
         let mut space = 0;
         for (id, name) in removable {
-            match self.remove_version(engine, &id, &name).await {
-                Ok(Removal::InUse) => continue,
-                Ok(Removal::Removed { space_reclaimed }) => space += space_reclaimed,
-                // Whoever gave it a name wants to keep it.
-                Ok(Removal::HasTag | Removal::Missing) => {}
-                Err(error) => {
-                    app_log::error(format_args!(
-                        "could not remove an old version of {name}: {error}"
-                    ));
-                    continue;
-                }
+            match self.remove_replaced_version(engine, &id, &name).await {
+                Ok(reclaimed) => space += reclaimed.unwrap_or(0),
+                Err(error) => app_log::error(format_args!(
+                    "could not remove an old version of {name}: {error}"
+                )),
             }
-            self.forget_replaced(engine, &id);
         }
         space
     }
 
+    /// Removes one version and returns how many bytes that freed, or `None` if something needs it.
+    pub(crate) async fn remove_replaced_version(
+        &self,
+        engine: &EngineId,
+        id: &str,
+        name: &str,
+    ) -> Result<Option<u64>, ImageError> {
+        let space = match self.remove_version(engine, id, name).await? {
+            Removal::InUse => return Ok(None),
+            Removal::Removed { space_reclaimed } => space_reclaimed,
+            // Whoever gave it a name wants to keep it.
+            Removal::HasTag | Removal::Missing => 0,
+        };
+        self.forget_replaced(engine, id);
+        Ok(Some(space))
+    }
+
     /// One that is still the app's own is about to be replaced, or has another name of the app.
-    async fn replaced_and_not_own(&self) -> Result<ReplacedIds, ImageError> {
+    pub(crate) async fn replaced_and_not_own(&self) -> Result<ReplacedIds, ImageError> {
         let mut replaced = self.replaced()?;
         if !replaced.is_empty() {
             for id in self.own_ids().await?.values() {
@@ -647,15 +667,40 @@ impl<S: ImageStore> AppImages<'_, S> {
     ) -> Result<Removal, ImageError> {
         // It takes away no name, so no job has to wait for it that needs the newer version.
         let no_names = BTreeSet::new();
-        let _removing = self.pulls.holds.begin_removal(engine, id, &no_names).await;
-        let held = self.pulls.holds.on(engine);
-        let name = short_name(name);
-        // The engine can be about to start a container for such a job, from either version.
-        let may_start = held.iter().any(|(_, held)| short_name(held) == name);
-        if may_start || self.use_of(engine, id).await?.is_some() {
+        let _removing = self.begin_removal(engine, id, &no_names).await;
+        if self.use_of_version(engine, id, name).await?.is_some() {
             return Ok(Removal::InUse);
         }
         self.store.remove(id).await
+    }
+
+    /// Who needs a version that had this `name` before an update.
+    pub(crate) async fn use_of_version(
+        &self,
+        engine: &EngineId,
+        id: &str,
+        name: &str,
+    ) -> Result<Option<Deletion>, ImageError> {
+        let name = short_name(name);
+        // The engine can be about to start a container for such a job, from either version.
+        let held = self.pulls.holds.on(engine).into_iter();
+        let may_start = held.filter(|(_, held)| short_name(held) == name);
+        let jobs: Vec<_> = may_start.map(|(job_id, _)| job_id).collect();
+        match jobs.is_empty() {
+            true => self.use_of(engine, id).await,
+            false => Ok(Some(Deletion::UsedByJobs { jobs })),
+        }
+    }
+
+    /// The image counts as being removed until the returned value is dropped. Only then does it make
+    /// sense to look at who needs it.
+    pub(crate) async fn begin_removal(
+        &self,
+        engine: &EngineId,
+        id: &str,
+        names: &BTreeSet<String>,
+    ) -> Removing<'_> {
+        self.pulls.holds.begin_removal(engine, id, names).await
     }
 
     /// Removes the image under all names that the app has for it. A job that needs it waits
@@ -666,11 +711,21 @@ impl<S: ImageStore> AppImages<'_, S> {
         id: &str,
         names: &BTreeSet<String>,
     ) -> Result<Deletion, ImageError> {
-        let _removing = self.pulls.holds.begin_removal(engine, id, names).await;
+        let _removing = self.begin_removal(engine, id, names).await;
         // Docker takes away one of several names also while a container runs, so it has to be asked.
         if let Some(in_use) = self.use_of(engine, id).await? {
             return Ok(in_use);
         }
+        self.remove_names(engine, id, names).await
+    }
+
+    /// Takes these `names` away from the image, which has to be known as being removed.
+    pub(crate) async fn remove_names(
+        &self,
+        engine: &EngineId,
+        id: &str,
+        names: &BTreeSet<String>,
+    ) -> Result<Deletion, ImageError> {
         let mut result = Deletion::Missing;
         for name in tags_first(names) {
             match self.remove_name(name, id).await? {
@@ -702,7 +757,11 @@ impl<S: ImageStore> AppImages<'_, S> {
     }
 
     /// Who needs the image. A job counts before it has a container.
-    async fn use_of(&self, engine: &EngineId, id: &str) -> Result<Option<Deletion>, ImageError> {
+    pub(crate) async fn use_of(
+        &self,
+        engine: &EngineId,
+        id: &str,
+    ) -> Result<Option<Deletion>, ImageError> {
         let mut jobs = BTreeSet::new();
         for (job_id, reference) in self.pulls.holds.on(engine) {
             let held = self.store.id(&reference).await?;
@@ -777,7 +836,7 @@ impl<S: ImageStore> AppImages<'_, S> {
 }
 
 /// The names of each image, by its ID.
-fn by_id(own: BTreeMap<String, String>) -> BTreeMap<String, BTreeSet<String>> {
+pub(crate) fn by_id(own: BTreeMap<String, String>) -> BTreeMap<String, BTreeSet<String>> {
     let mut images = BTreeMap::<_, BTreeSet<_>>::new();
     for (name, id) in own {
         images.entry(id).or_default().insert(name);
@@ -786,7 +845,7 @@ fn by_id(own: BTreeMap<String, String>) -> BTreeMap<String, BTreeSet<String>> {
 }
 
 /// An image isn't removed by its digest while it has a tag, so the app's own tags have to go before.
-fn tags_first(names: &BTreeSet<String>) -> impl Iterator<Item = &String> {
+pub(crate) fn tags_first(names: &BTreeSet<String>) -> impl Iterator<Item = &String> {
     let (digests, tags): (Vec<_>, Vec<_>) = names.iter().partition(|name| name.contains('@'));
     tags.into_iter().chain(digests)
 }

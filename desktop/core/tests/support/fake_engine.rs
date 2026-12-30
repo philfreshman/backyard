@@ -2,7 +2,7 @@
 #![allow(dead_code)] // Each test file uses its own part.
 
 use backyard_core::cache::{
-    CacheContent, CacheError, CacheStore, CacheUsage, CacheVolume, VolumeRemoval,
+    CacheContent, CacheError, CacheKind, CacheStore, CacheUsage, CacheVolume, VolumeRemoval,
 };
 use backyard_core::engine::{EngineChoice, EngineId, Os, Platform};
 use backyard_core::executor::{
@@ -27,8 +27,8 @@ use tokio::sync::{Notify, Semaphore};
 
 const SOCKET: &str = "/made/up.sock";
 pub const PROCESSOR: Processor = Processor::Arm;
-const IMAGE_SIZE: u64 = 1_000_000_000;
-const VOLUME_SIZE: u64 = 1_000_000;
+pub const IMAGE_SIZE: u64 = 1_000_000_000;
+pub const VOLUME_SIZE: u64 = 1_000_000;
 /// The digest of the version that the registry has.
 const NEWEST: &str = "sha256:new";
 /// What the runner writes when the only step of the job begins.
@@ -66,6 +66,9 @@ struct State {
     next_volume_removal_hangs: AtomicBool,
     volume_removal_ends: Notify,
     volume_removals: Mutex<Vec<String>>,
+    /// Volumes that a container of somebody else uses.
+    used_volumes: Mutex<BTreeSet<String>>,
+    images_that_fail: Mutex<BTreeSet<String>>,
     /// One for each job that may end.
     ends: Semaphore,
 }
@@ -94,6 +97,8 @@ impl FakeEngine {
             next_volume_removal_hangs: AtomicBool::default(),
             volume_removal_ends: Notify::new(),
             volume_removals: Mutex::default(),
+            used_volumes: Mutex::default(),
+            images_that_fail: Mutex::default(),
             ends: Semaphore::new(0),
         }))
     }
@@ -204,6 +209,38 @@ impl FakeEngine {
     pub fn volumes(&self) -> Vec<String> {
         let volumes = self.0.volumes.lock().unwrap();
         volumes.iter().map(|volume| volume.name.clone()).collect()
+    }
+
+    /// The caches that a job of `repository` leaves.
+    pub fn has_caches_of(&self, repository: &str) {
+        for kind in CacheKind::ALL {
+            self.has_cache(&CacheVolume::of(repository, kind));
+        }
+        self.has_volume(RUNNER_CACHE_VOLUME, CacheContent::Runners);
+    }
+
+    fn has_cache(&self, volume: &CacheVolume) {
+        let content = CacheContent::OfRepository {
+            repository: volume.repository.clone(),
+            kind: volume.kind,
+        };
+        self.has_volume(&volume.name, content);
+    }
+
+    pub fn cannot_measure(&self, volume: &str) {
+        let mut volumes = self.0.volumes.lock().unwrap();
+        let same = volumes.iter_mut().find(|listed| listed.name == volume);
+        same.unwrap().size = None;
+    }
+
+    /// The engine refuses to remove it, and nothing says so before.
+    pub fn uses_volume(&self, name: &str) {
+        self.0.used_volumes.lock().unwrap().insert(name.into());
+    }
+
+    pub fn cannot_remove_image(&self, name: &str) {
+        let mut images = self.0.images_that_fail.lock().unwrap();
+        images.insert(name.into());
     }
 
     /// Creates it unless it is there already.
@@ -341,6 +378,9 @@ impl ImageStore for FakeEngine {
         if self.0.next_removal_hangs.swap(false, Ordering::Relaxed) {
             self.0.removal_ends.notified().await;
         }
+        if self.0.images_that_fail.lock().unwrap().contains(reference) {
+            return Err(ImageError::new("server error"));
+        }
         Ok(match self.0.images.lock().unwrap().remove(reference) {
             true => Removal::Removed { space_reclaimed: 1 },
             false => Removal::Missing,
@@ -407,11 +447,7 @@ impl Containers for FakeEngine {
 impl CacheStore for FakeEngine {
     async fn create(&self, volume: &CacheVolume) -> Result<(), CacheError> {
         self.0.volume_creations.fetch_add(1, Ordering::Relaxed);
-        let content = CacheContent::OfRepository {
-            repository: volume.repository.clone(),
-            kind: volume.kind,
-        };
-        self.has_volume(&volume.name, content);
+        self.has_cache(volume);
         Ok(())
     }
 
@@ -425,6 +461,9 @@ impl CacheStore for FakeEngine {
         let hangs = &self.0.next_volume_removal_hangs;
         if hangs.swap(false, Ordering::Relaxed) {
             self.0.volume_removal_ends.notified().await;
+        }
+        if self.0.used_volumes.lock().unwrap().contains(name) {
+            return Ok(VolumeRemoval::InUse);
         }
         let mut volumes = self.0.volumes.lock().unwrap();
         volumes.retain(|volume| volume.name != name);

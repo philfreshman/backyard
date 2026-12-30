@@ -93,6 +93,15 @@ impl CacheDates {
         Ok(dates)
     }
 
+    /// The date that [`Self::unused_since`] gave to a volume, or the one of a later job.
+    pub fn date(&self, engine: &EngineId, name: &str) -> Result<Option<u64>, JsonFileError> {
+        let saved = read(&self.path.lock().unwrap())?;
+        let volumes = saved.engines.get(engine);
+        Ok(volumes
+            .and_then(|volumes| volumes.get(name))
+            .map(|noted| noted.at))
+    }
+
     /// Each repository once. A problem report hides the names it finds here.
     pub fn repositories(&self) -> Result<BTreeSet<String>, JsonFileError> {
         let saved = read(&self.path.lock().unwrap())?;

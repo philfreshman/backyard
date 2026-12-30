@@ -42,6 +42,11 @@ impl CacheHolds {
         CacheHold { _volumes: volumes }
     }
 
+    /// Whether a job holds the volume. One that is just being removed counts too.
+    pub fn is_held(&self, name: &str) -> bool {
+        self.lock_of(name).try_write_owned().is_err()
+    }
+
     /// The volume counts as being removed until the returned value is dropped. `None` if a job holds
     /// it. Waits for the removal of another one.
     pub async fn begin_removal(&self, name: &str) -> Option<RemovingVolume<'_>> {
@@ -85,6 +90,7 @@ mod tests {
 
         assert!(!is_removable(&holds, TOOLS).await);
         assert!(is_removable(&holds, PACKAGES).await);
+        assert!(holds.is_held(TOOLS) && !holds.is_held(PACKAGES));
         drop(first);
         assert!(!is_removable(&holds, TOOLS).await);
         drop(second);

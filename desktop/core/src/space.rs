@@ -57,9 +57,9 @@ pub enum Stays {
     /// A run was approved, or the image is being checked.
     NeededSoon,
     Downloading,
-    /// By its name on the engine.
     UsedByContainer {
-        container: String,
+        /// Its name on the engine, which doesn't say it for a cache.
+        container: Option<String>,
     },
     /// It has another name, or another image is built on it.
     KeptByEngine,
