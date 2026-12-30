@@ -2,6 +2,8 @@ import type { SpaceLimitApi, SpaceUsage } from "../../src/api";
 import { SPACE_ITEMS, UNKNOWN_SIZES } from "../data/space";
 
 const GB = 1_000_000_000;
+/** For every image. */
+const ESTIMATE = 1.7 * GB;
 const CHOICES = [20, 50, 100, 200, 500].map((size) => size * GB);
 
 /** As the core chooses, so that each maximum shows something else. */
@@ -39,6 +41,11 @@ export function spaceLimitApi(): SpaceLimitApi {
         setMaxSpace: async (wanted) => {
             maximum = wanted;
             return null;
+        },
+        tightDownload: async () => {
+            const { used } = usageBelow(Number.POSITIVE_INFINITY);
+            if (maximum === null || used + ESTIMATE <= maximum) return null;
+            return { used, estimate: ESTIMATE, maximum };
         },
     };
 }

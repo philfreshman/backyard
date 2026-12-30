@@ -7,6 +7,7 @@
 use crate::app_log;
 use crate::cache::{AppCaches, CacheContent, CacheError, CacheStore, CacheUsage, VolumeRemoval};
 use crate::engine::EngineId;
+use crate::image_catalogue;
 use crate::image_pulls::{by_id, tags_first, AppImages, ImagePulls, PulledFor};
 use crate::images::{
     is_same_image, short_names, with_default_tag, Deletion, ImageError, ImageStore,
@@ -22,6 +23,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::Instant;
+
+/// An image takes up about so many times its download once it is unpacked. Nobody knows better before.
+const UNPACKED_ESTIMATE: u64 = 4;
+
+/// The user waits for this before a download begins, and an engine can take long to measure volumes.
+const WARNING_TIMEOUT: Duration = Duration::from_secs(10);
 
 type LoadSettings = dyn Fn() -> Result<Settings, String> + Send + Sync;
 
@@ -108,6 +115,16 @@ pub struct SpaceView {
     pub usage: Option<Usage>,
     /// If the usage is known: what went wrong the last time that something should go.
     pub problem: Option<String>,
+}
+
+/// A download after which images and caches may take up more than the maximum.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TightDownload {
+    pub used: u64,
+    /// What the image takes up once it is unpacked.
+    pub estimate: u64,
+    pub maximum: u64,
 }
 
 /// How the removal of one item went.
@@ -203,6 +220,23 @@ impl<E: Engines> SpaceLimit<E> {
             .map_err(|e| e.to_string())?;
         self.wake();
         Ok(None)
+    }
+
+    /// Whether the user should know something before the image with these names is downloaded. `None`
+    /// also if nobody can tell, because a download never fails over this.
+    pub async fn tight_download(&self, names: &[String]) -> Option<TightDownload> {
+        let settings = (self.app.settings)().ok()?;
+        let maximum = settings.max_space?;
+        let image = names.iter().find_map(|name| image_catalogue::find(name))?;
+        let space = tokio::time::timeout(WARNING_TIMEOUT, self.measure(&settings)).await;
+        let space = space.ok()?.ok()?;
+        let used = space.usage(maximum).used;
+        let estimate = UNPACKED_ESTIMATE * image.download_size(space.engine.processor);
+        (used + estimate > maximum).then_some(TightDownload {
+            used,
+            estimate,
+            maximum,
+        })
     }
 
     /// Does what the wakes ask for, one after the other, for as long as the app runs.

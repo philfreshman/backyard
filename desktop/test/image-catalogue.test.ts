@@ -94,6 +94,7 @@ describe("the images that Backyard offers", () => {
 
         button.click();
         button.click();
+        await flush();
         expect(api.downloadImage).toHaveBeenCalledExactlyOnceWith("python:3");
         expect(row("python:3").state).toBe("Downloading · about 410 MB");
         api.progress();
@@ -125,9 +126,76 @@ describe("the images that Backyard offers", () => {
         expect(document.activeElement, "the button is gone").toBe(node);
     });
 
+    describe("which may not fit below the maximum", () => {
+        const question = () =>
+            row("python:3").node.querySelector<HTMLElement>(".tight-download:not([hidden])");
+        const answer = (text: string) =>
+            [...(question()?.querySelectorAll("button") ?? [])].find(
+                (button) => button.textContent === text,
+            );
+
+        beforeEach(async () => {
+            api.tight = {
+                used: 45_000_000_000,
+                estimate: 1_634_400_000,
+                maximum: 20_000_000_000,
+            };
+            await start();
+            row("python:3").button.click();
+            await flush();
+        });
+
+        it("asks before the download, with an estimate", async () => {
+            expect(api.tightDownload).toHaveBeenCalledExactlyOnceWith(["python:3"]);
+            expect(question()?.textContent).toContain("up to 45.0 GB, and your maximum is 20 GB");
+            expect(question()?.textContent).toContain("By an estimate");
+            expect(question()?.textContent).toContain("about 1.6 GB once it is unpacked");
+            expect(row("python:3").state).toBe("Not downloaded · about 410 MB");
+            expect(document.activeElement).toBe(answer("Don't download"));
+            expect(api.downloadImage).not.toHaveBeenCalled();
+        });
+
+        it("goes on if the user wants to", async () => {
+            answer("Download anyway")?.click();
+            await flush();
+
+            expect(api.downloadImage).toHaveBeenCalledExactlyOnceWith("python:3");
+            expect(question()).toBeNull();
+            expect(row("python:3").state).toBe("Downloading · about 410 MB");
+            expect(document.activeElement).toBe(row("python:3").button);
+        });
+
+        it("downloads nothing if the user doesn't", async () => {
+            answer("Don't download")?.click();
+            await flush();
+
+            expect(api.downloadImage).not.toHaveBeenCalled();
+            expect(question()).toBeNull();
+            expect(document.activeElement).toBe(row("python:3").button);
+        });
+
+        it("asks no more once somebody else downloads the image", async () => {
+            api.progress({ pulledFor: "job" });
+            await flush();
+
+            expect(question()).toBeNull();
+        });
+    });
+
+    it("downloads without a question if nobody knows whether it fits", async () => {
+        api.tightDownload.mockRejectedValueOnce("no answer");
+        await start();
+
+        row("python:3").button.click();
+        await flush();
+
+        expect(api.downloadImage).toHaveBeenCalledExactlyOnceWith("python:3");
+    });
+
     it("cancels a download, which can then be started again", async () => {
         await start();
         row("python:3").button.click();
+        await flush();
         api.progress({ id: 7 });
         await flush();
 
@@ -145,12 +213,14 @@ describe("the images that Backyard offers", () => {
         expect(row("python:3").error).toBe("");
         expect(document.activeElement).toBe(button);
         button.click();
+        await flush();
         expect(api.downloadImage).toHaveBeenCalledTimes(2);
     });
 
     it("shows why a download failed until the next try", async () => {
         await start();
         row("python:3").button.click();
+        await flush();
         api.pulls.failures = [
             { engine: "orbstack", reference: "python:3", error: "no space left on device" },
             { engine: "colima", reference: "rust:1", error: "of another engine" },
@@ -183,6 +253,7 @@ describe("the images that Backyard offers", () => {
     it("says so if a download can't even begin", async () => {
         await start();
         row("python:3").button.click();
+        await flush();
         api.endDownload("no container engine found");
         await flush();
 
@@ -222,6 +293,7 @@ describe("the images that Backyard offers", () => {
     it("leaves out a download on another engine", async () => {
         await start();
         row("python:3").button.click();
+        await flush();
 
         api.progress({ engine: "colima" });
         await flush();

@@ -5,7 +5,9 @@ use backyard_core::cache::AppCaches;
 use backyard_core::image_pulls::ImagePulls;
 use backyard_core::jobs::DockerEngines;
 use backyard_core::space::{ItemKey, Usage};
-use backyard_core::space_limit::{Setup, SpaceLimit, SpaceView, SpaceWakes, QUIET_AFTER_START};
+use backyard_core::space_limit::{
+    Setup, SpaceLimit, SpaceView, SpaceWakes, TightDownload, QUIET_AFTER_START,
+};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -36,6 +38,15 @@ pub async fn set_max_space(
         announce(&app);
     }
     Ok(to_confirm)
+}
+
+/// What the user should know before the image with these names is downloaded.
+#[tauri::command]
+pub async fn tight_download(
+    state: State<'_, AppState>,
+    names: Vec<String>,
+) -> Result<Option<TightDownload>, String> {
+    Ok(state.space_limit.tight_download(&names).await)
 }
 
 /// Tells the window that images or caches went, or that others go next.

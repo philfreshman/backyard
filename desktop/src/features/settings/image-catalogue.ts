@@ -5,11 +5,13 @@ import type {
     ImagePull,
     ImagePulls,
     ImageUpdate,
+    TightDownload,
 } from "../../api";
 import { element, setText } from "../../shared/dom";
 import { aboutSize, downloaded, showProgress } from "../../shared/image-progress";
 import { oneAtATime } from "../../shared/one-at-a-time";
 import { type ImageList, UPDATE_AVAILABLE } from "./image-updates";
+import { type TightDownloadApi, TightDownloadQuestion, warningBefore } from "./tight-download";
 
 type CatalogueApi = Pick<
     EngineApi,
@@ -19,7 +21,8 @@ type CatalogueApi = Pick<
     | "cancelImageDownload"
     | "onImageProgress"
     | "removeAddedImage"
->;
+> &
+    TightDownloadApi;
 
 /** What a row shows of its image. */
 interface RowState {
@@ -131,9 +134,21 @@ export function mountCatalogue(root: HTMLElement, api: CatalogueApi): ImageList 
         refresh();
     };
 
-    const download = (reference: string) => {
+    const download = async (reference: string) => {
         starting.add(reference);
         refused.delete(reference);
+        show();
+        const warning = await warningBefore(api, [reference]);
+        if (warning === null) {
+            startDownload(reference);
+            return;
+        }
+        starting.delete(reference);
+        show();
+        rows.get(reference)?.ask(warning, () => startDownload(reference));
+    };
+    const startDownload = (reference: string) => {
+        starting.add(reference);
         show();
         api.downloadImage(reference)
             .catch((error: unknown) => {
@@ -177,6 +192,7 @@ class Row {
     private readonly removeButton = element("button", "secondary", "Remove from list");
     private readonly bar = element("progress", "");
     private readonly error = element("p", "catalogue-error");
+    private readonly question = new TightDownloadQuestion("Download", this.button);
     private press = () => {};
 
     constructor(
@@ -195,7 +211,12 @@ class Row {
         text.append(this.title, this.reference, this.state);
         const buttons = element("div", "catalogue-buttons");
         buttons.append(this.button, this.removeButton);
-        this.node.append(text, buttons, this.bar, this.error);
+        this.node.append(text, buttons, this.question.node, this.bar, this.error);
+    }
+
+    /** Before a download that may not fit. */
+    ask(warning: TightDownload, goOn: () => void): void {
+        this.question.ask(warning, goOn);
     }
 
     show(state: RowState): void {
@@ -214,6 +235,8 @@ class Row {
         setText(this.error, isOld || !error ? "" : `The download failed: ${error}`);
         this.showButton(state);
         this.showRemoveButton(state);
+        // Somebody else began the download, or the image is there by now.
+        if (isOld) this.question.close();
     }
 
     private showButton({ image, pull, isStarting }: RowState): void {

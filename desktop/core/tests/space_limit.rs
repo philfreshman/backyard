@@ -7,13 +7,14 @@ use backyard_core::cache::{volumes_of_job, AppCaches, CacheKind, CacheVolume};
 use backyard_core::cache_dates::CacheDates;
 use backyard_core::engine::EngineChoice;
 use backyard_core::executor::RUNNER_CACHE_VOLUME;
+use backyard_core::image_catalogue;
 use backyard_core::image_pulls::{AppImages, Change, ImagePulls, PulledFor};
 use backyard_core::images::{ImageStore, PulledImagesFile};
 use backyard_core::jobs::Engines;
 use backyard_core::settings::{Settings, SettingsFile};
 use backyard_core::space::{Item, ItemKey, Stays};
-use backyard_core::space_limit::{Setup, SpaceLimit, SpaceWakes, QUIET_AFTER_START};
-use fake_engine::{FakeEngine, IMAGE_SIZE, VOLUME_SIZE};
+use backyard_core::space_limit::{Setup, SpaceLimit, SpaceWakes, TightDownload, QUIET_AFTER_START};
+use fake_engine::{FakeEngine, IMAGE_SIZE, PROCESSOR, VOLUME_SIZE};
 use serde_json::json;
 use std::cell::Cell;
 use std::future::Future;
@@ -607,4 +608,34 @@ async fn the_window_sees_what_goes_next_and_what_stays() {
     let usage = last.usage.unwrap();
     assert!(usage.goes.is_empty());
     assert_eq!(usage.stays[0].stays, Some(Stays::Failed));
+}
+
+#[tokio::test]
+async fn warns_before_a_download_that_may_not_fit() {
+    let app = App::with_images().await;
+    let used = 3 * IMAGE_SIZE;
+    let estimate = 4 * image_catalogue::find("golang:1")
+        .unwrap()
+        .download_size(PROCESSOR);
+    // An image in use can have a name that isn't in the list.
+    let names = ["my-go:1".into(), "docker.io/library/golang:1".into()];
+    let warning = async || app.limit.tight_download(&names).await;
+    assert_eq!(warning().await, None, "there is no maximum");
+
+    app.allows(used + estimate);
+    assert_eq!(warning().await, None, "it fits");
+
+    let maximum = used + estimate - 1;
+    app.allows(maximum);
+    let expected = TightDownload {
+        used,
+        estimate,
+        maximum,
+    };
+    assert_eq!(warning().await, Some(expected));
+
+    let unknown_size = ["octo/ci:1".into()];
+    assert_eq!(app.limit.tight_download(&unknown_size).await, None);
+    app.engine.is_unreachable();
+    assert_eq!(warning().await, None, "nobody knows what is used");
 }

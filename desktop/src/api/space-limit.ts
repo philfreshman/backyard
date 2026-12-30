@@ -59,6 +59,14 @@ export interface SpaceLimit {
     problem: string | null;
 }
 
+/** A download after which images and caches may take up more than the maximum. */
+export interface TightDownload {
+    used: number;
+    /** What the image takes up once it is unpacked. */
+    estimate: number;
+    maximum: number;
+}
+
 /** The maximum for the images and caches of the engine in use. */
 export interface SpaceLimitApi {
     spaceLimit(): Promise<SpaceLimit>;
@@ -69,10 +77,13 @@ export interface SpaceLimitApi {
      * saved, and the answer is what the user has to confirm instead.
      */
     setMaxSpace(maximum: number | null, shown: SpaceItemKey[]): Promise<SpaceUsage | null>;
+    /** Asked before an image with these names is downloaded. Null if it fits, or if nobody knows. */
+    tightDownload(names: string[]): Promise<TightDownload | null>;
 }
 
 export const spaceLimitApi: SpaceLimitApi = {
     spaceLimit: () => invoke("space_limit"),
     previewMaxSpace: (maximum) => invoke("preview_max_space", { maximum }),
     setMaxSpace: (maximum, shown) => invoke("set_max_space", { maximum, shown }),
+    tightDownload: (names) => invoke("tight_download", { names }),
 };

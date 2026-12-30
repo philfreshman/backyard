@@ -852,6 +852,7 @@ fn commands() -> impl Fn(Invoke) -> bool {
         space_limit::space_limit,
         space_limit::preview_max_space,
         space_limit::set_max_space,
+        space_limit::tight_download,
         open_releases_page,
         problem_report::prepare_problem_report,
         problem_report::save_problem_report,

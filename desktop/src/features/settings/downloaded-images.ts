@@ -1,4 +1,4 @@
-import type { CachedImage, EngineApi, ImageCache, ImageUpdate } from "../../api";
+import type { CachedImage, EngineApi, ImageCache, ImageUpdate, TightDownload } from "../../api";
 import { element, required, setText } from "../../shared/dom";
 import { formatBytes } from "../../shared/format-bytes";
 import { oneAtATime } from "../../shared/one-at-a-time";
@@ -12,11 +12,12 @@ import {
     useTexts,
 } from "./downloaded-image-texts";
 import { type ImageList, UPDATE_AVAILABLE } from "./image-updates";
+import { type TightDownloadApi, TightDownloadQuestion, warningBefore } from "./tight-download";
 
 /** What Backyard downloaded, how much space it takes, who uses it, updating it, and removing it again. */
 export function mountDownloadedImages(
     root: HTMLElement,
-    api: EngineApi,
+    api: EngineApi & TightDownloadApi,
     removed: () => void,
 ): ImageList {
     const list = required(root, "[data-images]");
@@ -91,7 +92,12 @@ export function mountDownloadedImages(
         const task = async () => deletionText(name, await api.deleteImage(image.id));
         return change(task, `Could not delete ${name}`);
     };
-    const updateImage = (image: CachedImage) => {
+    const updateImage = async (image: CachedImage) => {
+        const warning = await warningBefore(api, image.tags);
+        if (warning === null) return startUpdate(image);
+        rows.get(image.id)?.ask(warning, () => startUpdate(image));
+    };
+    const startUpdate = (image: CachedImage) => {
         const name = imageName(image);
         const task = async () => updateText(name, await api.updateImage(image.id));
         return change(task, `Could not update ${name}`);
@@ -123,6 +129,7 @@ class Row {
     private readonly details = element("div", "downloaded-image-details");
     private readonly updateButton: TaskButton;
     private readonly deleteButton: TaskButton;
+    private readonly question: TightDownloadQuestion;
     private image: CachedImage | undefined;
 
     constructor(
@@ -136,7 +143,13 @@ class Row {
         text.append(this.name, this.details);
         const buttons = element("div", "downloaded-image-buttons");
         buttons.append(this.updateButton.node, this.deleteButton.node);
-        this.node.append(text, buttons);
+        this.question = new TightDownloadQuestion("Update", this.updateButton.node);
+        this.node.append(text, buttons, this.question.node);
+    }
+
+    /** Before an update whose download may not fit. */
+    ask(warning: TightDownload, update: () => Promise<void>): void {
+        this.question.ask(warning, () => void this.updateButton.run(update));
     }
 
     show(image: CachedImage, keptDays: number, update: ImageUpdate["state"] | undefined): void {
@@ -159,6 +172,7 @@ class Row {
     private showUpdateButton(isOffered: boolean): void {
         const { node, isBusy } = this.updateButton;
         const isShown = isOffered || isBusy;
+        if (!isShown) this.question.close();
         if (!isShown && document.activeElement === node) this.deleteButton.node.focus();
         node.hidden = !isShown;
     }
@@ -180,7 +194,7 @@ class TaskButton {
     ) {
         this.node = element("button", "secondary", text);
         this.node.type = "button";
-        this.node.addEventListener("click", () => void this.press());
+        this.node.addEventListener("click", () => void this.run(this.task));
     }
 
     /** Tells a screen reader which image it is about. */
@@ -188,10 +202,10 @@ class TaskButton {
         this.node.setAttribute("aria-label", `${this.text} ${image}`);
     }
 
-    private async press(): Promise<void> {
+    async run(task: () => Promise<void>): Promise<void> {
         if (this.isBusy) return;
         this.showBusy(true);
-        await this.task();
+        await task();
         this.showBusy(false);
     }
 

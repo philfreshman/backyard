@@ -46,6 +46,7 @@ export class FakeSpaceLimit {
             this.limit = { ...this.limit, maximum };
             return null;
         }),
+        tightDownload: vi.fn<SpaceLimitApi["tightDownload"]>(async () => null),
         onImagesChanged: async (listener: () => void) => {
             this.listeners.images = listener;
         },

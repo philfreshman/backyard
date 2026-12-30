@@ -440,6 +440,33 @@ describe("engine settings", () => {
             expect(document.activeElement).toBe(root.querySelector("[data-images]"));
         });
 
+        it("asks before an update that may not fit below the maximum", async () => {
+            hasUpdate("available");
+            api.tight = { used: 19_000_000_000, estimate: 2_270_000_000, maximum: 20_000_000_000 };
+            await mounted();
+            const question = () => root.querySelector(".tight-download:not([hidden])");
+            const press = async (label: string) => {
+                const buttons = [...root.querySelectorAll("button")];
+                buttons.find(({ textContent }) => textContent === label)?.click();
+                await flush();
+            };
+
+            await press("Update");
+            expect(api.tightDownload).toHaveBeenLastCalledWith([DEFAULT_IMAGE]);
+            expect(question()?.textContent).toContain("about 2.3 GB once it is unpacked");
+            await press("Don't update");
+            expect(question()).toBeNull();
+            expect(api.updateImage).not.toHaveBeenCalled();
+            expect(document.activeElement).toBe(updateButton());
+
+            await press("Update");
+            api.updateImage.mockImplementationOnce(() => new Promise(() => {}));
+            await press("Update anyway");
+            expect(question()).toBeNull();
+            expect(api.updateImage).toHaveBeenCalledExactlyOnceWith("sha256:a");
+            expect(updateButton()?.textContent).toBe("Updating…");
+        });
+
         it("says why an update failed, and lets the user try again", async () => {
             hasUpdate("available");
             await mounted();

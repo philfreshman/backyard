@@ -6,6 +6,7 @@ import { mountDownloadedImages } from "./downloaded-images";
 import { mountCatalogue } from "./image-catalogue";
 import { type ImageList, ImageUpdates } from "./image-updates";
 import { nightlyUpdates } from "./nightly-updates";
+import type { TightDownloadApi } from "./tight-download";
 
 /**
  * Renders the container engine settings into `root`. Returns how to look at the images again.
@@ -13,7 +14,7 @@ import { nightlyUpdates } from "./nightly-updates";
  */
 export async function mountEngineSettings(
     root: HTMLElement,
-    api: EngineApi,
+    api: EngineApi & TightDownloadApi,
     isVisible: () => boolean,
 ): Promise<() => void> {
     const initial = await api.engineStatus();
@@ -65,7 +66,7 @@ export async function mountEngineSettings(
 }
 
 /** The images to choose from, and those that take up space. */
-function mountImages(root: HTMLElement, api: EngineApi): ImageList[] {
+function mountImages(root: HTMLElement, api: EngineApi & TightDownloadApi): ImageList[] {
     mountAddImage(required(root, "[data-add-image]"), api);
     const catalogue = mountCatalogue(required(root, "[data-catalogue]"), api);
     const downloaded = mountDownloadedImages(root, api, () => catalogue.refresh());

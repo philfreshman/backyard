@@ -1,4 +1,5 @@
-import type { SpaceItem, SpaceItemStays } from "../../api";
+import type { SpaceItem, SpaceItemStays, TightDownload } from "../../api";
+import { formatBytes } from "../../shared/format-bytes";
 
 type CacheKind = Extract<SpaceItem["content"], { kind: "cache" }>["cache"];
 
@@ -49,3 +50,6 @@ export const unknownSizesText = (count: number): string =>
     count === 1
         ? "The size of 1 cache is unknown. It doesn't count and stays."
         : `The size of ${count} caches is unknown. They don't count and stay.`;
+
+export const tightDownloadText = ({ used, estimate, maximum }: TightDownload): string =>
+    `This may not fit: Backyard's images and caches take up to ${formatBytes(used)}, and your maximum is ${maximumText(maximum)}. By an estimate, this image takes about ${formatBytes(estimate)} once it is unpacked. If that is too much, Backyard removes other images and caches, and also this one if it alone is too large.`;

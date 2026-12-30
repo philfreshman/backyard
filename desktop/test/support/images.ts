@@ -6,6 +6,7 @@ import type {
     ImagePull,
     ImagePulls,
     ImageUpdate,
+    TightDownload,
 } from "../../src/api";
 
 const image = (
@@ -39,6 +40,8 @@ export class FakeImages {
     imagePulls = vi.fn(async () => structuredClone(this.pulls));
     /** Lets `downloadImage` end. */
     endDownload: (error?: string) => void = () => {};
+    tight: TightDownload | null = null;
+    tightDownload = vi.fn(async (_names: string[]) => this.tight);
     downloadImage = vi.fn(
         (_reference: string) =>
             new Promise<void>((resolve, reject) => {
