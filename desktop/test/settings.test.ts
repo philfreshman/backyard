@@ -14,9 +14,15 @@ import type {
 } from "../src/api";
 import { cacheSizeLabel, clearedLabel } from "../src/features/settings/caches";
 import { mountEngineSettings } from "../src/features/settings/engine-settings";
+import { SettingsPage } from "../src/features/settings/settings-page";
 import { formatBytes } from "../src/shared/format-bytes";
 import { ADDED_IMAGE, FakeImages } from "./support/images";
-import { GB } from "./support/space-limit";
+import { FakeNotifications } from "./support/notifications";
+import { problemReportApi } from "./support/problem-report";
+import { pullRequestApi } from "./support/pull-requests";
+import { FakeSavedLogs } from "./support/saved-logs";
+import { FakeSpaceLimit, GB, usage } from "./support/space-limit";
+import { FakeUpdates } from "./support/updates";
 
 const engines: EngineStatus["engines"] = [
     { kind: "orbstack", label: "OrbStack", socket: "/Users/me/.orbstack/run/docker.sock" },
@@ -119,6 +125,34 @@ const radio = (value: string) =>
     root.querySelector<HTMLInputElement>(`input[name="engine"][value="${value}"]`);
 const text = (selector: string) => root.querySelector(selector)?.textContent?.trim();
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("the settings page", () => {
+    it("measures the space once it is shown, and again after a change", async () => {
+        const space = new FakeSpaceLimit();
+        const wholeApi = {
+            ...pullRequestApi(),
+            ...problemReportApi(),
+            ...new FakeUpdates().api,
+            ...new FakeNotifications().api,
+            ...new FakeSavedLogs().api,
+            onWindowShown: async () => {},
+        };
+        const page = new SettingsPage(root, Object.assign(api, wholeApi, space.api), () => []);
+        await page.listen();
+        const used = () => text("[data-space-limit] [role=status]");
+        await flush();
+        expect(used()).toBe("");
+
+        page.setShown(true);
+        await flush();
+        expect(used()).toBe("Images and caches take up to 45.0 GB.");
+
+        space.limit = { ...space.limit, usage: usage({ used: 12 * GB }) };
+        space.tellChangeOf("caches");
+        await flush();
+        expect(used()).toBe("Images and caches take up to 12.0 GB.");
+    });
+});
 
 describe("engine settings", () => {
     it("lists automatic, every known engine and a custom socket", async () => {

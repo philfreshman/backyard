@@ -30,13 +30,13 @@ export class FakeSpaceLimit {
         usage: usage(),
         problem: null,
     };
-    private readonly listeners: Record<"images" | "caches", () => void> = {
-        images: () => {},
-        caches: () => {},
+    private readonly listeners: Record<"images" | "caches", (() => void)[]> = {
+        images: [],
+        caches: [],
     };
 
     tellChangeOf(what: "images" | "caches"): void {
-        this.listeners[what]();
+        for (const listener of this.listeners[what]) listener();
     }
 
     readonly api = {
@@ -48,10 +48,10 @@ export class FakeSpaceLimit {
         }),
         tightDownload: vi.fn<SpaceLimitApi["tightDownload"]>(async () => null),
         onImagesChanged: async (listener: () => void) => {
-            this.listeners.images = listener;
+            this.listeners.images.push(listener);
         },
         onCachesChanged: async (listener: () => void) => {
-            this.listeners.caches = listener;
+            this.listeners.caches.push(listener);
         },
     };
 }

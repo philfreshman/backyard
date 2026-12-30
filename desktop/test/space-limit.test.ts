@@ -199,6 +199,52 @@ describe("the maximum for images and caches", () => {
         expect(select().value).toBe(LARGE);
     });
 
+    it("ignores the error of an earlier choice", async () => {
+        let fail = (_error: string) => {};
+        const late = new Promise<SpaceUsage>((_, reject) => {
+            fail = reject;
+        });
+        space.api.previewMaxSpace.mockReturnValueOnce(late);
+        await choose(SMALL);
+        await choose(LARGE);
+
+        fail("no engine is running");
+        await settle();
+
+        expect(alert()).toBeUndefined();
+        expect(question()?.textContent).toContain("below 50 GB");
+        expect(select().value).toBe(LARGE);
+    });
+
+    describe("while an earlier maximum is being saved", () => {
+        let saved: (toConfirm: SpaceUsage | null) => void;
+        let isRefused: (error: string) => void;
+
+        beforeEach(async () => {
+            await isAsked({ goes: [OLD] });
+            const late = new Promise<SpaceUsage | null>((resolve, reject) => {
+                saved = resolve;
+                isRefused = reject;
+            });
+            space.api.setMaxSpace.mockReturnValueOnce(late);
+            await click("Set this maximum");
+            await choose(LARGE);
+        });
+
+        it.each<[string, () => void]>([
+            ["it is saved", () => saved(null)],
+            ["something else would go", () => saved(usage({ goes: [OLD] }))],
+            ["it could not be saved", () => isRefused("disk full")],
+        ])("keeps asking about the later choice: %s", async (_, answers) => {
+            answers();
+            await settle();
+
+            expect(alert()).toBeUndefined();
+            expect(question()?.textContent).toContain("below 50 GB");
+            expect(select().value).toBe(LARGE);
+        });
+    });
+
     it("goes back to the saved maximum if nobody knows what would go", async () => {
         space.api.previewMaxSpace.mockRejectedValueOnce("no engine is running");
 
