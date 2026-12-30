@@ -7,15 +7,15 @@ import { oneAtATime } from "../../shared/one-at-a-time";
 import { itemName, maximumText, staysText, unknownSizesText } from "./space-limit-texts";
 
 const INTRODUCTION =
-    "Backyard can keep the images and caches of the container engine in use below a maximum. It then removes what was unused the longest. Your own images stay, and so does what a job on this machine uses, or a run that was just approved needs. A later job downloads again what is gone.";
+    "Backyard can keep its images and caches on the container engine in use below a maximum. It then removes what was unused the longest. Your own images don't count, and they stay. What a job on this machine uses stays too, and so does what a run needs that was just approved. A later job downloads again what it then misses.";
 const WHAT_COUNTS =
     "Images can share parts, and each one counts in full here, so all of them together can take up less than this. It is about the space in the container engine: Backyard can't tell whether macOS gets it back.";
 const STARTING =
-    "Backyard has just started, so it doesn't remove anything yet. It waits for 15 minutes.";
+    "Backyard has just started, so it doesn't remove anything for this yet. It waits until it has run for 15 minutes.";
 const LAST_USED_GOES_TOO =
-    "What the last job used also goes if nothing else is left to remove. With a small maximum, each job can have to download its image again.";
+    "What the last job used can go too, if it is still too much without what was unused for longer. With a small maximum, each job can have to download its image again.";
 const LEAVES_NO_IMAGE =
-    "No image that Backyard downloaded is left after that. The next job downloads its image again, unless you have it yourself.";
+    "After that, the next job has to download its image again, unless you have it yourself.";
 const CHANGED = "Something else would go by now, so nothing is saved yet. This is the new list.";
 
 /** The select has only texts. */
@@ -115,7 +115,7 @@ export class SpaceLimitCard {
     }
 
     private ask(maximum: number, usage: SpaceUsage, note?: string): void {
-        const consequence = `From now on, Backyard keeps images and caches below ${maximumText(maximum)} without asking again.`;
+        const consequence = `With this maximum, Backyard removes images and caches without asking again, to stay below ${maximumText(maximum)}.`;
         const keep = actionButton("Leave it as it is", () => {
             this.forgetChoice();
             this.maximum.focus();
@@ -129,7 +129,7 @@ export class SpaceLimitCard {
             ...(note === undefined ? [] : [paragraph(note)]),
             paragraph(consequence),
             paragraph(LAST_USED_GOES_TOO),
-            ...(usage.goes.length === 0 ? [paragraph("Nothing has to go now.")] : []),
+            ...(isMet(usage) ? [paragraph("Nothing has to go now.")] : []),
             ...usageNodes(usage),
             answers,
         );
@@ -168,7 +168,12 @@ export class SpaceLimitCard {
             ...(maximum !== null && isStarting ? [paragraph(STARTING, "hint")] : []),
             ...(maximum !== null && usage ? usageNodes(usage) : []),
             ...(usage && problem !== null
-                ? [paragraph(`The last time, something could not be removed: ${problem}`, "hint")]
+                ? [
+                      paragraph(
+                          `The last time that Backyard checked the maximum, something went wrong: ${problem}`,
+                          "hint",
+                      ),
+                  ]
                 : []),
         );
     }
@@ -180,8 +185,11 @@ function maximumOption(maximum: number | null): HTMLOptionElement {
     return option;
 }
 
+/** Whether the maximum is met as it is. */
+const isMet = ({ goes, stays }: SpaceUsage): boolean => goes.length === 0 && stays.length === 0;
+
 function usedText({ used, unknownSizes }: SpaceUsage): string {
-    const total = `Images and caches take up to ${formatBytes(used)}.`;
+    const total = `Backyard's images and caches take up to ${formatBytes(used)}.`;
     return unknownSizes === 0 ? total : `${total} ${unknownSizesText(unknownSizes)}`;
 }
 

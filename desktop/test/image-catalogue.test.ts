@@ -148,9 +148,14 @@ describe("the images that Backyard offers", () => {
 
         it("asks before the download, with an estimate", async () => {
             expect(api.tightDownload).toHaveBeenCalledExactlyOnceWith(["python:3"]);
-            expect(question()?.textContent).toContain("up to 45.0 GB, and your maximum is 20 GB");
+            expect(question()?.textContent).toContain("counts 45.0 GB");
+            expect(question()?.textContent).toContain("your maximum is 20 GB");
             expect(question()?.textContent).toContain("By an estimate");
             expect(question()?.textContent).toContain("about 1.6 GB once it is unpacked");
+            // Whatever its size: everything else can have to stay.
+            expect(question()?.textContent).toContain(
+                "This image can go too, for example if everything else has to stay.",
+            );
             expect(row("python:3").state).toBe("Not downloaded · about 410 MB");
             expect(document.activeElement).toBe(answer("Don't download"));
             expect(api.downloadImage).not.toHaveBeenCalled();

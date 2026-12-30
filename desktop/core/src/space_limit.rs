@@ -113,7 +113,7 @@ pub struct SpaceView {
     pub is_starting: bool,
     /// `None` if nobody knows. Then `problem` says why.
     pub usage: Option<Usage>,
-    /// If the usage is known: what went wrong the last time that something should go.
+    /// If the usage is known: what went wrong the last time that the maximum was checked.
     pub problem: Option<String>,
 }
 

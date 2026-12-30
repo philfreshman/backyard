@@ -12,7 +12,7 @@ pub struct Item {
     pub content: Content,
     /// Bytes. An image counts in full, also the layers that it shares with others.
     pub size: u64,
-    /// The later of the download and the last start of a job with it, in ms since 1970. `None` for the
+    /// The last start of a job with it, or else when the app first saw it, in ms since 1970. `None` for the
     /// old version of an image: no job asks for it again, so it goes before everything else.
     #[serde(skip)]
     pub unused_since: Option<u64>,

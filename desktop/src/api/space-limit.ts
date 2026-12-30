@@ -43,7 +43,7 @@ export interface SpaceUsage {
     stays: SpaceItem[];
     /** So many caches count nowhere, and stay. */
     unknownSizes: number;
-    /** No image that Backyard downloaded is left afterwards. */
+    /** The next job then has to download its image again, unless the user has it. */
     leavesNoImage: boolean;
 }
 
@@ -55,7 +55,7 @@ export interface SpaceLimit {
     isStarting: boolean;
     /** Null if nobody knows. Then `problem` says why. */
     usage: SpaceUsage | null;
-    /** If the usage is known: what went wrong the last time that something should go. */
+    /** If the usage is known: what went wrong the last time that the maximum was checked. */
     problem: string | null;
 }
 

@@ -145,12 +145,12 @@ describe("the settings page", () => {
 
         page.setShown(true);
         await flush();
-        expect(used()).toBe("Images and caches take up to 45.0 GB.");
+        expect(used()).toBe("Backyard's images and caches take up to 45.0 GB.");
 
         space.limit = { ...space.limit, usage: usage({ used: 12 * GB }) };
         space.tellChangeOf("caches");
         await flush();
-        expect(used()).toBe("Images and caches take up to 12.0 GB.");
+        expect(used()).toBe("Backyard's images and caches take up to 12.0 GB.");
     });
 });
 
@@ -490,6 +490,9 @@ describe("engine settings", () => {
             await press("Update");
             expect(api.tightDownload).toHaveBeenLastCalledWith([DEFAULT_IMAGE]);
             expect(question()?.textContent).toContain("about 2.3 GB once it is unpacked");
+            expect(question()?.textContent).toContain(
+                "This image can go too, because an update doesn't count as a use.",
+            );
             await press("Don't update");
             expect(question()).toBeNull();
             expect(api.updateImage).not.toHaveBeenCalled();

@@ -66,10 +66,11 @@ describe("the maximum for images and caches", () => {
             "50 GB",
         ]);
         expect(select().value).toBe("");
-        expect(status()).toBe("Images and caches take up to 45.0 GB.");
+        expect(status()).toBe("Backyard's images and caches take up to 45.0 GB.");
         expect(rowsIn(card)).toEqual([]);
         // The app can't keep what it doesn't know of yet.
-        expect(card.textContent).toContain("A later job downloads again what is gone.");
+        expect(card.textContent).toContain("A later job downloads again what it then misses.");
+        expect(card.textContent).toContain("Your own images don't count, and they stay.");
     });
 
     it("shows what goes first as soon as there is too much", async () => {
@@ -85,7 +86,7 @@ describe("the maximum for images and caches", () => {
 
         await show({ maximum: 20 * GB, isStarting: true, usage: next });
 
-        expect(card.textContent).toContain("Backyard has just started");
+        expect(card.textContent).toContain("doesn't remove anything for this yet");
         expect(card.textContent).toContain("The maximum can't be met");
         expect(rowsIn(card)).toEqual([
             ["ruby:4", "10.0 GB"],
@@ -98,7 +99,7 @@ describe("the maximum for images and caches", () => {
         await show({ usage: usage({ unknownSizes: 2 }), problem: "server error" });
 
         expect(status()).toContain("The size of 2 caches is unknown. They don't count and stay.");
-        expect(card.textContent).toContain("could not be removed: server error");
+        expect(card.textContent).toContain("something went wrong: server error");
     });
 
     it("says why nobody knows what is used", async () => {
@@ -118,8 +119,8 @@ describe("the maximum for images and caches", () => {
 
         expect(space.api.previewMaxSpace).toHaveBeenCalledWith(20 * GB);
         expect(rowsIn(question())).toEqual([["ruby:4", "10.0 GB"]]);
-        expect(question()?.textContent).toContain("below 20 GB without asking again");
-        expect(question()?.textContent).toContain("The next job downloads its image again");
+        expect(question()?.textContent).toContain("without asking again, to stay below 20 GB");
+        expect(question()?.textContent).toContain("the next job has to download its image again");
         expect(document.activeElement).toBe(button("Leave it as it is"));
         expect(space.api.setMaxSpace).not.toHaveBeenCalled();
 
@@ -136,7 +137,14 @@ describe("the maximum for images and caches", () => {
 
         expect(question()?.textContent).toContain("Nothing has to go now.");
         expect(rowsIn(question())).toEqual([["ruby:4", "10.0 GB"]]);
-        expect(question()?.textContent).toContain("also goes if nothing else is left to remove");
+        expect(question()?.textContent).toContain("What the last job used can go too");
+    });
+
+    it("doesn't say that nothing has to go if too much has to stay", async () => {
+        await isAsked({ goes: [], firstInLine: null, stays: [USED] });
+
+        expect(question()?.textContent).toContain("The maximum can't be met");
+        expect(question()?.textContent).not.toContain("Nothing has to go");
     });
 
     it("saves nothing if the user changes their mind", async () => {
@@ -273,7 +281,7 @@ describe("the maximum for images and caches", () => {
         space.tellChangeOf(what);
         await settle();
 
-        expect(status()).toBe("Images and caches take up to 12.0 GB.");
+        expect(status()).toBe("Backyard's images and caches take up to 12.0 GB.");
     });
 
     it("keeps an open question when something changed", async () => {
@@ -313,7 +321,7 @@ describe("the texts about space", () => {
 
     it.each<[SpaceItemStays, string]>([
         [{ why: "neededSoon" }, "an approved run or the check of an image needs it"],
-        [{ why: "downloading" }, "it is being downloaded"],
+        [{ why: "downloading" }, "it is being downloaded or updated"],
         [{ why: "usedByContainer", container: "db" }, "the container db is using it"],
         [{ why: "usedByContainer", container: null }, "a container is using it"],
         [

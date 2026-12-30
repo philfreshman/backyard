@@ -338,6 +338,31 @@ async fn an_update_waits_until_the_removal_of_its_image_ends() {
     assert_eq!(app.engine.images(), [NEWEST, NEXT]);
 }
 
+/// The window says so before an update.
+#[tokio::test]
+async fn an_update_does_not_count_as_a_use() {
+    let app = App::with_images().await;
+    app.engine.registry_gets_newer(OLDEST);
+    CLOCK.set(CLOCK.get() + 1);
+    assert!(app.images().await.update(OLDEST).await.unwrap());
+
+    assert_eq!(app.keeps_images(2).await, [NEWEST, NEXT]);
+}
+
+/// The window says so before a download.
+#[tokio::test]
+async fn a_new_image_goes_if_everything_else_has_to_stay() {
+    let app = App::with_images().await;
+    let images = app.images().await;
+    let mut holds = Vec::new();
+    for (job, image) in (1..).zip([OLDEST, NEXT, NEWEST]) {
+        holds.push(images.hold(image, job).await);
+    }
+    app.downloads("golang:1").await;
+
+    assert_eq!(app.keeps_images(3).await, [NEWEST, NEXT, OLDEST]);
+}
+
 #[tokio::test]
 async fn an_item_that_was_used_since_it_was_chosen_stays() {
     let app = App::with_images().await;

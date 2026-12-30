@@ -101,7 +101,7 @@ const layout = () =>
     </section>
     <section class="card">
       <h2>Images</h2>
-      <p class="hint">A job runs in an image: a small Linux system with tools. Jobs use the first one unless you choose another. An image is downloaded once, and takes more space once it is unpacked.</p>
+      <p class="hint">A job runs in an image: a small Linux system with tools. Jobs use the first one unless you choose another. An image is only downloaded if it isn't there, and takes more space once it is unpacked.</p>
       <div class="catalogue" data-catalogue></div>
       <div class="add-image" data-add-image></div>
     </section>
@@ -119,7 +119,7 @@ const layout = () =>
     </section>
     <section class="card">
       <h2>Cache</h2>
-      <p class="hint">Each repository keeps its own caches between jobs, so tools, packages and checkouts are not downloaded again.</p>
+      <p class="hint">Each repository keeps its own caches between jobs, so tools, packages and checkouts usually don't have to be downloaded again.</p>
       <ul class="images">
         <li class="image" data-cache="tools">
           <span class="image-name">Tool cache <code>/opt/hostedtoolcache</code></span>

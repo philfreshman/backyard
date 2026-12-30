@@ -1,7 +1,7 @@
 import type { SpaceLimitApi, TightDownload } from "../../api";
 import { actionButton, paragraph } from "../../shared/controls";
 import { element } from "../../shared/dom";
-import { tightDownloadText } from "./space-limit-texts";
+import { type DownloadVerb, tightDownloadText } from "./space-limit-texts";
 
 export type TightDownloadApi = Pick<SpaceLimitApi, "tightDownload">;
 
@@ -16,7 +16,7 @@ export class TightDownloadQuestion {
     readonly node = element("div", "tight-download");
 
     constructor(
-        private readonly verb: "Download" | "Update",
+        private readonly verb: DownloadVerb,
         /** Gets the focus back. */
         private readonly button: HTMLElement,
     ) {
@@ -31,7 +31,7 @@ export class TightDownloadQuestion {
             goOn();
         });
         answers.append(goOnButton, stop);
-        this.node.replaceChildren(paragraph(tightDownloadText(download)), answers);
+        this.node.replaceChildren(paragraph(tightDownloadText(this.verb, download)), answers);
         this.node.hidden = false;
         // The answer that does no harm.
         stop.focus();
