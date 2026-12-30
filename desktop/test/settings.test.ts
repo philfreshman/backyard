@@ -664,7 +664,7 @@ describe("caches", () => {
         expect(cacheSizeLabel({ volumes: 2, size: null })).toBe("Size unknown");
         expect(clearedLabel({ removed: 0, inUse: 0 })).toBe("Nothing to clear");
         expect(clearedLabel({ removed: 1, inUse: 1 })).toBe(
-            "Cleared what no job uses; 1 cache is in use by a running job and stayed",
+            "Cleared what no job uses; 1 cache is in use by a job and stayed",
         );
     });
 });

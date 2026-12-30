@@ -473,8 +473,10 @@ actions included. Clear the caches if a run executed code you don't trust.
   of a repository run at once, the second gets an empty work folder and checks out in full.
 
 Settings › Cache shows how much space the tool cache and the Git and package caches take over
-all repositories, and clears either. A cache a running job uses stays. Sizes need an engine
-that reports them the way Docker Engine 29 does; others show "Size unknown".
+all repositories, and clears either. A cache that a job uses stays, from the moment the job is
+made ready until its container is gone. A job that arrives while just its own cache is being
+removed waits for that, and starts with an empty one. If the engine can't tell the size of a cache,
+its group shows "Size unknown".
 
 ## The app's log
 

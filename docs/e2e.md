@@ -151,8 +151,8 @@ Do this once with **Docker Desktop** and once with **OrbStack**:
    - [ ] Health shows "Not reachable" with a reason. The app keeps running.
 5. With each engine, run scenario A once.
    - [ ] The job passes. Settings › Images shows `ghcr.io/catthehacker/ubuntu:act-24.04`
-         as ready to use, and Settings › Cache shows sizes, if the engine speaks Docker API 1.52 or
-         later (Docker Engine 29). Otherwise it shows "Size unknown". Note which.
+         as ready to use, and Settings › Cache shows sizes. If it shows "Size unknown", note the
+         engine and its version.
 
 ## I. Cache speed-up (#14)
 
@@ -333,8 +333,7 @@ hears of a change.
    - [ ] It says by itself that the job runs, and then how it ended.
 3. Open **Settings** at **Cache** while no job runs, and **Clear** both groups. This deletes the caches of all
    repositories. Push again, and leave the page open.
-   - [ ] Both say **Empty** at first. Once the job is over, each shows a size by itself, or **Size unknown** if the engine
-         doesn't report sizes.
+   - [ ] Both say **Empty** at first. Once the job is over, each shows a size by itself.
 4. Set **Notifications** of the repository to **Always**, close the window, and push again.
    - [ ] One notification says how the job ended.
 5. Stop the container engine and push again.

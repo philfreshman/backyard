@@ -43,5 +43,5 @@ export function cacheSizeLabel({ volumes, size }: CacheGroupSize): string {
 export function clearedLabel({ removed, inUse }: ClearedCaches): string {
     if (inUse === 0) return removed === 0 ? "Nothing to clear" : "Cleared";
     const busy = inUse === 1 ? "1 cache is" : `${inUse} caches are`;
-    return `Cleared what no job uses; ${busy} in use by a running job and stayed`;
+    return `Cleared what no job uses; ${busy} in use by a job and stayed`;
 }
