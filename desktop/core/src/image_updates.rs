@@ -7,7 +7,7 @@
 //! [`AppImages::update`] downloads the newer version.
 
 use crate::app_log;
-use crate::image_pulls::{AppImages, ImageOnEngine};
+use crate::image_pulls::{AppImages, ImageOnEngine, PulledFor};
 use crate::images::{is_one_version, is_same_image, short_name, ImageError, ImageStore};
 use crate::registry_login::RegistryLogin;
 use serde::Serialize;
@@ -90,12 +90,24 @@ impl<S: ImageStore + ImageRegistry> AppImages<'_, S> {
     pub async fn update_image(&self, id: &str, now: u64) -> Result<bool, ImageError> {
         let mut is_updated = false;
         for (reference, own_id) in self.own_ids().await? {
-            let is_asked_for = is_same_image(&own_id, id) && !is_one_version(&reference);
-            if is_asked_for && self.update_state(&reference, now).await == UpdateState::Available {
-                is_updated |= self.update(&reference).await?;
+            if is_same_image(&own_id, id) {
+                is_updated |= self.update_if_outdated(&reference, now).await?;
             }
         }
         Ok(is_updated)
+    }
+
+    /// Updates one of the app's own images. `false` if there was nothing to update.
+    pub(crate) async fn update_if_outdated(
+        &self,
+        reference: &str,
+        now: u64,
+    ) -> Result<bool, ImageError> {
+        let can_change = !is_one_version(reference);
+        if can_change && self.update_state(reference, now).await == UpdateState::Available {
+            return self.update(reference).await;
+        }
+        Ok(false)
     }
 
     async fn update_state(&self, reference: &str, now: u64) -> UpdateState {
@@ -128,7 +140,10 @@ impl<S: ImageStore + ImageRegistry> AppImages<'_, S> {
             ));
         });
         let digest = digest.ok();
-        lookups.keep(image, digest.clone(), now, forgotten);
+        // At night no login is used, so with one there can still be an answer.
+        if digest.is_some() || self.pulled_for != PulledFor::Night {
+            lookups.keep(image, digest.clone(), now, forgotten);
+        }
         digest
     }
 }
@@ -201,7 +216,7 @@ mod tests {
     use crate::image_access::ImageAccess;
     use crate::image_catalogue::Processor;
     use crate::image_download::OnProgress;
-    use crate::image_pulls::{ImagePulls, PulledFor};
+    use crate::image_pulls::ImagePulls;
     use crate::images::{ImageContainer, PulledImagesFile, Removal};
     use crate::registry_login::fakes::no_logins;
     use std::collections::BTreeSet;
@@ -395,6 +410,18 @@ mod tests {
         assert_eq!(app.state_at(soon).await, UpdateState::Unknown);
         let later = NOW + 10 * MINUTE;
         assert_eq!(app.state_at(later).await, UpdateState::Available);
+    }
+
+    #[tokio::test]
+    async fn a_question_at_night_that_failed_without_a_login_does_not_count_by_day() {
+        let mut app = App::with_images(&[PYTHON]).registry_says(Err("denied"));
+        app.images.pulled_for = PulledFor::Night;
+        assert_eq!(app.state_at(NOW).await, UpdateState::Unknown);
+
+        let mut app = app.registry_says(Ok(NEW));
+        app.images.pulled_for = PulledFor::User;
+
+        assert_eq!(app.state_at(NOW).await, UpdateState::Available);
     }
 
     #[tokio::test]

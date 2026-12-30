@@ -41,6 +41,8 @@ pub enum PulledFor {
     Guide,
     /// The user wants to add it to the list. Cancelled with [`crate::image_check::ImageChecks`].
     Check,
+    /// The app updates it by itself. See [`crate::nightly`].
+    Night,
 }
 
 /// What the window has to ask for again.
@@ -156,6 +158,15 @@ impl ImagePulls {
     /// What the app noted about `engine`. See [`AppImages::own_images`] for what still holds.
     fn load_own(&self, engine: &EngineId) -> Result<PulledIds, JsonFileError> {
         self.own.lock().unwrap().load(engine)
+    }
+
+    /// When all images were last updated by themselves, in ms since 1970.
+    pub(crate) fn last_nightly_update(&self) -> Result<Option<u64>, JsonFileError> {
+        self.own.lock().unwrap().last_nightly_update()
+    }
+
+    pub(crate) fn note_nightly_update(&self, now: u64) -> Result<(), JsonFileError> {
+        self.own.lock().unwrap().note_nightly_update(now)
     }
 
     /// When a job last started in each of the app's images on `engine`.

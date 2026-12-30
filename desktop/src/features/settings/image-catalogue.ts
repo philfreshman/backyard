@@ -260,6 +260,7 @@ const PULLED_FOR = {
     job: "Downloading for a job",
     guide: "Downloading for the setup guide",
     check: "Downloading for the check",
+    night: "Downloading the nightly update",
 } as const;
 
 function stateText({ image, pull, isStarting, hasUpdate }: RowState): string {

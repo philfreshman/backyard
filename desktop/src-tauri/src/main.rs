@@ -7,6 +7,7 @@ mod browser;
 mod job_history;
 mod job_log;
 mod keychain;
+mod nightly_updates;
 mod notifications;
 mod problem_report;
 mod save_window;
@@ -834,6 +835,7 @@ fn commands() -> impl Fn(Invoke) -> bool {
         install_update,
         keep_taking_runs,
         set_automatic_updates,
+        nightly_updates::set_automatic_image_updates,
         open_releases_page,
         problem_report::prepare_problem_report,
         problem_report::save_problem_report,
@@ -877,6 +879,7 @@ fn set_up(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     tauri::async_runtime::spawn(jobs.follow(events));
     log_engine(app.clone());
     job_log::tidy_regularly(app.clone());
+    nightly_updates::run_regularly(app.clone());
     let tray = Arc::new(tray::Tray::build(app)?);
     report_status(app.clone(), status, tray.clone());
     report_updates(app.clone(), update_view, tray);

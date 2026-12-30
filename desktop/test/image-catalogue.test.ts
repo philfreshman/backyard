@@ -195,7 +195,7 @@ describe("the images that Backyard offers", () => {
         expect(row("python:3").error).toBe("");
     });
 
-    it("shows downloads for jobs and the guide without a way to cancel them", async () => {
+    it("shows downloads that the user did not start without a way to cancel them", async () => {
         await start();
 
         api.progress({ pulledFor: "job" });
@@ -206,6 +206,11 @@ describe("the images that Backyard offers", () => {
         api.progress({ pulledFor: "guide" });
         await flush();
         expect(row("python:3").state).toMatch(/^Downloading for the setup guide/);
+
+        api.progress({ pulledFor: "night" });
+        await flush();
+        expect(row("python:3").state).toMatch(/^Downloading the nightly update/);
+        expect(row("python:3").button.hidden).toBe(true);
 
         // The user's own download of the same image can still be cancelled.
         api.progress({ id: 2, pulledFor: "user" });

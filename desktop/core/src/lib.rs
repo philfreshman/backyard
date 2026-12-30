@@ -48,6 +48,7 @@ pub mod links;
 pub mod log_archive;
 pub mod log_events;
 pub mod messages;
+pub mod nightly;
 pub mod notifications;
 pub mod private_file;
 pub mod problem_report;

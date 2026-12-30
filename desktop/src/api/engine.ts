@@ -118,7 +118,7 @@ export interface ImagePull {
     engine: string | null;
     reference: string;
     /** Only a download for the user can be cancelled. */
-    pulledFor: "user" | "job" | "guide" | "check";
+    pulledFor: "user" | "job" | "guide" | "check" | "night";
     progress: ImageDownload;
 }
 
