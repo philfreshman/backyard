@@ -105,6 +105,40 @@ pub fn choose(items: &[Item], maximum: u64) -> Choice<'_> {
     }
 }
 
+/// What the window shows about a maximum.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Usage {
+    pub used: u64,
+    /// In this order.
+    pub goes: Vec<Item>,
+    pub first_in_line: Option<Item>,
+    /// Why the maximum can't be met. Empty if it can.
+    pub stays: Vec<Item>,
+    /// So many caches are in none of these numbers and lists, and stay.
+    pub unknown_sizes: usize,
+    /// Then the next job has to download its image again, unless the user has it.
+    pub leaves_no_image: bool,
+}
+
+impl Usage {
+    pub fn new(items: &[Item], maximum: u64, unknown_sizes: usize) -> Self {
+        let choice = choose(items, maximum);
+        let is_image = |item: &&Item| matches!(item.content, Content::Image { .. });
+        let images_that_go = choice.goes.iter().copied().filter(is_image).count();
+        let staying = items.iter().filter(|item| item.stays.is_some());
+        Self {
+            used: choice.used,
+            stays: staying.filter(|_| choice.left > maximum).cloned().collect(),
+            unknown_sizes,
+            leaves_no_image: images_that_go > 0
+                && images_that_go == items.iter().filter(is_image).count(),
+            first_in_line: choice.first_in_line.cloned(),
+            goes: choice.goes.into_iter().cloned().collect(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,5 +216,63 @@ mod tests {
         let cannot_be_met = choose(&items, 5);
         assert_eq!(names(&cannot_be_met.goes), ["a", "b"]);
         assert_eq!(cannot_be_met.left, 10);
+    }
+
+    #[test]
+    fn names_what_stays_only_if_that_is_too_much() {
+        let used = Item {
+            stays: Some(Stays::UsedByJob),
+            ..cache("used", 10, 1)
+        };
+        let items = [used.clone(), cache("a", 10, 2)];
+
+        assert!(Usage::new(&items, 10, 0).stays.is_empty());
+        assert_eq!(Usage::new(&items, 9, 0).stays, [used]);
+    }
+
+    #[test]
+    fn says_when_no_image_is_left() {
+        let image = |name: &str, unused_since| Item {
+            content: Content::Image {
+                names: vec![name.into()],
+            },
+            ..cache(name, 10, unused_since)
+        };
+        let items = [cache("cache", 10, 1), image("a", 2), image("b", 3)];
+
+        for (maximum, expected) in [(20, false), (10, false), (9, true)] {
+            let usage = Usage::new(&items, maximum, 0);
+            assert_eq!(usage.leaves_no_image, expected, "{maximum}");
+        }
+        assert!(!Usage::new(&items[..1], 0, 0).leaves_no_image);
+    }
+
+    #[test]
+    fn the_window_reads_what_goes() {
+        let cache = Item {
+            content: Content::Cache {
+                repository: "octo/repo".into(),
+                cache: CacheKind::Tools,
+            },
+            stays: Some(Stays::UsedByContainer { container: None }),
+            ..cache("volume", 10, 1)
+        };
+
+        assert_eq!(
+            serde_json::to_value(Usage::new(&[cache], 0, 2)).unwrap(),
+            serde_json::json!({
+                "used": 10,
+                "goes": [],
+                "firstInLine": null,
+                "stays": [{
+                    "key": { "kind": "cache", "name": "volume" },
+                    "content": { "kind": "cache", "repository": "octo/repo", "cache": "tools" },
+                    "size": 10,
+                    "stays": { "why": "usedByContainer", "container": null }
+                }],
+                "unknownSizes": 2,
+                "leavesNoImage": false
+            })
+        );
     }
 }

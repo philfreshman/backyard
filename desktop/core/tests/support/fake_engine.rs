@@ -21,7 +21,7 @@ use futures_util::{stream, StreamExt};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, Semaphore};
 
@@ -40,7 +40,9 @@ pub struct FakeEngine(Arc<State>);
 type OnDownload = Box<dyn FnOnce() + Send>;
 
 struct State {
+    is_unreachable: AtomicBool,
     images: Mutex<BTreeSet<String>>,
+    image_size: AtomicU64,
     /// Images of which the registry has a newer version.
     outdated: Mutex<BTreeSet<String>>,
     /// Told when the next download begins.
@@ -76,7 +78,9 @@ struct State {
 impl FakeEngine {
     pub fn new() -> Self {
         Self(Arc::new(State {
+            is_unreachable: AtomicBool::default(),
             images: Mutex::default(),
+            image_size: AtomicU64::new(IMAGE_SIZE),
             outdated: Mutex::default(),
             on_download: Mutex::default(),
             downloads: Mutex::default(),
@@ -112,6 +116,15 @@ impl FakeEngine {
 
     pub fn id() -> EngineId {
         EngineId("made up".into())
+    }
+
+    pub fn is_unreachable(&self) {
+        self.0.is_unreachable.store(true, Ordering::Relaxed);
+    }
+
+    /// Instead of [`IMAGE_SIZE`].
+    pub fn sizes_images(&self, bytes: u64) {
+        self.0.image_size.store(bytes, Ordering::Relaxed);
     }
 
     pub fn images(&self) -> Vec<String> {
@@ -319,7 +332,7 @@ impl Engines for FakeEngine {
     type Logs = Self;
 
     async fn in_use(&self, choice: &EngineChoice) -> Result<EngineInUse<Self>, String> {
-        if *choice != Self::choice() {
+        if *choice != Self::choice() || self.0.is_unreachable.load(Ordering::Relaxed) {
             return Err("no engine is running".into());
         }
         Ok(EngineInUse {
@@ -341,8 +354,9 @@ impl ImageStore for FakeEngine {
     }
 
     async fn sizes(&self) -> Result<BTreeMap<String, u64>, ImageError> {
+        let size = self.0.image_size.load(Ordering::Relaxed);
         let images = self.images().into_iter();
-        Ok(images.map(|name| (name, IMAGE_SIZE)).collect())
+        Ok(images.map(|name| (name, size)).collect())
     }
 
     async fn pull(

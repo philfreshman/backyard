@@ -10,14 +10,15 @@ use backyard_core::executor::RUNNER_CACHE_VOLUME;
 use backyard_core::image_pulls::{AppImages, Change, ImagePulls, PulledFor};
 use backyard_core::images::{ImageStore, PulledImagesFile};
 use backyard_core::jobs::Engines;
-use backyard_core::settings::Settings;
+use backyard_core::settings::{Settings, SettingsFile};
+use backyard_core::space::{Item, ItemKey, Stays};
 use backyard_core::space_limit::{Setup, SpaceLimit, SpaceWakes, QUIET_AFTER_START};
 use fake_engine::{FakeEngine, IMAGE_SIZE, VOLUME_SIZE};
 use serde_json::json;
 use std::cell::Cell;
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -39,7 +40,7 @@ fn now() -> u64 {
 
 struct App {
     engine: FakeEngine,
-    settings: Arc<Mutex<Settings>>,
+    settings: Arc<SettingsFile>,
     pulls: Arc<ImagePulls>,
     caches: Arc<AppCaches>,
     limit: SpaceLimit<FakeEngine>,
@@ -55,10 +56,8 @@ impl App {
         let own = PulledImagesFile::new(folder.path().join("images.json"));
         let dates = CacheDates::new(folder.path().join("caches.json"));
         let engine = FakeEngine::new();
-        let settings = Arc::new(Mutex::new(Settings {
-            engine: FakeEngine::choice(),
-            ..Settings::default()
-        }));
+        let settings = SettingsFile::new(folder.path().join("settings.json"));
+        let settings = Arc::new(settings);
         let wakes = SpaceWakes::default();
         let released = wakes.clone();
         let pulls = Arc::new(ImagePulls::new(own, move |change| {
@@ -72,7 +71,7 @@ impl App {
         let counted = changes.clone();
         let setup = Setup {
             engines: engine.clone(),
-            settings: Box::new(move || Ok(loaded.lock().unwrap().clone())),
+            settings: Box::new(move || loaded.load().map_err(|e| e.to_string())),
             image_pulls: pulls.clone(),
             caches: caches.clone(),
             wakes: wakes.clone(),
@@ -82,7 +81,7 @@ impl App {
         let limit = SpaceLimit::new(setup, move || {
             counted.fetch_add(1, Ordering::Relaxed);
         });
-        Self {
+        let app = Self {
             engine,
             settings,
             pulls,
@@ -91,7 +90,21 @@ impl App {
             wakes,
             changes,
             folder,
-        }
+        };
+        app.change_settings(|settings| settings.engine = FakeEngine::choice());
+        app
+    }
+
+    fn change_settings(&self, change: impl FnOnce(&mut Settings)) {
+        let change = |settings: &mut Settings| {
+            change(settings);
+            Ok(())
+        };
+        self.settings.change(change).unwrap();
+    }
+
+    fn maximum(&self) -> Option<u64> {
+        self.settings.load().unwrap().max_space
     }
 
     /// Jobs ran in each of the images, one after the other.
@@ -145,7 +158,7 @@ impl App {
     }
 
     fn allows(&self, bytes: u64) {
-        self.settings.lock().unwrap().max_space = Some(bytes);
+        self.change_settings(|settings| settings.max_space = Some(bytes));
     }
 
     /// Room for this many images, and not for a cache more.
@@ -249,11 +262,7 @@ async fn what_an_approved_run_needs_stays() {
     app.engine.has_caches_of("octo/other");
     app.run_is_approved(None);
     let chosen = (REPOSITORY.into(), "docker.io/library/ruby:4".into());
-    app.settings
-        .lock()
-        .unwrap()
-        .repository_images
-        .extend([chosen]);
+    app.change_settings(|settings| settings.repository_images.extend([chosen]));
 
     assert_eq!(app.keeps_images(0).await, [OLDEST]);
     let mut needed = volumes_of_job(REPOSITORY);
@@ -324,7 +333,7 @@ async fn a_pass_stops_when_the_maximum_changes() {
 async fn a_pass_stops_when_the_engine_changes() {
     let app = App::with_images().await;
 
-    let changes = async { app.settings.lock().unwrap().engine = EngineChoice::Auto };
+    let changes = async { app.change_settings(|settings| settings.engine = EngineChoice::Auto) };
 
     assert_eq!(app.keeps_images_and(0, changes).await, [NEWEST, NEXT]);
 }
@@ -465,9 +474,9 @@ async fn an_image_used_by_the_first_job_is_newer_than_undated_ones() {
     app.wakes.apply();
     app.allows(IMAGE_SIZE);
     CLOCK.set(9);
+    tokio::time::advance(QUIET_AFTER_START).await;
 
-    app.runs_for(QUIET_AFTER_START + Duration::from_secs(1))
-        .await;
+    app.runs_for(Duration::from_secs(1)).await;
 
     assert_eq!(app.engine.images(), [NEXT]);
 }
@@ -485,4 +494,117 @@ async fn the_window_hears_only_of_news() {
 
     // The first time, another image went instead, and there was a problem. Then there was none.
     assert_eq!(app.changes.load(Ordering::Relaxed), 2);
+}
+
+/// On the fake engine, the ID of an image is its name.
+fn key(image: &str) -> ItemKey {
+    ItemKey::Image(image.into())
+}
+
+fn keys(items: &[Item]) -> Vec<ItemKey> {
+    items.iter().map(|item| item.key.clone()).collect()
+}
+
+/// Room for one of the three images.
+const SMALLEST: u64 = 20_000_000_000;
+
+impl App {
+    /// Three images, of which only one fits into the smallest maximum.
+    async fn with_large_images() -> Self {
+        let app = Self::with_images().await;
+        app.engine.sizes_images(SMALLEST);
+        app
+    }
+
+    /// What the user has to confirm, if it isn't saved.
+    async fn saves(&self, maximum: Option<u64>, shown: &[&str]) -> Option<Vec<ItemKey>> {
+        let shown: Vec<_> = shown.iter().map(|image| key(image)).collect();
+        let saved = self.limit.save(&self.settings, maximum, &shown).await;
+        saved.unwrap().map(|usage| keys(&usage.goes))
+    }
+}
+
+#[tokio::test]
+async fn a_longer_list_is_confirmed_again() {
+    let app = App::with_large_images().await;
+    let shown = app.limit.preview(SMALLEST).await.unwrap().goes;
+    assert_eq!(keys(&shown), [key(OLDEST), key(NEXT)]);
+    CLOCK.set(CLOCK.get() + 1);
+    app.downloads("golang:1").await;
+
+    let to_confirm = app.saves(Some(SMALLEST), &[OLDEST, NEXT]).await;
+
+    let longer = [OLDEST, NEXT, NEWEST];
+    assert_eq!(to_confirm, Some(longer.map(key).to_vec()));
+    assert_eq!(app.maximum(), None);
+    assert_eq!(app.saves(Some(SMALLEST), &longer).await, None);
+    assert_eq!(app.maximum(), Some(SMALLEST));
+}
+
+#[tokio::test]
+async fn a_shorter_list_is_fine() {
+    let app = App::with_large_images().await;
+    app.images().await.store.remove(OLDEST).await.unwrap();
+
+    assert_eq!(app.saves(Some(SMALLEST), &[OLDEST, NEXT]).await, None);
+    assert_eq!(app.maximum(), Some(SMALLEST));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_confirmed_maximum_is_met_right_away() {
+    let app = App::with_large_images().await;
+    app.runs_for(QUIET_AFTER_START).await;
+
+    app.saves(Some(SMALLEST), &[OLDEST, NEXT]).await;
+    app.runs_for(Duration::from_secs(1)).await;
+
+    assert_eq!(app.engine.images(), [NEWEST]);
+}
+
+#[tokio::test]
+async fn no_limit_needs_no_question() {
+    let app = App::with_images().await;
+    app.allows(SMALLEST);
+    app.engine.is_unreachable();
+
+    assert_eq!(app.saves(None, &[]).await, None);
+    assert_eq!(app.maximum(), None);
+}
+
+#[tokio::test]
+async fn without_an_engine_no_maximum_is_saved() {
+    let app = App::with_images().await;
+    app.engine.is_unreachable();
+
+    let saved = app.limit.save(&app.settings, Some(SMALLEST), &[]).await;
+
+    assert!(saved.is_err());
+    assert_eq!(app.maximum(), None);
+    let view = app.limit.view().await.unwrap();
+    assert!(view.usage.is_none() && view.problem.is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_window_sees_what_goes_next_and_what_stays() {
+    let app = App::with_images().await;
+    app.engine.has_caches_of(REPOSITORY);
+    app.engine.cannot_measure(&tools());
+    let view = async || app.limit.view().await.unwrap();
+
+    let first = view().await;
+    assert!(first.is_starting);
+    let usage = first.usage.unwrap();
+    assert_eq!(usage.used, 3 * IMAGE_SIZE + 3 * VOLUME_SIZE);
+    assert_eq!(usage.unknown_sizes, 1);
+    assert_eq!(usage.first_in_line.unwrap().key, key(OLDEST));
+
+    tokio::time::advance(QUIET_AFTER_START).await;
+    app.engine.cannot_remove_image(OLDEST);
+    app.keeps_images(0).await;
+    let last = view().await;
+    assert!(!last.is_starting);
+    assert!(last.problem.is_some(), "one image could not be removed");
+    let usage = last.usage.unwrap();
+    assert!(usage.goes.is_empty());
+    assert_eq!(usage.stays[0].stays, Some(Stays::Failed));
 }

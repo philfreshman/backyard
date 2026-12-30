@@ -14,8 +14,9 @@ use crate::images::{
 use crate::jobs::{EngineInUse, Engines};
 use crate::json_file::JsonFileError;
 use crate::marks::RUN_MARK_LASTS;
-use crate::settings::Settings;
-use crate::space::{choose, Content, Item, ItemKey, Stays};
+use crate::settings::{Settings, SettingsFile, MAX_SPACE_CHOICES};
+use crate::space::{choose, Content, Item, ItemKey, Stays, Usage};
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -52,7 +53,7 @@ pub struct SpaceLimit<E> {
 type OnChange = dyn Fn() + Send + Sync;
 
 /// What only the attempt to remove something shows.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct LastPass {
     refused: BTreeMap<ItemKey, Stays>,
     problem: Option<String>,
@@ -90,6 +91,23 @@ struct Space<E: Engines> {
     engine: EngineInUse<E>,
     engine_id: EngineId,
     items: Vec<Item>,
+    /// So many caches can't be weighed against the maximum.
+    unknown_sizes: usize,
+}
+
+/// What Settings shows.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceView {
+    /// Bytes. `None` if there is no limit.
+    pub maximum: Option<u64>,
+    pub choices: [u64; 5],
+    /// Nothing goes yet, because the app has just started.
+    pub is_starting: bool,
+    /// `None` if nobody knows. Then `problem` says why.
+    pub usage: Option<Usage>,
+    /// If the usage is known: what went wrong the last time that something should go.
+    pub problem: Option<String>,
 }
 
 /// How the removal of one item went.
@@ -136,6 +154,55 @@ impl<E: Engines> SpaceLimit<E> {
     /// There may be too much now.
     pub fn wake(&self) {
         self.app.wakes.apply();
+    }
+
+    /// What takes up space, and what goes next.
+    pub async fn view(&self) -> Result<SpaceView, String> {
+        let settings = (self.app.settings)()?;
+        let last_pass = self.last_pass.lock().unwrap().clone();
+        let (usage, problem) = match self.measure(&settings).await {
+            Ok(mut space) => {
+                for item in space.items.iter_mut().filter(|item| item.stays.is_none()) {
+                    item.stays = last_pass.refused.get(&item.key).cloned();
+                }
+                let maximum = settings.max_space.unwrap_or(u64::MAX);
+                (Some(space.usage(maximum)), last_pass.problem)
+            }
+            Err(problem) => (None, Some(problem)),
+        };
+        Ok(SpaceView {
+            maximum: settings.max_space,
+            choices: MAX_SPACE_CHOICES,
+            is_starting: Instant::now() < self.quiet_until,
+            usage,
+            problem,
+        })
+    }
+
+    /// What would go now if this were the maximum.
+    pub async fn preview(&self, maximum: u64) -> Result<Usage, String> {
+        let settings = (self.app.settings)()?;
+        Ok(self.measure(&settings).await?.usage(maximum))
+    }
+
+    /// Saves the maximum, or `None` for no limit. If something would go that isn't among what the user
+    /// was `shown`, nothing is saved, and the answer is what would go now.
+    pub async fn save(
+        &self,
+        file: &SettingsFile,
+        maximum: Option<u64>,
+        shown: &[ItemKey],
+    ) -> Result<Option<Usage>, String> {
+        if let Some(maximum) = maximum {
+            let usage = self.preview(maximum).await?;
+            if usage.goes.iter().any(|item| !shown.contains(&item.key)) {
+                return Ok(Some(usage));
+            }
+        }
+        file.change(|settings| Ok(settings.set_max_space(maximum)?))
+            .map_err(|e| e.to_string())?;
+        self.wake();
+        Ok(None)
     }
 
     /// Does what the wakes ask for, one after the other, for as long as the app runs.
@@ -251,17 +318,24 @@ impl<E: Engines> SpaceLimit<E> {
             engine,
             engine_id,
             items: Vec::new(),
+            unknown_sizes: 0,
         };
-        let caches = self.caches(&space).await.map_err(|e| e.to_string())?;
+        let volumes = space.engine.caches.list().await;
+        let volumes = volumes.map_err(|e| e.to_string())?;
+        space.unknown_sizes = volumes.iter().filter(|one| one.size.is_none()).count();
+        let caches = self.caches(&space, volumes).map_err(|e| e.to_string())?;
         let images = self.images(&space, settings).await;
         space.items = images.map_err(|e| e.to_string())?;
         space.items.extend(caches);
         Ok(space)
     }
 
-    /// Those whose size the engine tells. Another one can't be weighed against the maximum.
-    async fn caches(&self, space: &Space<E>) -> Result<Vec<Item>, RemovalError> {
-        let volumes = space.engine.caches.list().await?;
+    /// Those whose size the engine tells.
+    fn caches(
+        &self,
+        space: &Space<E>,
+        volumes: Vec<CacheUsage>,
+    ) -> Result<Vec<Item>, JsonFileError> {
         let dates = &self.app.caches.dates;
         let dates = dates.unused_since(&space.engine_id, &volumes, (self.app.now)())?;
         let marked = self.app.image_pulls.marks.volumes();
@@ -453,6 +527,10 @@ impl<E: Engines> SpaceLimit<E> {
 impl<E: Engines> Space<E> {
     fn images<'a>(&self, pulls: &'a ImagePulls) -> AppImages<'a, E::Images> {
         self.engine.images(pulls, PulledFor::User)
+    }
+
+    fn usage(&self, maximum: u64) -> Usage {
+        Usage::new(&self.items, maximum, self.unknown_sizes)
     }
 
     fn item(&mut self, key: &ItemKey) -> &mut Item {

@@ -602,23 +602,28 @@ async fn update_image(state: State<'_, AppState>, id: String) -> Result<bool, St
 
 /// Removes the images the app pulled that no container uses.
 #[tauri::command]
-async fn prune_images(state: State<'_, AppState>) -> Result<Pruned, String> {
+async fn prune_images(app: AppHandle, state: State<'_, AppState>) -> Result<Pruned, String> {
     let _work = state.activity.begin(Work::Request);
     let engine = engine_in_use(&state).await?;
     let images = engine.images(&state.image_pulls, PulledFor::User);
-    images.prune().await.map_err(|e| e.to_string())
+    let pruned = images.prune().await;
+    space_limit::announce(&app);
+    pruned.map_err(|e| e.to_string())
 }
 
 /// Deletes one image that the app pulled, unless a job or another container uses it.
 #[tauri::command]
 async fn delete_image(
+    app: AppHandle,
     state: State<'_, AppState>,
     id: String,
 ) -> Result<Deletion<UsingJob>, String> {
     let _work = state.activity.begin(Work::Request);
     let engine = engine_in_use(&state).await?;
     let images = engine.images(&state.image_pulls, PulledFor::User);
-    let deletion = images.delete(&id).await.map_err(|e| e.to_string())?;
+    let deletion = images.delete(&id).await;
+    space_limit::announce(&app);
+    let deletion = deletion.map_err(|e| e.to_string())?;
     Ok(deletion.map_jobs(|job_id| UsingJob::find(job_id, &state.history)))
 }
 
@@ -633,12 +638,17 @@ async fn cache_sizes(state: State<'_, AppState>) -> Result<CacheSizes, String> {
 
 /// Removes a group's cache volumes, except those a job needs.
 #[tauri::command]
-async fn clear_cache(state: State<'_, AppState>, group: CacheGroup) -> Result<Cleared, String> {
+async fn clear_cache(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    group: CacheGroup,
+) -> Result<Cleared, String> {
     let _work = state.activity.begin(Work::Request);
     let docker = engine::connect(&engine_socket(&state).await?).map_err(|e| e.to_string())?;
-    cache::clear(&DockerCaches::new(docker), &state.caches.holds, group)
-        .await
-        .map_err(|e| e.to_string())
+    let caches = DockerCaches::new(docker);
+    let cleared = cache::clear(&caches, &state.caches.holds, group).await;
+    space_limit::announce(&app);
+    cleared.map_err(|e| e.to_string())
 }
 
 /// What Settings and the dashboard show about updates of the app.
@@ -839,6 +849,9 @@ fn commands() -> impl Fn(Invoke) -> bool {
         set_automatic_updates,
         nightly_updates::automatic_image_updates,
         nightly_updates::set_automatic_image_updates,
+        space_limit::space_limit,
+        space_limit::preview_max_space,
+        space_limit::set_max_space,
         open_releases_page,
         problem_report::prepare_problem_report,
         problem_report::save_problem_report,
