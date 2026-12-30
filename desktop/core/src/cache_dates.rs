@@ -20,7 +20,7 @@ pub struct CacheDates {
     path: Mutex<PathBuf>,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Saved {
     #[serde(default)]
     engines: BTreeMap<EngineId, Volumes>,
@@ -29,7 +29,7 @@ struct Saved {
 /// By the name of the volume.
 type Volumes = BTreeMap<String, Use>;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Use {
     /// `None` for the volume with the runner.
     repository: Option<String>,
@@ -111,13 +111,17 @@ impl CacheDates {
 
     fn change(&self, change: impl FnOnce(&mut Saved)) -> Result<(), JsonFileError> {
         let path = self.path.lock().unwrap();
-        let mut saved = read(&path)?;
+        let before = read(&path)?;
+        let mut saved = before.clone();
         change(&mut saved);
         for volumes in saved.engines.values_mut() {
             keep_newest(volumes, MAX_VOLUMES, |noted| noted.at);
         }
         let last_use = |volumes: &Volumes| volumes.values().map(|noted| noted.at).max();
         keep_newest(&mut saved.engines, MAX_ENGINES, last_use);
+        if saved == before {
+            return Ok(());
+        }
         json_file::write(&path, &saved)
     }
 }
@@ -222,6 +226,20 @@ mod tests {
         let on_other = dates.unused_since(&other, &old(), 9).unwrap();
         assert_eq!(on_other["a-tools"], 9);
         assert_eq!(unused_since(&dates, old(), 10), [5, 5]);
+    }
+
+    #[test]
+    fn writes_only_what_is_new() {
+        let (dir, dates) = no_dates_yet();
+        let path = dir.path().join("caches.json");
+        unused_since(&dates, [runners()], 5);
+        // Writing the file again would lose the spaces.
+        let written = std::fs::read_to_string(&path).unwrap() + "   ";
+        std::fs::write(&path, &written).unwrap();
+
+        assert_eq!(unused_since(&dates, [runners()], 6), [5]);
+
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), written);
     }
 
     #[test]
