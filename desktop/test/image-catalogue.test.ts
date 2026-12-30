@@ -1,11 +1,13 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from "vitest";
+import type { ImageUpdate } from "../src/api";
 import { mountCatalogue } from "../src/features/settings/image-catalogue";
 import { ADDED_IMAGE, FakeImages } from "./support/images";
 
 let api: FakeImages;
 let root: HTMLElement;
 let refresh: () => void;
+let showUpdates: (updates: ImageUpdate[]) => void;
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -14,7 +16,7 @@ beforeEach(async () => {
     document.body.innerHTML = "";
     root = document.createElement("div");
     document.body.append(root);
-    refresh = mountCatalogue(root, api);
+    ({ refresh, showUpdates } = mountCatalogue(root, api));
 });
 
 const start = () => {
@@ -46,6 +48,26 @@ const removeButton = (reference: string) =>
 const problem = () => root.querySelector<HTMLElement>(":scope > [role=alert]");
 
 describe("the images that Backyard offers", () => {
+    it("marks those that have a newer version", async () => {
+        const own = "ghcr.io/catthehacker/ubuntu:act-24.04";
+        // The update of an image that is the user's would be none of the app's business.
+        const updateOf = (reference: string, state: ImageUpdate["state"]) => ({
+            id: "sha256:a",
+            reference,
+            state,
+        });
+        await start();
+
+        showUpdates([updateOf("rust:1", "available"), updateOf(own, "available")]);
+        expect(row(own).state).toBe("Ready to use · Update available");
+        expect(row("rust:1").state).not.toContain("Update");
+        expect(row("python:3").state).not.toContain("Update");
+
+        // The list of downloaded images says so.
+        showUpdates([updateOf(own, "unknown")]);
+        expect(row(own).state).toBe("Ready to use");
+    });
+
     it("lists each with its state, and the size before a download", async () => {
         await start();
 

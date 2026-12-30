@@ -9,6 +9,7 @@ import type {
     EngineStatus,
     ImageCache,
     ImageDeletion,
+    ImageUpdate,
 } from "../src/api";
 import { cacheSizeLabel, clearedLabel } from "../src/features/settings/caches";
 import { mountEngineSettings } from "../src/features/settings/engine-settings";
@@ -119,7 +120,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("engine settings", () => {
     it("lists automatic, every known engine and a custom socket", async () => {
-        await mountEngineSettings(root, api);
+        await mountEngineSettings(root, api, () => true);
 
         const options = [...root.querySelectorAll<HTMLInputElement>('input[name="engine"]')];
         expect(options.map((o) => o.value)).toEqual([
@@ -133,7 +134,7 @@ describe("engine settings", () => {
     });
 
     it("marks engines that were not found and disables them", async () => {
-        await mountEngineSettings(root, api);
+        await mountEngineSettings(root, api, () => true);
 
         expect(radio("colima")?.disabled).toBe(true);
         expect(text('[data-engine="colima"]')).toMatch(/Not found/);
@@ -141,7 +142,7 @@ describe("engine settings", () => {
     });
 
     it("shows the socket in use and the engine's health", async () => {
-        await mountEngineSettings(root, api);
+        await mountEngineSettings(root, api, () => true);
 
         expect(text("[data-engine-socket]")).toBe("/Users/me/.orbstack/run/docker.sock");
         expect(text("[data-engine-health]")).toBe("Connected · OrbStack 27.3.1 (API 1.47)");
@@ -151,7 +152,7 @@ describe("engine settings", () => {
     });
 
     it("switches to an engine when it is picked", async () => {
-        await mountEngineSettings(root, api);
+        await mountEngineSettings(root, api, () => true);
 
         const docker = radio("docker-desktop");
         if (docker) docker.checked = true;
@@ -163,7 +164,7 @@ describe("engine settings", () => {
     });
 
     it("saves a custom socket path", async () => {
-        await mountEngineSettings(root, api);
+        await mountEngineSettings(root, api, () => true);
 
         const input = root.querySelector<HTMLInputElement>("[data-socket-path]");
         if (input) input.value = "/tmp/podman.sock";
@@ -178,7 +179,7 @@ describe("engine settings", () => {
     it("shows a saved custom socket", async () => {
         api.choice = { mode: "socket", path: "/tmp/podman.sock" };
 
-        await mountEngineSettings(root, api);
+        await mountEngineSettings(root, api, () => true);
 
         expect(radio("socket")?.checked).toBe(true);
         expect(root.querySelector<HTMLInputElement>("[data-socket-path]")?.value).toBe(
@@ -189,7 +190,7 @@ describe("engine settings", () => {
     it("explains an unreachable engine", async () => {
         api.choice = { mode: "engine", kind: "colima" };
 
-        await mountEngineSettings(root, api);
+        await mountEngineSettings(root, api, () => true);
 
         expect(text("[data-engine-health]")).toBe(
             "Not reachable: Colima was not found on this machine",
@@ -198,7 +199,7 @@ describe("engine settings", () => {
     });
 
     it("checks the engine again on request", async () => {
-        await mountEngineSettings(root, api);
+        await mountEngineSettings(root, api, () => true);
 
         [...root.querySelectorAll("button")].find((b) => b.textContent === "Check again")?.click();
         await flush();
@@ -215,13 +216,13 @@ describe("engine settings", () => {
             root.querySelector<HTMLButtonElement>(`[aria-label="Delete ${image}"]`);
         const DEFAULT_IMAGE = "ghcr.io/catthehacker/ubuntu:act-24.04";
         const mounted = async () => {
-            const refreshImages = await mountEngineSettings(root, api);
+            const refreshImages = await mountEngineSettings(root, api, () => true);
             await flush();
             return refreshImages;
         };
 
         it("lists cached images with their size and the total", async () => {
-            await mountEngineSettings(root, api);
+            await mountEngineSettings(root, api, () => true);
             await flush();
 
             expect(imageRows()).toEqual([
@@ -356,8 +357,129 @@ describe("engine settings", () => {
             expect(imageRows()).toEqual([]);
         });
 
+        const updateButton = () =>
+            root.querySelector<HTMLButtonElement>(`[aria-label="Update ${DEFAULT_IMAGE}"]`);
+        const hasUpdate = (state: ImageUpdate["state"]) => {
+            // An engine can leave out the kind of hash.
+            api.updates = [{ id: "a", reference: DEFAULT_IMAGE, state }];
+        };
+        const lines = () => imageRows()[0] ?? [];
+
+        it("says which image has an update, and offers it", async () => {
+            hasUpdate("available");
+            await mounted();
+
+            expect(lines()).toContain("Update available");
+            expect(updateButton()?.hidden).toBe(false);
+            const catalogue = text(`[data-catalogue-image="${DEFAULT_IMAGE}"] .hint`);
+            expect(catalogue).toBe("Ready to use · Update available");
+            const untagged = imageRows()[1]?.join();
+            expect(untagged).not.toContain("pdate");
+        });
+
+        it("offers no update for an image that has none", async () => {
+            hasUpdate("current");
+            await mounted();
+
+            expect(lines().join()).not.toContain("pdate");
+            expect(updateButton()?.hidden).toBe(true);
+        });
+
+        it("says when nobody could tell whether there is an update", async () => {
+            hasUpdate("unknown");
+            await mounted();
+
+            expect(lines()).toContain("Could not check for updates");
+            expect(updateButton()?.hidden).toBe(true);
+        });
+
+        it("shows an image that is outdated under one of its names as outdated", async () => {
+            const id = "sha256:a";
+            api.updates = [
+                { id, reference: "octo/a:1", state: "unknown" },
+                { id, reference: "octo/a:2", state: "available" },
+                { id, reference: "octo/a:3", state: "current" },
+            ];
+            await mounted();
+
+            expect(lines()).toContain("Update available");
+        });
+
+        it("updates an image only once, and looks again afterwards", async () => {
+            hasUpdate("available");
+            await mounted();
+            let end = (_: boolean) => {};
+            api.updateImage.mockImplementationOnce(() => new Promise((resolve) => (end = resolve)));
+            updateButton()?.focus();
+            updateButton()?.click();
+            updateButton()?.click();
+            await flush();
+
+            expect(api.updateImage).toHaveBeenCalledExactlyOnceWith("sha256:a");
+            expect(updateButton()?.textContent).toBe("Updating…");
+            expect(updateButton()?.getAttribute("aria-disabled")).toBe("true");
+
+            const newer = { ...api.cache.images[0], id: "sha256:c" } as CachedImage;
+            api.cache.images = [newer];
+            api.updates = [{ id: "sha256:c", reference: DEFAULT_IMAGE, state: "current" }];
+            end(true);
+            await flush();
+
+            expect(text("[data-images-note]")).toBe(`Updated ${DEFAULT_IMAGE}`);
+            expect(imageRows()).toHaveLength(1);
+            expect(lines().join()).not.toContain("pdate");
+            expect(document.activeElement).toBe(root.querySelector("[data-images]"));
+        });
+
+        it("says why an update failed, and lets the user try again", async () => {
+            hasUpdate("available");
+            await mounted();
+            api.updateImage.mockRejectedValueOnce("no route to host");
+
+            updateButton()?.click();
+            await flush();
+
+            expect(text("[data-images-note]")).toBe(
+                `Could not update ${DEFAULT_IMAGE}: no route to host`,
+            );
+            expect(updateButton()?.textContent).toBe("Update");
+            expect(updateButton()?.getAttribute("aria-disabled")).toBe("false");
+        });
+
+        it("says so when there was nothing to update any more", async () => {
+            hasUpdate("available");
+            await mounted();
+            api.updateImage.mockResolvedValueOnce(false);
+
+            updateButton()?.click();
+            await flush();
+
+            expect(text("[data-images-note]")).toBe(`Nothing to update for ${DEFAULT_IMAGE} now`);
+        });
+
+        it("forgets the updates of the engine before", async () => {
+            hasUpdate("available");
+            await mounted();
+            api.imageUpdates.mockImplementationOnce(() => new Promise(() => {}));
+            radio("docker-desktop")?.click();
+            await flush();
+
+            expect(lines().join()).not.toContain("pdate");
+        });
+
+        it("shows no old updates when nobody can look for them", async () => {
+            hasUpdate("available");
+            const refreshImages = await mounted();
+            api.imageUpdates.mockRejectedValueOnce("no container engine found");
+
+            refreshImages();
+            await flush();
+
+            expect(lines().join()).not.toContain("pdate");
+        });
+
         it("prunes unused images and shows what was freed", async () => {
-            await mountEngineSettings(root, api);
+            await mountEngineSettings(root, api, () => true);
             await flush();
 
             [...root.querySelectorAll("button")]
@@ -371,7 +493,7 @@ describe("engine settings", () => {
         });
 
         it("refreshes when an approved run pulled an image", async () => {
-            await mountEngineSettings(root, api);
+            await mountEngineSettings(root, api, () => true);
             await flush();
 
             api.cache = NO_IMAGES;
@@ -382,7 +504,7 @@ describe("engine settings", () => {
         });
 
         it("lists an image that the user adds", async () => {
-            await mountEngineSettings(root, api);
+            await mountEngineSettings(root, api, () => true);
             const input = root.querySelector<HTMLInputElement>("#add-image");
             if (input) input.value = "octo/ci:1";
             root.querySelector<HTMLButtonElement>("[data-check-image]")?.click();
@@ -396,7 +518,7 @@ describe("engine settings", () => {
         });
 
         it("looks at the images of the engine that was picked", async () => {
-            await mountEngineSettings(root, api);
+            await mountEngineSettings(root, api, () => true);
             await flush();
             const python = () => text('[data-catalogue-image="python:3"] .hint');
             expect(python()).toBe("Not downloaded · about 410 MB");
@@ -411,7 +533,7 @@ describe("engine settings", () => {
         });
 
         it("does not show the images of the engine before", async () => {
-            await mountEngineSettings(root, api);
+            await mountEngineSettings(root, api, () => true);
             await flush();
             const total = text("[data-images-total]");
             let answer = (_: ImageCache) => {};
@@ -432,7 +554,7 @@ describe("engine settings", () => {
         });
 
         it("offers a pruned image for download again", async () => {
-            await mountEngineSettings(root, api);
+            await mountEngineSettings(root, api, () => true);
             await flush();
 
             api.setPresence("ghcr.io/catthehacker/ubuntu:act-24.04", "missing");
@@ -466,7 +588,7 @@ describe("caches", () => {
         root.querySelector<HTMLButtonElement>(`[data-cache="${group}"] button`)?.click();
 
     it("shows the size of the tool cache and of the git and package caches", async () => {
-        await mountEngineSettings(root, api);
+        await mountEngineSettings(root, api, () => true);
         await flush();
 
         expect(size("tools")).toBe("900.0 MB");
@@ -474,7 +596,7 @@ describe("caches", () => {
     });
 
     it("clears one group and shows the new size", async () => {
-        await mountEngineSettings(root, api);
+        await mountEngineSettings(root, api, () => true);
         await flush();
 
         clear("tools");
@@ -487,7 +609,7 @@ describe("caches", () => {
     });
 
     it("refreshes when a job ended", async () => {
-        await mountEngineSettings(root, api);
+        await mountEngineSettings(root, api, () => true);
         await flush();
 
         api.caches.gitAndPackages = { volumes: 3, size: 60_000_000 };
@@ -499,7 +621,7 @@ describe("caches", () => {
 
     it("explains when clearing fails", async () => {
         api.clearCache.mockRejectedValueOnce("engine not reachable");
-        await mountEngineSettings(root, api);
+        await mountEngineSettings(root, api, () => true);
         await flush();
 
         clear("gitAndPackages");

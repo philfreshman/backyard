@@ -14,6 +14,7 @@ import {
     PULLS,
     REFUSED_IMAGES,
     UNKNOWN_SIZE,
+    UPDATES,
     USES,
 } from "../data/images";
 
@@ -27,6 +28,8 @@ type ImageApi = Pick<
     | "imagePulls"
     | "downloadImage"
     | "cancelImageDownload"
+    | "imageUpdates"
+    | "updateImage"
     | "onImageProgress"
     | "addImage"
     | "cancelImageCheck"
@@ -59,6 +62,7 @@ const sizeOf = (images: CachedImage[]) => images.reduce((sum, { size }) => sum +
 export function imageApi(): ImageApi {
     let images = IMAGES;
     let { running, failures } = PULLS;
+    let updates = UPDATES;
     let lastId = Math.max(...running.map(({ id }) => id));
     let tellSuggestions = (_images: string[]) => {};
     let isCheckCancelled = false;
@@ -149,6 +153,21 @@ export function imageApi(): ImageApi {
             if (image) await download(reference, image.downloadSize ?? UNKNOWN_SIZE, "user");
         },
         cancelImageDownload: async (id) => end(id),
+        imageUpdates: async () =>
+            downloadedByApp().map(({ id }) => ({
+                id,
+                reference: id,
+                state: updates[id] ?? "current",
+            })),
+        updateImage: async (id) => {
+            const size = images.find(({ reference }) => reference === id)?.downloadSize;
+            if (!(await download(id, size ?? UNKNOWN_SIZE, "user"))) {
+                throw "the download was cancelled";
+            }
+            updates = { ...updates, [id]: "current" };
+            tellChange();
+            return true;
+        },
         onImageProgress: async (listener) => {
             progressListeners.push(listener);
         },

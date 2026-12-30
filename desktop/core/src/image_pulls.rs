@@ -348,15 +348,15 @@ impl<S: ImageStore> AppImages<'_, S> {
     }
 
     /// Downloads the version of the app's own image that the registry has now. The old one stays as it
-    /// is until that is complete, and running containers keep it. Does nothing if the image isn't the
-    /// app's any more, or is already being made ready.
-    pub async fn update(&self, reference: &str) -> Result<(), ImageError> {
+    /// is until that is complete, and running containers keep it. `false` if there was nothing to
+    /// do: the image isn't the app's any more, or is already being made ready.
+    pub async fn update(&self, reference: &str) -> Result<bool, ImageError> {
         let engine = self.engine.clone().map_err(ImageError::new)?;
         let Some(_claim) = self.pulls.claim(&self.image(reference)) else {
-            return Ok(());
+            return Ok(false);
         };
         let Some(old_id) = self.own_ids().await?.remove(reference) else {
-            return Ok(());
+            return Ok(false);
         };
         let Some(ids_of_user) = self.ids_of_user().await else {
             return Err(ImageError::new("could not tell which images are yours"));
@@ -376,7 +376,7 @@ impl<S: ImageStore> AppImages<'_, S> {
         }
         self.note_success(reference);
         self.remove_replaced().await;
-        Ok(())
+        Ok(true)
     }
 
     /// Downloads `reference` although it is there, and returns the ID that it has afterwards.
@@ -1097,7 +1097,7 @@ mod tests {
             *self.engine.newest.lock().unwrap() = Some(id);
         }
 
-        async fn update(&self, reference: &str) -> Result<(), String> {
+        async fn update(&self, reference: &str) -> Result<bool, String> {
             let images = self.images(PulledFor::User);
             let updated = images.update(reference).await;
             updated.map_err(|error| error.to_string())
@@ -1636,7 +1636,7 @@ mod tests {
     fn begin_update<'a>(
         app: &App,
         images: &'a AppImages<'a, Arc<FakeEngine>>,
-    ) -> BoxFuture<'a, Result<(), ImageError>> {
+    ) -> BoxFuture<'a, Result<bool, ImageError>> {
         app.downloads_end_with(Outcome::Waits);
         let mut update: BoxFuture<_> = Box::pin(images.update(PYTHON));
         assert!((&mut update).now_or_never().is_none());
@@ -1824,13 +1824,13 @@ mod tests {
     async fn updates_no_image_of_the_user() {
         let app = App::start().has_images(&[PYTHON]);
         app.registry_gets(NEWER);
-        app.update(PYTHON).await.unwrap();
+        assert!(!app.update(PYTHON).await.unwrap());
         assert_eq!(app.engine.images.lock().unwrap()[PYTHON], OF_REGISTRY);
 
         // The user put another one under the name since.
         let app = with_outdated_python().await;
         app.gets_by_hand(PYTHON, OF_USER);
-        app.update(PYTHON).await.unwrap();
+        assert!(!app.update(PYTHON).await.unwrap());
         assert_eq!(app.engine.images.lock().unwrap()[PYTHON], OF_USER);
     }
 

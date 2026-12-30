@@ -51,6 +51,8 @@ pub(crate) async fn ask_registry(
 /// What the window shows about an image that the app downloaded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ImageUpdate {
+    /// The ID of the version on disk.
+    pub id: String,
     /// The [`short_name`], as in the catalogue.
     pub reference: String,
     pub state: UpdateState,
@@ -69,10 +71,13 @@ impl<S: ImageStore + ImageRegistry> AppImages<'_, S> {
     /// How the app's own images compare to their registry at `now`, in ms since 1970. One that was
     /// downloaded by its digest is left out, because it never changes.
     pub async fn updates(&self, now: u64) -> Result<Vec<ImageUpdate>, ImageError> {
-        let own = self.own_images().await?;
-        let can_change = own.iter().filter(|reference| !is_one_version(reference));
-        let updates = can_change.map(|reference| async move {
+        let own = self.own_ids().await?;
+        let can_change = own
+            .iter()
+            .filter(|(reference, _)| !is_one_version(reference));
+        let updates = can_change.map(|(reference, id)| async move {
             ImageUpdate {
+                id: id.clone(),
                 reference: short_name(reference),
                 state: self.update_state(reference, now).await,
             }
@@ -81,15 +86,16 @@ impl<S: ImageStore + ImageRegistry> AppImages<'_, S> {
     }
 
     /// Updates the app's image with this ID, under every name for which the registry has a newer
-    /// version.
-    pub async fn update_image(&self, id: &str, now: u64) -> Result<(), ImageError> {
+    /// version. `false` if there was nothing to update.
+    pub async fn update_image(&self, id: &str, now: u64) -> Result<bool, ImageError> {
+        let mut is_updated = false;
         for (reference, own_id) in self.own_ids().await? {
             let is_asked_for = is_same_image(&own_id, id) && !is_one_version(&reference);
             if is_asked_for && self.update_state(&reference, now).await == UpdateState::Available {
-                self.update(&reference).await?;
+                is_updated |= self.update(&reference).await?;
             }
         }
-        Ok(())
+        Ok(is_updated)
     }
 
     async fn update_state(&self, reference: &str, now: u64) -> UpdateState {
@@ -421,24 +427,26 @@ mod tests {
         let lookups = &app.images.pulls.lookups;
         lookups.keep(app.images.image(CURRENT), Some(OLD.into()), NOW, 0);
 
-        app.images.update_image("sha256:other", NOW).await.unwrap();
+        let updated = app.images.update_image("sha256:other", NOW).await;
+        assert!(!updated.unwrap());
         assert!(app.downloaded().is_empty());
 
         // Podman has no kind of hash in front.
-        app.images.update_image("id", NOW).await.unwrap();
+        assert!(app.images.update_image("id", NOW).await.unwrap());
         assert_eq!(app.downloaded(), [PYTHON]);
     }
 
     #[test]
     fn serializes_for_the_window() {
         let update = ImageUpdate {
+            id: "sha256:id".into(),
             reference: PYTHON.into(),
             state: UpdateState::Available,
         };
 
         assert_eq!(
             serde_json::to_value(update).unwrap(),
-            serde_json::json!({ "reference": PYTHON, "state": "available" })
+            serde_json::json!({ "id": "sha256:id", "reference": PYTHON, "state": "available" })
         );
     }
 }

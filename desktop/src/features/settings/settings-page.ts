@@ -1,5 +1,6 @@
 import type {
     EngineApi,
+    GuideApi,
     NotificationApi,
     ProblemReportApi,
     PullRequestApi,
@@ -21,7 +22,8 @@ type SettingsApi = EngineApi &
     NotificationApi &
     SavedLogsApi &
     PullRequestApi &
-    ProblemReportApi;
+    ProblemReportApi &
+    Pick<GuideApi, "onWindowShown">;
 
 /** The page with the settings, one card for each topic. */
 export class SettingsPage implements Page {
@@ -30,6 +32,8 @@ export class SettingsPage implements Page {
     private readonly pullRequests: PullRequestSettings;
     /** The cards that only read their settings while someone can see them. */
     private readonly cards: Page[];
+    private isPageShown = false;
+    private isWindowShown = true;
     private isEngineLoaded = false;
     private refreshImages = () => {};
 
@@ -50,7 +54,16 @@ export class SettingsPage implements Page {
         void new ProblemReportCard(required(page, "[data-problem-report]"), api);
     }
 
+    async listen(): Promise<void> {
+        document.addEventListener("visibilitychange", () => this.comeBack());
+        await this.api.onWindowShown((isShown) => {
+            this.isWindowShown = isShown;
+            this.comeBack();
+        });
+    }
+
     setShown(isShown: boolean): void {
+        this.isPageShown = isShown;
         for (const card of this.cards) card.setShown(isShown);
         if (!isShown) return;
         this.loadEngine();
@@ -65,6 +78,13 @@ export class SettingsPage implements Page {
         this.updates.focus();
     }
 
+    private readonly isVisible = () => this.isPageShown && this.isWindowShown && !document.hidden;
+
+    /** Nobody looked for updates of images while nobody could see them. */
+    private comeBack(): void {
+        if (this.isVisible()) this.loadEngine();
+    }
+
     /** Asks the engine when the page is first opened. From then on, its card follows it. */
     private loadEngine(): void {
         if (this.isEngineLoaded) {
@@ -73,7 +93,7 @@ export class SettingsPage implements Page {
             return;
         }
         this.isEngineLoaded = true;
-        mountEngineSettings(this.engine, this.api).then(
+        mountEngineSettings(this.engine, this.api, this.isVisible).then(
             (refreshImages) => {
                 this.refreshImages = refreshImages;
             },

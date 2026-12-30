@@ -4,6 +4,7 @@ import type {
     ImageAddition,
     ImageProblem,
     ImagePulls,
+    ImageUpdate,
 } from "../../src/api";
 import { ALSO_READY, LINKS, READY } from "./repositories";
 import { ago, DAY, MINUTE } from "./times";
@@ -93,6 +94,12 @@ export const USES: Record<string, Pick<CachedImage, "chosenFor" | "ranFor" | "la
         lastUsed: ago(2 * MINUTE),
     },
     [RUBY]: { chosenFor: [], ranFor: [ALSO_READY], lastUsed: ago(12 * DAY) },
+};
+
+/** What the registries say. Every other image is up to date. */
+export const UPDATES: Record<string, ImageUpdate["state"]> = {
+    [DEFAULT_IMAGE]: "available",
+    [RUBY]: "unknown",
 };
 
 /** So this image can't be deleted. */
