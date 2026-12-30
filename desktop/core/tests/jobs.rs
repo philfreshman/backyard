@@ -8,8 +8,8 @@ mod test_log;
 
 use backyard_core::activity::{Activity, Running};
 use backyard_core::app_log;
-use backyard_core::cache::{self, CacheGroup, Cleared};
-use backyard_core::cache_holds::CacheHolds;
+use backyard_core::cache::{self, AppCaches, CacheGroup, CacheStore, Cleared};
+use backyard_core::cache_dates::CacheDates;
 use backyard_core::connection::{
     ConnectionStatus, DeviceMessage, JobOutcome, Outgoing, WorkerEvent,
 };
@@ -137,7 +137,7 @@ struct App {
     history: Arc<JobHistory>,
     logs: Arc<LogArchive>,
     image_pulls: Arc<ImagePulls>,
-    cache_holds: Arc<CacheHolds>,
+    caches: Arc<AppCaches>,
     activity: Activity,
     settings: SharedSettings,
     /// Whoever asks for the settings waits.
@@ -260,7 +260,7 @@ impl App {
         let logs = Arc::new(LogArchive::new(Arc::default(), path("logs")));
         let own_images = PulledImagesFile::new(path("images.json"));
         let image_pulls = Arc::new(ImagePulls::new(own_images, |_| {}));
-        let cache_holds = Arc::<CacheHolds>::default();
+        let caches = Arc::new(AppCaches::new(CacheDates::new(path("caches.json"))));
         let activity = Activity::default();
         let (to_worker, outgoing) = mpsc::unbounded_channel();
         let (status, status_receiver) = watch::channel(ConnectionStatus::Online);
@@ -277,7 +277,7 @@ impl App {
             history: history.clone(),
             logs: logs.clone(),
             image_pulls: image_pulls.clone(),
-            cache_holds: cache_holds.clone(),
+            caches: caches.clone(),
             runner_versions,
             activity: activity.clone(),
             updates: Arc::new(updates),
@@ -295,7 +295,7 @@ impl App {
             history,
             logs,
             image_pulls,
-            cache_holds,
+            caches,
             activity,
             settings,
             settings_hang,
@@ -444,7 +444,7 @@ impl App {
 
     /// What "Clear" does for the tool caches.
     async fn clear_tools(&self) -> Cleared {
-        let cleared = cache::clear(&self.engine, &self.cache_holds, CacheGroup::Tools);
+        let cleared = cache::clear(&self.engine, &self.caches.holds, CacheGroup::Tools);
         cleared.await.unwrap()
     }
 
@@ -1205,12 +1205,37 @@ async fn a_cache_stays_while_a_job_downloads_its_runner() {
 }
 
 #[tokio::test]
+async fn notes_when_a_job_last_used_its_caches() {
+    let app = App::start(520).await;
+    app.job_arrives(None);
+    app.runs_containers(1).await;
+
+    let noted = || !app.caches.dates.repositories().unwrap().is_empty();
+    until("the note", noted).await;
+
+    let volumes = app.engine.list().await.unwrap();
+    assert_eq!(volumes.len(), 4);
+    let later = NOW + 1;
+    let dates = app
+        .caches
+        .dates
+        .unused_since(&FakeEngine::id(), &volumes, later);
+    assert!(dates.unwrap().into_values().all(|date| date == NOW));
+}
+
+#[tokio::test]
 async fn the_runner_volume_stays_while_a_job_runs() {
     let mut app = App::start(519).await;
     app.job_arrives(None);
     app.runs_containers(1).await;
-    let holds = app.cache_holds.clone();
-    let removal = async || holds.begin_removal(RUNNER_CACHE_VOLUME).await.is_some();
+    let caches = app.caches.clone();
+    let removal = async || {
+        caches
+            .holds
+            .begin_removal(RUNNER_CACHE_VOLUME)
+            .await
+            .is_some()
+    };
 
     assert!(!removal().await);
 

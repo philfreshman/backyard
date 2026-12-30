@@ -7,6 +7,7 @@
 //! at a time ([`WorkspaceLeases`]); a second job running at the same time starts with an empty
 //! work folder instead.
 
+use crate::cache_dates::CacheDates;
 use crate::cache_holds::CacheHolds;
 use crate::engine::get_json;
 use crate::executor::RUNNER_CACHE_VOLUME;
@@ -234,6 +235,21 @@ pub struct CacheError(pub String);
 impl From<bollard::errors::Error> for CacheError {
     fn from(error: bollard::errors::Error) -> Self {
         Self(error.to_string())
+    }
+}
+
+/// What the app itself knows about the cache volumes.
+pub struct AppCaches {
+    pub holds: CacheHolds,
+    pub dates: CacheDates,
+}
+
+impl AppCaches {
+    pub fn new(dates: CacheDates) -> Self {
+        Self {
+            holds: CacheHolds::default(),
+            dates,
+        }
     }
 }
 

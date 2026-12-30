@@ -16,8 +16,8 @@ mod updater;
 
 use backyard_core::activity::{Activity, Work};
 use backyard_core::app_log;
-use backyard_core::cache::{self, CacheGroup, CacheSizes, Cleared, DockerCaches};
-use backyard_core::cache_holds::CacheHolds;
+use backyard_core::cache::{self, AppCaches, CacheGroup, CacheSizes, Cleared, DockerCaches};
+use backyard_core::cache_dates::CacheDates;
 use backyard_core::claude::{AcceptedProposals, AskOutcome, Claude, PreviewOutcome};
 use backyard_core::connection::{self, ConnectionSettings, ConnectionStatus, Outgoing};
 use backyard_core::device_key::{self, DeviceKey};
@@ -88,7 +88,7 @@ struct AppState {
     settings: SettingsFile,
     /// Every download of an image, and which images are the app's own: the only ones it prunes.
     image_pulls: Arc<ImagePulls>,
-    cache_holds: Arc<CacheHolds>,
+    caches: Arc<AppCaches>,
     image_checks: ImageChecks,
     guide: Arc<Guide>,
     history: Arc<JobHistory>,
@@ -633,7 +633,7 @@ async fn cache_sizes(state: State<'_, AppState>) -> Result<CacheSizes, String> {
 async fn clear_cache(state: State<'_, AppState>, group: CacheGroup) -> Result<Cleared, String> {
     let _work = state.activity.begin(Work::Request);
     let docker = engine::connect(&engine_socket(&state).await?).map_err(|e| e.to_string())?;
-    cache::clear(&DockerCaches::new(docker), &state.cache_holds, group)
+    cache::clear(&DockerCaches::new(docker), &state.caches.holds, group)
         .await
         .map_err(|e| e.to_string())
 }
@@ -922,7 +922,8 @@ fn app_state(
     let (updates, updater) = start_updates(app, setup);
     let updates = Arc::new(updates);
     let image_pulls = Arc::new(follow_image_pulls(app, data_dir));
-    let cache_holds = Arc::<CacheHolds>::default();
+    let cache_dates = CacheDates::new(data_dir.join("caches.json"));
+    let caches = Arc::new(AppCaches::new(cache_dates));
     let history = Arc::new(JobHistory::load(data_dir.join("jobs.json"), now_ms()));
     let logs = Arc::new(LogArchive::new(Arc::default(), data_dir.join("logs")));
     let settings_of = app.clone();
@@ -933,7 +934,7 @@ fn app_state(
         history: history.clone(),
         logs: logs.clone(),
         image_pulls: image_pulls.clone(),
-        cache_holds: cache_holds.clone(),
+        caches: caches.clone(),
         runner_versions: latest_runner()?,
         activity: activity.clone(),
         updates: updates.clone(),
@@ -951,7 +952,7 @@ fn app_state(
         status,
         settings,
         image_pulls,
-        cache_holds,
+        caches,
         image_checks: ImageChecks::new(latest_runner()?),
         guide,
         history,

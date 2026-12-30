@@ -10,11 +10,12 @@ pub use engine::{DockerEngines, EngineInUse, Engines};
 
 use crate::activity::{Activity, InProgress, Work};
 use crate::app_log;
-use crate::cache::{volumes_of_job, WorkspaceLeases};
-use crate::cache_holds::CacheHolds;
+use crate::cache::{volumes_of_job, AppCaches, WorkspaceLeases};
+use crate::cache_dates::CacheDates;
 use crate::connection::{
     DeviceMessage, JobAssignment, JobOutcome, Outgoing, RunApproval, WorkerEvent,
 };
+use crate::engine::EngineId;
 use crate::executor::{self, Engine, JobReport};
 use crate::guide::Guide;
 use crate::history::JobHistory;
@@ -57,7 +58,7 @@ pub struct Setup<E> {
     pub history: Arc<JobHistory>,
     pub logs: Arc<LogArchive>,
     pub image_pulls: Arc<ImagePulls>,
-    pub cache_holds: Arc<CacheHolds>,
+    pub caches: Arc<AppCaches>,
     pub runner_versions: RunnerVersions,
     pub activity: Activity,
     pub updates: Arc<Updates>,
@@ -190,11 +191,11 @@ impl<E: Engines> Jobs<E> {
         // Nobody deletes the image or the caches until the container of the job is gone.
         let hold = images.hold(&image, job.job_id).await;
         let caches = volumes_of_job(&job.repository);
-        let cache_hold = self.app.cache_holds.hold(caches).await;
+        let cache_hold = self.app.caches.holds.hold(caches).await;
         let removes_replaced = self.removes_replaced_images(&engine);
         let runner_version = self.app.runner_versions.latest().await;
         let live_logs = self.app.logs.live().clone();
-        let notes_start = self.notes_start(job.job_id, &image, &engine);
+        let notes_start = self.notes_start(job, &image, &engine);
         let containers = Followed::new(engine.containers, engine.logs, live_logs, job.job_id)
             .on_start(notes_start);
         let (report, _) = executor::execute(
@@ -241,20 +242,25 @@ impl<E: Engines> Jobs<E> {
     /// Notes that the container of a job has started in `image` on `engine`.
     fn notes_start(
         &self,
-        job_id: u64,
+        job: &JobAssignment,
         image: &str,
         engine: &EngineInUse<E>,
     ) -> impl Fn() + Send + Sync + 'static {
         let (history, image_pulls) = (self.app.history.clone(), self.app.image_pulls.clone());
-        let (image, now) = (image.to_string(), self.app.now);
+        let (caches, repository) = (self.app.caches.clone(), job.repository.clone());
+        let (job_id, image, now) = (job.job_id, image.to_string(), self.app.now);
         let (store, engine) = (engine.store.clone(), engine.id.clone().ok());
         move || {
             let now = now();
             history.job_started(job_id, &image, now);
             let Some(engine) = engine.clone() else { return };
             let (image_pulls, store, image) = (image_pulls.clone(), store.clone(), image.clone());
+            let (caches, repository) = (caches.clone(), repository.clone());
             // It asks the engine, and the job doesn't wait for that.
-            tokio::spawn(async move { image_pulls.note_use(&store, &engine, &image, now).await });
+            tokio::spawn(async move {
+                note_use_of_caches(&caches.dates, &engine, &repository, now);
+                image_pulls.note_use(&store, &engine, &image, now).await;
+            });
         }
     }
 
@@ -304,6 +310,15 @@ impl<E: Engines> Jobs<E> {
     fn tell_worker(&self, message: Outgoing) {
         // Nobody listening only means the app is shutting down.
         let _ = self.app.to_worker.send(message);
+    }
+}
+
+/// If this fails, the last use stays older than it is.
+fn note_use_of_caches(dates: &CacheDates, engine: &EngineId, repository: &str, now: u64) {
+    if let Err(error) = dates.note_use(engine, repository, now) {
+        app_log::error(format_args!(
+            "could not note that a job uses its caches: {error}"
+        ));
     }
 }
 

@@ -9,9 +9,10 @@ mod support;
 use backyard_core::app_log;
 use backyard_core::cache::WorkspaceLeases;
 use backyard_core::cache::{CacheError, CacheStore, CacheUsage, CacheVolume, VolumeRemoval};
+use backyard_core::cache_dates::CacheDates;
 use backyard_core::connection::{ConnectionStatus, WorkerEvent, WorkerMessage};
 use backyard_core::device_key::{self, DeviceKey, SecretStore};
-use backyard_core::engine::{EngineChoice, EngineHealth, EngineStatus};
+use backyard_core::engine::{EngineChoice, EngineHealth, EngineId, EngineStatus};
 use backyard_core::executor::{execute, ContainerError, ContainerSpec, Containers, Engine};
 use backyard_core::github_log::JobLogSource;
 use backyard_core::image_download::OnProgress;
@@ -283,6 +284,45 @@ fn load_the_device_key() -> DeviceKey {
 
 fn pieces(secret: &str) -> impl Iterator<Item = &str> {
     (PIECE..=secret.len()).map(move |end| &secret[end - PIECE..end])
+}
+
+/// A job of it ran here before the app kept a history, and its cache is still there.
+#[test]
+fn hides_a_repository_that_only_has_a_cache() {
+    let folder = tempfile::tempdir().unwrap();
+    let dates = CacheDates::new(folder.path().join("caches.json"));
+    let engine = EngineId("made up".into());
+    dates.note_use(&engine, REPOSITORY, NOW).unwrap();
+    let reports = ProblemReports::default();
+    let report = reports.prepare(Facts {
+        app_version: "0.2.0".into(),
+        system: "macOS 27.3 (aarch64)".into(),
+        status: ConnectionStatus::Online,
+        engine: EngineStatus {
+            choice: EngineChoice::Auto,
+            engines: vec![],
+            socket: None,
+            health: EngineHealth::Unreachable {
+                error: "nothing answers".into(),
+            },
+        },
+        settings: Ok(Settings::default()),
+        log: "could not remove the cache of octo/tidepool".into(),
+        repositories: dates.repositories().unwrap().into_iter().collect(),
+        home: HOME.into(),
+    });
+
+    let choice = ReportChoice {
+        id: report.id,
+        parts: vec![PartId::Log],
+        hide_repositories: true,
+    };
+    let file = reports.file(&choice).unwrap();
+
+    assert!(
+        file.contains("could not remove the cache of repository-1"),
+        "{file}"
+    );
 }
 
 #[tokio::test]
