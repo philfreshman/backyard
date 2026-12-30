@@ -621,12 +621,8 @@ async fn delete_image(
 #[tauri::command]
 async fn cache_sizes(state: State<'_, AppState>) -> Result<CacheSizes, String> {
     let socket = engine_socket(&state).await?;
-    let caches = DockerCaches::new(engine::connect(&socket).map_err(|e| e.to_string())?);
-    let caches = match engine::connect_newest(&socket).await {
-        Ok(newest) => caches.with_sizes_from(newest),
-        // Sizes stay unknown.
-        Err(_) => caches,
-    };
+    let docker = engine::connect(&socket).map_err(|e| e.to_string())?;
+    let caches = DockerCaches::new(docker).with_sizes_from(&socket);
     cache::sizes(&caches).await.map_err(|e| e.to_string())
 }
 

@@ -99,8 +99,6 @@ jobs:
                   for name in the_real_runner a_huge_step_of_the_real_runner_is_saved; do
                     grep -q "^test $name ... ok" "$RUNNER_TEMP/engine-tests.txt" || { echo "::error::$name didn't run"; exit 1; }
                   done
-              # GitHub's machines have a Docker that is new enough for this.
-              env: { BACKYARD_CI_ENGINE_REPORTS_SIZES: 1 }
             # Not on pull requests, as it takes almost a minute and compiles the code that clippy and the tests
             # have compiled already.
             - if: github.event_name == 'push'

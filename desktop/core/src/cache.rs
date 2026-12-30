@@ -7,8 +7,9 @@
 //! at a time ([`WorkspaceLeases`]); a second job running at the same time starts with an empty
 //! work folder instead.
 
-use bollard::models::{Volume, VolumeCreateRequest};
-use bollard::query_parameters::{DataUsageOptions, ListVolumesOptions, RemoveVolumeOptions};
+use crate::engine::get_json;
+use bollard::models::VolumeCreateRequest;
+use bollard::query_parameters::{ListVolumesOptions, RemoveVolumeOptions};
 use bollard::Docker;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -317,55 +318,68 @@ pub async fn clear(store: &impl CacheStore, group: CacheGroup) -> Result<Cleared
 pub struct DockerCaches {
     docker: Docker,
     /// For volume sizes; see [`DockerCaches::with_sizes_from`].
-    newest: Option<Docker>,
+    socket: Option<String>,
 }
 
 impl DockerCaches {
     pub fn new(docker: Docker) -> Self {
         Self {
             docker,
-            newest: None,
+            socket: None,
         }
     }
 
-    /// Reads volume sizes with `newest` ([`crate::engine::connect_newest`]). The API version
-    /// the app speaks (1.41) reports them in a field bollard no longer reads; engines older
-    /// than API 1.52 (Docker 29) don't report them the new way, and sizes stay unknown.
-    pub fn with_sizes_from(self, newest: Docker) -> Self {
+    /// Reads volume sizes from the engine on `socket`. Without it they stay unknown, which saves time
+    /// where nobody looks at them: the engine measures every volume for the answer.
+    pub fn with_sizes_from(self, socket: &str) -> Self {
         Self {
-            newest: Some(newest),
+            socket: Some(socket.into()),
             ..self
         }
     }
 
-    /// Sizes by volume name.
+    /// Sizes by volume name, without those that the engine doesn't tell.
     async fn volume_sizes(&self) -> HashMap<String, u64> {
-        let Some(docker) = &self.newest else {
+        let Some(socket) = &self.socket else {
             return HashMap::new();
         };
-        // bollard can't encode the `type` filter, so this measures every kind of object.
-        let items = match docker.df(None::<DataUsageOptions>).await {
-            Ok(usage) => usage
-                .volume_usage
-                .and_then(|usage| usage.items)
-                .unwrap_or_default(),
-            Err(_) => Vec::new(),
-        };
-        volume_sizes(items)
+        let usage = get_json::<DiskUsage>(socket, "/system/df").await;
+        usage.map(DiskUsage::volume_sizes).unwrap_or_default()
     }
 }
 
-/// Reads the `VolumeUsage.Items` of a disk usage answer.
-fn volume_sizes(items: Vec<serde_json::Value>) -> HashMap<String, u64> {
-    items
-        .into_iter()
-        .filter_map(|item| serde_json::from_value::<Volume>(item).ok())
-        .filter_map(|volume| {
-            let size = volume.usage_data?.size;
-            // -1 means the engine couldn't measure it.
-            Some((volume.name, u64::try_from(size).ok()?))
-        })
-        .collect()
+/// The part of the engine's disk usage about volumes. Bollard only reads the place where Docker has it since
+/// version 29.
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct DiskUsage {
+    volumes: Option<Vec<MeasuredVolume>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct MeasuredVolume {
+    name: String,
+    usage_data: Option<VolumeUsageData>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct VolumeUsageData {
+    /// -1 if the engine couldn't measure it.
+    size: Option<i64>,
+}
+
+impl DiskUsage {
+    fn volume_sizes(self) -> HashMap<String, u64> {
+        let volumes = self.volumes.into_iter().flatten();
+        volumes
+            .filter_map(|volume| {
+                let size = volume.usage_data?.size?;
+                Some((volume.name, u64::try_from(size).ok()?))
+            })
+            .collect()
+    }
 }
 
 impl CacheStore for DockerCaches {
@@ -703,8 +717,7 @@ mod tests {
         let socket = crate::real_engine::socket().await;
         let docker = crate::engine::connect(&socket).unwrap();
         crate::real_engine::image(&DockerImages::new(docker.clone()), "busybox:1.36").await;
-        let caches = DockerCaches::new(docker.clone())
-            .with_sizes_from(crate::engine::connect_newest(&socket).await.unwrap());
+        let caches = DockerCaches::new(docker.clone()).with_sizes_from(&socket);
         let tools = CacheVolume::of("backyard-ci-test/Real", CacheKind::Tools);
         let workspace = CacheVolume::of("backyard-ci-test/Real", CacheKind::Workspace);
         for volume in [&tools, &workspace] {
@@ -793,25 +806,48 @@ mod tests {
                 VolumeRemoval::Removed
             );
         }
-        // Engines from Docker 29 on report sizes; set BACKYARD_CI_ENGINE_REPORTS_SIZES=1 there.
-        if std::env::var_os("BACKYARD_CI_ENGINE_REPORTS_SIZES").is_some() {
-            assert!(tools_usage.size.unwrap() >= 100_000, "{tools_usage:?}");
-        }
+        assert!(tools_usage.size.unwrap() >= 100_000, "{tools_usage:?}");
     }
 
-    #[test]
-    fn reads_volume_sizes_from_the_disk_usage_answer() {
-        let items = serde_json::json!([
-            {"Name": "a", "Driver": "local", "Mountpoint": "/x", "Labels": null, "Options": null,
-             "Scope": "local", "UsageData": {"RefCount": 0, "Size": 100000}},
-            {"Name": "b", "Driver": "local", "Mountpoint": "/x", "Labels": null, "Options": null,
-             "Scope": "local", "UsageData": {"RefCount": 0, "Size": -1}},
-            {"Name": "c", "Driver": "local", "Mountpoint": "/x", "Labels": null, "Options": null,
-             "Scope": "local"}
-        ]);
+    #[cfg(unix)]
+    async fn sizes_from_answer(answer: &'static str) -> HashMap<String, u64> {
+        let folder = tempfile::tempdir().unwrap();
+        let socket = folder.path().join("docker.sock");
+        crate::engine::tests::health::fake_engine(&socket, answer);
+        let socket = socket.to_str().unwrap();
+        let docker = crate::engine::connect(socket).unwrap();
+        let caches = DockerCaches::new(docker).with_sizes_from(socket);
+        caches.volume_sizes().await
+    }
 
-        let sizes = volume_sizes(serde_json::from_value(items).unwrap());
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reads_volume_sizes_from_the_disk_usage_answer() {
+        let sizes = sizes_from_answer(
+            r#"{"LayersSize": 5, "Images": null, "Volumes": [
+                {"Name": "a", "Driver": "local", "UsageData": {"RefCount": 0, "Size": 100000}},
+                {"Name": "not-measured", "UsageData": {"RefCount": 0, "Size": -1}},
+                {"Name": "without-size", "UsageData": {}},
+                {"Name": "without-usage"}
+            ]}"#,
+        );
 
-        assert_eq!(sizes, HashMap::from([("a".to_string(), 100000)]));
+        assert_eq!(sizes.await, HashMap::from([("a".to_string(), 100000)]));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn sizes_are_unknown_if_the_engine_does_not_tell_them() {
+        for answer in [r#"{"Volumes": null}"#, r#"{"message": "no"}"#, "not JSON"] {
+            assert_eq!(sizes_from_answer(answer).await, HashMap::new(), "{answer}");
+        }
+
+        let folder = tempfile::tempdir().unwrap();
+        let left_behind = folder.path().join("docker.sock");
+        drop(std::os::unix::net::UnixListener::bind(&left_behind).unwrap());
+        let socket = left_behind.to_str().unwrap();
+        let docker = crate::engine::connect(socket).unwrap();
+        let caches = DockerCaches::new(docker).with_sizes_from(socket);
+        assert_eq!(caches.volume_sizes().await, HashMap::new());
     }
 }

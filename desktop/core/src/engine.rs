@@ -412,34 +412,36 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// A Docker API client for a unix socket or a Windows named pipe.
 pub fn connect(socket: &str) -> Result<Docker, bollard::errors::Error> {
-    connect_with_version(socket, API_VERSION)
-}
-
-/// A client that speaks the newest API the engine and bollard share, for the few answers
-/// [`API_VERSION`] doesn't carry in a form bollard reads (volume sizes).
-pub async fn connect_newest(socket: &str) -> Result<Docker, bollard::errors::Error> {
-    connect_with_version(socket, bollard::API_DEFAULT_VERSION)?
-        .negotiate_version()
-        .await
-}
-
-fn connect_with_version(
-    socket: &str,
-    version: &bollard::ClientVersion,
-) -> Result<Docker, bollard::errors::Error> {
     let timeout = REQUEST_TIMEOUT.as_secs();
     #[cfg(windows)]
     {
-        Docker::connect_with_named_pipe(socket, timeout, version)
+        Docker::connect_with_named_pipe(socket, timeout, API_VERSION)
     }
     #[cfg(not(windows))]
     {
-        Docker::connect_with_socket(socket, timeout, version)
+        Docker::connect_with_socket(socket, timeout, API_VERSION)
     }
 }
 
+/// Asks the engine on `socket` for `path` of its API, and gives the answer as it is. For the few answers
+/// that [`API_VERSION`] has and bollard leaves out.
+pub(crate) async fn get_json<Answer: serde::de::DeserializeOwned>(
+    socket: &str,
+    path: &str,
+) -> reqwest::Result<Answer> {
+    let client = reqwest::Client::builder().timeout(REQUEST_TIMEOUT);
+    #[cfg(windows)]
+    let client = client.windows_named_pipe(socket.trim_start_matches("npipe://"));
+    #[cfg(not(windows))]
+    let client = client.unix_socket(socket.trim_start_matches("unix://"));
+    // The socket decides who answers, so the name of the host doesn't matter.
+    let url = format!("http://localhost/v{API_VERSION}{path}");
+    let answer = client.build()?.get(url).send().await?;
+    answer.error_for_status()?.json().await
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[cfg(unix)]
@@ -744,14 +746,14 @@ mod tests {
     }
 
     #[cfg(unix)]
-    mod health {
+    pub(crate) mod health {
         use super::super::*;
         use crate::real_engine;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::UnixListener;
 
         /// Answers every request on a unix socket with `body` as JSON.
-        fn fake_engine(path: &Path, body: &'static str) {
+        pub(crate) fn fake_engine(path: &Path, body: &'static str) {
             let listener = UnixListener::bind(path).unwrap();
             tokio::spawn(async move {
                 loop {
