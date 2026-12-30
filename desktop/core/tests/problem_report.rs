@@ -1,5 +1,5 @@
 //! The promise of docs/security.md: a problem report never has the device key, a runner's
-//! credential or a token of GitHub. The secrets here look like real ones and take the ways on
+//! credential, a token of GitHub or a login to a registry. The secrets here look like real ones and take the ways on
 //! which they could get into a report: through the app's own state, and through error texts of the
 //! engine, a server and the system.
 // fallow-ignore-file code-duplication -- `TalkativeEngine` is a fake for the same trait as `FakeContainers` in `follow.rs`, which never fails
@@ -18,12 +18,14 @@ use backyard_core::image_download::OnProgress;
 use backyard_core::images::{ImageContainer, ImageError, ImageStore, Removal};
 use backyard_core::log_events;
 use backyard_core::problem_report::{Facts, PartId, ProblemReports, ReportChoice};
+use backyard_core::registry_login::{LoginTool, Places, RegistryLogin, RegistryLogins};
 use backyard_core::settings::Settings;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine as _;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::path::Path;
 use support::{Github, MemoryStore, DEVICE_GRANT, NOW};
 
@@ -127,7 +129,12 @@ impl ImageStore for EveryImage {
     async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
         Ok(BTreeSet::from(["sha256:any".into()]))
     }
-    async fn pull(&self, _: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {
+    async fn pull(
+        &self,
+        _: &str,
+        _: Option<&RegistryLogin>,
+        _: &OnProgress<'_>,
+    ) -> Result<(), ImageError> {
         Ok(())
     }
     async fn remove(&self, _reference: &str) -> Result<Removal, ImageError> {
@@ -225,6 +232,30 @@ fn find_a_log() -> String {
     signature
 }
 
+/// The app reads the login for an image, and the engine repeats it in an error. Returns the password,
+/// and the login as registries get it.
+async fn use_a_login() -> [String; 2] {
+    // Not a long code, which would be hidden because it looks like a secret.
+    let password = "correct-horse/batteries".to_string();
+    let auth = STANDARD.encode(format!("mira:{password}"));
+    let docker_config = tempfile::tempdir().unwrap();
+    let logins = json!({ "auths": { "ghcr.io": { "auth": auth } } });
+    std::fs::write(docker_config.path().join("config.json"), logins.to_string()).unwrap();
+    let places = Places {
+        docker_config: Some(docker_config.path().into()),
+        path: OsString::new(),
+        ..Places::current()
+    };
+    let logins = RegistryLogins::new(LoginTool::Docker, &places);
+    let login = logins.find(IMAGE).await.unwrap().unwrap();
+    let for_engine = URL_SAFE.encode(json!(login.credentials()).to_string());
+    log_events::command_failed(
+        "download_image",
+        &format!("bad login {password}, {auth} and {for_engine} (end of the login)"),
+    );
+    [password, auth]
+}
+
 fn key_spellings(key: &DeviceKey) -> Vec<String> {
     let secret = key.secret();
     let hex: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -255,7 +286,7 @@ fn pieces(secret: &str) -> impl Iterator<Item = &str> {
 }
 
 #[tokio::test]
-async fn never_has_the_device_key_a_runner_credential_or_a_token() {
+async fn never_has_the_device_key_a_runner_credential_a_token_or_a_login() {
     let folder = tempfile::tempdir().unwrap();
     app_log::start(folder.path(), Path::new(HOME));
 
@@ -263,6 +294,7 @@ async fn never_has_the_device_key_a_runner_credential_or_a_token() {
     let key = load_the_device_key();
     let tokens = sign_in().await;
     let log_signature = find_a_log();
+    let login = use_a_login().await;
     run_a_job(&credential).await;
     let crash = format!("{:?}", key.secret());
     let _ = std::thread::spawn(move || panic!("bad key {crash}")).join();
@@ -319,6 +351,8 @@ async fn never_has_the_device_key_a_runner_credential_or_a_token() {
         "job 2 of run 1: not started, could not create the container: Docker responded",
         "open_github_log failed: bad address https://logs.blob.core.windows.net/job-logs.txt?[hidden]",
         "(end of the address)",
+        "download_image failed: bad login [hidden], [hidden] and [hidden]",
+        "(end of the login)",
         // The end of the engine's error, so nothing in it was only cut off.
         "[hidden]\"} (end)",
         "crash: panicked at",
@@ -331,6 +365,7 @@ async fn never_has_the_device_key_a_runner_credential_or_a_token() {
     secrets.extend(tokens);
     secrets.push(in_an_address(&log_signature));
     secrets.push(log_signature);
+    secrets.extend(login);
     secrets.push(credential.jit_config);
     secrets.extend(credential.rsa_numbers);
     for text in [&log_file, &shown, &hidden] {

@@ -383,7 +383,9 @@ the window to a real engine.
 4. Enter `ubuntu:24.04`, `backyard-no-such-image`, and the name of a private image that isn't on the engine, one after the
    other.
    - [ ] The first is refused because `curl` is missing. For the others, the card says that the image doesn't exist, or
-         needs a login. None joins the list.
+         needs a login, and shows the command for its registry. None joins the list. If you are logged in to that
+         registry, it says that the image can't be downloaded with your login. Your own private image then passes:
+         see [V](#v-private-images-68).
 5. Enter another image and choose **Cancel** during the download. Do it again and cancel during the check.
    - [ ] Each time the card says that it was cancelled, the image isn't in the list, and no `backyard-ci-image-check` is
          left.
@@ -420,6 +422,32 @@ workflow that uses `actions/setup-python` as well. No automated test covers what
    - [ ] It offers `python:3`.
 7. Add `with: { image: "node:22" }` to its `pick` step, commit, and choose **Check again**.
    - [ ] The offer is gone.
+
+## V. Private images (#68)
+
+Needs a private image with `curl` and `tar` in a registry of yours, such as a private package on `ghcr.io`, a token for it that
+you can revoke, and two linked repositories. The automated tests use made-up registries, logins and helpers, so only this shows
+that real ones work. Do it with Docker, and again with Podman if you use it. Then use `podman` instead of `docker`, and log
+out in both at step 1, because with Podman the logins of Docker count too.
+
+1. Run `docker logout ghcr.io`, and `docker rmi` for the image. In **Settings › Images**, enter its name and choose **Check and add**.
+   - [ ] The card says that the image doesn't exist, or needs a login to `ghcr.io`, and to run `docker login ghcr.io`.
+2. Run that command with the token, and choose **Check and add** again.
+   - [ ] The system may ask whether the helper may read the keychain. The image joins the list.
+3. Set the image as the default image of the first repository, delete it from the engine, and push.
+   - [ ] The job downloads the image and runs in it.
+4. Choose **Remove from list**, and delete the image from the engine. Name it as `image` in the `pick` step of the second
+   repository, and push.
+   - [ ] The job doesn't start. The reason in the job history says to add the image in Settings.
+5. Add the image again, and delete it from the engine. Choose **Download** for it, delete it again, and run the job from step 4
+   once more.
+   - [ ] Both downloads work, and the job runs in the image.
+6. Revoke the token, but stay logged in. Delete the image and choose **Download** for it. Then download a public image from the
+   same registry that isn't on the engine, such as `ghcr.io/catthehacker/ubuntu:act-24.04`.
+   - [ ] The private image says that it can't be downloaded with your login to `ghcr.io`. The public one is downloaded.
+7. Look for the token, and for `echo -n 'user:token' | base64` with your own values, in Backyard's data folder and in a problem
+   report.
+   - [ ] Neither is there.
 
 ## Clean up
 

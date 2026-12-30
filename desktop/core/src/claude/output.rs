@@ -1,6 +1,6 @@
 //! Reads what Claude Code prints with `-p --output-format json`.
 
-use super::process::{Ended, RunError};
+use crate::process::{Ended, RunError};
 use crate::workflow::{plain_sentence, ChangedFile};
 use serde::{Deserialize, Serialize};
 

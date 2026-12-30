@@ -562,12 +562,13 @@ fn image_pulls(state: State<'_, AppState>) -> PullsView {
 /// cancelled.
 #[tauri::command]
 async fn download_image(state: State<'_, AppState>, reference: String) -> Result<(), String> {
-    let added = load_settings(&state)?.added_images;
-    let name = image_catalogue::listed_name(&reference, &added)
+    let settings = load_settings(&state)?;
+    let name = image_catalogue::listed_name(&reference, &settings.added_images)
         .ok_or_else(|| format!("{reference} is not in the list of images"))?;
     let _work = state.activity.begin(Work::ImageDownload);
     let engine = engine_in_use(&state).await?;
     let images = engine.images(&state.image_pulls, PulledFor::User);
+    let images = images.with_login_for(&settings.chosen_images());
     images.download(&name).await;
     Ok(())
 }

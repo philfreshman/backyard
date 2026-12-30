@@ -6,7 +6,6 @@
 
 mod accepted;
 mod output;
-mod process;
 mod program;
 mod proposal;
 mod request;
@@ -17,9 +16,9 @@ pub use program::find_program;
 pub use proposal::{ask, preview, AskOutcome, Preview, PreviewOutcome, Proposed};
 pub use request::{Computer, Processor, Request};
 
+use crate::process::{self, Limits};
 use crate::workflow::{review_setup, BrokenRule, Reviewed, RuleCode};
 use output::Output;
-use process::Limits;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

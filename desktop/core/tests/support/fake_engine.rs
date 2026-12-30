@@ -1,15 +1,20 @@
 //! An engine without containers. A job on it runs until the test lets it end.
 
 use backyard_core::cache::{CacheError, CacheStore, CacheUsage, CacheVolume, VolumeRemoval};
-use backyard_core::engine::{EngineChoice, EngineId};
+use backyard_core::engine::{EngineChoice, EngineId, Os, Platform};
 use backyard_core::executor::{CacheAccess, ContainerError, ContainerSpec, Containers};
 use backyard_core::image_catalogue::Processor;
 use backyard_core::image_download::OnProgress;
 use backyard_core::images::{ImageContainer, ImageError, ImageStore, Removal};
 use backyard_core::job_log::{LogOutputStream, LogSource, LogSourceError};
 use backyard_core::jobs::{EngineInUse, Engines};
+use backyard_core::registry_login::{LoginTool, Places, RegistryLogin, RegistryLogins};
+use base64::engine::general_purpose::{STANDARD, URL_SAFE};
+use base64::Engine as _;
 use futures_util::{stream, StreamExt};
 use std::collections::BTreeSet;
+use std::ffi::OsString;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, Semaphore};
@@ -25,6 +30,13 @@ pub struct FakeEngine(Arc<State>);
 struct State {
     images: Mutex<BTreeSet<String>>,
     downloads: Mutex<Vec<String>>,
+    /// Images that nobody gets without a login.
+    private_images: Mutex<BTreeSet<String>>,
+    /// The images that were downloaded with one.
+    logins_sent_for: Mutex<Vec<String>>,
+    /// Where the user keeps their logins.
+    home: Mutex<PathBuf>,
+    repeats_logins: AtomicBool,
     next_download_hangs: AtomicBool,
     next_runner_download_hangs: AtomicBool,
     runner_download_ends: Notify,
@@ -43,6 +55,10 @@ impl FakeEngine {
         Self(Arc::new(State {
             images: Mutex::default(),
             downloads: Mutex::default(),
+            private_images: Mutex::default(),
+            logins_sent_for: Mutex::default(),
+            home: Mutex::new("/nowhere".into()),
+            repeats_logins: AtomicBool::default(),
             next_download_hangs: AtomicBool::default(),
             next_runner_download_hangs: AtomicBool::default(),
             runner_download_ends: Notify::new(),
@@ -65,6 +81,34 @@ impl FakeEngine {
 
     pub fn id() -> EngineId {
         EngineId("made up".into())
+    }
+
+    /// The image is there for whoever has a login.
+    pub fn has_private_image(&self, name: &str) {
+        self.0.private_images.lock().unwrap().insert(name.into());
+    }
+
+    pub fn finds_logins_in(&self, home: PathBuf) {
+        *self.0.home.lock().unwrap() = home;
+    }
+
+    /// From now on, a download with a login fails with [`login_in_all_forms`] in its error.
+    pub fn repeats_logins(&self) {
+        self.0.repeats_logins.store(true, Ordering::Relaxed);
+    }
+
+    fn logins(&self) -> RegistryLogins {
+        let platform = Platform {
+            os: Os::MacOs,
+            home: self.0.home.lock().unwrap().clone(),
+            runtime_dir: None,
+        };
+        let places = Places {
+            platform,
+            docker_config: None,
+            path: OsString::new(),
+        };
+        RegistryLogins::new(LoginTool::Docker, &places)
     }
 
     pub fn next_download_hangs(&self) {
@@ -109,6 +153,11 @@ impl FakeEngine {
         self.0.downloads.lock().unwrap().clone()
     }
 
+    /// Every download that came with a login.
+    pub fn logins_sent_for(&self) -> Vec<String> {
+        self.0.logins_sent_for.lock().unwrap().clone()
+    }
+
     pub fn volumes(&self) -> Vec<String> {
         self.0.volumes.lock().unwrap().clone()
     }
@@ -131,6 +180,25 @@ impl FakeEngine {
     }
 }
 
+/// The password as it is, as the engine gets it, and as a registry does.
+pub fn login_in_all_forms(user: &str, password: &str, registry: &str) -> [String; 3] {
+    let for_engine = serde_json::json!({
+        "username": user, "password": password, "serveraddress": registry,
+    });
+    [
+        password.into(),
+        URL_SAFE.encode(for_engine.to_string()),
+        STANDARD.encode(format!("{user}:{password}")),
+    ]
+}
+
+fn error_with(login: &RegistryLogin) -> ImageError {
+    let login = login.credentials();
+    let [user, password, registry] = [login.username, login.password, login.serveraddress];
+    let forms = login_in_all_forms(&user.unwrap(), &password.unwrap(), &registry.unwrap());
+    ImageError::new(format!("bad header: {}", forms.join(" ")))
+}
+
 impl Engines for FakeEngine {
     type Images = Self;
     type Containers = Self;
@@ -148,6 +216,7 @@ impl Engines for FakeEngine {
             logs: self.clone(),
             id: Ok(Self::id()),
             processor: PROCESSOR,
+            logins: self.logins(),
         })
     }
 }
@@ -162,8 +231,23 @@ impl ImageStore for FakeEngine {
         Ok(self.0.images.lock().unwrap().clone())
     }
 
-    async fn pull(&self, reference: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {
+    async fn pull(
+        &self,
+        reference: &str,
+        login: Option<&RegistryLogin>,
+        _: &OnProgress<'_>,
+    ) -> Result<(), ImageError> {
         self.0.downloads.lock().unwrap().push(reference.into());
+        let is_private = self.0.private_images.lock().unwrap().contains(reference);
+        if let Some(login) = login {
+            let mut sent_for = self.0.logins_sent_for.lock().unwrap();
+            sent_for.push(reference.into());
+            if self.0.repeats_logins.load(Ordering::Relaxed) {
+                return Err(error_with(login));
+            }
+        } else if is_private {
+            return Err(ImageError::new("error from registry: denied"));
+        }
         if self.0.next_download_hangs.swap(false, Ordering::Relaxed) {
             std::future::pending::<()>().await;
         }

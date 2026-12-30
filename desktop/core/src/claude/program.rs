@@ -1,11 +1,10 @@
 //! Where Claude Code is installed, and how it is started: without tools, settings or memory.
 
-use super::process::{self, Ended, Limits, RunError, Stop};
 use crate::engine::{Os, Platform};
-use crate::engine_start::{search_path, TOOL_FOLDERS};
+use crate::engine_start::TOOL_FOLDERS;
+use crate::process::{self, Ended, Limits, RunError, Stop};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use tokio::process::Command;
 
 /// The answer's form. Claude Code checks it and lets Claude correct it.
 pub(super) const ANSWER_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["file","changes","unchanged","unsure"],"properties":{"file":{"type":"string"},"changes":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["job","what","why"],"properties":{"job":{"type":"string"},"what":{"type":"string"},"why":{"type":"string"}}}},"unchanged":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["job","why"],"properties":{"job":{"type":"string"},"why":{"type":"string"}}}},"unsure":{"type":"array","items":{"type":"string"}}}}"#;
@@ -109,13 +108,7 @@ pub async fn run(
     let empty = folder.path().join("empty");
     std::fs::create_dir(&empty)?;
 
-    let mut command = Command::new(program);
-    #[cfg(target_os = "linux")]
-    if let Some(app_image) = crate::app_image::AppImage::running() {
-        app_image.restore_environment(command.as_std_mut());
-    }
-    #[cfg(windows)]
-    command.creation_flags(crate::engine_start::CREATE_NO_WINDOW);
+    let mut command = process::command(program);
     for name in removed_variables(std::env::vars_os().map(|(name, _)| name)) {
         command.env_remove(name);
     }
@@ -125,7 +118,6 @@ pub async fn run(
         .arg("--system-prompt-file")
         .arg(&instructions_file)
         .current_dir(&empty)
-        .env("PATH", search_path(program))
         .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
     process::run(command, message, limits, stop).await
 }

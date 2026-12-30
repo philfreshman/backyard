@@ -53,7 +53,10 @@ const unfit = (problem: ImageProblem): ImageAddition => ({ name: "unfit", proble
 export const REFUSED_IMAGES: Record<string, ImageAddition> = {
     "ubuntu:24.04": unfit("noCurl"),
     "nginx:alpine": unfit("runnerDoesNotStart"),
-    "octo-org/private": { name: "notFound" },
+    "octo-org/private": {
+        name: "refused",
+        reason: "octo-org/private:latest doesn't exist, or needs a login to docker.io. Run `docker login docker.io`.",
+    },
 };
 
 /** These stand still, so that there is time to look at them. */

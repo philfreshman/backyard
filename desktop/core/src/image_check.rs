@@ -11,11 +11,12 @@ use crate::executor::{
 };
 use crate::image_catalogue::listed_name;
 use crate::image_pulls::AppImages;
+use crate::image_refusal::Refusal;
 use crate::images::{ensure, is_valid_reference, short_name, ImageError, ImageStore};
 use crate::runner_version::{RunnerVersionError, RunnerVersions};
 use crate::settings::{InvalidImage, SettingsError, SettingsFile};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -53,8 +54,10 @@ pub enum Addition {
         reference: String,
     },
     Cancelled,
-    /// Or it needs a login: registries don't tell which.
-    NotFound,
+    /// The registry doesn't give it out.
+    Refused {
+        reason: String,
+    },
     /// There is none for the processor that the engine runs containers for.
     WrongProcessor,
     Unfit {
@@ -157,7 +160,7 @@ impl ImageCheck<'_> {
         self,
         name: &str,
         settings: &SettingsFile,
-        images: &AppImages<'_, impl ImageStore>,
+        images: AppImages<'_, impl ImageStore>,
         containers: &impl Containers,
     ) -> Result<Addition, AddError> {
         if !is_valid_reference(name) {
@@ -170,8 +173,10 @@ impl ImageCheck<'_> {
         saved
             .require_room_for_image()
             .map_err(SettingsError::from)?;
+        // Whoever adds an image has chosen it, so its download may use their login.
+        let images = images.with_login_for(&BTreeSet::from([name.to_string()]));
         // Checked by the name that jobs will use.
-        let addition = self.check(short_name(name), images, containers).await?;
+        let addition = self.check(short_name(name), &images, containers).await?;
         if let Addition::Added { reference } = &addition {
             settings.change(|settings| settings.add_image(reference))?;
         }
@@ -206,30 +211,16 @@ impl ImageCheck<'_> {
     }
 }
 
-/// Why there is no such image for the user, if that is what the error says. Engines and registries
-/// have only texts for this, each its own.
+/// Why there is no such image for the user, if that is what the error says.
 fn refusal(error: &ImageError) -> Option<Addition> {
-    const WRONG_PROCESSOR: &str = "no matching manifest";
-    const NOT_FOUND: [&str; 6] = [
-        "denied",
-        "unauthorized",
-        "manifest unknown",
-        ": not found",
-        // Docker's API passes on that a registry wants a login, whatever words the registry has for it.
-        "status code 401: error from registry",
-        "status code 403: error from registry",
-    ];
-    // The engine's own trouble with the disk or the socket.
-    const NOT_ABOUT_THE_IMAGE: &str = "permission denied";
-
-    let text = error.to_string().to_lowercase();
-    // First, because Docker goes on with ": not found".
-    if text.contains(WRONG_PROCESSOR) {
-        return Some(Addition::WrongProcessor);
+    if let ImageError::Refused(refused) = error {
+        let reason = refused.to_string();
+        return Some(Addition::Refused { reason });
     }
-    let text = text.replace(NOT_ABOUT_THE_IMAGE, "");
-    let is_missing = NOT_FOUND.iter().any(|sign| text.contains(sign));
-    is_missing.then_some(Addition::NotFound)
+    match Refusal::of(error)? {
+        Refusal::WrongProcessor => Some(Addition::WrongProcessor),
+        Refusal::NoAccess | Refusal::RateLimit => None,
+    }
 }
 
 fn check_spec(reference: &str, runner_version: &str) -> Result<ContainerSpec, RefusedJob> {
@@ -340,11 +331,13 @@ fn verdict(code: i64, reference: &str) -> Result<Addition, AddError> {
 mod tests {
     use super::*;
     use crate::engine::EngineId;
+    use crate::image_access::ImageAccess;
     use crate::image_catalogue::Processor;
     use crate::image_download::OnProgress;
     use crate::image_pulls::{ImagePulls, PulledFor};
     use crate::images::{ImageContainer, PulledImagesFile, Removal, DEFAULT_IMAGE};
-    use std::collections::BTreeSet;
+    use crate::registry_login::fakes::no_logins;
+    use crate::registry_login::RegistryLogin;
     use std::os::unix::fs::{symlink, PermissionsExt};
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -591,60 +584,6 @@ mod tests {
     }
 
     #[test]
-    fn knows_the_errors_of_images_that_nobody_can_get() {
-        let answer = |status_code, message: &str| {
-            let message = message.into();
-            let answer = bollard::errors::Error::DockerResponseServerError {
-                status_code,
-                message,
-            };
-            refusal(&answer.into())
-        };
-        let refusal = |text: &str| refusal(&ImageError::new(text));
-
-        for text in [
-            "pull access denied for octo/ci, repository does not exist or may require 'docker login'",
-            "error from registry: denied\ndenied",
-            "unexpected status from HEAD request to https://quay.io/v2/octo/ci/manifests/1: 401 Unauthorized",
-            "manifest unknown",
-            "failed to resolve reference \"docker.io/octo/ci:1\": docker.io/octo/ci:1: not found",
-        ] {
-            assert_eq!(refusal(text), Some(Addition::NotFound), "{text}");
-        }
-        // The registries of GitLab, Google and Red Hat, each in its own words.
-        for (status_code, message) in [
-            (403, "error from registry: access forbidden"),
-            (403, "error from registry: Unauthenticated request. Unauthenticated requests do not have permission"),
-            (401, "error from registry: Please login to the Red Hat Registry using your Customer Portal credentials."),
-        ] {
-            assert_eq!(answer(status_code, message), Some(Addition::NotFound), "{message}");
-        }
-        for (status_code, message) in [
-            (
-                429,
-                "error from registry: You have reached your unauthenticated pull rate limit",
-            ),
-            (500, "error from registry: try again later"),
-            // The engine itself, and not the registry.
-            (403, "authorization by plugin failed"),
-        ] {
-            assert_eq!(answer(status_code, message), None, "{message}");
-        }
-        assert_eq!(
-            refusal("no matching manifest for linux/arm64/v8 in the manifest list entries: no match for platform in manifest: not found"),
-            Some(Addition::WrongProcessor)
-        );
-        for text in [
-            "no space left on device",
-            "failed to do request: Head \"https://registry-1.docker.io/v2/\": Bad Gateway",
-            "mkdir /var/lib/docker/tmp: permission denied",
-            "toomanyrequests: You have reached your unauthenticated pull rate limit",
-        ] {
-            assert_eq!(refusal(text), None, "{text}");
-        }
-    }
-
-    #[test]
     fn serializes_for_the_window() {
         let json = |addition| serde_json::to_value(addition).unwrap();
 
@@ -657,6 +596,11 @@ mod tests {
                 problem: Problem::NoCurlAndNoTar
             }),
             serde_json::json!({ "name": "unfit", "problem": "noCurlAndNoTar" })
+        );
+        let reason = "no login".into();
+        assert_eq!(
+            json(Addition::Refused { reason }),
+            serde_json::json!({ "name": "refused", "reason": "no login" })
         );
     }
 
@@ -721,13 +665,18 @@ mod tests {
             Ok(pulled.then(|| "sha256:a".into()))
         }
 
-        async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
-            Ok(BTreeSet::new())
-        }
-
-        async fn pull(&self, reference: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {
+        async fn pull(
+            &self,
+            reference: &str,
+            _: Option<&RegistryLogin>,
+            _: &OnProgress<'_>,
+        ) -> Result<(), ImageError> {
             self.record(format!("pull {reference}"));
             self.download.wait().await.map_err(ImageError::new)
+        }
+
+        async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
+            Ok(BTreeSet::new())
         }
 
         async fn remove(&self, _: &str) -> Result<Removal, ImageError> {
@@ -814,13 +763,15 @@ mod tests {
                 engine: Ok(EngineId("orbstack".into())),
                 processor: Processor::Arm,
                 pulled_for: PulledFor::Check,
+                access: ImageAccess::new(no_logins()),
             }
         }
 
         async fn add(&self, name: &str) -> Result<Addition, AddError> {
-            let images = self.images();
             let check = self.checks.begin()?;
-            check.add(name, &self.settings, &images, &self.engine).await
+            check
+                .add(name, &self.settings, self.images(), &self.engine)
+                .await
         }
 
         fn list(&self) -> Vec<String> {
@@ -885,9 +836,17 @@ mod tests {
         };
 
         let app = App::on(cannot_download("manifest unknown")).await;
-        assert_eq!(app.add(IMAGE).await.unwrap(), Addition::NotFound);
+        let reason =
+            "octo/ci:1 doesn't exist, or needs a login to docker.io. Run `docker login docker.io`.";
+        let refused = Addition::Refused {
+            reason: reason.into(),
+        };
+        assert_eq!(app.add(IMAGE).await.unwrap(), refused);
         assert_eq!(app.engine.calls(), ["pull octo/ci:1"]);
         assert!(app.list().is_empty());
+
+        let app = App::on(cannot_download("no matching manifest for linux/arm64")).await;
+        assert_eq!(app.add(IMAGE).await.unwrap(), Addition::WrongProcessor);
 
         let app = App::on(cannot_download("no space left on device")).await;
         assert_eq!(
@@ -958,11 +917,11 @@ mod tests {
             ..Default::default()
         };
         let app = App::on(checking).await;
-        let images = app.images();
 
         let check = app.checks.begin().unwrap();
         app.checks.cancel();
-        let addition = check.add(IMAGE, &app.settings, &images, &app.engine).await;
+        let addition = check.add(IMAGE, &app.settings, app.images(), &app.engine);
+        let addition = addition.await;
 
         assert_eq!(addition.unwrap(), Addition::Cancelled);
         assert!(app.list().is_empty());

@@ -2,6 +2,7 @@
 //! Docker-compatible API on a socket (a named pipe on Windows); the app finds them by their
 //! well-known paths, or uses a socket path the user sets.
 
+use bollard::models::SystemVersion;
 use bollard::Docker;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -331,16 +332,26 @@ pub async fn identify(docker: &Docker, socket: &str) -> Result<EngineId, String>
         .await
         .map_err(|_| no_answer())?
         .map_err(|error| error.to_string())?;
-    let is_podman = version
-        .components
-        .unwrap_or_default()
-        .iter()
-        .any(|component| component.name == PODMAN_COMPONENT);
-    let own_id = info.id.filter(|id| !id.is_empty() && !is_podman);
+    let own_id = info
+        .id
+        .filter(|id| !id.is_empty() && !is_of_podman(&version));
     Ok(EngineId(own_id.unwrap_or_else(|| {
         let images = info.docker_root_dir.unwrap_or_default();
         format!("{} {images}", real_path(socket))
     })))
+}
+
+/// Whether the engine is Podman. One that doesn't answer isn't, as far as anybody knows.
+pub(crate) async fn is_podman(docker: &Docker) -> bool {
+    let version = tokio::time::timeout(HEALTH_TIMEOUT, docker.version()).await;
+    version.is_ok_and(|version| version.is_ok_and(|version| is_of_podman(&version)))
+}
+
+fn is_of_podman(version: &SystemVersion) -> bool {
+    let components = version.components.iter().flatten();
+    components
+        .into_iter()
+        .any(|component| component.name == PODMAN_COMPONENT)
 }
 
 /// Where a link to a socket leads. A named pipe on Windows is never a link.
@@ -855,6 +866,29 @@ mod tests {
             assert_eq!(identity(&socket, ROOTLESS_AGAIN).await, id);
             assert_ne!(identity(&socket, ROOTFUL).await, id);
             assert_ne!(identity(&other, ROOTLESS).await, id);
+        }
+
+        #[tokio::test]
+        async fn tells_podman_from_docker() {
+            let dir = tempfile::tempdir().unwrap();
+            for (name, body, expected) in [
+                (
+                    "a.sock",
+                    r#"{"Components":[{"Name":"Podman Engine","Version":"5"}]}"#,
+                    true,
+                ),
+                (
+                    "b.sock",
+                    r#"{"Components":[{"Name":"Engine","Version":"27"}]}"#,
+                    false,
+                ),
+                ("c.sock", "{}", false),
+            ] {
+                let socket = dir.path().join(name);
+                fake_engine(&socket, body);
+                let docker = connect(&path_text(&socket)).unwrap();
+                assert_eq!(is_podman(&docker).await, expected, "{body}");
+            }
         }
 
         #[tokio::test]

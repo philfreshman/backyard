@@ -220,9 +220,12 @@ impl DefaultImage {
 mod tests {
     use super::*;
     use crate::engine::EngineId;
+    use crate::image_access::ImageAccess;
     use crate::image_catalogue::Processor;
     use crate::image_pulls::{ImagePulls, PulledFor};
     use crate::images::{ImageContainer, ImageError, PulledImagesFile, Removal};
+    use crate::registry_login::fakes::no_logins;
+    use crate::registry_login::RegistryLogin;
     use std::collections::BTreeSet;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
@@ -376,6 +379,7 @@ mod tests {
         async fn pull(
             &self,
             reference: &str,
+            _: Option<&RegistryLogin>,
             on_progress: &OnProgress<'_>,
         ) -> Result<(), ImageError> {
             assert_eq!(reference, DEFAULT_IMAGE);
@@ -407,6 +411,7 @@ mod tests {
             engine: Ok(EngineId("orbstack".into())),
             processor: Processor::Arm,
             pulled_for: PulledFor::Guide,
+            access: ImageAccess::new(no_logins()),
         }
     }
 
@@ -538,7 +543,12 @@ mod tests {
             async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
                 Ok(BTreeSet::new())
             }
-            async fn pull(&self, _: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {
+            async fn pull(
+                &self,
+                _: &str,
+                _: Option<&RegistryLogin>,
+                _: &OnProgress<'_>,
+            ) -> Result<(), ImageError> {
                 self.0.notified().await;
                 Ok(())
             }

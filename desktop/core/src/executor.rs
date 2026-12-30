@@ -567,6 +567,7 @@ impl Containers for DockerContainers {
 mod tests {
     use super::*;
     use crate::connection::JobDetails;
+    use crate::registry_login::RegistryLogin;
     use std::collections::BTreeSet;
     use std::process::Command;
     use std::sync::Mutex;
@@ -1027,6 +1028,7 @@ mod tests {
         async fn pull(
             &self,
             reference: &str,
+            _: Option<&RegistryLogin>,
             _: &crate::image_download::OnProgress<'_>,
         ) -> Result<(), crate::images::ImageError> {
             if reference.starts_with("missing") {

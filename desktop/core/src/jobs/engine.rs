@@ -3,10 +3,12 @@
 use crate::cache::{CacheStore, DockerCaches};
 use crate::engine::{self, EngineChoice, EngineId};
 use crate::executor::{Containers, DockerContainers};
+use crate::image_access::ImageAccess;
 use crate::image_catalogue::Processor;
 use crate::image_pulls::{AppImages, ImagePulls, PulledFor};
 use crate::images::{DockerImages, ImageStore};
 use crate::job_log::{DockerLogs, LogSource};
+use crate::registry_login::{Places, RegistryLogins};
 use std::future::Future;
 
 /// Finds the engine in use. It is looked for again each time, because the user can start, stop or
@@ -33,10 +35,13 @@ pub struct EngineInUse<E: Engines + ?Sized> {
     /// An engine that can't be told from others still runs jobs.
     pub id: Result<EngineId, String>,
     pub processor: Processor,
+    /// The user's own, for the images that they chose.
+    pub logins: RegistryLogins,
 }
 
 impl<E: Engines> EngineInUse<E> {
-    /// The images of this engine, for downloading one.
+    /// The images of this engine, for downloading one. None of them may use a login until
+    /// [`AppImages::with_login_for`] says so.
     pub fn images<'a>(
         &self,
         pulls: &'a ImagePulls,
@@ -48,6 +53,7 @@ impl<E: Engines> EngineInUse<E> {
             engine: self.id.clone(),
             processor: self.processor,
             pulled_for,
+            access: ImageAccess::new(self.logins.clone()),
         }
     }
 }
@@ -65,9 +71,11 @@ impl Engines for DockerEngines {
         let socket = engine::find_answering(choice).await;
         let socket = socket.map_err(|e| e.to_string())?;
         let docker = engine::connect(&socket).map_err(|e| e.to_string())?;
-        let (id, processor) = tokio::join!(
+        let places = Places::current();
+        let (id, processor, logins) = tokio::join!(
             engine::identify(&docker, &socket),
-            Processor::of_engine(&docker)
+            Processor::of_engine(&docker),
+            RegistryLogins::of_engine(&docker, &places)
         );
         Ok(EngineInUse {
             store: DockerImages::new(docker.clone()),
@@ -76,6 +84,7 @@ impl Engines for DockerEngines {
             logs: DockerLogs::new(docker),
             id,
             processor,
+            logins,
         })
     }
 }

@@ -148,7 +148,7 @@ ARM. One that fails is replaced.
 
 ### Add your own image
 
-Under the list, **Check and add** takes the name of any other image that can be downloaded without a login. The image
+Under the list, **Check and add** takes the name of any other image, also of [a private one](#private-images). The image
 joins the list only if a job can start in it. To find that out, Backyard downloads it and runs one container in it, named
 `backyard-ci-image-check`, which gets no volumes and no environment from Backyard. If the image itself asks for volumes,
 the engine makes new ones, which are removed with the container. There it does what a job does until the runner
@@ -164,7 +164,8 @@ download of the image as well as the container. After 15 minutes the container i
 the check ends. If Backyard is closed or crashes during a check, the container stays until the next check.
 
 - **If the image is refused**, the window says why. An image that doesn't exist and one that needs a login look the same
-  to Backyard, because registries don't tell which it is. A refused image stays on the engine. If Backyard downloaded it,
+  to Backyard, because registries don't tell which it is. So it names the registry and the
+  [command that logs in to it](#private-images). A refused image stays on the engine. If Backyard downloaded it,
   it is listed under **Downloaded by Backyard**, where you can delete it.
 - **If the check couldn't be done**, because no engine or not GitHub answers, for example, that is no verdict about the image.
   It isn't added, and you can try again.
@@ -179,6 +180,32 @@ The check is made only once. It doesn't promise that every job passes: a job can
 somebody can publish another version of the image under the same name.
 
 The names are in `settings.json`. A version of the app that doesn't know this list yet drops it when it saves a setting.
+
+### Private images
+
+An image that `docker pull` can download with your login should work in Backyard too. Backyard uses the login that Docker has
+on this machine, also if it is in the keychain, and with Podman the one of Podman or else of Docker. It never asks for a
+password. [Security](security.md#logins-for-private-images) describes what it reads and where that goes.
+
+Backyard uses the login only for images that you chose: the default image of the job's own repository, and
+[the images that you added](#add-your-own-image). To use a private image in several repositories, or to name it in a
+workflow, add it in Settings once. It has to be the same version, so `ghcr.io/octo/ci:2` doesn't count if you added
+`ghcr.io/octo/ci:1`.
+
+Each download is tried without a login first. So an expired login doesn't get in the way of public images. If the registry
+refuses, the message says what you can do. You see it when you add an image, when a download fails, and as the reason why
+a job didn't start:
+
+- **It needs a login to a registry:** run the command in the message, such as `docker login ghcr.io`, and try again. The image
+  may also not exist.
+- **It can't be downloaded with your login:** the login is no longer valid or may not read this image, or the image doesn't exist.
+- **Backyard couldn't get the login:** the message names the file or the helper program with the problem. A helper has a minute to
+  answer, for example while the system asks you to unlock the keychain. A job waits that long as well.
+- **Backyard uses your login only for images that you chose:** add the image in Settings.
+
+An app that you start from the desktop doesn't see a `DOCKER_CONFIG` that is only set in your terminal. It then looks in
+`~/.docker`. Podman's file can also be moved, with `REGISTRY_AUTH_FILE` or `XDG_CONFIG_HOME`. Backyard doesn't look at these, so
+it finds a login only in the [usual places](security.md#logins-for-private-images).
 
 ### Which images Backyard may remove
 

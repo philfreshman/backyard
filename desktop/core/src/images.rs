@@ -9,7 +9,9 @@ use crate::engine::EngineId;
 use crate::executor::JOB_ID_LABEL;
 use crate::image_catalogue::{find, CATALOGUE};
 use crate::image_download::{Layers, OnProgress, PullProgress};
+use crate::image_refusal::RefusedImage;
 use crate::json_file::{self, JsonFileError};
+use crate::registry_login::RegistryLogin;
 use bollard::models::{ContainerSummary, ContainerSummaryStateEnum};
 use bollard::query_parameters::{
     CreateImageOptions, ListContainersOptions, ListImagesOptions, RemoveImageOptions,
@@ -72,7 +74,9 @@ pub fn with_default_tag(reference: &str) -> String {
 }
 
 /// Docker Hub, which is meant when a name doesn't begin with a registry.
-const DOCKER_HUB: [&str; 2] = ["docker.io/", "index.docker.io/"];
+pub(crate) const DOCKER_HUB: &str = "docker.io";
+/// An older name for it.
+pub(crate) const DOCKER_HUB_INDEX: &str = "index.docker.io";
 /// Where Docker Hub keeps the images that have no owner in their name.
 const OFFICIAL_IMAGES: &str = "library/";
 
@@ -81,10 +85,10 @@ const OFFICIAL_IMAGES: &str = "library/";
 /// has it.
 pub fn short_name(reference: &str) -> String {
     let reference = with_default_tag(reference);
-    let on_docker_hub = DOCKER_HUB
-        .iter()
-        .find_map(|registry| reference.strip_prefix(registry))
-        .unwrap_or(&reference);
+    let on_docker_hub = match split_registry(&reference) {
+        (DOCKER_HUB, path) => path,
+        _ => &reference,
+    };
     let short = match on_docker_hub.strip_prefix(OFFICIAL_IMAGES) {
         Some(official) if !official.contains('/') => official,
         _ => on_docker_hub,
@@ -96,11 +100,39 @@ pub fn short_name(reference: &str) -> String {
     short.to_string()
 }
 
-/// How Docker tells a registry from the owner of an image.
+/// How Docker tells a registry from the owner of an image, which has no capital letters.
 fn begins_with_registry(reference: &str) -> bool {
+    let is_registry = |first: &str| {
+        let has_capitals = first.contains(|c: char| c.is_ascii_uppercase());
+        first.contains(['.', ':']) || first == "localhost" || has_capitals
+    };
     reference
         .split_once('/')
-        .is_some_and(|(first, _)| first.contains(['.', ':']) || first == "localhost")
+        .is_some_and(|(first, _)| is_registry(first))
+}
+
+/// The registry that an image comes from, and its name there.
+fn split_registry(reference: &str) -> (&str, &str) {
+    match reference.split_once('/') {
+        Some((DOCKER_HUB_INDEX, name)) => (DOCKER_HUB, name),
+        Some((registry, name)) if begins_with_registry(reference) => (registry, name),
+        _ => (DOCKER_HUB, reference),
+    }
+}
+
+/// The registry that an image comes from.
+pub(crate) fn registry(reference: &str) -> &str {
+    split_registry(reference).0
+}
+
+/// The name with everything that may be left out in front, so that every engine asks the same
+/// registry for it: Podman can be set up to look on others for a name without one.
+pub(crate) fn full_name(reference: &str) -> String {
+    let (registry, name) = split_registry(reference);
+    if registry == DOCKER_HUB && !name.contains('/') {
+        return format!("{registry}/{OFFICIAL_IMAGES}{name}");
+    }
+    format!("{registry}/{name}")
 }
 
 pub(crate) fn short_names(references: &BTreeSet<String>) -> BTreeSet<String> {
@@ -113,6 +145,9 @@ pub enum ImageError {
     Cancelled,
     #[error("{0}")]
     Failed(String),
+    /// The registry didn't give it out.
+    #[error(transparent)]
+    Refused(#[from] RefusedImage),
     /// The app's own notes about its images, and not the engine.
     #[error(transparent)]
     Notes(#[from] JsonFileError),
@@ -142,9 +177,11 @@ pub trait ImageStore: Send + Sync {
     }
     /// The ID of every image, also of those without a name.
     fn ids(&self) -> impl Future<Output = Result<BTreeSet<String>, ImageError>> + Send;
+    /// Without a `login`, the image has to be one that everybody can get.
     fn pull(
         &self,
         reference: &str,
+        login: Option<&RegistryLogin>,
         on_progress: &OnProgress<'_>,
     ) -> impl Future<Output = Result<(), ImageError>> + Send;
     /// Removes the image unless a container (running or stopped) uses it.
@@ -235,7 +272,7 @@ pub async fn ensure(
         return Ok(Ensured::Cached);
     }
     on_progress(PullProgress::START);
-    store.pull(&reference, on_progress).await?;
+    store.pull(&reference, None, on_progress).await?;
     Ok(Ensured::Pulled)
 }
 
@@ -497,12 +534,22 @@ impl ImageStore for DockerImages {
         Ok(summaries.into_iter().map(|image| image.id).collect())
     }
 
-    async fn pull(&self, reference: &str, on_progress: &OnProgress<'_>) -> Result<(), ImageError> {
+    async fn pull(
+        &self,
+        reference: &str,
+        login: Option<&RegistryLogin>,
+        on_progress: &OnProgress<'_>,
+    ) -> Result<(), ImageError> {
         let options = CreateImageOptions {
             from_image: Some(reference.to_string()),
             ..Default::default()
         };
-        let mut lines = self.docker.create_image(Some(options), None, None);
+        // Never without any: Podman would then use its own logins, also for an image that may not
+        // have one. Empty ones keep it from that, and mean no login to Docker.
+        let credentials = login.map_or_else(Default::default, RegistryLogin::credentials);
+        let mut lines = self
+            .docker
+            .create_image(Some(options), None, Some(credentials));
         let mut layers = Layers::default();
         while let Some(line) = lines.next().await {
             on_progress(layers.update(&line?));
@@ -711,8 +758,27 @@ mod tests {
             "octo/library/python:3",
             "library/octo/python:3",
             "docker.io/localhost/python:3",
+            "docker.io/Octo/python:3",
         ] {
             assert_eq!(short_name(other), other);
+        }
+    }
+
+    #[test]
+    fn knows_the_registry_like_docker_does() {
+        for (reference, of_registry, full) in [
+            ("python:3", "docker.io", "docker.io/library/python:3"),
+            ("octo/ci:1", "docker.io", "docker.io/octo/ci:1"),
+            ("docker.io/octo/ci", "docker.io", "docker.io/octo/ci"),
+            ("index.docker.io/ci", "docker.io", "docker.io/library/ci"),
+            ("ghcr.io/octo/ci:1", "ghcr.io", "ghcr.io/octo/ci:1"),
+            ("localhost/ci", "localhost", "localhost/ci"),
+            ("localhost:5000/ci", "localhost:5000", "localhost:5000/ci"),
+            // Without this, the login for Docker Hub could go to a machine called `Octo`.
+            ("Octo/ci:1", "Octo", "Octo/ci:1"),
+        ] {
+            assert_eq!(registry(reference), of_registry, "{reference}");
+            assert_eq!(full_name(reference), full, "{reference}");
         }
     }
 
@@ -735,7 +801,12 @@ mod tests {
             unreachable!("only a download that is noted asks for them")
         }
 
-        async fn pull(&self, reference: &str, _: &OnProgress<'_>) -> Result<(), ImageError> {
+        async fn pull(
+            &self,
+            reference: &str,
+            _: Option<&RegistryLogin>,
+            _: &OnProgress<'_>,
+        ) -> Result<(), ImageError> {
             let earlier_pulls = self.pulls.fetch_add(1, Ordering::SeqCst);
             if reference.starts_with("missing") {
                 return Err(ImageError::new("manifest unknown"));
@@ -998,7 +1069,9 @@ mod tests {
         let images = DockerImages::new(crate::engine::connect(socket.to_str().unwrap()).unwrap());
         let seen = Mutex::new(vec![]);
         let result = images
-            .pull("node:22", &|progress| seen.lock().unwrap().push(progress))
+            .pull("node:22", None, &|progress| {
+                seen.lock().unwrap().push(progress)
+            })
             .await;
         (result, seen.into_inner().unwrap())
     }

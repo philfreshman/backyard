@@ -142,7 +142,9 @@ describe("the texts about the end of a check", () => {
         expect(text({ name: "alreadyListed", reference: "octo/ci:latest" })).toBe(
             "octo/ci:latest is already in the list.",
         );
-        expect(text({ name: "notFound" })).toMatch(/doesn't exist, or needs a login/);
+        expect(text({ name: "refused", reason: "Run `docker login`." })).toBe(
+            "Run `docker login`.",
+        );
         expect(text({ name: "wrongProcessor" })).toMatch(/kind of processor/);
         expect(text({ name: "unfit", problem: "noCurlAndNoTar" })).toMatch(
             /curl and tar are missing.*was not added.*Downloaded by Backyard/,
