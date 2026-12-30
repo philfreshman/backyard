@@ -305,6 +305,10 @@ pub trait CacheStore: Send + Sync {
     fn create(&self, volume: &CacheVolume) -> impl Future<Output = Result<(), CacheError>> + Send;
     /// The volumes carrying [`KIND_LABEL`], and the one with the runner.
     fn list(&self) -> impl Future<Output = Result<Vec<CacheUsage>, CacheError>> + Send;
+    /// The same, for whoever doesn't need the sizes. An engine can take long to measure them.
+    fn list_unmeasured(&self) -> impl Future<Output = Result<Vec<CacheUsage>, CacheError>> + Send {
+        self.list()
+    }
     fn remove(&self, name: &str) -> impl Future<Output = Result<VolumeRemoval, CacheError>> + Send;
 }
 
@@ -481,8 +485,16 @@ impl CacheStore for DockerCaches {
     }
 
     async fn list(&self) -> Result<Vec<CacheUsage>, CacheError> {
-        let listed = self.docker.list_volumes(None::<ListVolumesOptions>).await?;
+        let mut volumes = self.list_unmeasured().await?;
         let sizes = self.volume_sizes().await;
+        for volume in &mut volumes {
+            volume.size = sizes.get(&volume.name).copied();
+        }
+        Ok(volumes)
+    }
+
+    async fn list_unmeasured(&self) -> Result<Vec<CacheUsage>, CacheError> {
+        let listed = self.docker.list_volumes(None::<ListVolumesOptions>).await?;
         Ok(listed
             .volumes
             .unwrap_or_default()
@@ -490,7 +502,7 @@ impl CacheStore for DockerCaches {
             .filter_map(|volume| {
                 Some(CacheUsage {
                     content: self.content(&volume)?,
-                    size: sizes.get(&volume.name).copied(),
+                    size: None,
                     name: volume.name,
                 })
             })

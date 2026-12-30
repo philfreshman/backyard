@@ -13,10 +13,14 @@ use crate::images::{
 };
 use crate::jobs::{EngineInUse, Engines};
 use crate::json_file::JsonFileError;
+use crate::marks::RUN_MARK_LASTS;
 use crate::settings::Settings;
 use crate::space::{choose, Content, Item, ItemKey, Stays};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::Notify;
+use tokio::time::Instant;
 
 type LoadSettings = dyn Fn() -> Result<Settings, String> + Send + Sync;
 
@@ -27,12 +31,58 @@ pub struct Setup<E> {
     pub settings: Box<LoadSettings>,
     pub image_pulls: Arc<ImagePulls>,
     pub caches: Arc<AppCaches>,
+    pub wakes: SpaceWakes,
+    /// Nothing goes for so long after the start of the app. See [`QUIET_AFTER_START`].
+    pub quiet_for: Duration,
     /// The time in ms since 1970.
     pub now: fn() -> u64,
 }
 
+/// A run that was approved before a restart has lost its mark. By then, its job is there or the mark
+/// would have ended.
+pub const QUIET_AFTER_START: Duration = RUN_MARK_LASTS;
+
 pub struct SpaceLimit<E> {
     app: Setup<E>,
+    quiet_until: Instant,
+    last_pass: Mutex<LastPass>,
+    changed: Box<OnChange>,
+}
+
+type OnChange = dyn Fn() + Send + Sync;
+
+/// What only the attempt to remove something shows.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct LastPass {
+    refused: BTreeMap<ItemKey, Stays>,
+    problem: Option<String>,
+}
+
+/// Tells the limit that it is time for something. Nobody waits for it, and it catches up with several
+/// calls at once. Clones wake the same limit.
+#[derive(Clone, Default)]
+pub struct SpaceWakes(Arc<Wakes>);
+
+#[derive(Default)]
+struct Wakes {
+    /// The first time that nobody has looked for yet.
+    looks_as_of: Mutex<Option<u64>>,
+    looks: Notify,
+    applies: Notify,
+}
+
+impl SpaceWakes {
+    /// A run or a job came at `now`. Whatever has no date by then was there before, so it has to count
+    /// as older than what the job is about to use.
+    pub fn look(&self, now: u64) {
+        self.0.looks_as_of.lock().unwrap().get_or_insert(now);
+        self.0.looks.notify_one();
+    }
+
+    /// There may be too much now.
+    pub fn apply(&self) {
+        self.0.applies.notify_one();
+    }
 }
 
 /// What Backyard may remove on an engine.
@@ -47,6 +97,8 @@ enum Attempt {
     /// Also if the user was faster, or if the engine keeps it only as an image of the user.
     Gone,
     Stays(Stays),
+    /// Nothing but the attempt could tell.
+    Refused(Stays),
     /// A job started with it in between, so it isn't its turn any more.
     UsedAt(u64),
     /// The user chose another maximum or engine.
@@ -71,13 +123,92 @@ impl RemovalError {
 }
 
 impl<E: Engines> SpaceLimit<E> {
-    pub fn new(app: Setup<E>) -> Self {
-        Self { app }
+    /// `changed` hears of everything that a pass removed or found out.
+    pub fn new(app: Setup<E>, changed: impl Fn() + Send + Sync + 'static) -> Self {
+        Self {
+            quiet_until: Instant::now() + app.quiet_for,
+            app,
+            last_pass: Mutex::default(),
+            changed: Box::new(changed),
+        }
     }
 
-    /// Removes what was unused the longest, until the rest is below the maximum. An error says why
-    /// nothing more could go.
-    pub async fn apply(&self) -> Result<(), String> {
+    /// There may be too much now.
+    pub fn wake(&self) {
+        self.app.wakes.apply();
+    }
+
+    /// Does what the wakes ask for, one after the other, for as long as the app runs.
+    pub async fn run(&self) {
+        let wakes = &self.app.wakes.0;
+        self.app.wakes.look((self.app.now)());
+        loop {
+            let applies = async {
+                tokio::time::sleep_until(self.quiet_until).await;
+                wakes.applies.notified().await;
+            };
+            tokio::select! {
+                // Before the pass gives a later date to the same things.
+                biased;
+                () = wakes.looks.notified() => {
+                    let as_of = wakes.looks_as_of.lock().unwrap().take();
+                    self.look(as_of.unwrap_or_else(self.app.now)).await;
+                }
+                () = applies => self.apply().await,
+            }
+        }
+    }
+
+    /// Gives a date to everything that has none. An engine that doesn't run now is looked at the next
+    /// time.
+    async fn look(&self, now: u64) {
+        let Ok(settings) = (self.app.settings)() else {
+            return;
+        };
+        let Ok(engine) = self.app.engines.in_use(&settings.engine).await else {
+            return;
+        };
+        let Ok(id) = &engine.id else { return };
+        if let Err(error) = self.date(&engine, id, now).await {
+            app_log::error(format_args!(
+                "could not note since when images and caches are there: {error}"
+            ));
+        }
+    }
+
+    async fn date(
+        &self,
+        engine: &EngineInUse<E>,
+        id: &EngineId,
+        now: u64,
+    ) -> Result<(), RemovalError> {
+        self.app.image_pulls.unused_since(id, now)?;
+        let volumes = engine.caches.list_unmeasured().await?;
+        self.app.caches.dates.unused_since(id, &volumes, now)?;
+        Ok(())
+    }
+
+    /// Removes what was unused the longest, until the rest is below the maximum.
+    pub async fn apply(&self) {
+        let mut pass = LastPass::default();
+        let mut removed = 0;
+        if let Err(problem) = self.make_space(&mut pass, &mut removed).await {
+            app_log::error(format_args!("could not make space: {problem}"));
+            pass.problem = Some(problem);
+        }
+        let is_news = {
+            let mut last_pass = self.last_pass.lock().unwrap();
+            let is_news = *last_pass != pass;
+            *last_pass = pass;
+            is_news
+        };
+        if is_news || removed > 0 {
+            (self.changed)();
+        }
+    }
+
+    /// An error says why nothing more could go.
+    async fn make_space(&self, pass: &mut LastPass, removed: &mut usize) -> Result<(), String> {
         let settings = (self.app.settings)()?;
         let Some(maximum) = settings.max_space else {
             return Ok(());
@@ -89,18 +220,24 @@ impl<E: Engines> SpaceLimit<E> {
             let attempt = self.remove(&space, &settings, &next).await;
             let attempt = match attempt {
                 Ok(attempt) => attempt,
+                Err(error) if error.is_about_notes() => return Err(error.to_string()),
                 Err(error) => {
                     app_log::error(format_args!("could not make space: {error}"));
-                    if error.is_about_notes() {
-                        return Err(error.to_string());
-                    }
                     self.app.engines.in_use(&settings.engine).await?;
-                    Attempt::Stays(Stays::Failed)
+                    pass.problem = Some(error.to_string());
+                    Attempt::Refused(Stays::Failed)
                 }
             };
             match attempt {
-                Attempt::Gone => space.items.retain(|item| item.key != next.key),
+                Attempt::Gone => {
+                    *removed += 1;
+                    space.items.retain(|item| item.key != next.key);
+                }
                 Attempt::Stays(why) => space.item(&next.key).stays = Some(why),
+                Attempt::Refused(why) => {
+                    pass.refused.insert(next.key.clone(), why.clone());
+                    space.item(&next.key).stays = Some(why);
+                }
                 Attempt::UsedAt(date) => space.item(&next.key).unused_since = Some(date),
                 Attempt::Outdated => return Ok(()),
             }
@@ -230,8 +367,10 @@ impl<E: Engines> SpaceLimit<E> {
             return Ok(Attempt::Gone);
         }
         let in_use = images.use_of_version(engine, id, name).await?;
-        let why = in_use.and_then(reason).unwrap_or(Stays::KeptByEngine);
-        Ok(Attempt::Stays(why))
+        Ok(match in_use.and_then(reason) {
+            Some(why) => Attempt::Stays(why),
+            None => Attempt::Refused(Stays::KeptByEngine),
+        })
     }
 
     async fn remove_image(
@@ -271,7 +410,7 @@ impl<E: Engines> SpaceLimit<E> {
         // The engine can keep it for an image that is built on it, or under a name of the user.
         let noted = self.app.image_pulls.load_own(engine)?;
         Ok(match names.iter().any(|name| noted.contains_key(name)) {
-            true => Attempt::Stays(Stays::KeptByEngine),
+            true => Attempt::Refused(Stays::KeptByEngine),
             false => Attempt::Gone,
         })
     }
@@ -299,7 +438,7 @@ impl<E: Engines> SpaceLimit<E> {
         }
         Ok(match space.engine.caches.remove(name).await? {
             VolumeRemoval::Removed => Attempt::Gone,
-            VolumeRemoval::InUse => Attempt::Stays(Stays::UsedByContainer { container: None }),
+            VolumeRemoval::InUse => Attempt::Refused(Stays::UsedByContainer { container: None }),
         })
     }
 

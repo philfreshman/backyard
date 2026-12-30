@@ -15,7 +15,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 /// For a run without a job. The worker expects the first job within 10 minutes.
-const RUN_MARK_LASTS: Duration = Duration::from_secs(15 * 60);
+pub const RUN_MARK_LASTS: Duration = Duration::from_secs(15 * 60);
 const MAX_RUNS: usize = 200;
 
 #[derive(Clone, Default)]

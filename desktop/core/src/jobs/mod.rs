@@ -29,6 +29,7 @@ use crate::marks::Mark;
 use crate::report_detail::ReportDetail;
 use crate::runner_version::RunnerVersions;
 use crate::settings::Settings;
+use crate::space_limit::SpaceWakes;
 use crate::updates::Updates;
 use std::future::Future;
 use std::path::PathBuf;
@@ -60,6 +61,7 @@ pub struct Setup<E> {
     pub logs: Arc<LogArchive>,
     pub image_pulls: Arc<ImagePulls>,
     pub caches: Arc<AppCaches>,
+    pub space: SpaceWakes,
     pub runner_versions: RunnerVersions,
     pub activity: Activity,
     pub updates: Arc<Updates>,
@@ -121,6 +123,9 @@ impl<E: Engines> Jobs<E> {
     /// Starts what `event` asks for. It counts as work from here on, not from when its task starts, and
     /// what it needs is marked.
     fn begin_work(self: &Arc<Self>, event: &WorkerEvent) {
+        if matches!(event, WorkerEvent::Prepare(_) | WorkerEvent::Job(_)) {
+            self.app.space.look((self.app.now)());
+        }
         match event {
             WorkerEvent::Prepare(approval) => {
                 let work = self.app.activity.begin(Work::ImageDownload);
@@ -220,7 +225,11 @@ impl<E: Engines> Jobs<E> {
         (self.changed)(Change::Caches);
         drop((hold, cache_hold));
         // The report doesn't wait for this.
-        tokio::spawn(removes_replaced);
+        let space = self.app.space.clone();
+        tokio::spawn(async move {
+            removes_replaced.await;
+            space.apply();
+        });
         report
     }
 

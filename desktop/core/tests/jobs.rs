@@ -8,7 +8,7 @@ mod test_log;
 
 use backyard_core::activity::{Activity, Running};
 use backyard_core::app_log;
-use backyard_core::cache::{self, AppCaches, CacheGroup, CacheStore, Cleared};
+use backyard_core::cache::{self, volumes_of_job, AppCaches, CacheGroup, CacheStore, Cleared};
 use backyard_core::cache_dates::CacheDates;
 use backyard_core::connection::{
     ConnectionStatus, DeviceMessage, JobOutcome, Outgoing, WorkerEvent,
@@ -29,11 +29,13 @@ use backyard_core::problem_report::{Facts, PartId, ProblemReports, ReportChoice}
 use backyard_core::runner_version::RunnerVersions;
 use backyard_core::runs::RunState;
 use backyard_core::settings::Settings;
+use backyard_core::space_limit::{self, SpaceLimit, SpaceWakes};
 use backyard_core::updates::{
     self, DownloadError, LastUpdate, Offer, Place, RecordFile, Updater, Updates, WindowUse,
 };
-use fake_engine::{login_in_all_forms, FakeEngine, PROCESSOR};
+use fake_engine::{login_in_all_forms, FakeEngine, IMAGE_SIZE, PROCESSOR, VOLUME_SIZE};
 use serde_json::json;
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
@@ -139,6 +141,7 @@ struct App {
     image_pulls: Arc<ImagePulls>,
     caches: Arc<AppCaches>,
     activity: Activity,
+    limit: Arc<SpaceLimit<FakeEngine>>,
     settings: SharedSettings,
     /// Whoever asks for the settings waits.
     settings_hang: Arc<AtomicBool>,
@@ -218,6 +221,26 @@ fn loads(settings: &SharedSettings, hang: &Arc<AtomicBool>) -> impl Fn() -> Load
     }
 }
 
+/// The limit for the disk space, which reads the settings also while they hang for others.
+fn limit(
+    engine: &FakeEngine,
+    settings: &SharedSettings,
+    image_pulls: &Arc<ImagePulls>,
+    caches: &Arc<AppCaches>,
+    wakes: &SpaceWakes,
+) -> SpaceLimit<FakeEngine> {
+    let setup = space_limit::Setup {
+        engines: engine.clone(),
+        settings: Box::new(loads(settings, &Arc::default())),
+        image_pulls: image_pulls.clone(),
+        caches: caches.clone(),
+        wakes: wakes.clone(),
+        quiet_for: Duration::ZERO,
+        now: || NOW,
+    };
+    SpaceLimit::new(setup, || {})
+}
+
 /// Notes at each change what is known of the job by then.
 fn looks_at(
     (run_id, job_id): (u64, u64),
@@ -270,6 +293,8 @@ impl App {
         let settings = Arc::new(Mutex::new(Ok(settings())));
         let settings_hang = Arc::<AtomicBool>::default();
         let seen = Arc::<Mutex<Vec<Seen>>>::default();
+        let space = SpaceWakes::default();
+        let limit = limit(&engine, &settings, &image_pulls, &caches, &space);
         let setup = Setup {
             engines: engine.clone(),
             settings: Box::new(loads(&settings, &settings_hang)),
@@ -278,6 +303,7 @@ impl App {
             logs: logs.clone(),
             image_pulls: image_pulls.clone(),
             caches: caches.clone(),
+            space,
             runner_versions,
             activity: activity.clone(),
             updates: Arc::new(updates),
@@ -297,6 +323,7 @@ impl App {
             image_pulls,
             caches,
             activity,
+            limit: Arc::new(limit),
             settings,
             settings_hang,
             seen,
@@ -455,6 +482,13 @@ impl App {
         self.engine.lets_a_job_end();
         self.next_report().await;
         self.is_idle().await;
+    }
+
+    /// From now on, images and caches take up this many bytes at most.
+    fn limits_space_to(&self, bytes: u64) {
+        self.change_settings(|settings| settings.max_space = Some(bytes));
+        let limit = self.limit.clone();
+        tokio::spawn(async move { limit.run().await });
     }
 
     /// Does something else while the engine is busy with the removal of the image.
@@ -1148,21 +1182,70 @@ async fn a_download_for_a_run_waits_until_the_removal_of_its_image_ends() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn what_a_job_needs_is_marked_before_the_engine_answers() {
+async fn what_a_job_needs_stays_before_the_engine_answers() {
     let app = App::start(522).await;
+    for image in ["python:3", "ruby:4"] {
+        app.download(image).await;
+    }
+    app.engine.has_caches_of(REPOSITORY);
+    app.engine.has_caches_of("octo/other");
+    app.change_settings(|settings| settings.max_space = Some(0));
     app.settings_hang.store(true, Ordering::Relaxed);
 
     app.job_arrives(Some("python:3"));
 
     until("the mark", || app.marked_images() == ["python:3"]).await;
-    let volumes = app.image_pulls.marks.volumes();
-    assert!(volumes.contains(RUNNER_CACHE_VOLUME));
-    assert_eq!(volumes.len(), 4);
+    app.limit.apply().await;
+
+    assert_eq!(app.engine.images(), ["python:3"]);
+    let volumes: BTreeSet<_> = app.engine.volumes().into_iter().collect();
+    assert_eq!(volumes, volumes_of_job(REPOSITORY).into_iter().collect());
+}
+
+#[tokio::test]
+async fn space_is_below_the_maximum_after_a_job() {
+    let mut app = App::start(523).await;
+    for image in ["python:3", "ruby:4"] {
+        app.download(image).await;
+    }
+    app.limits_space_to(IMAGE_SIZE + 4 * VOLUME_SIZE);
+
+    app.job_arrives(Some("ruby:4"));
+    app.runs_containers(1).await;
+    assert_eq!(app.engine.images().len(), 2);
+    app.engine.next_removal_hangs();
+    app.engine.lets_a_job_end();
+
+    // The removal of the other image doesn't hold up the report.
+    until("the removal", || app.engine.removals() == 1).await;
+    assert_eq!(app.next_report().await.0, JobOutcome::Succeeded);
+    app.engine.removal_ends();
+    until("space", || app.engine.images() == ["ruby:4"]).await;
+    assert_eq!(app.engine.volumes().len(), 4);
+}
+
+#[tokio::test]
+async fn a_run_makes_the_app_look_for_what_has_no_date() {
+    let app = App::start(524).await;
+    let date_of_caches = |repository| {
+        let volume = volumes_of_job(repository).remove(0);
+        let date = app.caches.dates.date(&FakeEngine::id(), &volume);
+        date.unwrap()
+    };
+    let limit = app.limit.clone();
+    tokio::spawn(async move { limit.run().await });
+    app.engine.has_caches_of("octo/first");
+    until("the start", || date_of_caches("octo/first") == Some(NOW)).await;
+
+    app.engine.has_caches_of("octo/second");
+    app.run_is_approved(Some("python:3"));
+
+    until("the date", || date_of_caches("octo/second") == Some(NOW)).await;
 }
 
 #[tokio::test]
 async fn a_mark_ends_with_the_holds_of_the_job() {
-    let app = App::start(523).await;
+    let app = App::start(525).await;
     app.run_is_approved(Some("python:3"));
     until("the image", || app.engine.downloads().len() == 1).await;
     app.is_idle().await;

@@ -53,6 +53,8 @@ pub enum Change {
     Progress,
     /// A download is over, so the images on the engine may be others.
     Ended,
+    /// Nobody makes the image ready any more, so it may go again.
+    Released,
 }
 
 /// The downloads for the window.
@@ -275,8 +277,8 @@ struct Claim<'a> {
 
 impl Drop for Claim<'_> {
     fn drop(&mut self) {
-        let mut pulls = self.pulls.pulls.lock().unwrap();
-        pulls.claimed.remove(&self.image);
+        self.pulls.pulls.lock().unwrap().claimed.remove(&self.image);
+        (self.pulls.changed)(Change::Released);
     }
 }
 
@@ -317,8 +319,16 @@ impl Running<'_> {
 
 impl Drop for Running<'_> {
     fn drop(&mut self) {
-        self.pulls.pulls.lock().unwrap().running.remove(&self.id);
+        let is_claimed = {
+            let mut pulls = self.pulls.pulls.lock().unwrap();
+            let ended = pulls.running.remove(&self.id);
+            ended.is_some_and(|pull| pulls.claimed.contains(&pull.image))
+        };
         (self.pulls.changed)(Change::Ended);
+        // A job claims nothing for its own download.
+        if !is_claimed {
+            (self.pulls.changed)(Change::Released);
+        }
     }
 }
 
@@ -1506,7 +1516,8 @@ mod tests {
             app.failures().is_empty(),
             "the user knows why it isn't there"
         );
-        assert_eq!(app.changes.lock().unwrap().last(), Some(&Change::Ended));
+        let changes = app.changes.lock().unwrap().clone();
+        assert!(changes.ends_with(&[Change::Ended, Change::Released]));
         assert_eq!(app.presence(PYTHON).await, Presence::Missing);
         assert_eq!(app.prune().await, ["my-own:dev"]);
 
@@ -2356,10 +2367,24 @@ mod tests {
         app.engine.may_end.notify_one();
         download.await.unwrap().unwrap();
         let changes = app.changes.lock().unwrap();
-        assert_eq!(
-            *changes,
-            [Change::Progress, Change::Progress, Change::Ended]
-        );
+        let expected = [
+            Change::Progress,
+            Change::Progress,
+            Change::Ended,
+            Change::Released,
+        ];
+        assert_eq!(*changes, expected);
+    }
+
+    #[tokio::test]
+    async fn the_download_of_a_job_releases_its_image_once() {
+        let app = App::start();
+
+        let images = app.images(PulledFor::Job);
+        ensure(&images, PYTHON, &|_| {}).await.unwrap();
+
+        let changes = app.changes.lock().unwrap();
+        assert!(changes.ends_with(&[Change::Ended, Change::Released]));
     }
 
     #[tokio::test]

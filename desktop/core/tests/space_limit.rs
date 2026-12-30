@@ -7,15 +7,16 @@ use backyard_core::cache::{volumes_of_job, AppCaches, CacheKind, CacheVolume};
 use backyard_core::cache_dates::CacheDates;
 use backyard_core::engine::EngineChoice;
 use backyard_core::executor::RUNNER_CACHE_VOLUME;
-use backyard_core::image_pulls::{AppImages, ImagePulls, PulledFor};
+use backyard_core::image_pulls::{AppImages, Change, ImagePulls, PulledFor};
 use backyard_core::images::{ImageStore, PulledImagesFile};
 use backyard_core::jobs::Engines;
 use backyard_core::settings::Settings;
-use backyard_core::space_limit::{Setup, SpaceLimit};
+use backyard_core::space_limit::{Setup, SpaceLimit, SpaceWakes, QUIET_AFTER_START};
 use fake_engine::{FakeEngine, IMAGE_SIZE, VOLUME_SIZE};
 use serde_json::json;
 use std::cell::Cell;
 use std::future::Future;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tempfile::TempDir;
@@ -42,6 +43,9 @@ struct App {
     pulls: Arc<ImagePulls>,
     caches: Arc<AppCaches>,
     limit: SpaceLimit<FakeEngine>,
+    wakes: SpaceWakes,
+    /// How often the window was told to look again.
+    changes: Arc<AtomicUsize>,
     folder: TempDir,
 }
 
@@ -55,15 +59,28 @@ impl App {
             engine: FakeEngine::choice(),
             ..Settings::default()
         }));
-        let pulls = Arc::new(ImagePulls::new(own, |_| {}));
+        let wakes = SpaceWakes::default();
+        let released = wakes.clone();
+        let pulls = Arc::new(ImagePulls::new(own, move |change| {
+            if change == Change::Released {
+                released.apply();
+            }
+        }));
         let caches = Arc::new(AppCaches::new(dates));
         let loaded = settings.clone();
-        let limit = SpaceLimit::new(Setup {
+        let changes = Arc::<AtomicUsize>::default();
+        let counted = changes.clone();
+        let setup = Setup {
             engines: engine.clone(),
             settings: Box::new(move || Ok(loaded.lock().unwrap().clone())),
             image_pulls: pulls.clone(),
             caches: caches.clone(),
+            wakes: wakes.clone(),
+            quiet_for: QUIET_AFTER_START,
             now,
+        };
+        let limit = SpaceLimit::new(setup, move || {
+            counted.fetch_add(1, Ordering::Relaxed);
         });
         Self {
             engine,
@@ -71,6 +88,8 @@ impl App {
             pulls,
             caches,
             limit,
+            wakes,
+            changes,
             folder,
         }
     }
@@ -132,7 +151,7 @@ impl App {
     /// Room for this many images, and not for a cache more.
     async fn keeps_images(&self, count: u64) -> Vec<String> {
         self.allows(count * IMAGE_SIZE);
-        self.limit.apply().await.unwrap();
+        self.limit.apply().await;
         self.engine.images()
     }
 
@@ -159,13 +178,18 @@ impl App {
             something_happens.await;
             self.engine.removal_ends();
         };
-        let (applied, ()) = tokio::join!(self.limit.apply(), meanwhile);
-        applied.unwrap();
+        tokio::join!(self.limit.apply(), meanwhile);
+    }
+
+    /// Lets the limit follow its wakes for a while.
+    async fn runs_for(&self, time: Duration) {
+        let runs = tokio::time::timeout(time, self.limit.run());
+        assert!(runs.await.is_err(), "it goes on");
     }
 
     async fn clears_caches(&self) -> Vec<String> {
         self.allows(0);
-        self.limit.apply().await.unwrap();
+        self.limit.apply().await;
         self.engine.volumes()
     }
 }
@@ -179,7 +203,7 @@ async fn without_a_maximum_nothing_goes() {
     let app = App::with_images().await;
     app.engine.has_caches_of(REPOSITORY);
 
-    app.limit.apply().await.unwrap();
+    app.limit.apply().await;
 
     assert_eq!(app.engine.images().len(), 3);
     assert_eq!(app.engine.volumes().len(), 4);
@@ -195,7 +219,7 @@ async fn images_and_caches_go_in_one_order() {
     app.uses(NEWEST, 6).await;
 
     app.allows(2 * IMAGE_SIZE + VOLUME_SIZE);
-    app.limit.apply().await.unwrap();
+    app.limit.apply().await;
 
     assert_eq!(app.engine.images(), [NEWEST, NEXT]);
     assert_eq!(app.engine.volumes().len(), 1);
@@ -396,8 +420,69 @@ async fn a_cache_of_unknown_size_stays() {
 async fn nothing_goes_without_an_order() {
     let app = App::with_images().await;
     std::fs::write(app.folder.path().join("caches.json"), "not readable").unwrap();
-    app.allows(0);
 
-    assert!(app.limit.apply().await.is_err());
+    assert_eq!(app.keeps_images(0).await.len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn space_is_below_the_maximum_after_a_download() {
+    let app = App::with_images().await;
+    app.allows(3 * IMAGE_SIZE);
+    app.runs_for(QUIET_AFTER_START).await;
     assert_eq!(app.engine.images().len(), 3);
+
+    CLOCK.set(CLOCK.get() + 1);
+    app.downloads("golang:1").await;
+    app.runs_for(Duration::from_secs(1)).await;
+
+    assert_eq!(app.engine.images(), ["golang:1", NEWEST, NEXT]);
+    assert_eq!(app.changes.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_goes_in_the_first_minutes() {
+    let app = App::with_images().await;
+    app.allows(0);
+    app.wakes.apply();
+
+    app.runs_for(QUIET_AFTER_START - Duration::from_secs(1))
+        .await;
+    assert_eq!(app.engine.images().len(), 3);
+
+    app.runs_for(Duration::from_secs(2)).await;
+    assert!(app.engine.images().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_image_used_by_the_first_job_is_newer_than_undated_ones() {
+    let app = App::start();
+    for image in [OLDEST, NEXT] {
+        app.downloads(image).await;
+    }
+    // Alphabetically, the other one would stay. The job is faster than the limit.
+    app.wakes.look(5);
+    app.uses(NEXT, 6).await;
+    app.wakes.apply();
+    app.allows(IMAGE_SIZE);
+    CLOCK.set(9);
+
+    app.runs_for(QUIET_AFTER_START + Duration::from_secs(1))
+        .await;
+
+    assert_eq!(app.engine.images(), [NEXT]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_window_hears_only_of_news() {
+    let app = App::with_images().await;
+    app.limit.apply().await;
+    assert_eq!(app.changes.load(Ordering::Relaxed), 0);
+
+    app.engine.cannot_remove_image(OLDEST);
+    for _ in 0..2 {
+        app.keeps_images(2).await;
+    }
+
+    // The first time, another image went instead, and there was a problem. Then there was none.
+    assert_eq!(app.changes.load(Ordering::Relaxed), 2);
 }

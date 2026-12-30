@@ -11,6 +11,7 @@ mod nightly_updates;
 mod notifications;
 mod problem_report;
 mod save_window;
+mod space_limit;
 mod tray;
 mod updater;
 
@@ -45,6 +46,7 @@ use backyard_core::pull_request::{
 };
 use backyard_core::runner_version::{RunnerVersions, LATEST_RELEASE_URL};
 use backyard_core::settings::{Settings, SettingsFile};
+use backyard_core::space_limit::{SpaceLimit, SpaceWakes};
 use backyard_core::system;
 use backyard_core::updates::{self, OffReason, RecordFile, Request, UpdateView, Updates};
 use backyard_core::worker_client::{WorkerClient, DEFAULT_WORKER_URL};
@@ -89,6 +91,7 @@ struct AppState {
     /// Every download of an image, and which images are the app's own: the only ones it prunes.
     image_pulls: Arc<ImagePulls>,
     caches: Arc<AppCaches>,
+    space_limit: Arc<SpaceLimit<DockerEngines>>,
     image_checks: ImageChecks,
     guide: Arc<Guide>,
     history: Arc<JobHistory>,
@@ -703,13 +706,14 @@ async fn engine_socket(state: &AppState) -> Result<String, String> {
 }
 
 /// The downloads of images, of which the window hears.
-fn follow_image_pulls(app: &AppHandle, data_dir: &Path) -> ImagePulls {
+fn follow_image_pulls(app: &AppHandle, data_dir: &Path, space: SpaceWakes) -> ImagePulls {
     let app = app.clone();
     let own = PulledImagesFile::new(data_dir.join("images.json"));
     ImagePulls::new(own, move |change| {
         let event = match change {
             image_pulls::Change::Progress => "image-progress",
             image_pulls::Change::Ended => "images-changed",
+            image_pulls::Change::Released => return space.apply(),
         };
         let _ = app.emit(event, ());
     })
@@ -879,6 +883,7 @@ fn set_up(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     log_engine(app.clone());
     job_log::tidy_regularly(app.clone());
     nightly_updates::run_regularly(app.clone());
+    space_limit::run(app);
     let tray = Arc::new(tray::Tray::build(app)?);
     report_status(app.clone(), status, tray.clone());
     report_updates(app.clone(), update_view, tray);
@@ -921,7 +926,8 @@ fn app_state(
     let activity = setup.activity.clone();
     let (updates, updater) = start_updates(app, setup);
     let updates = Arc::new(updates);
-    let image_pulls = Arc::new(follow_image_pulls(app, data_dir));
+    let space = SpaceWakes::default();
+    let image_pulls = Arc::new(follow_image_pulls(app, data_dir, space.clone()));
     let cache_dates = CacheDates::new(data_dir.join("caches.json"));
     let caches = Arc::new(AppCaches::new(cache_dates));
     let history = Arc::new(JobHistory::load(data_dir.join("jobs.json"), now_ms()));
@@ -935,6 +941,7 @@ fn app_state(
         logs: logs.clone(),
         image_pulls: image_pulls.clone(),
         caches: caches.clone(),
+        space: space.clone(),
         runner_versions: latest_runner()?,
         activity: activity.clone(),
         updates: updates.clone(),
@@ -942,6 +949,7 @@ fn app_state(
         home: Platform::current().home,
         now: now_ms,
     };
+    let space_limit = space_limit::follow(app, image_pulls.clone(), caches.clone(), space);
     let state = AppState {
         linker: Linker::new(key.clone(), worker, InstallFlow::new(app_slug), links),
         pull_requests,
@@ -953,6 +961,7 @@ fn app_state(
         settings,
         image_pulls,
         caches,
+        space_limit: Arc::new(space_limit),
         image_checks: ImageChecks::new(latest_runner()?),
         guide,
         history,
