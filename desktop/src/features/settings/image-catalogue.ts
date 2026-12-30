@@ -1,7 +1,15 @@
-import type { CatalogueImage, EngineApi, ImageCatalogue, ImagePull, ImagePulls } from "../../api";
+import type {
+    CatalogueImage,
+    EngineApi,
+    ImageCatalogue,
+    ImagePull,
+    ImagePulls,
+    ImageUpdate,
+} from "../../api";
 import { element, setText } from "../../shared/dom";
 import { aboutSize, downloaded, showProgress } from "../../shared/image-progress";
 import { oneAtATime } from "../../shared/one-at-a-time";
+import { type ImageList, UPDATE_AVAILABLE } from "./image-updates";
 
 type CatalogueApi = Pick<
     EngineApi,
@@ -19,14 +27,13 @@ interface RowState {
     pull: ImagePull | undefined;
     /** The user asked for the download, and it hasn't begun yet. */
     isStarting: boolean;
+    /** The registry has a newer version. Only shown for an image that Backyard downloaded. */
+    hasUpdate: boolean;
     error: string | undefined;
 }
 
-/**
- * Lists the images that Backyard offers and those that the user added, and downloads them. Returns how
- * to look again at what is on the engine.
- */
-export function mountCatalogue(root: HTMLElement, api: CatalogueApi): () => void {
+/** Lists the images that Backyard offers and those that the user added, and downloads them. */
+export function mountCatalogue(root: HTMLElement, api: CatalogueApi): ImageList {
     const problem = element("p", "error");
     problem.setAttribute("role", "alert");
     problem.hidden = true;
@@ -43,6 +50,8 @@ export function mountCatalogue(root: HTMLElement, api: CatalogueApi): () => void
     let catalogue: ImageCatalogue | undefined;
     let pulls: ImagePulls = { running: [], failures: [] };
     let isCatalogueOld = true;
+    /** The names of the images that are outdated. */
+    let outdated = new Set<string>();
 
     const showProblem = (text: string | null) => {
         problem.hidden = text === null;
@@ -68,6 +77,7 @@ export function mountCatalogue(root: HTMLElement, api: CatalogueApi): () => void
                 image,
                 pull,
                 isStarting: starting.has(image.reference),
+                hasUpdate: outdated.has(image.reference),
                 error: refusal && isHere(refusal) ? refusal.error : failure,
             });
         }
@@ -147,7 +157,14 @@ export function mountCatalogue(root: HTMLElement, api: CatalogueApi): () => void
     };
 
     api.onImageProgress(refresh).catch((error: unknown) => showProblem(String(error)));
-    return refreshAll;
+    return {
+        refresh: refreshAll,
+        showUpdates: (updates: ImageUpdate[]) => {
+            const available = updates.filter(({ state }) => state === "available");
+            outdated = new Set(available.map(({ reference }) => reference));
+            show();
+        },
+    };
 }
 
 /** One image. It stays the same element, so that the keyboard focus stays on its button. */
@@ -243,9 +260,10 @@ const PULLED_FOR = {
     job: "Downloading for a job",
     guide: "Downloading for the setup guide",
     check: "Downloading for the check",
+    night: "Downloading the nightly update",
 } as const;
 
-function stateText({ image, pull, isStarting }: RowState): string {
+function stateText({ image, pull, isStarting, hasUpdate }: RowState): string {
     if (pull) {
         const { progress } = pull;
         const step =
@@ -259,7 +277,7 @@ function stateText({ image, pull, isStarting }: RowState): string {
     if (isStarting) return withSize("Downloading");
     switch (image.presence) {
         case "own":
-            return "Ready to use";
+            return hasUpdate ? `Ready to use · ${UPDATE_AVAILABLE}` : "Ready to use";
         case "foreign":
             return "Ready to use · yours, so Backyard never removes it";
         case "missing":

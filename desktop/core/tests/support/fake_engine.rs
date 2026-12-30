@@ -1,10 +1,12 @@
 //! An engine without containers. A job on it runs until the test lets it end.
+#![allow(dead_code)] // Each test file uses its own part.
 
 use backyard_core::cache::{CacheError, CacheStore, CacheUsage, CacheVolume, VolumeRemoval};
 use backyard_core::engine::{EngineChoice, EngineId, Os, Platform};
 use backyard_core::executor::{CacheAccess, ContainerError, ContainerSpec, Containers};
 use backyard_core::image_catalogue::Processor;
 use backyard_core::image_download::OnProgress;
+use backyard_core::image_updates::ImageRegistry;
 use backyard_core::images::{ImageContainer, ImageError, ImageStore, Removal};
 use backyard_core::job_log::{LogOutputStream, LogSource, LogSourceError};
 use backyard_core::jobs::{EngineInUse, Engines};
@@ -21,14 +23,22 @@ use tokio::sync::{Notify, Semaphore};
 
 const SOCKET: &str = "/made/up.sock";
 pub const PROCESSOR: Processor = Processor::Arm;
+/// The digest of the version that the registry has.
+const NEWEST: &str = "sha256:new";
 /// What the runner writes when the only step of the job begins.
 const STEP: &str = "[2026-12-24 09:47:37Z INFO StepsRunner] Processing step: DisplayName='Build'\n";
 
 #[derive(Clone)]
 pub struct FakeEngine(Arc<State>);
 
+type OnDownload = Box<dyn FnOnce() + Send>;
+
 struct State {
     images: Mutex<BTreeSet<String>>,
+    /// Images of which the registry has a newer version.
+    outdated: Mutex<BTreeSet<String>>,
+    /// Told when the next download begins.
+    on_download: Mutex<Option<OnDownload>>,
     downloads: Mutex<Vec<String>>,
     /// Images that nobody gets without a login.
     private_images: Mutex<BTreeSet<String>>,
@@ -54,6 +64,8 @@ impl FakeEngine {
     pub fn new() -> Self {
         Self(Arc::new(State {
             images: Mutex::default(),
+            outdated: Mutex::default(),
+            on_download: Mutex::default(),
             downloads: Mutex::default(),
             private_images: Mutex::default(),
             logins_sent_for: Mutex::default(),
@@ -81,6 +93,23 @@ impl FakeEngine {
 
     pub fn id() -> EngineId {
         EngineId("made up".into())
+    }
+
+    pub fn images(&self) -> Vec<String> {
+        self.0.images.lock().unwrap().iter().cloned().collect()
+    }
+
+    pub fn has_image(&self, name: &str) {
+        self.0.images.lock().unwrap().insert(name.into());
+    }
+
+    /// The registry gets a newer version, until that is downloaded.
+    pub fn registry_gets_newer(&self, name: &str) {
+        self.0.outdated.lock().unwrap().insert(name.into());
+    }
+
+    pub fn when_a_download_begins(&self, tell: impl FnOnce() + Send + 'static) {
+        *self.0.on_download.lock().unwrap() = Some(Box::new(tell));
     }
 
     /// The image is there for whoever has a login.
@@ -238,6 +267,9 @@ impl ImageStore for FakeEngine {
         _: &OnProgress<'_>,
     ) -> Result<(), ImageError> {
         self.0.downloads.lock().unwrap().push(reference.into());
+        if let Some(tell) = self.0.on_download.lock().unwrap().take() {
+            tell();
+        }
         let is_private = self.0.private_images.lock().unwrap().contains(reference);
         if let Some(login) = login {
             let mut sent_for = self.0.logins_sent_for.lock().unwrap();
@@ -251,6 +283,7 @@ impl ImageStore for FakeEngine {
         if self.0.next_download_hangs.swap(false, Ordering::Relaxed) {
             std::future::pending::<()>().await;
         }
+        self.0.outdated.lock().unwrap().remove(reference);
         self.0.images.lock().unwrap().insert(reference.into());
         Ok(())
     }
@@ -269,6 +302,26 @@ impl ImageStore for FakeEngine {
     /// Never tells of one, so only what the app knows itself keeps an image.
     async fn containers_of(&self, _: &str) -> Result<Vec<ImageContainer>, ImageError> {
         Ok(Vec::new())
+    }
+}
+
+impl ImageRegistry for FakeEngine {
+    async fn local_digests(&self, reference: &str) -> Result<Vec<String>, ImageError> {
+        let is_outdated = self.0.outdated.lock().unwrap().contains(reference);
+        let digest = if is_outdated { "sha256:old" } else { NEWEST };
+        Ok(vec![format!("{reference}@{digest}")])
+    }
+
+    async fn registry_digest(
+        &self,
+        reference: &str,
+        login: Option<&RegistryLogin>,
+    ) -> Result<String, ImageError> {
+        let is_private = self.0.private_images.lock().unwrap().contains(reference);
+        match login {
+            None if is_private => Err(ImageError::new("error from registry: denied")),
+            _ => Ok(NEWEST.into()),
+        }
     }
 }
 

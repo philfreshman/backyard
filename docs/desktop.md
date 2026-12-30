@@ -87,8 +87,9 @@ Each job runs in a container image, chosen in this order:
    jobs usually expect (`ghcr.io/catthehacker/ubuntu:full-24.04` is suggested for more).
 
 When `pick` approves a run the worker sends `prepare`, and the app pulls that image right away,
-so the job doesn't wait for it. An image already on disk is not pulled again, and an approved run starts
-no second download of an image that is already on its way. A reference without tag or digest means `:latest`.
+so the job doesn't wait for it. A run or a job doesn't pull an image again that is already on disk, also if
+the registry has a newer version of it: that takes [an update](#update-an-image). An approved run starts no second
+download of an image that is already on its way. A reference without tag or digest means `:latest`.
 
 The [setup guide](setup-guide.md#the-default-image) downloads the third one before the first run.
 
@@ -181,6 +182,50 @@ somebody can publish another version of the image under the same name.
 
 The names are in `settings.json`. A version of the app that doesn't know this list yet drops it when it saves a setting.
 
+### Update an image
+
+The name of an image, such as `python:3`, stays the same when somebody publishes a newer version under it, for example with
+security fixes. Settings says **Update available** if the registry has another version than the one on disk. **Settings →
+Downloaded by Backyard** then has an **Update** button. Only images that Backyard downloaded are checked and updated, also those
+that it downloaded for a job. [Your own](#which-images-backyard-may-remove) are left alone.
+
+- **How it is found out:** the engine asks the registry for the digest that the name stands for now, a hash of the content, and
+  Backyard compares it with the one on disk. Nothing is downloaded for that.
+- **When the registry is asked:** while Settings shows the images, and in [the nightly update](#update-images-at-night) if you
+  turned that on. The answer is kept in memory for six hours, because a registry can count each question as a download, as Docker
+  Hub probably does.
+- **Could not check for updates** means that nobody could tell, for example because the registry can't be reached or the image
+  needs [a login that Backyard may not use](#private-images). There is no **Update** button then, and Settings asks again
+  after ten minutes at the earliest. Podman before version 6.2 can't look into a registry for Backyard, so with it Settings
+  always says this.
+- **The update** downloads the newer version under the same name. Until it is complete, everything stays as it is, also if it
+  fails or you choose **Cancel** in the list above. A job that is running goes on in the old version, and the next one gets the new.
+- **The old version** has no name any more. Backyard removes it once no job and no other container uses it: after the update, after
+  each job, and with **Prune unused**. If you give it a name with `docker tag` before that, it is yours and stays.
+
+An image that is named by its digest never changes, so it is not checked. The image for browser tests has an exact version in
+its name, so it isn't expected to get an update. A newer one comes with a new version of Backyard.
+
+#### Update images at night
+
+**Settings → Downloaded by Backyard → Update these images at night** updates all of these images by itself. It is off until you
+turn it on.
+
+- **When:** once a night, from 2 o'clock local time on. The app looks at the clock every five minutes, and starts once nothing else is
+  going on, such as a job or a download. It looks again before each image. If a job has arrived meanwhile, the images that are
+  left get their turn at the next quiet moment.
+- **A missed night:** if the computer slept or the app was closed, the update runs at the next quiet moment, also by day. Backyard
+  never wakes the computer for it and never keeps it awake. It also doesn't start a container engine: it waits until one runs.
+- **Turning it on** starts nothing at once. The first update comes with the next night.
+- **Private images are left out:** for updates, your login to a registry is only used while Settings shows the images, never by
+  the nightly update. That one installs what a registry gives out without a login, and the rest stays as it is. Settings shows an
+  update for a private image that you chose, and you install it with **Update** there.
+- **If an image can't be updated,** it stays as it is until the next night, and the others still get their turn. The app's log has the
+  reason. An image that takes more than two hours is given up on.
+
+The app asks the system for the local time. On Linux it can't do that safely, because it does several things at
+once, so the night starts at 2 o'clock UTC there.
+
 ### Private images
 
 An image that `docker pull` can download with your login should work in Backyard too. Backyard uses the login that Docker has
@@ -192,8 +237,8 @@ Backyard uses the login only for images that you chose: the default image of the
 workflow, add it in Settings once. It has to be the same version, so `ghcr.io/octo/ci:2` doesn't count if you added
 `ghcr.io/octo/ci:1`.
 
-Each download is tried without a login first. So an expired login doesn't get in the way of public images. If the registry
-refuses, the message says what you can do. You see it when you add an image, when a download fails, and as the reason why
+Each download is tried without a login first, and so is each [check for an update](#update-an-image). So an expired login
+doesn't get in the way of public images. If the registry refuses a download, the message says what you can do. You see it when you add an image, when a download fails, and as the reason why
 a job didn't start:
 
 - **It needs a login to a registry:** run the command in the message, such as `docker login ghcr.io`, and try again. The image
@@ -202,6 +247,9 @@ a job didn't start:
 - **Backyard couldn't get the login:** the message names the file or the helper program with the problem. A helper has a minute to
   answer, for example while the system asks you to unlock the keychain. A job waits that long as well.
 - **Backyard uses your login only for images that you chose:** add the image in Settings.
+
+The app's log can also say that **the nightly update uses no login**. [Choose **Update** in Settings](#update-an-image) for that
+image.
 
 An app that you start from the desktop doesn't see a `DOCKER_CONFIG` that is only set in your terminal. It then looks in
 `~/.docker`. Podman's file can also be moved, with `REGISTRY_AUTH_FILE` or `XDG_CONFIG_HOME`. Backyard doesn't look at these, so
@@ -229,6 +277,8 @@ unused** remove it unless a job or a container uses it:
 - you download exactly the version that the app already downloaded, by the same name or by its digest. The engine has
   nothing to do then, and doesn't report it. To keep such an image, give it a name of your own with `docker tag`;
 - you remove an image of the app's and get exactly the same version again before the app has noticed;
+- you download by its digest exactly the old version that [an update](#update-an-image) replaced, while it is still on
+  the engine. Backyard then removes it as soon as nothing uses it;
 - the socket of the engine leads to another engine from one moment to the next, during a download or while the app
   removes images, and that one has exactly the same version of the image.
 
@@ -240,6 +290,9 @@ the same image on another one. A Docker engine is known by the ID it reports. Po
 for every answer, so the app uses its socket and the folder it keeps images in. When an engine doesn't
 say who it is, or before a download which images it has, the image is still used but not remembered. Images that an older version of the app
 noted without an engine are no longer listed or removed; delete those yourself if you don't need them.
+
+A version of the app that doesn't know about updates yet drops the list of replaced versions when it notes something about an
+image. Such an old version can then stay on the disk without a name. `docker image prune` removes it.
 
 ### Delete images again
 

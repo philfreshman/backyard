@@ -41,12 +41,19 @@ class FakeApi
     imageCache = vi.fn(async () => ({ images: [], totalSize: 0, keptDays: 90 }));
     pruneImages = vi.fn(async () => ({ spaceReclaimed: 0 }));
     deleteImage = vi.fn(async () => ({ name: "missing" }) as const);
-    async onImagesChanged() {}
+    imagesListener?: () => void;
+    async onImagesChanged(listener: () => void) {
+        this.imagesListener = listener;
+    }
     private readonly images = new FakeImages();
     imageCatalogue = this.images.imageCatalogue;
     imagePulls = this.images.imagePulls;
     downloadImage = this.images.downloadImage;
     cancelImageDownload = this.images.cancelImageDownload;
+    imageUpdates = this.images.imageUpdates;
+    updateImage = this.images.updateImage;
+    automaticImageUpdates = this.images.automaticImageUpdates;
+    setAutomaticImageUpdates = this.images.setAutomaticImageUpdates;
     async onImageProgress() {}
     addImage = this.images.addImage;
     cancelImageCheck = this.images.cancelImageCheck;
@@ -119,7 +126,13 @@ class FakeApi
     async onGuide(listener: (guide: GuideSnapshot) => void) {
         this.guideListener = listener;
     }
-    async onWindowShown() {}
+    private readonly windowListeners: ((isShown: boolean) => void)[] = [];
+    async onWindowShown(listener: (isShown: boolean) => void) {
+        this.windowListeners.push(listener);
+    }
+    showWindow(isShown: boolean): void {
+        for (const listener of this.windowListeners) listener(isShown);
+    }
     fetchDefaultImage = vi.fn(async () => {});
     engineOptions = vi.fn(async () => []);
     startEngine = vi.fn(async () => {});
@@ -470,6 +483,45 @@ describe("dashboard", () => {
         expect(api.imageCache).toHaveBeenCalledTimes(asked);
         await open("settings");
         expect(api.imageCache).toHaveBeenCalledTimes(asked + 1);
+    });
+
+    it("looks for updates of images only while someone can see the settings", async () => {
+        const looks = () => api.imageUpdates.mock.calls.length;
+        const somethingChanges = async () => {
+            api.imagesListener?.();
+            await flush();
+        };
+        const open = async (page: string) => {
+            root.querySelector<HTMLElement>(`[data-nav="${page}"]`)?.click();
+            await flush();
+        };
+        await mountApp(root, api);
+        await flush();
+        expect(looks()).toBe(0);
+        await open("settings");
+        expect(looks()).toBe(1);
+        await somethingChanges();
+        expect(looks()).toBe(2);
+
+        await open("dashboard");
+        await somethingChanges();
+        expect(looks()).toBe(2);
+
+        await open("settings");
+        api.showWindow(false);
+        await somethingChanges();
+        expect(looks()).toBe(3);
+        api.showWindow(true);
+        await flush();
+        expect(looks()).toBe(4);
+
+        const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+        await somethingChanges();
+        expect(looks()).toBe(4);
+        hidden.mockRestore();
+        document.dispatchEvent(new Event("visibilitychange"));
+        await flush();
+        expect(looks()).toBe(5);
     });
 
     it("says why the engine settings can't be read", async () => {

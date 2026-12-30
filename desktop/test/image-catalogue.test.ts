@@ -1,11 +1,13 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from "vitest";
+import type { ImageUpdate } from "../src/api";
 import { mountCatalogue } from "../src/features/settings/image-catalogue";
 import { ADDED_IMAGE, FakeImages } from "./support/images";
 
 let api: FakeImages;
 let root: HTMLElement;
 let refresh: () => void;
+let showUpdates: (updates: ImageUpdate[]) => void;
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -14,7 +16,7 @@ beforeEach(async () => {
     document.body.innerHTML = "";
     root = document.createElement("div");
     document.body.append(root);
-    refresh = mountCatalogue(root, api);
+    ({ refresh, showUpdates } = mountCatalogue(root, api));
 });
 
 const start = () => {
@@ -46,6 +48,26 @@ const removeButton = (reference: string) =>
 const problem = () => root.querySelector<HTMLElement>(":scope > [role=alert]");
 
 describe("the images that Backyard offers", () => {
+    it("marks those that have a newer version", async () => {
+        const own = "ghcr.io/catthehacker/ubuntu:act-24.04";
+        // The update of an image that is the user's would be none of the app's business.
+        const updateOf = (reference: string, state: ImageUpdate["state"]) => ({
+            id: "sha256:a",
+            reference,
+            state,
+        });
+        await start();
+
+        showUpdates([updateOf("rust:1", "available"), updateOf(own, "available")]);
+        expect(row(own).state).toBe("Ready to use · Update available");
+        expect(row("rust:1").state).not.toContain("Update");
+        expect(row("python:3").state).not.toContain("Update");
+
+        // The list of downloaded images says so.
+        showUpdates([updateOf(own, "unknown")]);
+        expect(row(own).state).toBe("Ready to use");
+    });
+
     it("lists each with its state, and the size before a download", async () => {
         await start();
 
@@ -173,7 +195,7 @@ describe("the images that Backyard offers", () => {
         expect(row("python:3").error).toBe("");
     });
 
-    it("shows downloads for jobs and the guide without a way to cancel them", async () => {
+    it("shows downloads that the user did not start without a way to cancel them", async () => {
         await start();
 
         api.progress({ pulledFor: "job" });
@@ -184,6 +206,11 @@ describe("the images that Backyard offers", () => {
         api.progress({ pulledFor: "guide" });
         await flush();
         expect(row("python:3").state).toMatch(/^Downloading for the setup guide/);
+
+        api.progress({ pulledFor: "night" });
+        await flush();
+        expect(row("python:3").state).toMatch(/^Downloading the nightly update/);
+        expect(row("python:3").button.hidden).toBe(true);
 
         // The user's own download of the same image can still be cancelled.
         api.progress({ id: 2, pulledFor: "user" });

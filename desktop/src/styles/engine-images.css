@@ -53,8 +53,21 @@
     margin: 0;
 }
 
+.downloaded-image-buttons {
+    display: flex;
+    /* Side by side, they would leave little room for the name in a narrow window. */
+    flex-direction: column;
+    gap: 6px;
+}
+
 .downloaded-image button {
-    align-self: center;
+    align-self: stretch;
+    /* As wide for "Updating…" as for "Delete", so that nothing moves. */
+    min-width: 110px;
+}
+
+.downloaded-image-details > .image-update {
+    color: #e0b86a;
 }
 
 .downloaded-image button[aria-disabled="true"],

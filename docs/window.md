@@ -46,7 +46,8 @@ can't start in a browser because the Rust side is missing.
 - **Runs:** jobs that passed, failed, were cancelled and are running, each with a log, and a run that went to GitHub.
   The step "Print odd lines" of the passed job has the lines from
   [`log-lines.json`](../desktop/test/support/log-lines.json).
-- **Settings:** an update that waits (**Update now** brings it to the dashboard too), and images in every state.
+- **Settings:** an update that waits (**Update now** brings it to the dashboard too), and images in every state,
+  also one that has an update and one that couldn't be checked for updates.
   Under them you can add one: `ubuntu:24.04`, `nginx:alpine` and `octo-org/private` are refused, and every other name
   passes after a few seconds.
 - **Setup guide:** set aside at first, so the dashboard offers to go on with it. `?guide=open` at the end of the

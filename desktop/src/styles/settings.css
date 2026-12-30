@@ -62,23 +62,24 @@
     overflow-wrap: anywhere;
 }
 
-.update-automatic {
+.checkbox-with-hint {
     display: grid;
     grid-template-columns: auto 1fr;
     gap: 2px 10px;
     align-items: center;
+    font-size: 14px;
 }
 
-.update-automatic label {
+.checkbox-with-hint label {
     cursor: pointer;
 }
 
-.update-automatic .hint {
+.checkbox-with-hint .hint {
     grid-column: 2;
 }
 
 /* These set `display`; keep `hidden` working. */
-.update-automatic[hidden] {
+.checkbox-with-hint[hidden] {
     display: none;
 }
 

@@ -83,6 +83,7 @@ export async function mountApp(root: HTMLElement, api: AppApi): Promise<void> {
         api.onLinkError(showLinkError),
         api.onSuggestedImages((images) => dashboard.suggestImages(images)),
         guide?.listen(),
+        settings.listen(),
         runs.listen(),
         // The window also works without knowing about updates.
         followUpdates(api, showUpdate).catch(() => {}),

@@ -10,8 +10,10 @@ use crate::executor::JOB_ID_LABEL;
 use crate::image_catalogue::{find, CATALOGUE};
 use crate::image_download::{Layers, OnProgress, PullProgress};
 use crate::image_refusal::RefusedImage;
+use crate::image_updates::ImageRegistry;
 use crate::json_file::{self, JsonFileError};
 use crate::registry_login::RegistryLogin;
+use bollard::auth::DockerCredentials;
 use bollard::models::{ContainerSummary, ContainerSummaryStateEnum};
 use bollard::query_parameters::{
     CreateImageOptions, ListContainersOptions, ListImagesOptions, RemoveImageOptions,
@@ -71,6 +73,11 @@ pub fn with_default_tag(reference: &str) -> String {
     } else {
         format!("{reference}:latest")
     }
+}
+
+/// Whether it names one version by its digest, and not whatever a tag stands for.
+pub(crate) fn is_one_version(reference: &str) -> bool {
+    reference.contains('@')
 }
 
 /// Docker Hub, which is meant when a name doesn't begin with a registry.
@@ -208,7 +215,7 @@ pub enum Removal {
     Removed { space_reclaimed: u64 },
     /// A container uses the image.
     InUse,
-    /// Only asked for by its digest: the image has a tag, which would go with it.
+    /// Only asked for by its digest or its ID: the image has a tag, which would go with it.
     HasTag,
     /// Not on the engine (any more).
     Missing,
@@ -345,6 +352,10 @@ struct PulledImages {
     ids: BTreeMap<EngineId, BTreeMap<String, String>>,
     #[serde(default, rename = "lastUsed")]
     last_used: BTreeMap<EngineId, LastUses>,
+    #[serde(default)]
+    replaced: BTreeMap<EngineId, ReplacedIds>,
+    #[serde(default, rename = "lastNightlyUpdate")]
+    last_nightly_update: Option<u64>,
 }
 
 /// The references of the app's images, and the ID of each. `None` if an earlier version of the app
@@ -354,6 +365,10 @@ pub type PulledIds = BTreeMap<String, Option<String>>;
 /// When a job last started in each of the app's images, in ms since 1970. One without an entry is
 /// new, or was last used before the app noted this.
 pub type LastUses = BTreeMap<String, u64>;
+
+/// The ID of each version that an update replaced, and the reference that it had. The engine keeps
+/// such a version without a name, so only this note says that it is the app's.
+pub type ReplacedIds = BTreeMap<String, String>;
 
 impl PulledImagesFile {
     pub fn new(path: impl Into<PathBuf>) -> Self {
@@ -383,10 +398,53 @@ impl PulledImagesFile {
         let is_new = pulled.insert(reference.to_string());
         let ids = images.ids.entry(engine.clone()).or_default();
         let old_id = ids.insert(reference.to_string(), id.to_string());
-        if is_new || old_id.as_deref() != Some(id) {
+        let replaced = images.replaced.get_mut(engine);
+        let is_back = replaced.is_some_and(|replaced| replaced.remove(id).is_some());
+        if is_new || is_back || old_id.as_deref() != Some(id) {
             json_file::write(&self.path, &images)?;
         }
         Ok(())
+    }
+
+    /// The versions on `engine` that an update replaced, and that may still be there.
+    pub fn replaced(&self, engine: &EngineId) -> Result<ReplacedIds, JsonFileError> {
+        let mut images = self.read()?;
+        Ok(images.replaced.remove(engine).unwrap_or_default())
+    }
+
+    /// Notes that an update of `reference` is about to replace the image with this ID. `false` if that
+    /// was noted before.
+    pub fn note_replaced(
+        &self,
+        engine: &EngineId,
+        id: &str,
+        reference: &str,
+    ) -> Result<bool, JsonFileError> {
+        let mut images = self.read()?;
+        let replaced = images.replaced.entry(engine.clone()).or_default();
+        let before = replaced.insert(id.to_string(), reference.to_string());
+        json_file::write(&self.path, &images)?;
+        Ok(before.is_none())
+    }
+
+    pub fn forget_replaced(&self, engine: &EngineId, id: &str) -> Result<(), JsonFileError> {
+        let mut images = self.read()?;
+        let replaced = images.replaced.get_mut(engine);
+        if replaced.is_some_and(|replaced| replaced.remove(id).is_some()) {
+            json_file::write(&self.path, &images)?;
+        }
+        Ok(())
+    }
+
+    /// When all of the app's images were last updated by themselves, in ms since 1970.
+    pub fn last_nightly_update(&self) -> Result<Option<u64>, JsonFileError> {
+        Ok(self.read()?.last_nightly_update)
+    }
+
+    pub fn note_nightly_update(&self, now: u64) -> Result<(), JsonFileError> {
+        let mut images = self.read()?;
+        images.last_nightly_update = Some(now);
+        json_file::write(&self.path, &images)
     }
 
     /// Adds the ID of an image that an earlier version of the app noted without one.
@@ -444,21 +502,47 @@ impl PulledImagesFile {
         engine: &EngineId,
         references: &BTreeSet<String>,
     ) -> Result<(), JsonFileError> {
+        let forgotten = short_names(references);
+        self.forget_where(engine, |reference, _| {
+            forgotten.contains(&short_name(reference))
+        })
+    }
+
+    /// Forgets the notes that are still as they were `read`. An update can have changed one since.
+    pub fn forget_unchanged(
+        &self,
+        engine: &EngineId,
+        read: &PulledIds,
+    ) -> Result<(), JsonFileError> {
+        self.forget_where(engine, |reference, id| {
+            read.get(reference)
+                .is_some_and(|read| read.as_deref() == id)
+        })
+    }
+
+    fn forget_where(
+        &self,
+        engine: &EngineId,
+        is_forgotten: impl Fn(&str, Option<&str>) -> bool,
+    ) -> Result<(), JsonFileError> {
         let mut images = self.read()?;
         let Some(pulled) = images.engines.get_mut(engine) else {
             return Ok(());
         };
-        let forgotten = short_names(references);
+        let mut ids = images.ids.get_mut(engine);
+        let mut last_used = images.last_used.get_mut(engine);
         let count = pulled.len();
-        pulled.retain(|reference| !forgotten.contains(&short_name(reference)));
+        pulled.retain(|reference| {
+            let id = ids.as_ref().and_then(|ids| ids.get(reference));
+            if !is_forgotten(reference, id.map(String::as_str)) {
+                return true;
+            }
+            ids.as_mut().map(|ids| ids.remove(reference));
+            last_used.as_mut().map(|uses| uses.remove(reference));
+            false
+        });
         if pulled.len() == count {
             return Ok(());
-        }
-        if let Some(ids) = images.ids.get_mut(engine) {
-            ids.retain(|reference, _| !forgotten.contains(&short_name(reference)));
-        }
-        if let Some(last_used) = images.last_used.get_mut(engine) {
-            last_used.retain(|reference, _| !forgotten.contains(&short_name(reference)));
         }
         json_file::write(&self.path, &images)
     }
@@ -544,12 +628,9 @@ impl ImageStore for DockerImages {
             from_image: Some(reference.to_string()),
             ..Default::default()
         };
-        // Never without any: Podman would then use its own logins, also for an image that may not
-        // have one. Empty ones keep it from that, and mean no login to Docker.
-        let credentials = login.map_or_else(Default::default, RegistryLogin::credentials);
         let mut lines = self
             .docker
-            .create_image(Some(options), None, Some(credentials));
+            .create_image(Some(options), None, Some(credentials_of(login)));
         let mut layers = Layers::default();
         while let Some(line) = lines.next().await {
             on_progress(layers.update(&line?));
@@ -577,10 +658,10 @@ impl ImageStore for DockerImages {
             }) => return Ok(Removal::Missing),
             Err(error) => return Err(error.into()),
         };
-        // Asked to remove a digest, Docker can also remove the tags that the user gave the image. The
-        // app's own tags are pruned before, as they are sorted in front of the digests.
+        // Asked to remove a digest or an ID, Docker can also remove the tags that the user gave the
+        // image. The app's own tags are pruned before, as they are sorted in front of the digests.
         let has_tags = image.repo_tags.is_some_and(|tags| !tags.is_empty());
-        if reference.contains('@') && has_tags {
+        if (reference.contains('@') || is_id(reference)) && has_tags {
             return Ok(Removal::HasTag);
         }
         let size = image.size.unwrap_or(0).max(0) as u64;
@@ -626,6 +707,57 @@ impl ImageStore for DockerImages {
     }
 }
 
+impl ImageRegistry for DockerImages {
+    async fn local_digests(&self, reference: &str) -> Result<Vec<String>, ImageError> {
+        let options = None::<bollard::query_parameters::InspectImageOptions>;
+        let image = self.docker.inspect_image(reference, options).await?;
+        Ok(image.repo_digests.unwrap_or_default())
+    }
+
+    async fn registry_digest(
+        &self,
+        reference: &str,
+        login: Option<&RegistryLogin>,
+    ) -> Result<String, ImageError> {
+        let credentials = Some(credentials_of(login));
+        let about = self
+            .docker
+            .inspect_registry_image(reference, credentials)
+            .await
+            .map_err(lookup_error)?;
+        let digest = about.descriptor.digest;
+        digest.ok_or_else(|| ImageError::new("the registry doesn't say which version it has"))
+    }
+}
+
+/// Never none at all: Podman would then use its own logins, also for an image that may not have one.
+/// Empty ones keep it from that, and mean no login to Docker.
+fn credentials_of(login: Option<&RegistryLogin>) -> DockerCredentials {
+    login.map_or_else(Default::default, RegistryLogin::credentials)
+}
+
+/// Podman before version 6.2 has no such lookup. How it says so must not be taken for a registry
+/// without the image, for which a login could help.
+fn lookup_error(error: bollard::errors::Error) -> ImageError {
+    const NO_SUCH_REQUEST: [&str; 2] = ["not found", "404 page not found"];
+    match &error {
+        bollard::errors::Error::DockerResponseServerError {
+            status_code: 404,
+            message,
+        } if NO_SUCH_REQUEST.contains(&message.trim().to_lowercase().as_str()) => {
+            ImageError::new("this engine can't look into a registry")
+        }
+        _ => error.into(),
+    }
+}
+
+/// Whether it is the ID of an image. No engine takes such a name for one.
+fn is_id(reference: &str) -> bool {
+    const HASH_LENGTH: usize = 64;
+    let hash = reference.strip_prefix("sha256:").unwrap_or(reference);
+    hash.len() == HASH_LENGTH && hash.chars().all(|c| c.is_ascii_hexdigit())
+}
+
 /// Engines write an ID with or without the kind of hash in front.
 pub(crate) fn is_same_image(id: &str, other: &str) -> bool {
     let hash = |id: &str| id.strip_prefix("sha256:").unwrap_or(id).to_string();
@@ -648,6 +780,8 @@ impl From<ContainerSummary> for ImageContainer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use crate::image_refusal::Refusal;
     use std::collections::HashSet;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
@@ -968,6 +1102,69 @@ mod tests {
     }
 
     #[test]
+    fn remembers_the_last_nightly_update_beside_the_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = PulledImagesFile::new(dir.path().join("images.json"));
+        let engine = EngineId("orbstack".into());
+        file.record(&engine, "ruby:3", "sha256:b").unwrap();
+        assert_eq!(file.last_nightly_update().unwrap(), None);
+
+        file.note_nightly_update(5).unwrap();
+        file.record(&engine, "node:22", "sha256:c").unwrap();
+
+        assert_eq!(file.last_nightly_update().unwrap(), Some(5));
+        assert_eq!(file.load(&engine).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn remembers_a_version_that_an_update_replaced_until_it_is_the_apps_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = earlier_version_noted_node(&dir);
+        let (engine, other) = (EngineId("orbstack".into()), EngineId("docker".into()));
+        let file = PulledImagesFile::new(&path);
+        assert!(file.replaced(&engine).unwrap().is_empty());
+
+        for (id, is_new) in [("sha256:a", true), ("sha256:a", false), ("sha256:b", true)] {
+            let noted = file.note_replaced(&engine, id, "node:22").unwrap();
+            assert_eq!(noted, is_new, "{id}");
+        }
+
+        let file = PulledImagesFile::new(&path);
+        assert_eq!(file.replaced(&engine).unwrap().len(), 2);
+        assert!(file.replaced(&other).unwrap().is_empty());
+
+        file.forget_replaced(&engine, "sha256:b").unwrap();
+        let expected = ReplacedIds::from([("sha256:a".into(), "node:22".into())]);
+        assert_eq!(file.replaced(&engine).unwrap(), expected);
+
+        // The registry went back to it.
+        file.record(&engine, "node:22", "sha256:a").unwrap();
+        assert!(file.replaced(&engine).unwrap().is_empty());
+    }
+
+    #[test]
+    fn forgets_no_note_that_changed_since_it_was_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = PulledImagesFile::new(dir.path().join("images.json"));
+        let engine = EngineId("orbstack".into());
+        for reference in ["node:22", "ruby:3"] {
+            file.record(&engine, reference, "sha256:old").unwrap();
+            file.note_use(&engine, reference, None, 5).unwrap();
+        }
+        let read = file.load(&engine).unwrap();
+        file.record(&engine, "node:22", "sha256:new").unwrap();
+
+        file.forget_unchanged(&engine, &read).unwrap();
+
+        let expected = with_ids(&[("node:22", "sha256:new")]);
+        assert_eq!(file.load(&engine).unwrap(), expected);
+        assert_eq!(
+            file.last_used(&engine).unwrap(),
+            last_used(&[("node:22", 5)])
+        );
+    }
+
+    #[test]
     fn keeps_the_images_of_each_engine_apart() {
         let dir = tempfile::tempdir().unwrap();
         let file = PulledImagesFile::new(dir.path().join("images.json"));
@@ -1050,23 +1247,49 @@ mod tests {
         assert_eq!(cache.images[0].tags, vec!["big:1".to_string()]);
     }
 
-    /// An engine on a unix socket that answers one request with these lines of JSON.
     #[cfg(unix)]
-    async fn pull_from_fake_engine(lines: &[&str]) -> (Result<(), ImageError>, Vec<PullProgress>) {
+    #[tokio::test]
+    async fn an_image_with_a_tag_is_not_removed_by_its_id() {
+        let id = "a".repeat(64);
+        for reference in [format!("sha256:{id}"), id] {
+            let body = r#"{"RepoTags":["my-own:dev"]}"#;
+            // Any other request would find nobody.
+            let (_dir, images) = engine_that_answers("200 OK", body.into());
+
+            let removal = images.remove(&reference).await;
+
+            assert_eq!(removal.unwrap(), Removal::HasTag, "{reference}");
+        }
+    }
+
+    /// It answers one request, and lives as long as the folder.
+    #[cfg(unix)]
+    fn engine_that_answers(
+        status: &'static str,
+        body: String,
+    ) -> (tempfile::TempDir, DockerImages) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("docker.sock");
         let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-        let body = lines.join("\r\n") + "\r\n";
         tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
             let _ = stream.read(&mut [0u8; 4096]).await;
-            let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close";
+            let head =
+                format!("HTTP/1.1 {status}\r\ncontent-type: application/json\r\nconnection: close");
             let _ = stream
                 .write_all(format!("{head}\r\n\r\n{body}").as_bytes())
                 .await;
         });
-        let images = DockerImages::new(crate::engine::connect(socket.to_str().unwrap()).unwrap());
+        let docker = crate::engine::connect(socket.to_str().unwrap()).unwrap();
+        (dir, DockerImages::new(docker))
+    }
+
+    /// An engine on a unix socket that answers one request with these lines of JSON.
+    #[cfg(unix)]
+    async fn pull_from_fake_engine(lines: &[&str]) -> (Result<(), ImageError>, Vec<PullProgress>) {
+        let body = lines.join("\r\n") + "\r\n";
+        let (_dir, images) = engine_that_answers("200 OK", body);
         let seen = Mutex::new(vec![]);
         let result = images
             .pull("node:22", None, &|progress| {
@@ -1107,6 +1330,34 @@ mod tests {
         .await;
 
         assert!(result.unwrap_err().to_string().contains("no space left"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reads_which_version_the_registry_has() {
+        let body = r#"{"Descriptor":{"digest":"sha256:new","size":5},"Platforms":[]}"#;
+        let (_dir, images) = engine_that_answers("200 OK", body.into());
+
+        let digest = images.registry_digest("node:22", None).await;
+
+        assert_eq!(digest.unwrap(), "sha256:new");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_engine_without_the_lookup_is_no_registry_without_the_image() {
+        for (body, is_refusal) in [
+            ("Not Found\n", false),
+            ("404 page not found\n", false),
+            (r#"{"message":"manifest unknown: node:22"}"#, true),
+        ] {
+            let (_dir, images) = engine_that_answers("404 Not Found", body.into());
+
+            let error = images.registry_digest("node:22", None).await.unwrap_err();
+
+            // A refusal is what makes the app read a login.
+            assert_eq!(Refusal::of(&error).is_some(), is_refusal, "{error}");
+        }
     }
 
     #[tokio::test(start_paused = true)]

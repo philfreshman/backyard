@@ -5,6 +5,7 @@ import type {
     ImageCatalogue,
     ImagePull,
     ImagePulls,
+    ImageUpdate,
 } from "../../src/api";
 
 const image = (
@@ -45,6 +46,14 @@ export class FakeImages {
             }),
     );
     cancelImageDownload = vi.fn(async (_id: number) => {});
+    updates: ImageUpdate[] = [];
+    imageUpdates = vi.fn(async () => structuredClone(this.updates));
+    updateImage = vi.fn(async (_id: string) => true);
+    isUpdatedAtNight = false;
+    automaticImageUpdates = vi.fn(async () => this.isUpdatedAtNight);
+    setAutomaticImageUpdates = vi.fn(async (automatic: boolean) => {
+        this.isUpdatedAtNight = automatic;
+    });
     /** Let `addImage` end. */
     endCheck: (addition: ImageAddition) => void = () => {};
     failCheck: (error: string) => void = () => {};

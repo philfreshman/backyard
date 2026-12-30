@@ -118,7 +118,7 @@ export interface ImagePull {
     engine: string | null;
     reference: string;
     /** Only a download for the user can be cancelled. */
-    pulledFor: "user" | "job" | "guide" | "check";
+    pulledFor: "user" | "job" | "guide" | "check" | "night";
     progress: ImageDownload;
 }
 
@@ -126,6 +126,16 @@ export interface ImagePull {
 export interface ImagePulls {
     running: ImagePull[];
     failures: { engine: string | null; reference: string; error: string }[];
+}
+
+/** How an image that the app downloaded compares to the one in its registry. */
+export interface ImageUpdate {
+    /** Of the version on disk. */
+    id: string;
+    /** As in the catalogue. An image has one entry for each of its names. */
+    reference: string;
+    /** `unknown`: nobody could tell. Some engines can't look into a registry at all. */
+    state: "current" | "available" | "unknown";
 }
 
 /** Why no job can start in an image. */
@@ -167,6 +177,16 @@ export interface EngineApi {
     /** Ends with the download. `imagePulls` tells whether it failed. */
     downloadImage(reference: string): Promise<void>;
     cancelImageDownload(id: number): Promise<void>;
+    /**
+     * Leaves out images that never change. Can take a while, since the engine asks the registries. The
+     * app keeps their answers for some hours.
+     */
+    imageUpdates(): Promise<ImageUpdate[]>;
+    /** Downloads the newer version of an image. False if there was nothing to update. */
+    updateImage(id: string): Promise<boolean>;
+    /** Whether the images that the app downloaded are updated at night. */
+    automaticImageUpdates(): Promise<boolean>;
+    setAutomaticImageUpdates(automatic: boolean): Promise<void>;
     /** A download of an image began or got further. */
     onImageProgress(listener: () => void): Promise<void>;
     /** Adds an image to the list if a job can start in it. Finding that out can take minutes. */
@@ -195,6 +215,10 @@ export const engineApi: EngineApi = {
     imagePulls: () => invoke("image_pulls"),
     downloadImage: (reference) => invoke("download_image", { reference }),
     cancelImageDownload: (id) => invoke("cancel_image_download", { id }),
+    imageUpdates: () => invoke("image_updates"),
+    updateImage: (id) => invoke("update_image", { id }),
+    automaticImageUpdates: () => invoke("automatic_image_updates"),
+    setAutomaticImageUpdates: (automatic) => invoke("set_automatic_image_updates", { automatic }),
     onImageProgress: (listener) => on("image-progress", listener),
     addImage: (name) => invoke("add_image", { name }),
     cancelImageCheck: () => invoke("cancel_image_check"),

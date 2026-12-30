@@ -4,9 +4,18 @@ import { mountAddImage } from "./add-image";
 import { mountCaches } from "./caches";
 import { mountDownloadedImages } from "./downloaded-images";
 import { mountCatalogue } from "./image-catalogue";
+import { type ImageList, ImageUpdates } from "./image-updates";
+import { nightlyUpdates } from "./nightly-updates";
 
-/** Renders the container engine settings into `root`. Returns how to look at the images again. */
-export async function mountEngineSettings(root: HTMLElement, api: EngineApi): Promise<() => void> {
+/**
+ * Renders the container engine settings into `root`. Returns how to look at the images again.
+ * `isVisible` tells whether someone can see them.
+ */
+export async function mountEngineSettings(
+    root: HTMLElement,
+    api: EngineApi,
+    isVisible: () => boolean,
+): Promise<() => void> {
     const initial = await api.engineStatus();
     root.replaceChildren(layout());
 
@@ -15,7 +24,13 @@ export async function mountEngineSettings(root: HTMLElement, api: EngineApi): Pr
     const socketPath = required(root, "[data-socket-path]") as HTMLInputElement;
     const error = required(root, "[data-settings-error]");
 
-    const refreshImages = mountImages(root, api);
+    const images = mountImages(root, api);
+    required(root, "[data-nightly-updates]").replaceWith(nightlyUpdates(api));
+    const updates = new ImageUpdates(api, isVisible, images);
+    const refreshImages = () => {
+        for (const list of images) list.refresh();
+        updates.refresh();
+    };
     const show = (status: EngineStatus) => {
         error.hidden = true;
         options.replaceChildren(...engineOptions(status, choose));
@@ -25,6 +40,7 @@ export async function mountEngineSettings(root: HTMLElement, api: EngineApi): Pr
         health.textContent = healthLabel(status.health);
         health.dataset.state = status.health.state;
         // Every engine has its own images.
+        updates.forget();
         refreshImages();
     };
     const showError = (message: unknown) => {
@@ -48,15 +64,12 @@ export async function mountEngineSettings(root: HTMLElement, api: EngineApi): Pr
     return refreshImages;
 }
 
-/** The images to choose from, and those that take up space. Returns how to look at the engine again. */
-function mountImages(root: HTMLElement, api: EngineApi): () => void {
+/** The images to choose from, and those that take up space. */
+function mountImages(root: HTMLElement, api: EngineApi): ImageList[] {
     mountAddImage(required(root, "[data-add-image]"), api);
-    const refreshCatalogue = mountCatalogue(required(root, "[data-catalogue]"), api);
-    const refreshDownloaded = mountDownloadedImages(root, api, () => refreshCatalogue());
-    return () => {
-        refreshCatalogue();
-        refreshDownloaded();
-    };
+    const catalogue = mountCatalogue(required(root, "[data-catalogue]"), api);
+    const downloaded = mountDownloadedImages(root, api, () => catalogue.refresh());
+    return [catalogue, downloaded];
 }
 
 function healthLabel(health: EngineHealth): string {
@@ -101,6 +114,7 @@ const layout = () =>
         <button class="secondary" type="button" data-prune-images>Prune unused</button>
         <span class="hint" role="status" data-images-note></span>
       </div>
+      <div data-nightly-updates></div>
     </section>
     <section class="card">
       <h2>Cache</h2>

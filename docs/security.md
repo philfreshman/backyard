@@ -111,7 +111,8 @@ Some images can only be downloaded with a login to their registry. Backyard has 
 password. It uses the login that `docker login` or `podman login` left on this machine ([private images](desktop.md#private-images)).
 
 - **When it reads a login:** only after the registry refused an image, or reported its limit for downloads without a login.
-  Every download is tried without one first, so for most public images none is read.
+  Every download is tried without one first, so for most public images none is read. The same goes for each
+  [check for an update](desktop.md#update-an-image). So the system can ask you about the keychain when you open Settings.
 - **What it reads:** Docker's `config.json`, in `~/.docker` or the folder that `DOCKER_CONFIG` names. If the engine is Podman, it
   first reads Podman's `containers/auth.json`, in `~/.config` and on Linux also in the session's folder. If one of these files says
   that a credential helper has the login, such as the one for the keychain, Backyard starts that helper and asks it for this one
@@ -119,14 +120,22 @@ password. It uses the login that `docker login` or `podman login` left on this m
 - **Where the login goes:** to your container engine, with the full name of the image, and the engine logs in to the registry
   of the image with it. It doesn't go to the Backyard server or into a container.
 - **For which images:** only those that you chose in the app. A job can use it for the default image of its own repository
-  and for the images that you added in Settings. A download that you start yourself can use it for every image in one of these places.
+  and for the images that you added in Settings. A download or an update that you start yourself, and a check for updates while
+  Settings shows the images, can use it for every image in one of these places.
+  [The nightly update](desktop.md#update-images-at-night) never uses a login, also not for these images.
   Any other image that a workflow names is downloaded without a login, because its steps could read and upload what is in it.
   That includes the default image of another repository, and another version of an image that you chose.
-- **What stays:** nothing on the disk. Backyard reads the login again for each download that needs it. It keeps the
+- **What stays:** nothing on the disk. Backyard reads the login again for each download or check that needs it. It keeps the
   password in memory, but only for [the filter](#the-apps-log-and-problem-reports), which hides it if the engine repeats it in an error.
   [A test](../desktop/core/tests/jobs.rs) has an engine that does so, and checks the app's log, its files, the job history, the
   message to the worker and a problem report. The filter doesn't hide your user name at the registry, or a password with
   fewer than six characters.
+
+**A check for updates** tells the registry of each image that Backyard downloaded, apart from those named by their digest, that this
+machine has an interest in the image. Your container engine asks, with the name of the image, while Settings shows the images and
+at most every six hours if the registry answers. If you turned on
+[the nightly update](desktop.md#update-images-at-night), it also asks once a night, without a login. Nothing
+about it goes to the Backyard server, and the answer is only kept in memory.
 
 **These rules are about downloads, not about who can run a job in an image.** A workflow in any repository that you linked can
 name an image that is already on your engine, also a private one, and its steps can then read what is in it. An image that you added
@@ -333,12 +342,13 @@ Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
 - If you signed in to [open pull requests](pull-request.md): the tokens for that and your GitHub login,
   in the OS keychain too, until you sign out.
 - In the app's data folder: `links.json` (linked installations and their repositories),
-  `settings.json` (engine, default image per repository, whether updates install by themselves,
+  `settings.json` (engine, default image per repository, whether updates install by themselves, whether images are updated at night,
   which repositories send notifications, for how long logs stay, the names of the images that you added,
   the names of at most 500 repositories for which you dismissed the suggested image),
   `update.json` (the update that is being installed, or that failed), `images.json` (images the app downloaded, with their IDs,
   for you or for a job, and on which engine, so [it only ever removes those](desktop.md#which-images-backyard-may-remove),
-  and when a job last started in each) and `guide.json` (the [setup guide](setup-guide.md)'s repository,
+  when a job last started in each, and the IDs of old versions that [an update](desktop.md#update-an-image) replaced and that
+  are still to be removed, and when the last nightly update was) and `guide.json` (the [setup guide](setup-guide.md)'s repository,
   and whether a first job ran).
 - In the same folder, `jobs.json`: the [jobs that came to this machine](desktop.md#job-history) in the last 90
   days, at most 1000. For each job its repository, workflow, name, branch, commit, IDs, times and result, the image

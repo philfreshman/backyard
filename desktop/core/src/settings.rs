@@ -17,6 +17,8 @@ pub struct Settings {
     pub repository_images: BTreeMap<String, String>,
     /// Whether updates of the app install by themselves.
     pub automatic_updates: bool,
+    /// Whether the images that the app downloaded are updated at night.
+    pub automatic_image_updates: bool,
     /// When a repository's jobs send a notification (`owner/name`, lowercase → when). GitHub
     /// names are case-insensitive, and a choice has to outlast a change of the case.
     pub notifications: BTreeMap<String, NotifyWhen>,
@@ -54,6 +56,7 @@ impl Default for Settings {
             engine: EngineChoice::default(),
             repository_images: BTreeMap::new(),
             automatic_updates: true,
+            automatic_image_updates: false,
             notifications: BTreeMap::new(),
             keep_logs_days: DEFAULT_LOG_DAYS,
             added_images: Vec::new(),
@@ -248,6 +251,7 @@ mod tests {
             },
             repository_images: BTreeMap::from([("octo/repo".into(), "node:22".into())]),
             automatic_updates: false,
+            automatic_image_updates: true,
             notifications: BTreeMap::from([("octo/repo".into(), NotifyWhen::Never)]),
             keep_logs_days: 30,
             added_images: vec!["fedora:latest".into()],
@@ -336,6 +340,15 @@ mod tests {
         })
         .unwrap();
         assert!(!file.load().unwrap().automatic_updates);
+    }
+
+    #[test]
+    fn images_are_updated_at_night_only_if_the_user_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+
+        assert!(!Settings::default().automatic_image_updates);
+        let file = saved_by_an_older_version(&dir);
+        assert!(!file.load().unwrap().automatic_image_updates);
     }
 
     #[test]

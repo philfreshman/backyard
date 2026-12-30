@@ -90,6 +90,8 @@ pub enum RefusedImage {
     },
     #[error("{image} doesn't exist, or needs a login to {registry}. Backyard uses your login only for images that you chose: add it in Settings.")]
     NotChosen { image: String, registry: String },
+    #[error("{image} doesn't exist, or needs a login to {registry}. The nightly update uses no login: choose Update in Settings.")]
+    NoLoginAtNight { image: String, registry: String },
 }
 
 impl RefusedImage {
@@ -121,6 +123,14 @@ impl RefusedImage {
 
     pub fn not_chosen(image: &str) -> Self {
         Self::NotChosen {
+            image: image.into(),
+            registry: registry(image).into(),
+        }
+    }
+
+    /// For an image that the user chose, so an update that they start themselves may use a login.
+    pub fn no_login_at_night(image: &str) -> Self {
+        Self::NoLoginAtNight {
             image: image.into(),
             registry: registry(image).into(),
         }

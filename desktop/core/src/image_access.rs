@@ -1,12 +1,14 @@
-//! Downloads an image with the user's login to its registry, if it takes one and may use it.
+//! Downloads an image, or looks for a newer version of it, with the user's login to its registry, if
+//! it takes one and may use it.
 //!
 //! Anybody who can change a workflow can name an image in it, so only the images that the user chose
-//! in the app may use the login. Every download is tried without it first: for a public image, no
+//! in the app may use the login. Every request is tried without it first: for a public image, no
 //! login is even read.
 
 use crate::image_catalogue;
 use crate::image_download::OnProgress;
 use crate::image_refusal::{Refusal, RefusedImage};
+use crate::image_updates::{ask_registry, ImageRegistry};
 use crate::images::{full_name, short_name, short_names, ImageError, ImageStore};
 use crate::redact;
 use crate::registry_login::{RegistryLogin, RegistryLogins};
@@ -16,17 +18,26 @@ pub struct ImageAccess {
     logins: RegistryLogins,
     /// The images that may use a login, by their [`short_name`].
     chosen: BTreeSet<String>,
+    /// At night, the chosen images get no login either, because nobody is there who asked for them.
+    is_night: bool,
 }
 
 impl ImageAccess {
     /// No image may use a login of these yet.
     pub fn new(logins: RegistryLogins) -> Self {
-        let chosen = BTreeSet::new();
-        Self { logins, chosen }
+        Self {
+            logins,
+            chosen: BTreeSet::new(),
+            is_night: false,
+        }
     }
 
     pub(crate) fn choose(&mut self, images: &BTreeSet<String>) {
         self.chosen = short_names(images);
+    }
+
+    pub(crate) fn use_no_login_at_night(&mut self) {
+        self.is_night = true;
     }
 
     /// Dropping this also ends the helper that is asked for the login.
@@ -39,11 +50,43 @@ impl ImageAccess {
         let Err(error) = store.pull(reference, None, on_progress).await else {
             return Ok(());
         };
+        let login = self.login_after(error, reference).await?;
+        let name = full_name(reference);
+        let pulled = store.pull(&name, Some(&login), on_progress).await;
+        pulled.map_err(|error| self.error_with_login(&error, reference))
+    }
+
+    /// The digest that the registry has for this name now. Downloads nothing.
+    pub(crate) async fn registry_digest(
+        &self,
+        registry: &impl ImageRegistry,
+        reference: &str,
+    ) -> Result<String, ImageError> {
+        let error = match ask_registry(registry, reference, None).await {
+            Ok(digest) => return Ok(digest),
+            Err(error) => error,
+        };
+        let login = self.login_after(error, reference).await?;
+        let digest = ask_registry(registry, &full_name(reference), Some(&login)).await;
+        digest.map_err(|error| self.error_with_login(&error, reference))
+    }
+
+    /// The login to try a request again with, which ended with this error without one.
+    async fn login_after(
+        &self,
+        error: ImageError,
+        reference: &str,
+    ) -> Result<RegistryLogin, ImageError> {
         let is_chosen = self.chosen.contains(&short_name(reference));
         match Refusal::of(&error) {
-            Some(refusal @ (Refusal::NoAccess | Refusal::RateLimit)) if is_chosen => {
+            Some(Refusal::NoAccess) if is_chosen && self.is_night => {
+                Err(RefusedImage::no_login_at_night(reference).into())
+            }
+            Some(refusal @ (Refusal::NoAccess | Refusal::RateLimit))
+                if is_chosen && !self.is_night =>
+            {
                 match self.logins.find(reference).await {
-                    Ok(Some(login)) => self.pull_with(&login, store, reference, on_progress).await,
+                    Ok(Some(login)) => Ok(login),
                     // The limit goes away without a login, so its own text says more.
                     _ if refusal == Refusal::RateLimit => Err(error),
                     Ok(None) => Err(RefusedImage::no_login(reference, self.logins.tool()).into()),
@@ -58,22 +101,14 @@ impl ImageAccess {
         }
     }
 
-    async fn pull_with(
-        &self,
-        login: &RegistryLogin,
-        store: &impl ImageStore,
-        reference: &str,
-        on_progress: &OnProgress<'_>,
-    ) -> Result<(), ImageError> {
-        let name = full_name(reference);
-        let pulled = store.pull(&name, Some(login), on_progress).await;
-        pulled.map_err(|error| match Refusal::of(&error) {
+    fn error_with_login(&self, error: &ImageError, reference: &str) -> ImageError {
+        match Refusal::of(error) {
             Some(Refusal::NoAccess) => {
                 RefusedImage::login_refused(reference, self.logins.tool()).into()
             }
             // The engine can repeat what it was asked with.
             _ => ImageError::new(redact::without_secrets(&error.to_string())),
-        })
+        }
     }
 }
 
@@ -218,8 +253,8 @@ echo '{"Username":"mira","Secret":"lantern-orchard/biscuit"}'
         serde_json::from_slice(&URL_SAFE.decode(header).unwrap()).unwrap()
     }
 
-    #[tokio::test]
-    async fn the_engine_gets_an_empty_login_first_and_then_the_real_one() {
+    /// It refuses the first request, and answers the others with `body`.
+    async fn engine_that_refuses_once(body: serde_json::Value) -> MockServer {
         let engine = MockServer::start().await;
         let refuses = serde_json::json!({ "message": REFUSED });
         Mock::given(wiremock::matchers::any())
@@ -228,16 +263,19 @@ echo '{"Username":"mira","Secret":"lantern-orchard/biscuit"}'
             .mount(&engine)
             .await;
         Mock::given(wiremock::matchers::any())
-            .respond_with(ResponseTemplate::new(200))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
             .mount(&engine)
             .await;
-        let images = DockerImages::new(connect(&engine));
-        let machine = Machine::with_helper(HELPER);
+        engine
+    }
+
+    fn access_to_private(machine: &Machine) -> ImageAccess {
         let mut access = ImageAccess::new(machine.logins());
         access.choose(&BTreeSet::from([PRIVATE.to_string()]));
+        access
+    }
 
-        access.pull(&images, PRIVATE, &|_| {}).await.unwrap();
-
+    async fn got_an_empty_login_and_then_the_real_one(engine: &MockServer) {
         let requests = engine.received_requests().await.unwrap();
         let sent: Vec<_> = requests.iter().map(credentials).collect();
         let login = DockerCredentials {
@@ -247,6 +285,58 @@ echo '{"Username":"mira","Secret":"lantern-orchard/biscuit"}'
             ..Default::default()
         };
         assert_eq!(sent, [DockerCredentials::default(), login]);
+    }
+
+    #[tokio::test]
+    async fn the_engine_gets_an_empty_login_first_and_then_the_real_one() {
+        let machine = Machine::with_helper(HELPER);
+        let access = access_to_private(&machine);
+
+        let engine = engine_that_refuses_once(serde_json::json!({})).await;
+        let images = DockerImages::new(connect(&engine));
+        access.pull(&images, PRIVATE, &|_| {}).await.unwrap();
+        got_an_empty_login_and_then_the_real_one(&engine).await;
+
+        let about = serde_json::json!({
+            "Descriptor": { "digest": "sha256:new" },
+            "Platforms": []
+        });
+        let engine = engine_that_refuses_once(about).await;
+        let images = DockerImages::new(connect(&engine));
+        let digest = access.registry_digest(&images, PRIVATE).await;
+        assert_eq!(digest.unwrap(), "sha256:new");
+        got_an_empty_login_and_then_the_real_one(&engine).await;
+    }
+
+    #[tokio::test]
+    async fn a_lookup_uses_the_login_only_for_a_chosen_image() {
+        let machine = Machine::with_helper(HELPER);
+        let engine = engine_that_refuses_once(serde_json::json!({})).await;
+        let images = DockerImages::new(connect(&engine));
+        let access = access_to_private(&machine);
+
+        let digest = access.registry_digest(&images, "ghcr.io/octo/ci:2").await;
+
+        assert!(digest.is_err());
+        assert_eq!(engine.received_requests().await.unwrap().len(), 1);
+        assert!(!machine.path("asked").exists());
+    }
+
+    #[tokio::test]
+    async fn a_chosen_image_gets_no_login_at_night() {
+        let needs_a_click = "ghcr.io/octo/ci:1 doesn't exist, or needs a login to ghcr.io. The nightly update uses no login: choose Update in Settings.";
+        for (refusal, expected) in [(REFUSED, needs_a_click), (RATE_LIMIT, RATE_LIMIT)] {
+            let machine = Machine::with_helper(HELPER);
+            let engine = FakeEngine::fails_with(&[refusal]);
+            let mut access = access_to_private(&machine);
+            access.use_no_login_at_night();
+
+            let error = access.pull(&engine, PRIVATE, &|_| {}).await.unwrap_err();
+
+            assert_eq!(error.to_string(), expected);
+            assert_eq!(engine.pulls(), [without_login(PRIVATE)]);
+            assert!(!machine.path("asked").exists());
+        }
     }
 
     #[tokio::test]

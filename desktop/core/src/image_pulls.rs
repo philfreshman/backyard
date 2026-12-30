@@ -7,6 +7,9 @@
 //! very image that was downloaded. If a download is cancelled or the app closes in the very moment it
 //! ends, the image can be there without being the app's.
 //!
+//! An update downloads a newer version of such an image. The engine keeps the old one without a name,
+//! so its ID is noted before.
+//!
 //! The engine doesn't tell who else downloads the same image at the same time. If the user does, it
 //! still counts as the app's.
 
@@ -16,14 +19,16 @@ use crate::image_access::ImageAccess;
 use crate::image_catalogue::{self, Processor};
 use crate::image_download::{ImageDownload, OnProgress, PullProgress};
 use crate::image_holds::{ImageHold, ImageHolds, ImageRemoval};
+use crate::image_updates::Lookups;
 use crate::images::{
     ensure, is_same_image, short_name, with_default_tag, Deletion, Ensured, ImageContainer,
-    ImageError, ImageStore, LastUses, Pruned, PulledIds, PulledImagesFile, Removal,
+    ImageError, ImageStore, LastUses, Pruned, PulledIds, PulledImagesFile, Removal, ReplacedIds,
 };
 use crate::json_file::JsonFileError;
 use crate::registry_login::RegistryLogin;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 
@@ -36,6 +41,8 @@ pub enum PulledFor {
     Guide,
     /// The user wants to add it to the list. Cancelled with [`crate::image_check::ImageChecks`].
     Check,
+    /// The app updates it by itself. See [`crate::nightly`].
+    Night,
 }
 
 /// What the window has to ask for again.
@@ -104,6 +111,7 @@ pub struct ImagePulls {
     pulls: Mutex<Pulls>,
     own: Mutex<PulledImagesFile>,
     holds: ImageHolds,
+    pub(crate) lookups: Lookups,
     changed: Box<OnChange>,
 }
 
@@ -114,6 +122,7 @@ impl ImagePulls {
             pulls: Mutex::default(),
             own: Mutex::new(own),
             holds: ImageHolds::default(),
+            lookups: Lookups::default(),
             changed: Box::new(changed),
         }
     }
@@ -149,6 +158,15 @@ impl ImagePulls {
     /// What the app noted about `engine`. See [`AppImages::own_images`] for what still holds.
     fn load_own(&self, engine: &EngineId) -> Result<PulledIds, JsonFileError> {
         self.own.lock().unwrap().load(engine)
+    }
+
+    /// When all images were last updated by themselves, in ms since 1970.
+    pub(crate) fn last_nightly_update(&self) -> Result<Option<u64>, JsonFileError> {
+        self.own.lock().unwrap().last_nightly_update()
+    }
+
+    pub(crate) fn note_nightly_update(&self, now: u64) -> Result<(), JsonFileError> {
+        self.own.lock().unwrap().note_nightly_update(now)
     }
 
     /// When a job last started in each of the app's images on `engine`.
@@ -196,6 +214,10 @@ impl ImagePulls {
             pulls: self,
             image: image.clone(),
         })
+    }
+
+    fn is_claimed(&self, image: &ImageOnEngine) -> bool {
+        self.pulls.lock().unwrap().claimed.contains(image)
     }
 
     fn begin(&self, image: ImageOnEngine, pulled_for: PulledFor, size: u64) -> Running<'_> {
@@ -255,6 +277,19 @@ struct Running<'a> {
 }
 
 impl Running<'_> {
+    async fn unless_cancelled<T>(
+        &self,
+        download: impl Future<Output = Result<T, ImageError>>,
+    ) -> Result<T, ImageError> {
+        tokio::select! {
+            // A download that is complete isn't cancelled any more.
+            biased;
+            downloaded = download => downloaded,
+            // Dropping the request makes the engine stop.
+            () = self.cancelled.notified() => Err(ImageError::Cancelled),
+        }
+    }
+
     fn show(&self, progress: PullProgress) {
         let next = ImageDownload::of(progress, self.size);
         {
@@ -295,6 +330,13 @@ impl<S: ImageStore> AppImages<'_, S> {
         self
     }
 
+    /// Uses no login, for an update that nobody started. An error says what to do for a `chosen` image.
+    pub(crate) fn without_login_at_night(mut self, chosen: &BTreeSet<String>) -> Self {
+        self.access.choose(chosen);
+        self.access.use_no_login_at_night();
+        self
+    }
+
     pub fn engine_id(&self) -> Option<EngineId> {
         self.engine.clone().ok()
     }
@@ -323,6 +365,116 @@ impl<S: ImageStore> AppImages<'_, S> {
         }
     }
 
+    /// Downloads the version of the app's own image that the registry has now. The old one stays as it
+    /// is until that is complete, and running containers keep it. `false` if there was nothing to
+    /// do: the image isn't the app's any more, or is already being made ready.
+    pub async fn update(&self, reference: &str) -> Result<bool, ImageError> {
+        let engine = self.engine.clone().map_err(ImageError::new)?;
+        let Some(_claim) = self.pulls.claim(&self.image(reference)) else {
+            return Ok(false);
+        };
+        let Some(old_id) = self.own_ids().await?.remove(reference) else {
+            return Ok(false);
+        };
+        let Some(ids_of_user) = self.ids_of_user().await else {
+            return Err(ImageError::new("could not tell which images are yours"));
+        };
+        // Before the download, since the app can be closed as soon as the old version has no name.
+        let is_new_note = self.note_replaced(&engine, &old_id, reference)?;
+        // Dropped last: the window asks for the images once this ends, and has to find the new note.
+        let running = self.begin(reference);
+        match self.replace(reference, &running).await {
+            Ok(id) if ids_of_user.contains(&id) => self.forget(reference),
+            Ok(id) => self.note_as_own(reference, &id),
+            Err(error) => {
+                if is_new_note {
+                    self.forget_if_not_replaced(&engine, &old_id, reference)
+                        .await;
+                }
+                return Err(error);
+            }
+        }
+        self.note_success(reference);
+        self.remove_replaced().await;
+        Ok(true)
+    }
+
+    /// Downloads `reference` although it is there, and returns the ID that it has afterwards.
+    async fn replace(&self, reference: &str, running: &Running<'_>) -> Result<String, ImageError> {
+        let download = self.fetch(reference, running, &|_| {});
+        running.unless_cancelled(download).await?;
+        self.downloaded_id(reference).await
+    }
+
+    fn begin(&self, reference: &str) -> Running<'_> {
+        let size =
+            image_catalogue::find(reference).map_or(0, |image| image.download_size(self.processor));
+        self.pulls
+            .begin(self.image(reference), self.pulled_for, size)
+    }
+
+    async fn fetch(
+        &self,
+        reference: &str,
+        running: &Running<'_>,
+        on_progress: &OnProgress<'_>,
+    ) -> Result<(), ImageError> {
+        let show = |progress| {
+            running.show(progress);
+            on_progress(progress);
+        };
+        self.access.pull(&self.store, reference, &show).await
+    }
+
+    /// An engine that stops halfway can end the download without an error.
+    async fn downloaded_id(&self, reference: &str) -> Result<String, ImageError> {
+        let id = self.store.id(reference).await?;
+        id.ok_or_else(|| ImageError::new("the download ended before the image was complete"))
+    }
+
+    fn note_success(&self, reference: &str) {
+        let image = self.image(reference);
+        self.pulls.clear_failure(&image);
+        self.pulls.lookups.forget(&image);
+    }
+
+    /// The versions that an update replaced, and that may still be there.
+    fn replaced(&self) -> Result<ReplacedIds, JsonFileError> {
+        let Ok(engine) = &self.engine else {
+            return Ok(ReplacedIds::new());
+        };
+        self.pulls.own.lock().unwrap().replaced(engine)
+    }
+
+    fn note_replaced(
+        &self,
+        engine: &EngineId,
+        id: &str,
+        reference: &str,
+    ) -> Result<bool, JsonFileError> {
+        let own = self.pulls.own.lock().unwrap();
+        own.note_replaced(engine, id, reference)
+    }
+
+    /// After an update that failed. If the engine doesn't answer, the note stays: the old version can
+    /// have lost its name.
+    async fn forget_if_not_replaced(&self, engine: &EngineId, id: &str, reference: &str) {
+        let now = self.store.id(reference).await;
+        if now.is_ok_and(|now| now.is_some_and(|now| now == id)) {
+            self.forget_replaced(engine, id);
+        }
+    }
+
+    /// If this fails, the version is found to be gone, or to be the app's, the next time.
+    fn forget_replaced(&self, engine: &EngineId, id: &str) {
+        let own = self.pulls.own.lock().unwrap();
+        if let Err(error) = own.forget_replaced(engine, id) {
+            app_log::error(format_args!(
+                "could not forget the replaced version {id}: {error}"
+            ));
+        }
+    }
+
     /// The app's own images that are still there. The others are forgotten: one that is gone, and
     /// one whose name stands for another image now, because the user built or downloaded it.
     pub async fn own_images(&self) -> Result<BTreeSet<String>, ImageError> {
@@ -330,12 +482,12 @@ impl<S: ImageStore> AppImages<'_, S> {
     }
 
     /// The [`Self::own_images`] with the ID that each has now.
-    async fn own_ids(&self) -> Result<BTreeMap<String, String>, ImageError> {
+    pub(crate) async fn own_ids(&self) -> Result<BTreeMap<String, String>, ImageError> {
         let Ok(engine) = &self.engine else {
             return Ok(BTreeMap::new());
         };
         let noted = self.pulls.load_own(engine)?;
-        let (mut own, mut gone) = (BTreeMap::new(), BTreeSet::new());
+        let (mut own, mut gone) = (BTreeMap::new(), PulledIds::new());
         for (reference, noted_id) in noted {
             match self.store.id(&reference).await? {
                 Some(id) if noted_id.as_ref().is_none_or(|noted| *noted == id) => {
@@ -346,12 +498,14 @@ impl<S: ImageStore> AppImages<'_, S> {
                     }
                     own.insert(reference, id);
                 }
+                // An update puts the newer version there before it can note it.
+                _ if self.pulls.is_claimed(&self.image(&reference)) => {}
                 _ => {
-                    gone.insert(reference);
+                    gone.insert(reference, noted_id);
                 }
             }
         }
-        self.forget(&gone);
+        self.forget_gone(engine, &gone);
         Ok(own)
     }
 
@@ -362,6 +516,9 @@ impl<S: ImageStore> AppImages<'_, S> {
         let ids = async {
             let mut ids = self.store.ids().await?;
             for id in self.own_ids().await?.values() {
+                ids.remove(id);
+            }
+            for id in self.replaced()?.keys() {
                 ids.remove(id);
             }
             Ok::<_, ImageError>(ids)
@@ -426,7 +583,68 @@ impl<S: ImageStore> AppImages<'_, S> {
                 Ok(_) | Err(_) => {}
             }
         }
+        pruned.space_reclaimed += self.remove_replaced().await;
         Ok(pruned)
+    }
+
+    /// Removes the versions that an update replaced, once no job and no other container uses them.
+    /// Returns how many bytes that freed. Without such a version, the engine isn't even asked.
+    pub async fn remove_replaced(&self) -> u64 {
+        let Ok(engine) = &self.engine else { return 0 };
+        let removable = self.replaced_and_not_own().await.unwrap_or_else(|error| {
+            app_log::error(format_args!(
+                "could not tell which old versions of images can go: {error}"
+            ));
+            ReplacedIds::new()
+        });
+        let mut space = 0;
+        for (id, name) in removable {
+            match self.remove_version(engine, &id, &name).await {
+                Ok(Removal::InUse) => continue,
+                Ok(Removal::Removed { space_reclaimed }) => space += space_reclaimed,
+                // Whoever gave it a name wants to keep it.
+                Ok(Removal::HasTag | Removal::Missing) => {}
+                Err(error) => {
+                    app_log::error(format_args!(
+                        "could not remove an old version of {name}: {error}"
+                    ));
+                    continue;
+                }
+            }
+            self.forget_replaced(engine, &id);
+        }
+        space
+    }
+
+    /// One that is still the app's own is about to be replaced, or has another name of the app.
+    async fn replaced_and_not_own(&self) -> Result<ReplacedIds, ImageError> {
+        let mut replaced = self.replaced()?;
+        if !replaced.is_empty() {
+            for id in self.own_ids().await?.values() {
+                replaced.remove(id);
+            }
+        }
+        Ok(replaced)
+    }
+
+    /// Removes a version that had this `name` before an update.
+    async fn remove_version(
+        &self,
+        engine: &EngineId,
+        id: &str,
+        name: &str,
+    ) -> Result<Removal, ImageError> {
+        // It takes away no name, so no job has to wait for it that needs the newer version.
+        let no_names = BTreeSet::new();
+        let _removing = self.pulls.holds.begin_removal(engine, id, &no_names).await;
+        let held = self.pulls.holds.on(engine);
+        let name = short_name(name);
+        // The engine can be about to start a container for such a job, from either version.
+        let may_start = held.iter().any(|(_, held)| short_name(held) == name);
+        if may_start || self.use_of(engine, id).await?.is_some() {
+            return Ok(Removal::InUse);
+        }
+        self.store.remove(id).await
     }
 
     /// Removes the image under all names that the app has for it. A job that needs it waits
@@ -505,18 +723,27 @@ impl<S: ImageStore> AppImages<'_, S> {
         }
     }
 
-    /// If this fails, the images are found to be gone again the next time.
-    fn forget(&self, references: &BTreeSet<String>) {
-        let Ok(engine) = &self.engine else { return };
-        if references.is_empty() {
+    /// Leaves out a note that changed since it was read. If this fails, the images are found to be
+    /// gone again the next time.
+    fn forget_gone(&self, engine: &EngineId, gone: &PulledIds) {
+        if gone.is_empty() {
             return;
         }
-        if let Err(error) = self.pulls.forget(engine, references) {
+        let own = self.pulls.own.lock().unwrap();
+        if let Err(error) = own.forget_unchanged(engine, gone) {
             app_log::error(format_args!("could not forget images: {error}"));
         }
     }
 
-    fn image(&self, reference: &str) -> ImageOnEngine {
+    fn forget(&self, reference: &str) {
+        let Ok(engine) = &self.engine else { return };
+        let forgotten = BTreeSet::from([with_default_tag(reference)]);
+        if let Err(error) = self.pulls.forget(engine, &forgotten) {
+            app_log::error(format_args!("could not forget {reference}: {error}"));
+        }
+    }
+
+    pub(crate) fn image(&self, reference: &str) -> ImageOnEngine {
         ImageOnEngine {
             engine: self.engine_id().map(|id| id.0),
             reference: short_name(reference),
@@ -571,38 +798,19 @@ impl<S: ImageStore> ImageStore for AppImages<'_, S> {
     ) -> Result<(), ImageError> {
         // It is only pulled if it isn't there. An old note must not outlive a pull that fails, or it
         // would cover the image that the user gets instead.
-        self.forget(&BTreeSet::from([with_default_tag(reference)]));
-        let size =
-            image_catalogue::find(reference).map_or(0, |image| image.download_size(self.processor));
-        let running = self
-            .pulls
-            .begin(self.image(reference), self.pulled_for, size);
-        let show = |progress| {
-            running.show(progress);
-            on_progress(progress);
-        };
+        self.forget(reference);
+        let running = self.begin(reference);
         let download = async {
             let ids_of_user = self.ids_of_user().await;
-            self.access.pull(&self.store, reference, &show).await?;
-            Ok::<_, ImageError>(ids_of_user)
+            self.fetch(reference, &running, on_progress).await?;
+            Ok(ids_of_user)
         };
-        let ids_of_user = tokio::select! {
-            // A download that is complete isn't cancelled any more.
-            biased;
-            downloaded = download => downloaded?,
-            // Dropping the request makes the engine stop.
-            () = running.cancelled.notified() => return Err(ImageError::Cancelled),
-        };
-        // An engine that stops halfway can end the download without an error.
-        let Some(id) = self.store.id(reference).await? else {
-            return Err(ImageError::new(
-                "the download ended before the image was complete",
-            ));
-        };
+        let ids_of_user = running.unless_cancelled(download).await?;
+        let id = self.downloaded_id(reference).await?;
         if ids_of_user.is_some_and(|ids| !ids.contains(&id)) {
             self.note_as_own(reference, &id);
         }
-        self.pulls.clear_failure(&self.image(reference));
+        self.note_success(reference);
         Ok(())
     }
 
@@ -620,6 +828,7 @@ mod tests {
     use super::*;
     use crate::executor::JOB_ID_LABEL;
     use crate::image_catalogue::{view, Presence};
+    use crate::image_updates::UpdateState;
     use crate::images::{DockerImages, DEFAULT_IMAGE};
     use crate::registry_login::fakes::no_logins;
     use bollard::models::ContainerCreateBody;
@@ -627,6 +836,7 @@ mod tests {
         CreateContainerOptions, RemoveContainerOptions, StartContainerOptions,
         StopContainerOptions, TagImageOptions,
     };
+    use futures_util::future::BoxFuture;
     use futures_util::FutureExt;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -678,6 +888,10 @@ mod tests {
     struct FakeEngine {
         /// The ID of each image.
         images: Mutex<BTreeMap<String, String>>,
+        /// The IDs of the images that lost their name to a newer version.
+        nameless: Mutex<BTreeSet<String>>,
+        /// The ID that every registry has now, if it isn't the one of [`id_on_registry`].
+        newest: Mutex<Option<&'static str>>,
         outcome: Mutex<Outcome>,
         may_end: Notify,
         pulls: AtomicUsize,
@@ -697,6 +911,29 @@ mod tests {
         containers: Mutex<BTreeMap<String, ImageContainer>>,
         /// A container of the image with this ID starts just before the image is removed.
         starts_before_removal: Mutex<Option<(String, ImageContainer)>>,
+    }
+
+    impl FakeEngine {
+        fn puts_name_on(&self, reference: &str, id: &str) {
+            let mut images = self.images.lock().unwrap();
+            let old = images.insert(reference.into(), id.into());
+            let mut nameless = self.nameless.lock().unwrap();
+            nameless.extend(old.filter(|old| !images.values().any(|id| id == old)));
+            nameless.remove(id);
+        }
+
+        fn removes_version(&self, id: &str) -> Removal {
+            if self.images.lock().unwrap().values().any(|has| has == id) {
+                return Removal::HasTag;
+            }
+            if self.containers.lock().unwrap().contains_key(id) {
+                return Removal::InUse;
+            }
+            match self.nameless.lock().unwrap().remove(id) {
+                true => Removal::Removed { space_reclaimed: 1 },
+                false => Removal::Missing,
+            }
+        }
     }
 
     struct CountsIfDropped<'a>(&'a AtomicUsize, bool);
@@ -721,7 +958,9 @@ mod tests {
             if self.lists_no_images.load(Ordering::SeqCst) {
                 return Err(ImageError::new("server error"));
             }
-            Ok(self.images.lock().unwrap().values().cloned().collect())
+            let mut ids = self.nameless.lock().unwrap().clone();
+            ids.extend(self.images.lock().unwrap().values().cloned());
+            Ok(ids)
         }
 
         async fn pull(
@@ -746,9 +985,9 @@ mod tests {
                 Outcome::NetworkFails => return Err(ImageError::new("no route to host")),
                 Outcome::EngineStops => {}
                 Outcome::Complete | Outcome::Waits => {
-                    let mut images = self.images.lock().unwrap();
-                    let id = id_on_registry(reference);
-                    images.insert(as_docker_lists_it(reference).into(), id.into());
+                    let newest = *self.newest.lock().unwrap();
+                    let id = newest.unwrap_or_else(|| id_on_registry(reference));
+                    self.puts_name_on(as_docker_lists_it(reference), id);
                 }
             }
             Ok(())
@@ -761,6 +1000,9 @@ mod tests {
             self.removals.fetch_add(1, Ordering::SeqCst);
             if self.cannot_remove == Some(reference) {
                 return Err(ImageError::new("server error"));
+            }
+            if reference.starts_with("sha256:") {
+                return Ok(self.removes_version(reference));
             }
             let reference = as_docker_lists_it(reference);
             let starts = self.starts_before_removal.lock().unwrap().take();
@@ -855,8 +1097,40 @@ mod tests {
 
         /// The user downloads or builds an image in a terminal.
         fn gets_by_hand(&self, reference: &str, id: &str) {
-            let mut images = self.engine.images.lock().unwrap();
-            images.insert(reference.into(), id.into());
+            self.engine.puts_name_on(reference, id);
+        }
+
+        /// The images without a name.
+        fn old_versions(&self) -> Vec<String> {
+            self.engine
+                .nameless
+                .lock()
+                .unwrap()
+                .iter()
+                .cloned()
+                .collect()
+        }
+
+        /// From now on, a download gets this version.
+        fn registry_gets(&self, id: &'static str) {
+            *self.engine.newest.lock().unwrap() = Some(id);
+        }
+
+        async fn update(&self, reference: &str) -> Result<bool, String> {
+            let images = self.images(PulledFor::User);
+            let updated = images.update(reference).await;
+            updated.map_err(|error| error.to_string())
+        }
+
+        /// What the app noted about its images, and what an update replaced.
+        fn notes(&self) -> (PulledIds, LastUses, ReplacedIds) {
+            let own = self.pulls.own.lock().unwrap();
+            let engine = engine_id();
+            (
+                own.load(&engine).unwrap(),
+                own.last_used(&engine).unwrap(),
+                own.replaced(&engine).unwrap(),
+            )
         }
 
         fn downloads_end_with(&self, outcome: Outcome) {
@@ -1365,6 +1639,281 @@ mod tests {
         assert_eq!(app.presence(PYTHON).await, Presence::Foreign);
     }
 
+    const NEWER: &str = "sha256:newer";
+
+    /// The app downloaded Python in an older version than the registry has, and a job used it.
+    async fn with_outdated_python() -> App {
+        let app = App::start();
+        app.can_download(PYTHON).await;
+        let (pulls, engine) = (&app.pulls, engine_id());
+        pulls.note_use(&app.engine, &engine, PYTHON, 5).await;
+        app.registry_gets(NEWER);
+        app
+    }
+
+    /// It goes on until the test lets it end.
+    fn begin_update<'a>(
+        app: &App,
+        images: &'a AppImages<'a, Arc<FakeEngine>>,
+    ) -> BoxFuture<'a, Result<bool, ImageError>> {
+        app.downloads_end_with(Outcome::Waits);
+        let mut update: BoxFuture<_> = Box::pin(images.update(PYTHON));
+        assert!((&mut update).now_or_never().is_none());
+        update
+    }
+
+    #[tokio::test]
+    async fn an_update_puts_the_newer_version_in_the_place_of_the_old_one() {
+        let app = with_outdated_python().await;
+
+        app.update(PYTHON).await.unwrap();
+
+        assert_eq!(app.engine.images.lock().unwrap()[PYTHON], NEWER);
+        assert_eq!(app.presence(PYTHON).await, Presence::Own);
+        let (own, last_used, replaced) = app.notes();
+        assert_eq!(own, PulledIds::from([(PYTHON.into(), Some(NEWER.into()))]));
+        assert_eq!(last_used, LastUses::from([(PYTHON.into(), 5)]));
+        // Nothing used the old one.
+        assert!(replaced.is_empty());
+        assert!(app.engine.nameless.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_replaced_version_stays_while_a_container_uses_it() {
+        let app = with_outdated_python().await;
+        app.runs_container(OF_REGISTRY, container(Some(7), true));
+
+        app.update(PYTHON).await.unwrap();
+
+        let old = ReplacedIds::from([(OF_REGISTRY.into(), PYTHON.into())]);
+        assert_eq!(app.notes().2, old);
+        assert_eq!(app.old_versions(), [OF_REGISTRY]);
+
+        // The app was closed meanwhile, and the user prunes.
+        let app = app.restart();
+        app.engine.containers.lock().unwrap().clear();
+        let pruned = app.images(PulledFor::User).prune().await.unwrap();
+        assert_eq!(pruned.space_reclaimed, 2, "the newer version went too");
+        assert!(app.old_versions().is_empty());
+        assert!(app.notes().2.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_replaced_version_stays_while_a_job_could_start_in_it() {
+        let app = with_outdated_python().await;
+        let job = app.images(PulledFor::Job);
+        let hold = job.hold("docker.io/library/python:3", 7).await;
+        app.update(PYTHON).await.unwrap();
+        assert_eq!(app.old_versions(), [OF_REGISTRY]);
+
+        drop(hold);
+
+        assert_eq!(job.remove_replaced().await, 1);
+        assert!(app.old_versions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_replaced_version_stays_while_the_app_has_it_under_another_name() {
+        let app = with_outdated_python().await;
+        app.registry_gets(OF_REGISTRY);
+        app.images(PulledFor::Job).download("python:3.14").await;
+        app.registry_gets(NEWER);
+
+        app.update(PYTHON).await.unwrap();
+        assert_eq!(
+            app.engine.images.lock().unwrap()["python:3.14"],
+            OF_REGISTRY
+        );
+
+        app.update("python:3.14").await.unwrap();
+        assert!(app.old_versions().is_empty());
+        assert!(app.notes().2.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_job_that_ends_during_an_update_does_not_make_the_app_forget_the_old_version() {
+        let app = with_outdated_python().await;
+        let images = app.images(PulledFor::User);
+        let update = begin_update(&app, &images);
+
+        // What a job does when it ends.
+        assert_eq!(app.images(PulledFor::Job).remove_replaced().await, 0);
+
+        assert!(app.notes().2.contains_key(OF_REGISTRY));
+        app.engine.may_end.notify_one();
+        update.await.unwrap();
+        assert!(app.old_versions().is_empty());
+        assert!(app.notes().2.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_replaced_version_that_the_user_named_is_theirs() {
+        let app = with_outdated_python().await;
+        app.gets_by_hand("my-own:python", OF_REGISTRY);
+
+        app.update(PYTHON).await.unwrap();
+
+        assert_eq!(app.on_engine(), ["my-own:python", PYTHON]);
+        assert!(app.notes().2.is_empty());
+    }
+
+    #[tokio::test]
+    async fn asks_the_engine_nothing_without_a_replaced_version() {
+        let app = with_outdated_python().await;
+        *app.engine.silent_about.lock().unwrap() = Some(PYTHON);
+
+        assert!(app
+            .images(PulledFor::Job)
+            .replaced_and_not_own()
+            .await
+            .is_ok());
+
+        assert_eq!(app.engine.removals.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn an_update_that_fails_leaves_everything_as_it_was() {
+        for outcome in [Outcome::NetworkFails, Outcome::EngineStops] {
+            let app = with_outdated_python().await;
+            let before = app.notes();
+            app.downloads_end_with(outcome);
+
+            let _ = app.update(PYTHON).await;
+
+            assert_eq!(app.engine.images.lock().unwrap()[PYTHON], OF_REGISTRY);
+            assert_eq!(app.notes(), before);
+            assert_eq!(app.presence(PYTHON).await, Presence::Own);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_update_that_the_user_cancels_leaves_everything_as_it_was() {
+        let app = with_outdated_python().await;
+        let before = app.notes();
+        let images = app.images(PulledFor::User);
+        let update = begin_update(&app, &images);
+
+        app.pulls.cancel(app.running()[0].0);
+
+        assert!(matches!(update.await, Err(ImageError::Cancelled)));
+        assert_eq!(app.notes(), before);
+        assert_eq!(app.presence(PYTHON).await, Presence::Own);
+    }
+
+    #[tokio::test]
+    async fn closing_the_app_during_an_update_loses_neither_version() {
+        let app = with_outdated_python().await;
+        drop(begin_update(&app, &app.images(PulledFor::User)));
+
+        let app = app.restart();
+
+        assert_eq!(app.presence(PYTHON).await, Presence::Own);
+        // The engine can have ended the download, so the app has to know the old version.
+        assert!(app.notes().2.contains_key(OF_REGISTRY));
+    }
+
+    #[tokio::test]
+    async fn an_image_keeps_its_note_while_its_update_ends() {
+        let app = with_outdated_python().await;
+        let images = app.images(PulledFor::User);
+        let update = begin_update(&app, &images);
+
+        // The engine has the newer version already, and Settings looks at the images.
+        app.gets_by_hand(PYTHON, NEWER);
+        images.own_images().await.unwrap();
+        app.engine.may_end.notify_one();
+        update.await.unwrap();
+
+        let last_used = app.notes().1;
+        assert_eq!(last_used, LastUses::from([(PYTHON.into(), 5)]));
+    }
+
+    #[tokio::test]
+    async fn an_update_is_noted_before_the_window_hears_of_its_end() {
+        let app = with_outdated_python().await;
+        let path = app.folder.path().join("images.json");
+        let (own, seen) = (PulledImagesFile::new(&path), PulledImagesFile::new(&path));
+        let noted = Arc::<Mutex<Vec<PulledIds>>>::default();
+        let heard = noted.clone();
+        let pulls = ImagePulls::new(own, move |change| {
+            if change == Change::Ended {
+                heard.lock().unwrap().push(seen.load(&engine_id()).unwrap());
+            }
+        });
+
+        let images = images_on(&pulls, &app.engine, PulledFor::User);
+        images.update(PYTHON).await.unwrap();
+
+        let newer = PulledIds::from([(PYTHON.into(), Some(NEWER.into()))]);
+        assert_eq!(*noted.lock().unwrap(), [newer]);
+    }
+
+    #[tokio::test]
+    async fn an_update_to_a_version_that_the_user_has_is_theirs() {
+        let app = with_outdated_python().await;
+        app.gets_by_hand("my-own:python", NEWER);
+
+        app.update(PYTHON).await.unwrap();
+
+        assert_eq!(app.presence(PYTHON).await, Presence::Foreign);
+        assert!(app.old_versions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_version_that_an_update_replaced_is_not_the_users() {
+        let app = with_outdated_python().await;
+        app.runs_container(OF_REGISTRY, container(Some(7), true));
+        app.update(PYTHON).await.unwrap();
+        assert_eq!(app.old_versions(), [OF_REGISTRY]);
+
+        // The registry goes back to it.
+        app.registry_gets(OF_REGISTRY);
+        app.update(PYTHON).await.unwrap();
+
+        assert_eq!(app.presence(PYTHON).await, Presence::Own);
+        assert!(app.old_versions().is_empty());
+        assert!(app.notes().2.is_empty());
+    }
+
+    #[tokio::test]
+    async fn updates_no_image_of_the_user() {
+        let app = App::start().has_images(&[PYTHON]);
+        app.registry_gets(NEWER);
+        assert!(!app.update(PYTHON).await.unwrap());
+        assert_eq!(app.engine.images.lock().unwrap()[PYTHON], OF_REGISTRY);
+
+        // The user put another one under the name since.
+        let app = with_outdated_python().await;
+        app.gets_by_hand(PYTHON, OF_USER);
+        assert!(!app.update(PYTHON).await.unwrap());
+        assert_eq!(app.engine.images.lock().unwrap()[PYTHON], OF_USER);
+    }
+
+    #[tokio::test]
+    async fn starts_no_update_if_nobody_knows_which_images_are_the_users() {
+        let app = with_outdated_python().await;
+        app.engine.lists_no_images.store(true, Ordering::SeqCst);
+
+        let error = app.update(PYTHON).await.unwrap_err();
+
+        assert_eq!(error, "could not tell which images are yours");
+        assert_eq!(app.engine.pulls.load(Ordering::SeqCst), 1);
+        assert!(app.notes().2.is_empty());
+    }
+
+    #[tokio::test]
+    async fn starts_no_second_update_of_an_image() {
+        let app = with_outdated_python().await;
+        let images = app.images(PulledFor::User);
+        let update = begin_update(&app, &images);
+
+        app.update(PYTHON).await.unwrap();
+
+        assert_eq!(app.running().len(), 1);
+        app.engine.may_end.notify_one();
+        update.await.unwrap();
+    }
+
     const DELETED: Deletion = Deletion::Deleted { space_reclaimed: 1 };
 
     fn used_by_job(job_id: u64) -> Deletion {
@@ -1831,6 +2380,21 @@ mod tests {
         }
     }
 
+    /// Starts a container of `job` that does nothing, and returns its ID.
+    async fn start_container(docker: &bollard::Docker, image: &str, job: u64) -> String {
+        let body = ContainerCreateBody {
+            image: Some(image.into()),
+            cmd: Some(vec!["sleep".into(), "300".into()]),
+            labels: Some([(JOB_ID_LABEL.to_string(), job.to_string())].into()),
+            ..Default::default()
+        };
+        let options = None::<CreateContainerOptions>;
+        let container = docker.create_container(options, body).await.unwrap().id;
+        let options = None::<StartContainerOptions>;
+        docker.start_container(&container, options).await.unwrap();
+        container
+    }
+
     /// Cancels real downloads. Needs an engine and the internet, and an image of its own that no
     /// other test uses, and that it doesn't touch if it was there before.
     #[tokio::test]
@@ -1932,16 +2496,7 @@ mod tests {
             tag: Some("1".into()),
         };
         docker.tag_image(IMAGE, Some(tag)).await.unwrap();
-        let body = ContainerCreateBody {
-            image: Some(NAME_OF_USER.into()),
-            cmd: Some(vec!["sleep".into(), "300".into()]),
-            labels: Some([(JOB_ID_LABEL.to_string(), JOB.to_string())].into()),
-            ..Default::default()
-        };
-        let options = None::<CreateContainerOptions>;
-        let container = docker.create_container(options, body).await.unwrap().id;
-        let options = None::<StartContainerOptions>;
-        docker.start_container(&container, options).await.unwrap();
+        let container = start_container(&docker, NAME_OF_USER, JOB).await;
 
         let while_running = images.delete(&id).await;
         let kill = StopContainerOptions {
@@ -1971,6 +2526,67 @@ mod tests {
         assert!(
             matches!(alone.unwrap(), Deletion::Deleted { space_reclaimed } if space_reclaimed > 0)
         );
+        assert!(!store.exists(IMAGE).await.unwrap());
+    }
+
+    /// Updates an image on a real engine while a container runs in it. The outdated image is an older
+    /// one under the name of a newer one. Needs the internet, and images of its own, as above.
+    #[tokio::test]
+    #[ignore = "needs a running container engine"]
+    async fn real_engine_updates_an_image_while_a_container_uses_the_old_version() {
+        const IMAGE: &str = "busybox:1.35.0-uclibc";
+        const OLDER: &str = "busybox:1.34.1-uclibc";
+        /// Any time, as the answers of the registry are only compared with each other.
+        const NOW: u64 = 1;
+        real_engine_without(OLDER).await;
+        let docker = real_engine_without(IMAGE).await;
+        let store = DockerImages::new(docker.clone());
+        crate::real_engine::image(&store, OLDER).await;
+        let (repository, tag) = IMAGE.split_once(':').unwrap();
+        let name = TagImageOptions {
+            repo: Some(repository.into()),
+            tag: Some(tag.into()),
+        };
+        docker.tag_image(OLDER, Some(name)).await.unwrap();
+        store.remove(OLDER).await.unwrap();
+        let old = store.id(IMAGE).await.unwrap().unwrap();
+        let (_folder, pulls) = without_own_images();
+        let images = on_real_engine(&docker, &pulls, PulledFor::User);
+        images.note_as_own(IMAGE, &old);
+        let container = start_container(&docker, IMAGE, 7).await;
+
+        let before = images.updates(NOW).await;
+        let after_lookup = store.id(IMAGE).await;
+        let updated = images.update(IMAGE).await;
+        let after = images.updates(NOW).await;
+        let new = store.id(IMAGE).await;
+        let users_of_old = store.containers_of(&old).await;
+        let old_while_used = store.exists(&old).await;
+        let options = RemoveContainerOptions {
+            force: true,
+            ..Default::default()
+        };
+        docker
+            .remove_container(&container, Some(options))
+            .await
+            .unwrap();
+        let space = images.remove_replaced().await;
+        let old_afterwards = store.exists(&old).await;
+        images.prune().await.unwrap();
+
+        updated.unwrap();
+        assert_eq!(before.unwrap()[0].state, UpdateState::Available);
+        assert_eq!(
+            after_lookup.unwrap().unwrap(),
+            old,
+            "a lookup downloads nothing"
+        );
+        assert_eq!(after.unwrap()[0].state, UpdateState::Current);
+        assert_ne!(new.unwrap().unwrap(), old);
+        assert!(users_of_old.unwrap()[0].is_running);
+        assert!(old_while_used.unwrap());
+        assert!(space > 0);
+        assert!(!old_afterwards.unwrap());
         assert!(!store.exists(IMAGE).await.unwrap());
     }
 }

@@ -1,5 +1,5 @@
 import type { UpdateApi, UpdateView } from "../../api";
-import { actionButton, paragraph } from "../../shared/controls";
+import { actionButton, checkboxWithHint, paragraph } from "../../shared/controls";
 import { element, setText } from "../../shared/dom";
 import {
     bannerText,
@@ -9,14 +9,15 @@ import {
     updateActions,
 } from "./update-texts";
 
-const HINT_ID = "automatic-updates-hint";
-
 /** The card in Settings about updates of the app itself. */
 export class UpdateSettings {
     private readonly title = element("h2", "", "Updates");
     private readonly version = paragraph("", "hint");
-    private readonly automatic = element("input", "");
-    private readonly automaticChoice = element("div", "update-automatic");
+    private readonly automatic = checkboxWithHint(
+        "automatic-updates",
+        "Install updates automatically",
+        "Backyard never stops a job for an update. When this is off, it only tells you about new versions.",
+    );
     private readonly status = paragraph("");
     private readonly problem = paragraph("", "error");
     private readonly notesTitle = element("h3", "");
@@ -44,7 +45,7 @@ export class UpdateSettings {
             check: this.button("Check now", () => api.checkForUpdates()),
             download: this.button("Open downloads on GitHub", () => api.openReleasesPage()),
         };
-        this.buildAutomaticChoice();
+        this.automatic.input.addEventListener("change", () => void this.saveAutomatic());
         this.notes.append(this.notesTitle, this.notesText);
         const actions = element("div", "actions");
         actions.append(...Object.values(this.buttons));
@@ -57,7 +58,7 @@ export class UpdateSettings {
             actions,
             this.failure,
             this.notes,
-            this.automaticChoice,
+            this.automatic.node,
         );
     }
 
@@ -68,8 +69,8 @@ export class UpdateSettings {
         setText(this.status, statusText(view));
         setText(this.problem, view.problem ? problemText(view.problem, view.automatic) : "");
         this.isAutomatic = view.automatic;
-        this.automatic.checked = view.automatic;
-        this.automaticChoice.hidden = view.phase.state === "off" || view.byHand;
+        this.automatic.input.checked = view.automatic;
+        this.automatic.node.hidden = view.phase.state === "off" || view.byHand;
         this.showNotes(view.offer);
         const actions = updateActions(view);
         for (const [action, button] of Object.entries(this.buttons)) {
@@ -91,28 +92,13 @@ export class UpdateSettings {
         setText(this.notesText, offer.notes);
     }
 
-    private buildAutomaticChoice(): void {
-        this.automatic.type = "checkbox";
-        this.automatic.id = "automatic-updates";
-        this.automatic.setAttribute("aria-describedby", HINT_ID);
-        this.automatic.addEventListener("change", () => void this.saveAutomatic());
-        const label = element("label", "", "Install updates automatically");
-        label.htmlFor = this.automatic.id;
-        const hint = paragraph(
-            "Backyard never stops a job for an update. When this is off, it only tells you about new versions.",
-            "hint",
-        );
-        hint.id = HINT_ID;
-        this.automaticChoice.append(this.automatic, label, hint);
-    }
-
     private async saveAutomatic(): Promise<void> {
-        const wanted = this.automatic.checked;
+        const wanted = this.automatic.input.checked;
         await this.attempt(async () => {
             await this.api.setAutomaticUpdates(wanted);
             this.isAutomatic = wanted;
         });
-        this.automatic.checked = this.isAutomatic;
+        this.automatic.input.checked = this.isAutomatic;
     }
 
     private button(

@@ -7,6 +7,7 @@ mod browser;
 mod job_history;
 mod job_log;
 mod keychain;
+mod nightly_updates;
 mod notifications;
 mod problem_report;
 mod save_window;
@@ -27,9 +28,10 @@ use backyard_core::guide::{ChosenRepository, Guide, GuideSnapshot, GuideView};
 use backyard_core::history::JobHistory;
 use backyard_core::image_catalogue::{self, CatalogueView};
 use backyard_core::image_check::ImageChecks;
-use backyard_core::image_pulls::{self, ImagePulls, PulledFor, PullsView};
+use backyard_core::image_pulls::{self, AppImages, ImagePulls, PulledFor, PullsView};
+use backyard_core::image_updates::ImageUpdate;
 use backyard_core::image_use::{ImageUses, UsedImages, UsingJob};
-use backyard_core::images::{self, Deletion, Pruned, PulledImagesFile};
+use backyard_core::images::{self, Deletion, DockerImages, Pruned, PulledImagesFile};
 use backyard_core::install::InstallFlow;
 use backyard_core::jobs::{self, DockerEngines, EngineInUse, Engines, Jobs};
 use backyard_core::linking::Linker;
@@ -566,9 +568,7 @@ async fn download_image(state: State<'_, AppState>, reference: String) -> Result
     let name = image_catalogue::listed_name(&reference, &settings.added_images)
         .ok_or_else(|| format!("{reference} is not in the list of images"))?;
     let _work = state.activity.begin(Work::ImageDownload);
-    let engine = engine_in_use(&state).await?;
-    let images = engine.images(&state.image_pulls, PulledFor::User);
-    let images = images.with_login_for(&settings.chosen_images());
+    let images = images_with_login(&state).await?;
     images.download(&name).await;
     Ok(())
 }
@@ -576,6 +576,23 @@ async fn download_image(state: State<'_, AppState>, reference: String) -> Result
 #[tauri::command]
 fn cancel_image_download(state: State<'_, AppState>, id: u64) {
     state.image_pulls.cancel(id);
+}
+
+/// Which of the images that the app downloaded have a newer version. Can ask their registries.
+#[tauri::command]
+async fn image_updates(state: State<'_, AppState>) -> Result<Vec<ImageUpdate>, String> {
+    let _work = state.activity.begin(Work::ImageDownload);
+    let images = images_with_login(&state).await?;
+    images.updates(now_ms()).await.map_err(|e| e.to_string())
+}
+
+/// Downloads the newer version of an image. `false` if there was nothing to update.
+#[tauri::command]
+async fn update_image(state: State<'_, AppState>, id: String) -> Result<bool, String> {
+    let _work = state.activity.begin(Work::ImageDownload);
+    let images = images_with_login(&state).await?;
+    let updated = images.update_image(&id, now_ms()).await;
+    updated.map_err(|e| e.to_string())
 }
 
 /// Removes the images the app pulled that no container uses.
@@ -662,6 +679,15 @@ fn set_automatic_updates(state: State<'_, AppState>, automatic: bool) -> Result<
 #[tauri::command]
 fn open_releases_page(app: AppHandle) -> Result<(), String> {
     open_in_browser(&app, RELEASES_PAGE)
+}
+
+/// The images of the engine in use, for something that the user asked for. A login to a registry may
+/// be used for those that they chose.
+async fn images_with_login(state: &AppState) -> Result<AppImages<'_, DockerImages>, String> {
+    let settings = load_settings(state)?;
+    let engine = engine_in_use(state).await?;
+    let images = engine.images(&state.image_pulls, PulledFor::User);
+    Ok(images.with_login_for(&settings.chosen_images()))
 }
 
 /// The engine chosen in Settings.
@@ -767,6 +793,8 @@ fn commands() -> impl Fn(Invoke) -> bool {
         image_pulls,
         download_image,
         cancel_image_download,
+        image_updates,
+        update_image,
         added_images::add_image,
         added_images::cancel_image_check,
         added_images::remove_added_image,
@@ -807,6 +835,8 @@ fn commands() -> impl Fn(Invoke) -> bool {
         install_update,
         keep_taking_runs,
         set_automatic_updates,
+        nightly_updates::automatic_image_updates,
+        nightly_updates::set_automatic_image_updates,
         open_releases_page,
         problem_report::prepare_problem_report,
         problem_report::save_problem_report,
@@ -850,6 +880,7 @@ fn set_up(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     tauri::async_runtime::spawn(jobs.follow(events));
     log_engine(app.clone());
     job_log::tidy_regularly(app.clone());
+    nightly_updates::run_regularly(app.clone());
     let tray = Arc::new(tray::Tray::build(app)?);
     report_status(app.clone(), status, tray.clone());
     report_updates(app.clone(), update_view, tray);
