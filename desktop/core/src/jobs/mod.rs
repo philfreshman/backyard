@@ -10,7 +10,8 @@ pub use engine::{DockerEngines, EngineInUse, Engines};
 
 use crate::activity::{Activity, InProgress, Work};
 use crate::app_log;
-use crate::cache::WorkspaceLeases;
+use crate::cache::{cache_names, WorkspaceLeases};
+use crate::cache_holds::CacheHolds;
 use crate::connection::{
     DeviceMessage, JobAssignment, JobOutcome, Outgoing, RunApproval, WorkerEvent,
 };
@@ -56,6 +57,7 @@ pub struct Setup<E> {
     pub history: Arc<JobHistory>,
     pub logs: Arc<LogArchive>,
     pub image_pulls: Arc<ImagePulls>,
+    pub cache_holds: Arc<CacheHolds>,
     pub runner_versions: RunnerVersions,
     pub activity: Activity,
     pub updates: Arc<Updates>,
@@ -185,8 +187,10 @@ impl<E: Engines> Jobs<E> {
         let may_use_login = settings.images_with_login(&job.repository);
         let images = engine.images(&self.app.image_pulls, PulledFor::Job);
         let images = images.with_login_for(&may_use_login);
-        // Nobody deletes the image until the container of the job is gone.
+        // Nobody deletes the image or the caches until the container of the job is gone.
         let hold = images.hold(&image, job.job_id).await;
+        let caches = cache_names(&job.repository);
+        let cache_hold = self.app.cache_holds.hold(caches).await;
         let removes_replaced = self.removes_replaced_images(&engine);
         let runner_version = self.app.runner_versions.latest().await;
         let live_logs = self.app.logs.live().clone();
@@ -206,7 +210,7 @@ impl<E: Engines> Jobs<E> {
         )
         .await;
         (self.changed)(Change::Caches);
-        drop(hold);
+        drop((hold, cache_hold));
         // The report doesn't wait for this.
         tokio::spawn(removes_replaced);
         report

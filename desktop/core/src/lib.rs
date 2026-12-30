@@ -18,6 +18,7 @@ pub mod activity;
 pub mod app_image;
 pub mod app_log;
 pub mod cache;
+pub mod cache_holds;
 pub mod claude;
 pub mod connection;
 pub mod device_key;

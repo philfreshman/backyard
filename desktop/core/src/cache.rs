@@ -7,6 +7,7 @@
 //! at a time ([`WorkspaceLeases`]); a second job running at the same time starts with an empty
 //! work folder instead.
 
+use crate::cache_holds::CacheHolds;
 use crate::engine::get_json;
 use bollard::models::VolumeCreateRequest;
 use bollard::query_parameters::{ListVolumesOptions, RemoveVolumeOptions};
@@ -111,6 +112,11 @@ impl CacheVolume {
             (REPOSITORY_LABEL.into(), self.repository.clone()),
         ])
     }
+}
+
+/// The names of every cache volume that `repository` can have.
+pub fn cache_names(repository: &str) -> [String; 3] {
+    CacheKind::ALL.map(|kind| CacheVolume::of(repository, kind).name)
 }
 
 /// Refuses a volume (as the engine returned it, with `labels`) that isn't labelled as
@@ -295,18 +301,26 @@ pub async fn sizes(store: &impl CacheStore) -> Result<CacheSizes, CacheError> {
 #[serde(rename_all = "camelCase")]
 pub struct Cleared {
     pub removed: usize,
-    /// Volumes a running job mounts; they stay.
+    /// Volumes a job needs; they stay.
     pub in_use: usize,
 }
 
-/// Removes the group's volumes that no job is using.
-pub async fn clear(store: &impl CacheStore, group: CacheGroup) -> Result<Cleared, CacheError> {
+/// Removes the group's volumes that no job is using or about to use.
+pub async fn clear(
+    store: &impl CacheStore,
+    holds: &CacheHolds,
+    group: CacheGroup,
+) -> Result<Cleared, CacheError> {
     let mut cleared = Cleared::default();
     for usage in store.list().await? {
         if usage.kind.group() != group {
             continue;
         }
-        match store.remove(&usage.name).await? {
+        let removal = match holds.begin_removal(&usage.name).await {
+            Some(_removing) => store.remove(&usage.name).await?,
+            None => VolumeRemoval::InUse,
+        };
+        match removal {
             VolumeRemoval::Removed => cleared.removed += 1,
             VolumeRemoval::InUse => cleared.in_use += 1,
         }
@@ -694,8 +708,10 @@ mod tests {
             ("b-workspace", CacheKind::Workspace, Some(1)),
         ]);
         store.in_use = vec!["b-workspace".into()];
+        let holds = CacheHolds::default();
 
-        let cleared = clear(&store, CacheGroup::GitAndPackages).await.unwrap();
+        let cleared = clear(&store, &holds, CacheGroup::GitAndPackages);
+        let cleared = cleared.await.unwrap();
 
         assert_eq!(
             cleared,

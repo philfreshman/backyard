@@ -23,6 +23,7 @@ use tokio::sync::{Notify, Semaphore};
 
 const SOCKET: &str = "/made/up.sock";
 pub const PROCESSOR: Processor = Processor::Arm;
+const VOLUME_SIZE: u64 = 1_000_000;
 /// The digest of the version that the registry has.
 const NEWEST: &str = "sha256:new";
 /// What the runner writes when the only step of the job begins.
@@ -55,7 +56,11 @@ struct State {
     removal_ends: Notify,
     removals: AtomicUsize,
     containers: Mutex<Vec<ContainerSpec>>,
-    volumes: Mutex<Vec<String>>,
+    volumes: Mutex<Vec<CacheUsage>>,
+    volume_creations: AtomicUsize,
+    next_volume_removal_hangs: AtomicBool,
+    volume_removal_ends: Notify,
+    volume_removals: Mutex<Vec<String>>,
     /// One for each job that may end.
     ends: Semaphore,
 }
@@ -80,6 +85,10 @@ impl FakeEngine {
             removals: AtomicUsize::default(),
             containers: Mutex::default(),
             volumes: Mutex::default(),
+            volume_creations: AtomicUsize::default(),
+            next_volume_removal_hangs: AtomicBool::default(),
+            volume_removal_ends: Notify::new(),
+            volume_removals: Mutex::default(),
             ends: Semaphore::new(0),
         }))
     }
@@ -188,7 +197,28 @@ impl FakeEngine {
     }
 
     pub fn volumes(&self) -> Vec<String> {
-        self.0.volumes.lock().unwrap().clone()
+        let volumes = self.0.volumes.lock().unwrap();
+        volumes.iter().map(|volume| volume.name.clone()).collect()
+    }
+
+    /// How often a job asked for a volume, whether it was there or not.
+    pub fn volume_creations(&self) -> usize {
+        self.0.volume_creations.load(Ordering::Relaxed)
+    }
+
+    /// Holds up the engine until `volume_removal_ends`.
+    pub fn next_volume_removal_hangs(&self) {
+        let hangs = &self.0.next_volume_removal_hangs;
+        hangs.store(true, Ordering::Relaxed);
+    }
+
+    pub fn volume_removal_ends(&self) {
+        self.0.volume_removal_ends.notify_one();
+    }
+
+    /// Every volume that the engine was asked to remove.
+    pub fn volume_removals(&self) -> Vec<String> {
+        self.0.volume_removals.lock().unwrap().clone()
     }
 
     /// The containers of the jobs themselves, without those that download the runner.
@@ -356,15 +386,31 @@ impl Containers for FakeEngine {
 
 impl CacheStore for FakeEngine {
     async fn create(&self, volume: &CacheVolume) -> Result<(), CacheError> {
-        self.0.volumes.lock().unwrap().push(volume.name.clone());
+        self.0.volume_creations.fetch_add(1, Ordering::Relaxed);
+        let mut volumes = self.0.volumes.lock().unwrap();
+        if volumes.iter().all(|there| there.name != volume.name) {
+            volumes.push(CacheUsage {
+                name: volume.name.clone(),
+                kind: volume.kind,
+                size: Some(VOLUME_SIZE),
+            });
+        }
         Ok(())
     }
 
     async fn list(&self) -> Result<Vec<CacheUsage>, CacheError> {
-        Ok(Vec::new())
+        Ok(self.0.volumes.lock().unwrap().clone())
     }
 
-    async fn remove(&self, _: &str) -> Result<VolumeRemoval, CacheError> {
+    /// Like an engine without containers: nothing here says that a job needs the volume.
+    async fn remove(&self, name: &str) -> Result<VolumeRemoval, CacheError> {
+        self.0.volume_removals.lock().unwrap().push(name.into());
+        let hangs = &self.0.next_volume_removal_hangs;
+        if hangs.swap(false, Ordering::Relaxed) {
+            self.0.volume_removal_ends.notified().await;
+        }
+        let mut volumes = self.0.volumes.lock().unwrap();
+        volumes.retain(|volume| volume.name != name);
         Ok(VolumeRemoval::Removed)
     }
 }

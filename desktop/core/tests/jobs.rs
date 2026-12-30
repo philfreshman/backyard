@@ -8,6 +8,8 @@ mod test_log;
 
 use backyard_core::activity::{Activity, Running};
 use backyard_core::app_log;
+use backyard_core::cache::{self, CacheGroup, Cleared};
+use backyard_core::cache_holds::CacheHolds;
 use backyard_core::connection::{
     ConnectionStatus, DeviceMessage, JobOutcome, Outgoing, WorkerEvent,
 };
@@ -134,6 +136,7 @@ struct App {
     history: Arc<JobHistory>,
     logs: Arc<LogArchive>,
     image_pulls: Arc<ImagePulls>,
+    cache_holds: Arc<CacheHolds>,
     activity: Activity,
     settings: SharedSettings,
     /// Whoever asks for the settings waits.
@@ -256,6 +259,7 @@ impl App {
         let logs = Arc::new(LogArchive::new(Arc::default(), path("logs")));
         let own_images = PulledImagesFile::new(path("images.json"));
         let image_pulls = Arc::new(ImagePulls::new(own_images, |_| {}));
+        let cache_holds = Arc::<CacheHolds>::default();
         let activity = Activity::default();
         let (to_worker, outgoing) = mpsc::unbounded_channel();
         let (status, status_receiver) = watch::channel(ConnectionStatus::Online);
@@ -272,6 +276,7 @@ impl App {
             history: history.clone(),
             logs: logs.clone(),
             image_pulls: image_pulls.clone(),
+            cache_holds: cache_holds.clone(),
             runner_versions,
             activity: activity.clone(),
             updates: Arc::new(updates),
@@ -289,6 +294,7 @@ impl App {
             history,
             logs,
             image_pulls,
+            cache_holds,
             activity,
             settings,
             settings_hang,
@@ -433,6 +439,21 @@ impl App {
         let engine = self.engine.in_use(&FakeEngine::choice()).await.unwrap();
         let images = engine.images(&self.image_pulls, PulledFor::User);
         images.delete(image).await.unwrap()
+    }
+
+    /// What "Clear" does for the tool caches.
+    async fn clear_tools(&self) -> Cleared {
+        let cleared = cache::clear(&self.engine, &self.cache_holds, CacheGroup::Tools);
+        cleared.await.unwrap()
+    }
+
+    /// A job ran and left its caches.
+    async fn has_run_a_job(&mut self) {
+        self.job_arrives(None);
+        self.runs_containers(1).await;
+        self.engine.lets_a_job_end();
+        self.next_report().await;
+        self.is_idle().await;
     }
 
     async fn is_idle(&self) {
@@ -1152,7 +1173,65 @@ async fn two_jobs_at_once_do_not_share_the_work_folder() {
     let containers = app.engine.job_containers();
     let volumes = |job: usize| containers[job].caches.len();
     assert_eq!((volumes(0), volumes(1)), (3, 2));
-    assert_eq!(app.engine.volumes().len(), 5);
+    // Two of them were there already.
+    assert_eq!(app.engine.volume_creations(), 5);
+    assert_eq!(app.engine.volumes().len(), 3);
+}
+
+const STAYS: Cleared = Cleared {
+    removed: 0,
+    in_use: 1,
+};
+const GOES: Cleared = Cleared {
+    removed: 1,
+    in_use: 0,
+};
+
+#[tokio::test]
+async fn a_cache_stays_while_a_job_downloads_its_runner() {
+    let mut app = App::start(514).await;
+    app.has_run_a_job().await;
+    app.engine.next_runner_download_hangs();
+    app.other_job_arrives(515, None);
+    app.runs_runner_downloads(2).await;
+
+    // The job has no container yet that would tell the engine.
+    assert_eq!(app.clear_tools().await, STAYS);
+
+    app.engine.runner_download_ends();
+    app.runs_containers(2).await;
+    assert_eq!(app.clear_tools().await, STAYS);
+}
+
+#[tokio::test]
+async fn a_cache_can_go_after_the_job() {
+    let mut app = App::start(516).await;
+    app.has_run_a_job().await;
+
+    assert_eq!(app.clear_tools().await, GOES);
+
+    assert_eq!(app.engine.volumes().len(), 2);
+}
+
+#[tokio::test]
+async fn a_job_waits_until_its_cache_is_removed_and_then_creates_it_again() {
+    let mut app = App::start(517).await;
+    app.has_run_a_job().await;
+    app.engine.next_volume_removal_hangs();
+    let clears = async { assert_eq!(app.clear_tools().await, GOES) };
+    let meanwhile = async {
+        until("the removal", || app.engine.volume_removals().len() == 1).await;
+        app.other_job_arrives(518, None);
+        logged("job 518 of run 10517: starts in").await;
+        tokio::time::sleep(LOOK_AGAIN_AFTER).await;
+        assert_eq!(app.engine.runner_downloads(), 1);
+        app.engine.volume_removal_ends();
+    };
+
+    tokio::join!(clears, meanwhile);
+
+    app.runs_containers(2).await;
+    assert_eq!(app.engine.volumes().len(), 3);
 }
 
 #[tokio::test]
