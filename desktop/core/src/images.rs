@@ -215,7 +215,7 @@ pub enum Removal {
     Removed { space_reclaimed: u64 },
     /// A container uses the image.
     InUse,
-    /// Only asked for by its digest: the image has a tag, which would go with it.
+    /// Only asked for by its digest or its ID: the image has a tag, which would go with it.
     HasTag,
     /// Not on the engine (any more).
     Missing,
@@ -645,10 +645,10 @@ impl ImageStore for DockerImages {
             }) => return Ok(Removal::Missing),
             Err(error) => return Err(error.into()),
         };
-        // Asked to remove a digest, Docker can also remove the tags that the user gave the image. The
-        // app's own tags are pruned before, as they are sorted in front of the digests.
+        // Asked to remove a digest or an ID, Docker can also remove the tags that the user gave the
+        // image. The app's own tags are pruned before, as they are sorted in front of the digests.
         let has_tags = image.repo_tags.is_some_and(|tags| !tags.is_empty());
-        if reference.contains('@') && has_tags {
+        if (reference.contains('@') || is_id(reference)) && has_tags {
             return Ok(Removal::HasTag);
         }
         let size = image.size.unwrap_or(0).max(0) as u64;
@@ -736,6 +736,13 @@ fn lookup_error(error: bollard::errors::Error) -> ImageError {
         }
         _ => error.into(),
     }
+}
+
+/// Whether it is the ID of an image. No engine takes such a name for one.
+fn is_id(reference: &str) -> bool {
+    const HASH_LENGTH: usize = 64;
+    let hash = reference.strip_prefix("sha256:").unwrap_or(reference);
+    hash.len() == HASH_LENGTH && hash.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// Engines write an ID with or without the kind of hash in front.
@@ -1210,6 +1217,21 @@ mod tests {
 
         assert_eq!(cache.total_size, 110);
         assert_eq!(cache.images[0].tags, vec!["big:1".to_string()]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_image_with_a_tag_is_not_removed_by_its_id() {
+        let id = "a".repeat(64);
+        for reference in [format!("sha256:{id}"), id] {
+            let body = r#"{"RepoTags":["my-own:dev"]}"#;
+            // Any other request would find nobody.
+            let (_dir, images) = engine_that_answers("200 OK", body.into());
+
+            let removal = images.remove(&reference).await;
+
+            assert_eq!(removal.unwrap(), Removal::HasTag, "{reference}");
+        }
     }
 
     /// It answers one request, and lives as long as the folder.

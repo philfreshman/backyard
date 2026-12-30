@@ -1097,6 +1097,31 @@ async fn a_job_waits_until_its_image_is_deleted_and_then_downloads_it_again() {
 }
 
 #[tokio::test]
+async fn an_old_version_of_an_image_goes_after_a_job_and_the_report_does_not_wait() {
+    let mut app = App::start(513).await;
+    // An update replaced it. On this engine, the ID of an image is its name.
+    let notes = json!({ "replaced": { "made up": { "python:old": "python:3" } } });
+    std::fs::write(app.dir.path().join("images.json"), notes.to_string()).unwrap();
+    app.engine.has_image("python:old");
+    app.engine.next_removal_hangs();
+
+    app.job_arrives(Some("python:3"));
+    app.runs_containers(1).await;
+    assert_eq!(app.engine.removals(), 0);
+
+    app.engine.lets_a_job_end();
+    assert_eq!(app.next_report().await.0, JobOutcome::Succeeded);
+    until("the removal", || app.engine.removals() == 1).await;
+    app.is_idle().await;
+
+    app.engine.removal_ends();
+    until("only the newer version", || {
+        app.engine.images() == ["python:3"]
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_job_does_not_wait_for_the_removal_of_another_image() {
     let app = App::start(512).await;
     app.run_is_approved(Some("ruby:4"));

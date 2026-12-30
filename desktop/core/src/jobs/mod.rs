@@ -17,7 +17,8 @@ use crate::connection::{
 use crate::executor::{self, Engine, JobReport};
 use crate::guide::Guide;
 use crate::history::JobHistory;
-use crate::image_pulls::{ImagePulls, PulledFor};
+use crate::image_access::ImageAccess;
+use crate::image_pulls::{AppImages, ImagePulls, PulledFor};
 use crate::images;
 use crate::job_log::Followed;
 use crate::log_archive::LogArchive;
@@ -26,6 +27,7 @@ use crate::report_detail::ReportDetail;
 use crate::runner_version::RunnerVersions;
 use crate::settings::Settings;
 use crate::updates::Updates;
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -184,7 +186,8 @@ impl<E: Engines> Jobs<E> {
         let images = engine.images(&self.app.image_pulls, PulledFor::Job);
         let images = images.with_login_for(&may_use_login);
         // Nobody deletes the image until the container of the job is gone.
-        let _hold = images.hold(&image, job.job_id).await;
+        let hold = images.hold(&image, job.job_id).await;
+        let removes_replaced = self.removes_replaced_images(&engine);
         let runner_version = self.app.runner_versions.latest().await;
         let live_logs = self.app.logs.live().clone();
         let notes_start = self.notes_start(job.job_id, &image, &engine);
@@ -203,7 +206,32 @@ impl<E: Engines> Jobs<E> {
         )
         .await;
         (self.changed)(Change::Caches);
+        drop(hold);
+        // The report doesn't wait for this.
+        tokio::spawn(removes_replaced);
         report
+    }
+
+    /// Removes the old versions of images that updates replaced. This job may have been the last one
+    /// that needed one of them.
+    fn removes_replaced_images(
+        &self,
+        engine: &EngineInUse<E>,
+    ) -> impl Future<Output = ()> + Send + 'static {
+        let image_pulls = self.app.image_pulls.clone();
+        let (store, id) = (engine.store.clone(), engine.id.clone());
+        let (processor, logins) = (engine.processor, engine.logins.clone());
+        async move {
+            let images = AppImages {
+                store,
+                pulls: &image_pulls,
+                engine: id,
+                processor,
+                pulled_for: PulledFor::Job,
+                access: ImageAccess::new(logins),
+            };
+            images.remove_replaced().await;
+        }
     }
 
     /// Notes that the container of a job has started in `image` on `engine`.

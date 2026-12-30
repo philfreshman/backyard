@@ -83,6 +83,14 @@ impl FakeEngine {
         EngineId("made up".into())
     }
 
+    pub fn images(&self) -> Vec<String> {
+        self.0.images.lock().unwrap().iter().cloned().collect()
+    }
+
+    pub fn has_image(&self, name: &str) {
+        self.0.images.lock().unwrap().insert(name.into());
+    }
+
     /// The image is there for whoever has a login.
     pub fn has_private_image(&self, name: &str) {
         self.0.private_images.lock().unwrap().insert(name.into());
