@@ -42,6 +42,8 @@ type OnDownload = Box<dyn FnOnce() + Send>;
 struct State {
     is_unreachable: AtomicBool,
     images: Mutex<BTreeSet<String>>,
+    /// More names of an image, each with the ID that it stands for.
+    aliases: Mutex<BTreeMap<String, String>>,
     image_size: AtomicU64,
     /// Images of which the registry has a newer version.
     outdated: Mutex<BTreeSet<String>>,
@@ -80,6 +82,7 @@ impl FakeEngine {
         Self(Arc::new(State {
             is_unreachable: AtomicBool::default(),
             images: Mutex::default(),
+            aliases: Mutex::default(),
             image_size: AtomicU64::new(IMAGE_SIZE),
             outdated: Mutex::default(),
             on_download: Mutex::default(),
@@ -133,6 +136,12 @@ impl FakeEngine {
 
     pub fn has_image(&self, name: &str) {
         self.0.images.lock().unwrap().insert(name.into());
+    }
+
+    /// `name` stands for the same image as `other`.
+    pub fn has_alias(&self, name: &str, other: &str) {
+        let mut aliases = self.0.aliases.lock().unwrap();
+        aliases.insert(name.into(), other.into());
     }
 
     /// The registry gets a newer version, until that is downloaded.
@@ -349,8 +358,10 @@ impl Engines for FakeEngine {
 
 impl ImageStore for FakeEngine {
     async fn id(&self, reference: &str) -> Result<Option<String>, ImageError> {
+        let aliases = self.0.aliases.lock().unwrap();
+        let name = aliases.get(reference).map_or(reference, String::as_str);
         let images = self.0.images.lock().unwrap();
-        Ok(images.get(reference).cloned())
+        Ok(images.get(name).cloned())
     }
 
     async fn sizes(&self) -> Result<BTreeMap<String, u64>, ImageError> {

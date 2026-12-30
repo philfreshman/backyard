@@ -17,6 +17,7 @@ use backyard_core::space_limit::{Setup, SpaceLimit, SpaceWakes, TightDownload, Q
 use fake_engine::{FakeEngine, IMAGE_SIZE, PROCESSOR, VOLUME_SIZE};
 use serde_json::json;
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -131,6 +132,22 @@ impl App {
         app.uses(OLDEST, 1).await;
         app.uses_caches_of(REPOSITORY, 2);
         app
+    }
+
+    /// Versions that an update replaced. On this engine, the ID of an image is its name.
+    fn with_replaced_versions(versions: &[&str]) -> Self {
+        let app = Self::start();
+        let replaced: BTreeMap<_, _> = versions.iter().map(|id| (id, NEXT)).collect();
+        let notes = json!({ "replaced": { "made up": replaced } });
+        app.writes("images.json", &notes.to_string());
+        for id in versions {
+            app.engine.has_image(id);
+        }
+        app
+    }
+
+    fn writes(&self, file: &str, content: &str) {
+        std::fs::write(self.folder.path().join(file), content).unwrap();
     }
 
     fn uses_caches_of(&self, repository: &str, at: u64) {
@@ -282,6 +299,15 @@ async fn what_a_run_needs_stays_although_the_removal_goes_on() {
 }
 
 #[tokio::test]
+async fn an_image_that_a_run_needs_under_another_name_stays() {
+    let app = App::with_images().await;
+    app.engine.has_alias("my-ruby:1", OLDEST);
+    app.run_is_approved(Some("my-ruby:1"));
+
+    assert_eq!(app.keeps_images(0).await, [OLDEST]);
+}
+
+#[tokio::test]
 async fn an_image_that_is_being_checked_stays() {
     let app = App::with_images().await;
     let _checked = app.pulls.marks.mark_image(OLDEST);
@@ -328,6 +354,36 @@ async fn a_pass_stops_when_the_maximum_changes() {
     let changes = async { app.allows(2 * IMAGE_SIZE) };
 
     assert_eq!(app.keeps_images_and(0, changes).await, [NEWEST, NEXT]);
+}
+
+#[tokio::test]
+async fn caches_stay_when_the_maximum_is_lifted_meanwhile() {
+    let app = App::with_an_image_and_newer_caches().await;
+
+    let lifts = async { app.change_settings(|settings| settings.max_space = None) };
+
+    assert!(app.keeps_images_and(0, lifts).await.is_empty());
+    assert_eq!(app.engine.volumes().len(), 4);
+}
+
+#[tokio::test]
+async fn a_replaced_version_stays_when_the_maximum_is_lifted_meanwhile() {
+    let app = App::with_replaced_versions(&["python:old", "python:older"]);
+
+    let lifts = async { app.change_settings(|settings| settings.max_space = None) };
+
+    assert_eq!(app.keeps_images_and(0, lifts).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_pass_stops_when_the_dates_cannot_be_read_any_more() {
+    let app = App::with_an_image_and_newer_caches().await;
+    app.downloads(NEWEST).await;
+    app.uses(NEWEST, 3).await;
+
+    let breaks = async { app.writes("caches.json", "not readable") };
+
+    assert_eq!(app.keeps_images_and(0, breaks).await, [NEWEST]);
 }
 
 #[tokio::test]
@@ -429,7 +485,7 @@ async fn a_cache_of_unknown_size_stays() {
 #[tokio::test]
 async fn nothing_goes_without_an_order() {
     let app = App::with_images().await;
-    std::fs::write(app.folder.path().join("caches.json"), "not readable").unwrap();
+    app.writes("caches.json", "not readable");
 
     assert_eq!(app.keeps_images(0).await.len(), 3);
 }
@@ -613,11 +669,8 @@ async fn the_window_sees_what_goes_next_and_what_stays() {
 /// A list that names it would be wrong, although it would stay in the end.
 #[tokio::test]
 async fn the_user_is_not_asked_about_what_is_needed() {
-    let app = App::with_caches();
-    // On this engine, the ID of an image is its name.
-    let notes = json!({ "replaced": { "made up": { "python:old": NEXT } } });
-    std::fs::write(app.folder.path().join("images.json"), notes.to_string()).unwrap();
-    app.engine.has_image("python:old");
+    let app = App::with_replaced_versions(&["python:old"]);
+    app.engine.has_caches_of(REPOSITORY);
     app.downloads(OLDEST).await;
     app.run_is_approved(Some(OLDEST));
     let images = app.images().await;
