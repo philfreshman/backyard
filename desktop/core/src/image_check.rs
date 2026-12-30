@@ -338,9 +338,11 @@ mod tests {
     use crate::images::{ImageContainer, PulledImagesFile, Removal, DEFAULT_IMAGE};
     use crate::registry_login::fakes::no_logins;
     use crate::registry_login::RegistryLogin;
+    use std::future::Future;
     use std::os::unix::fs::{symlink, PermissionsExt};
     use std::path::{Path, PathBuf};
     use std::process::Command;
+    use std::time::Instant;
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     const VERSION: &str = "2.330.0";
@@ -972,7 +974,16 @@ mod tests {
         assert_eq!(engine.calls().last().unwrap(), "remove c1");
     }
 
-    /// Needs a running engine that can reach GitHub and Docker Hub.
+    /// Says how long it took, so that a slow run of the test explains itself.
+    async fn timed<T>(what: &str, work: impl Future<Output = T>) -> T {
+        let began = Instant::now();
+        let result = work.await;
+        println!("{what} took {:.1?}", began.elapsed());
+        result
+    }
+
+    /// Needs a running engine that can reach GitHub and Docker Hub. It downloads the runner each time, as
+    /// that is part of the check, so it takes minutes on a slow connection. `CLAUDE.md` says when to run it.
     #[tokio::test]
     #[ignore = "needs a running container engine"]
     async fn real_engine_checks_images() {
@@ -997,7 +1008,8 @@ mod tests {
         };
         let inspect = || docker.inspect_container(NAME, None::<InspectContainerOptions>);
         for image in [DEFAULT_IMAGE, NO_CURL, NO_SHELL] {
-            crate::real_engine::image(&images, image).await;
+            let ready = crate::real_engine::image(&images, image);
+            timed(&format!("getting {image}"), ready).await;
         }
 
         // Nothing from this machine is in the container.
@@ -1013,7 +1025,13 @@ mod tests {
 
         let check = |reference| {
             let (containers, spec) = (&containers, spec(reference));
-            async move { run_check(containers, spec, &Notify::new()).await.unwrap() }
+            async move {
+                let cancelled = Notify::new();
+                let check = run_check(containers, spec, &cancelled);
+                timed(&format!("checking {reference}"), check)
+                    .await
+                    .unwrap()
+            }
         };
         assert_eq!(
             check(DEFAULT_IMAGE).await,
