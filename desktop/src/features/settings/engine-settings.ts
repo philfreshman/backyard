@@ -5,6 +5,7 @@ import { mountCaches } from "./caches";
 import { mountDownloadedImages } from "./downloaded-images";
 import { mountCatalogue } from "./image-catalogue";
 import { type ImageList, ImageUpdates } from "./image-updates";
+import { nightlyUpdates } from "./nightly-updates";
 
 /**
  * Renders the container engine settings into `root`. Returns how to look at the images again.
@@ -24,6 +25,7 @@ export async function mountEngineSettings(
     const error = required(root, "[data-settings-error]");
 
     const images = mountImages(root, api);
+    required(root, "[data-nightly-updates]").replaceWith(nightlyUpdates(api));
     const updates = new ImageUpdates(api, isVisible, images);
     const refreshImages = () => {
         for (const list of images) list.refresh();
@@ -112,6 +114,7 @@ const layout = () =>
         <button class="secondary" type="button" data-prune-images>Prune unused</button>
         <span class="hint" role="status" data-images-note></span>
       </div>
+      <div data-nightly-updates></div>
     </section>
     <section class="card">
       <h2>Cache</h2>

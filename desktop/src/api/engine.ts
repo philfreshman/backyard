@@ -184,6 +184,9 @@ export interface EngineApi {
     imageUpdates(): Promise<ImageUpdate[]>;
     /** Downloads the newer version of an image. False if there was nothing to update. */
     updateImage(id: string): Promise<boolean>;
+    /** Whether the images that the app downloaded are updated at night. */
+    automaticImageUpdates(): Promise<boolean>;
+    setAutomaticImageUpdates(automatic: boolean): Promise<void>;
     /** A download of an image began or got further. */
     onImageProgress(listener: () => void): Promise<void>;
     /** Adds an image to the list if a job can start in it. Finding that out can take minutes. */
@@ -214,6 +217,8 @@ export const engineApi: EngineApi = {
     cancelImageDownload: (id) => invoke("cancel_image_download", { id }),
     imageUpdates: () => invoke("image_updates"),
     updateImage: (id) => invoke("update_image", { id }),
+    automaticImageUpdates: () => invoke("automatic_image_updates"),
+    setAutomaticImageUpdates: (automatic) => invoke("set_automatic_image_updates", { automatic }),
     onImageProgress: (listener) => on("image-progress", listener),
     addImage: (name) => invoke("add_image", { name }),
     cancelImageCheck: () => invoke("cancel_image_check"),

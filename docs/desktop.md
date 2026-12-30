@@ -191,8 +191,9 @@ that it downloaded for a job. [Your own](#which-images-backyard-may-remove) are 
 
 - **How it is found out:** the engine asks the registry for the digest that the name stands for now, a hash of the content, and
   Backyard compares it with the one on disk. Nothing is downloaded for that.
-- **When the registry is asked:** while Settings shows the images. The answer is kept in memory for six hours,
-  because a registry can count each question as a download, as Docker Hub probably does.
+- **When the registry is asked:** while Settings shows the images, and in [the nightly update](#update-images-at-night) if you
+  turned that on. The answer is kept in memory for six hours, because a registry can count each question as a download, as Docker
+  Hub probably does.
 - **Could not check for updates** means that nobody could tell, for example because the registry can't be reached or the image
   needs [a login that Backyard may not use](#private-images). There is no **Update** button then, and Settings asks again
   after ten minutes at the earliest. Podman can't look into a registry for Backyard, so with Podman it always says this.
@@ -203,6 +204,26 @@ that it downloaded for a job. [Your own](#which-images-backyard-may-remove) are 
 
 An image that is named by its digest never changes, so it is not checked. The image for browser tests has an exact version in
 its name, so it isn't expected to get an update. A newer one comes with a new version of Backyard.
+
+#### Update images at night
+
+**Settings → Downloaded by Backyard → Update these images at night** updates all of these images by itself. It is off until you
+turn it on.
+
+- **When:** once a night, from 2 o'clock local time on. The app looks at the clock every five minutes, and starts once nothing else is
+  going on, such as a job or a download. It looks again before each image. If a job has arrived meanwhile, the images that are
+  left get their turn at the next quiet moment.
+- **A missed night:** if the computer slept or the app was closed, the update runs at the next quiet moment, also by day. Backyard
+  never wakes the computer for it and never keeps it awake. It also doesn't start a container engine: it waits until one runs.
+- **Turning it on** starts nothing at once. The first update comes with the next night.
+- **Private images are left out:** the nightly update uses none of your logins to registries. It updates what a registry gives
+  out without one, and the rest stays as it is. Settings still shows an update for a private image that you chose, and
+  **Update** there may use your login.
+- **If an image can't be updated,** it stays as it is until the next night, and the others still get their turn. The app's log has the
+  reason. An image that takes more than two hours is given up on.
+
+The app asks the system for the local time. On Linux it can't do that safely, because it does several things at
+once, so the night starts at 2 o'clock UTC there.
 
 ### Private images
 

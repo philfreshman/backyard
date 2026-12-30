@@ -207,6 +207,15 @@ describe("engine settings", () => {
         expect(api.engineStatus).toHaveBeenCalledTimes(2);
     });
 
+    it("offers to update images at night", async () => {
+        api.isUpdatedAtNight = true;
+        await mountEngineSettings(root, api, () => true);
+        await flush();
+
+        const checkbox = root.querySelector<HTMLInputElement>("#automatic-image-updates");
+        expect(checkbox?.checked).toBe(true);
+    });
+
     describe("images", () => {
         const imageRows = () =>
             [...root.querySelectorAll("[data-image]")].map((row) =>

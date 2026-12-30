@@ -52,6 +52,8 @@ class FakeApi
     cancelImageDownload = this.images.cancelImageDownload;
     imageUpdates = this.images.imageUpdates;
     updateImage = this.images.updateImage;
+    automaticImageUpdates = this.images.automaticImageUpdates;
+    setAutomaticImageUpdates = this.images.setAutomaticImageUpdates;
     async onImageProgress() {}
     addImage = this.images.addImage;
     cancelImageCheck = this.images.cancelImageCheck;

@@ -67,6 +67,7 @@
     grid-template-columns: auto 1fr;
     gap: 2px 10px;
     align-items: center;
+    font-size: 14px;
 }
 
 .checkbox-with-hint label {

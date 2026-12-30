@@ -483,6 +483,10 @@ the name of a newer one while Backyard believes that it downloaded it:
    - [ ] Opening Settings may make the system ask about the keychain. The image says **Update available**, and **Update** works.
 6. If you use Podman, download an image with it and open Settings.
    - [ ] It says **Could not check for updates**, and has no **Update** button.
+7. Turn on **Update these images at night**. Do step 1 again, and publish another version of the private image from step 5. Let the Mac sleep over 2 o'clock at night, and wake it in the
+   morning without opening Settings.
+   - [ ] The Mac slept through the night. Within some minutes after it woke, the app's log says `updated python:3`.
+   - [ ] The private image wasn't updated, and the system didn't ask about the keychain.
 
 ## Clean up
 

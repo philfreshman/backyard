@@ -30,6 +30,8 @@ type ImageApi = Pick<
     | "cancelImageDownload"
     | "imageUpdates"
     | "updateImage"
+    | "automaticImageUpdates"
+    | "setAutomaticImageUpdates"
     | "onImageProgress"
     | "addImage"
     | "cancelImageCheck"
@@ -63,6 +65,7 @@ export function imageApi(): ImageApi {
     let images = IMAGES;
     let { running, failures } = PULLS;
     let updates = UPDATES;
+    let isUpdatedAtNight = false;
     let lastId = Math.max(...running.map(({ id }) => id));
     let tellSuggestions = (_images: string[]) => {};
     let isCheckCancelled = false;
@@ -167,6 +170,10 @@ export function imageApi(): ImageApi {
             updates = { ...updates, [id]: "current" };
             tellChange();
             return true;
+        },
+        automaticImageUpdates: async () => isUpdatedAtNight,
+        setAutomaticImageUpdates: async (automatic) => {
+            isUpdatedAtNight = automatic;
         },
         onImageProgress: async (listener) => {
             progressListeners.push(listener);

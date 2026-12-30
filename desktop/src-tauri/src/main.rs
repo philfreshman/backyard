@@ -835,6 +835,7 @@ fn commands() -> impl Fn(Invoke) -> bool {
         install_update,
         keep_taking_runs,
         set_automatic_updates,
+        nightly_updates::automatic_image_updates,
         nightly_updates::set_automatic_image_updates,
         open_releases_page,
         problem_report::prepare_problem_report,

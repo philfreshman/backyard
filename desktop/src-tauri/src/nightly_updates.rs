@@ -1,6 +1,6 @@
 //! Looks again and again whether the images are due for their nightly update.
 
-use crate::{now_ms, AppState};
+use crate::{load_settings, now_ms, AppState};
 use backyard_core::jobs::DockerEngines;
 use backyard_core::nightly::NightlyUpdates;
 use std::time::Duration;
@@ -10,6 +10,11 @@ use tauri::{AppHandle, Manager, State};
 const LOOK_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 /// Whether the app updates its images by itself.
+#[tauri::command(async)]
+pub fn automatic_image_updates(state: State<'_, AppState>) -> Result<bool, String> {
+    Ok(load_settings(&state)?.automatic_image_updates)
+}
+
 #[tauri::command(async)]
 pub fn set_automatic_image_updates(
     state: State<'_, AppState>,
