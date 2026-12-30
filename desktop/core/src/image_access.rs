@@ -121,7 +121,7 @@ mod tests {
     use base64::engine::general_purpose::URL_SAFE;
     use base64::Engine;
     use bollard::auth::DockerCredentials;
-    use std::collections::VecDeque;
+    use std::collections::{BTreeMap, VecDeque};
     use std::sync::Mutex;
     use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
@@ -162,7 +162,7 @@ echo '{"Username":"mira","Secret":"lantern-orchard/biscuit"}'
             unreachable!("only a download is asked for")
         }
 
-        async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
+        async fn sizes(&self) -> Result<BTreeMap<String, u64>, ImageError> {
             unreachable!("only a download is asked for")
         }
 

@@ -340,6 +340,7 @@ mod tests {
     use crate::images::{ImageContainer, PulledImagesFile, Removal, DEFAULT_IMAGE};
     use crate::registry_login::fakes::no_logins;
     use crate::registry_login::RegistryLogin;
+    use std::collections::BTreeMap;
     use std::os::unix::fs::{symlink, PermissionsExt};
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -677,8 +678,8 @@ mod tests {
             self.download.wait().await.map_err(ImageError::new)
         }
 
-        async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
-            Ok(BTreeSet::new())
+        async fn sizes(&self) -> Result<BTreeMap<String, u64>, ImageError> {
+            Ok(BTreeMap::new())
         }
 
         async fn remove(&self, _: &str) -> Result<Removal, ImageError> {

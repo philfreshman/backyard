@@ -219,7 +219,7 @@ mod tests {
     use crate::image_pulls::ImagePulls;
     use crate::images::{ImageContainer, PulledImagesFile, Removal};
     use crate::registry_login::fakes::no_logins;
-    use std::collections::BTreeSet;
+    use std::collections::BTreeMap;
 
     const PYTHON: &str = "python:3";
     const PYTHON_BY_DIGEST: &str = "python@sha256:old";
@@ -275,8 +275,8 @@ mod tests {
             Ok(())
         }
 
-        async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
-            Ok(BTreeSet::new())
+        async fn sizes(&self) -> Result<BTreeMap<String, u64>, ImageError> {
+            Ok(BTreeMap::new())
         }
 
         async fn id(&self, _: &str) -> Result<Option<String>, ImageError> {

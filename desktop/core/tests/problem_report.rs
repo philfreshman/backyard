@@ -25,7 +25,7 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine as _;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::Path;
 use support::{Github, MemoryStore, DEVICE_GRANT, NOW};
@@ -127,8 +127,8 @@ impl ImageStore for EveryImage {
     async fn id(&self, _reference: &str) -> Result<Option<String>, ImageError> {
         Ok(Some("sha256:any".into()))
     }
-    async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
-        Ok(BTreeSet::from(["sha256:any".into()]))
+    async fn sizes(&self) -> Result<BTreeMap<String, u64>, ImageError> {
+        Ok(BTreeMap::from([("sha256:any".into(), 1)]))
     }
     async fn pull(
         &self,

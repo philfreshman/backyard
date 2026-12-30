@@ -568,7 +568,7 @@ mod tests {
     use super::*;
     use crate::connection::JobDetails;
     use crate::registry_login::RegistryLogin;
-    use std::collections::BTreeSet;
+    use std::collections::BTreeMap;
     use std::process::Command;
     use std::sync::Mutex;
 
@@ -1022,8 +1022,8 @@ mod tests {
         async fn id(&self, _reference: &str) -> Result<Option<String>, crate::images::ImageError> {
             Ok(None)
         }
-        async fn ids(&self) -> Result<BTreeSet<String>, crate::images::ImageError> {
-            Ok(BTreeSet::new())
+        async fn sizes(&self) -> Result<BTreeMap<String, u64>, crate::images::ImageError> {
+            Ok(BTreeMap::new())
         }
         async fn pull(
             &self,

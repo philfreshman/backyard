@@ -796,8 +796,8 @@ impl<S: ImageStore> ImageStore for AppImages<'_, S> {
         self.store.id(reference).await
     }
 
-    async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
-        self.store.ids().await
+    async fn sizes(&self) -> Result<BTreeMap<String, u64>, ImageError> {
+        self.store.sizes().await
     }
 
     /// Looks for the login itself.
@@ -965,13 +965,13 @@ mod tests {
             Ok(images.get(as_docker_lists_it(reference)).cloned())
         }
 
-        async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
+        async fn sizes(&self) -> Result<BTreeMap<String, u64>, ImageError> {
             if self.lists_no_images.load(Ordering::SeqCst) {
                 return Err(ImageError::new("server error"));
             }
             let mut ids = self.nameless.lock().unwrap().clone();
             ids.extend(self.images.lock().unwrap().values().cloned());
-            Ok(ids)
+            Ok(ids.into_iter().map(|id| (id, 1)).collect())
         }
 
         async fn pull(
@@ -2214,7 +2214,7 @@ mod tests {
             async fn containers_of(&self, _: &str) -> Result<Vec<ImageContainer>, ImageError> {
                 unreachable!()
             }
-            async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
+            async fn sizes(&self) -> Result<BTreeMap<String, u64>, ImageError> {
                 unreachable!()
             }
             async fn pull(

@@ -18,7 +18,7 @@ use backyard_core::registry_login::{LoginTool, Places, RegistryLogin, RegistryLo
 use base64::engine::general_purpose::{STANDARD, URL_SAFE};
 use base64::Engine as _;
 use futures_util::{stream, StreamExt};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -27,6 +27,7 @@ use tokio::sync::{Notify, Semaphore};
 
 const SOCKET: &str = "/made/up.sock";
 pub const PROCESSOR: Processor = Processor::Arm;
+const IMAGE_SIZE: u64 = 1_000_000_000;
 const VOLUME_SIZE: u64 = 1_000_000;
 /// The digest of the version that the registry has.
 const NEWEST: &str = "sha256:new";
@@ -302,8 +303,9 @@ impl ImageStore for FakeEngine {
         Ok(images.get(reference).cloned())
     }
 
-    async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
-        Ok(self.0.images.lock().unwrap().clone())
+    async fn sizes(&self) -> Result<BTreeMap<String, u64>, ImageError> {
+        let images = self.images().into_iter();
+        Ok(images.map(|name| (name, IMAGE_SIZE)).collect())
     }
 
     async fn pull(

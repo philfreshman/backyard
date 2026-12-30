@@ -182,8 +182,12 @@ pub trait ImageStore: Send + Sync {
     fn exists(&self, reference: &str) -> impl Future<Output = Result<bool, ImageError>> + Send {
         async { Ok(self.id(reference).await?.is_some()) }
     }
-    /// The ID of every image, also of those without a name.
-    fn ids(&self) -> impl Future<Output = Result<BTreeSet<String>, ImageError>> + Send;
+    /// The bytes of every image by its ID, also of those without a name. Layers that images share count
+    /// for each of them.
+    fn sizes(&self) -> impl Future<Output = Result<BTreeMap<String, u64>, ImageError>> + Send;
+    fn ids(&self) -> impl Future<Output = Result<BTreeSet<String>, ImageError>> + Send {
+        async { Ok(self.sizes().await?.into_keys().collect()) }
+    }
     /// Without a `login`, the image has to be one that everybody can get.
     fn pull(
         &self,
@@ -649,9 +653,12 @@ impl ImageStore for DockerImages {
         }
     }
 
-    async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
+    async fn sizes(&self) -> Result<BTreeMap<String, u64>, ImageError> {
         let summaries = self.docker.list_images(None::<ListImagesOptions>).await?;
-        Ok(summaries.into_iter().map(|image| image.id).collect())
+        let sizes = summaries
+            .into_iter()
+            .map(|image| (image.id, image.size.max(0) as u64));
+        Ok(sizes.collect())
     }
 
     async fn pull(
@@ -967,7 +974,7 @@ mod tests {
             Ok(cached.get(reference).map(|name| format!("sha256:{name}")))
         }
 
-        async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
+        async fn sizes(&self) -> Result<BTreeMap<String, u64>, ImageError> {
             unreachable!("only a download that is noted asks for them")
         }
 
