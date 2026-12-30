@@ -354,6 +354,8 @@ struct PulledImages {
     last_used: BTreeMap<EngineId, LastUses>,
     #[serde(default)]
     replaced: BTreeMap<EngineId, ReplacedIds>,
+    #[serde(default, rename = "lastNightlyUpdate")]
+    last_nightly_update: Option<u64>,
 }
 
 /// The references of the app's images, and the ID of each. `None` if an earlier version of the app
@@ -432,6 +434,17 @@ impl PulledImagesFile {
             json_file::write(&self.path, &images)?;
         }
         Ok(())
+    }
+
+    /// When all of the app's images were last updated by themselves, in ms since 1970.
+    pub fn last_nightly_update(&self) -> Result<Option<u64>, JsonFileError> {
+        Ok(self.read()?.last_nightly_update)
+    }
+
+    pub fn note_nightly_update(&self, now: u64) -> Result<(), JsonFileError> {
+        let mut images = self.read()?;
+        images.last_nightly_update = Some(now);
+        json_file::write(&self.path, &images)
     }
 
     /// Adds the ID of an image that an earlier version of the app noted without one.
@@ -1086,6 +1099,21 @@ mod tests {
             file.last_used(&engine).unwrap(),
             last_used(&[("node:22", 5)])
         );
+    }
+
+    #[test]
+    fn remembers_the_last_nightly_update_beside_the_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = PulledImagesFile::new(dir.path().join("images.json"));
+        let engine = EngineId("orbstack".into());
+        file.record(&engine, "ruby:3", "sha256:b").unwrap();
+        assert_eq!(file.last_nightly_update().unwrap(), None);
+
+        file.note_nightly_update(5).unwrap();
+        file.record(&engine, "node:22", "sha256:c").unwrap();
+
+        assert_eq!(file.last_nightly_update().unwrap(), Some(5));
+        assert_eq!(file.load(&engine).unwrap().len(), 2);
     }
 
     #[test]
