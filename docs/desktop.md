@@ -473,8 +473,62 @@ actions included. Clear the caches if a run executed code you don't trust.
   of a repository run at once, the second gets an empty work folder and checks out in full.
 
 Settings › Cache shows how much space the tool cache and the Git and package caches take over
-all repositories, and clears either. A cache a running job uses stays. Sizes need an engine
-that reports them the way Docker Engine 29 does; others show "Size unknown".
+all repositories, and clears either. A cache that a job uses stays, from the moment the job is
+made ready until its container is gone. A job that arrives while just its own cache is being
+removed waits for that, and starts with an empty one. If the engine can't tell the size of a cache,
+its group shows "Size unknown".
+
+## Disk space limit
+
+**Settings › Disk space** sets a maximum for the images that Backyard downloaded and for the caches of the
+engine in use: 20, 50, 100, 200 or 500 GB. There is no limit until you set one. Before a maximum is saved,
+the window shows what would go now, in order, and asks. From then on Backyard removes by itself. If
+something else would go by the time you answer, nothing is saved, and it asks again with the new list. Once you
+have confirmed, you can only choose again when the maximum is set. That can take a while on a slow engine, and it goes
+on if you leave Settings.
+
+**What it may remove** is what **Prune unused** may, under
+[the same rule about whose image it is](#which-images-backyard-may-remove), and also the caches of each
+repository and the volume `backyard-ci-runners` with the downloaded versions of the runner.
+
+**What counts:** each image in full, although images can share parts. So what is counted takes up no more
+than the total. Your own images don't count. A cache whose size the engine doesn't tell isn't counted either
+and stays, and the window says how many there are. It is about the space in the container engine. Whether
+macOS gets it back depends on the engine, and Backyard promises nothing about that.
+
+**What goes first:** old versions that [an update](#update-an-image) replaced, then what was unused the longest.
+For an image and for a cache, the last job start with it counts. If no job has used it, it counts from when the app
+first noticed it, for a new image usually right after its download. An update isn't a new download here, so the image
+keeps its date and can go right after it was updated. The window shows what goes next. That can also be what the last
+job used, if it is still too much without what was unused for longer. The next job that needs it then downloads it
+again.
+
+**When it happens:** after a job, after a download, an update or the check of an image, and once you have confirmed
+a maximum. If you choose another engine, the maximum holds there too, without another question. In the first
+15 minutes after its start, Backyard removes nothing for the limit, because it no longer knows which runs it
+approved before.
+
+**What stays:**
+
+- Everything that a job uses, from the moment the job is made ready until its container is gone.
+- The image and the caches of a run that this machine has just approved, until its job has them, for at most
+  15 minutes. Backyard can't know of a run before it is asked about it, or of later jobs of a run. Such a job
+  downloads again what is gone.
+- An image or a cache that another container uses.
+- An image that is being downloaded, updated or checked, or that the engine keeps because it has another name
+  or another image is built on it.
+
+If too much has to stay, the window names it and says why. The limit never refuses or puts off a job. One can
+only wait while just its own image or cache is being removed. It then downloads the image again, or starts with
+an empty cache.
+
+**Before a download** with **Download** or **Update** in Settings, the window asks if the image may not fit below the
+maximum. How much an image takes up unpacked is only known afterwards, so Backyard counts four times
+[the size of its download](#images-to-choose-from) as an estimate. You can go on anyway. The image itself can then be
+among what goes: a new one if everything else has to stay, for example, and an updated one because it keeps its
+date. If you set another maximum while the window asks, the question goes, because it is about the one before. The
+window doesn't ask about an image whose download size it doesn't know, or if the engine doesn't say in
+time how much is used.
 
 ## The app's log
 

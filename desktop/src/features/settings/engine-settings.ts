@@ -6,16 +6,24 @@ import { mountDownloadedImages } from "./downloaded-images";
 import { mountCatalogue } from "./image-catalogue";
 import { type ImageList, ImageUpdates } from "./image-updates";
 import { nightlyUpdates } from "./nightly-updates";
+import type { TightDownloadApi } from "./tight-download";
+
+/** How the rest of the page tells the engine settings what happened. */
+export interface EngineSettings {
+    /** Looks at the images again. */
+    refreshImages(): void;
+    maximumChanged(): void;
+}
 
 /**
- * Renders the container engine settings into `root`. Returns how to look at the images again.
+ * Renders the container engine settings into `root`.
  * `isVisible` tells whether someone can see them.
  */
 export async function mountEngineSettings(
     root: HTMLElement,
-    api: EngineApi,
+    api: EngineApi & TightDownloadApi,
     isVisible: () => boolean,
-): Promise<() => void> {
+): Promise<EngineSettings> {
     const initial = await api.engineStatus();
     root.replaceChildren(layout());
 
@@ -61,11 +69,16 @@ export async function mountEngineSettings(
     show(initial);
     await api.onImagesChanged(refreshImages);
     await mountCaches(root, api);
-    return refreshImages;
+    return {
+        refreshImages,
+        maximumChanged: () => {
+            for (const list of images) list.maximumChanged();
+        },
+    };
 }
 
 /** The images to choose from, and those that take up space. */
-function mountImages(root: HTMLElement, api: EngineApi): ImageList[] {
+function mountImages(root: HTMLElement, api: EngineApi & TightDownloadApi): ImageList[] {
     mountAddImage(required(root, "[data-add-image]"), api);
     const catalogue = mountCatalogue(required(root, "[data-catalogue]"), api);
     const downloaded = mountDownloadedImages(root, api, () => catalogue.refresh());
@@ -100,7 +113,7 @@ const layout = () =>
     </section>
     <section class="card">
       <h2>Images</h2>
-      <p class="hint">A job runs in an image: a small Linux system with tools. Jobs use the first one unless you choose another. An image is downloaded once, and takes more space once it is unpacked.</p>
+      <p class="hint">A job runs in an image: a small Linux system with tools. Jobs use the first one unless you choose another. An image is only downloaded if it isn't there, and takes more space once it is unpacked.</p>
       <div class="catalogue" data-catalogue></div>
       <div class="add-image" data-add-image></div>
     </section>
@@ -118,7 +131,7 @@ const layout = () =>
     </section>
     <section class="card">
       <h2>Cache</h2>
-      <p class="hint">Each repository keeps its own caches between jobs, so tools, packages and checkouts are not downloaded again.</p>
+      <p class="hint">Each repository keeps its own caches between jobs, so tools, packages and checkouts usually don't have to be downloaded again.</p>
       <ul class="images">
         <li class="image" data-cache="tools">
           <span class="image-name">Tool cache <code>/opt/hostedtoolcache</code></span>

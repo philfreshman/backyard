@@ -1,9 +1,13 @@
 //! An engine without containers. A job on it runs until the test lets it end.
 #![allow(dead_code)] // Each test file uses its own part.
 
-use backyard_core::cache::{CacheError, CacheStore, CacheUsage, CacheVolume, VolumeRemoval};
+use backyard_core::cache::{
+    CacheContent, CacheError, CacheKind, CacheStore, CacheUsage, CacheVolume, VolumeRemoval,
+};
 use backyard_core::engine::{EngineChoice, EngineId, Os, Platform};
-use backyard_core::executor::{CacheAccess, ContainerError, ContainerSpec, Containers};
+use backyard_core::executor::{
+    CacheAccess, ContainerError, ContainerSpec, Containers, RUNNER_CACHE_VOLUME,
+};
 use backyard_core::image_catalogue::Processor;
 use backyard_core::image_download::OnProgress;
 use backyard_core::image_updates::ImageRegistry;
@@ -14,15 +18,17 @@ use backyard_core::registry_login::{LoginTool, Places, RegistryLogin, RegistryLo
 use base64::engine::general_purpose::{STANDARD, URL_SAFE};
 use base64::Engine as _;
 use futures_util::{stream, StreamExt};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, Semaphore};
 
 const SOCKET: &str = "/made/up.sock";
 pub const PROCESSOR: Processor = Processor::Arm;
+pub const IMAGE_SIZE: u64 = 1_000_000_000;
+pub const VOLUME_SIZE: u64 = 1_000_000;
 /// The digest of the version that the registry has.
 const NEWEST: &str = "sha256:new";
 /// What the runner writes when the only step of the job begins.
@@ -34,7 +40,11 @@ pub struct FakeEngine(Arc<State>);
 type OnDownload = Box<dyn FnOnce() + Send>;
 
 struct State {
+    is_unreachable: AtomicBool,
     images: Mutex<BTreeSet<String>>,
+    /// More names of an image, each with the ID that it stands for.
+    aliases: Mutex<BTreeMap<String, String>>,
+    image_size: AtomicU64,
     /// Images of which the registry has a newer version.
     outdated: Mutex<BTreeSet<String>>,
     /// Told when the next download begins.
@@ -55,7 +65,14 @@ struct State {
     removal_ends: Notify,
     removals: AtomicUsize,
     containers: Mutex<Vec<ContainerSpec>>,
-    volumes: Mutex<Vec<String>>,
+    volumes: Mutex<Vec<CacheUsage>>,
+    volume_creations: AtomicUsize,
+    next_volume_removal_hangs: AtomicBool,
+    volume_removal_ends: Notify,
+    volume_removals: Mutex<Vec<String>>,
+    /// Volumes that a container of somebody else uses.
+    used_volumes: Mutex<BTreeSet<String>>,
+    images_that_fail: Mutex<BTreeSet<String>>,
     /// One for each job that may end.
     ends: Semaphore,
 }
@@ -63,7 +80,10 @@ struct State {
 impl FakeEngine {
     pub fn new() -> Self {
         Self(Arc::new(State {
+            is_unreachable: AtomicBool::default(),
             images: Mutex::default(),
+            aliases: Mutex::default(),
+            image_size: AtomicU64::new(IMAGE_SIZE),
             outdated: Mutex::default(),
             on_download: Mutex::default(),
             downloads: Mutex::default(),
@@ -80,6 +100,12 @@ impl FakeEngine {
             removals: AtomicUsize::default(),
             containers: Mutex::default(),
             volumes: Mutex::default(),
+            volume_creations: AtomicUsize::default(),
+            next_volume_removal_hangs: AtomicBool::default(),
+            volume_removal_ends: Notify::new(),
+            volume_removals: Mutex::default(),
+            used_volumes: Mutex::default(),
+            images_that_fail: Mutex::default(),
             ends: Semaphore::new(0),
         }))
     }
@@ -95,12 +121,27 @@ impl FakeEngine {
         EngineId("made up".into())
     }
 
+    pub fn is_unreachable(&self) {
+        self.0.is_unreachable.store(true, Ordering::Relaxed);
+    }
+
+    /// Instead of [`IMAGE_SIZE`].
+    pub fn sizes_images(&self, bytes: u64) {
+        self.0.image_size.store(bytes, Ordering::Relaxed);
+    }
+
     pub fn images(&self) -> Vec<String> {
         self.0.images.lock().unwrap().iter().cloned().collect()
     }
 
     pub fn has_image(&self, name: &str) {
         self.0.images.lock().unwrap().insert(name.into());
+    }
+
+    /// `name` stands for the same image as `other`.
+    pub fn has_alias(&self, name: &str, other: &str) {
+        let mut aliases = self.0.aliases.lock().unwrap();
+        aliases.insert(name.into(), other.into());
     }
 
     /// The registry gets a newer version, until that is downloaded.
@@ -188,7 +229,72 @@ impl FakeEngine {
     }
 
     pub fn volumes(&self) -> Vec<String> {
-        self.0.volumes.lock().unwrap().clone()
+        let volumes = self.0.volumes.lock().unwrap();
+        volumes.iter().map(|volume| volume.name.clone()).collect()
+    }
+
+    /// The caches that a job of `repository` leaves.
+    pub fn has_caches_of(&self, repository: &str) {
+        for kind in CacheKind::ALL {
+            self.has_cache(&CacheVolume::of(repository, kind));
+        }
+        self.has_volume(RUNNER_CACHE_VOLUME, CacheContent::Runners);
+    }
+
+    fn has_cache(&self, volume: &CacheVolume) {
+        let content = CacheContent::OfRepository {
+            repository: volume.repository.clone(),
+            kind: volume.kind,
+        };
+        self.has_volume(&volume.name, content);
+    }
+
+    pub fn cannot_measure(&self, volume: &str) {
+        let mut volumes = self.0.volumes.lock().unwrap();
+        let same = volumes.iter_mut().find(|listed| listed.name == volume);
+        same.unwrap().size = None;
+    }
+
+    /// The engine refuses to remove it, and nothing says so before.
+    pub fn uses_volume(&self, name: &str) {
+        self.0.used_volumes.lock().unwrap().insert(name.into());
+    }
+
+    pub fn cannot_remove_image(&self, name: &str) {
+        let mut images = self.0.images_that_fail.lock().unwrap();
+        images.insert(name.into());
+    }
+
+    /// Creates it unless it is there already.
+    fn has_volume(&self, name: &str, content: CacheContent) {
+        let mut volumes = self.0.volumes.lock().unwrap();
+        if volumes.iter().all(|volume| volume.name != name) {
+            volumes.push(CacheUsage {
+                name: name.into(),
+                content,
+                size: Some(VOLUME_SIZE),
+            });
+        }
+    }
+
+    /// How often a job asked for a volume, whether it was there or not.
+    pub fn volume_creations(&self) -> usize {
+        self.0.volume_creations.load(Ordering::Relaxed)
+    }
+
+    /// Holds up the engine until `volume_removal_ends`.
+    pub fn next_volume_removal_hangs(&self) {
+        let hangs = &self.0.next_volume_removal_hangs;
+        hangs.store(true, Ordering::Relaxed);
+    }
+
+    pub fn volume_removal_ends(&self) {
+        self.0.volume_removal_ends.notify_one();
+    }
+
+    /// Every volume that the engine was asked to remove.
+    pub fn volume_removals(&self) -> Vec<String> {
+        self.0.volume_removals.lock().unwrap().clone()
     }
 
     /// The containers of the jobs themselves, without those that download the runner.
@@ -235,7 +341,7 @@ impl Engines for FakeEngine {
     type Logs = Self;
 
     async fn in_use(&self, choice: &EngineChoice) -> Result<EngineInUse<Self>, String> {
-        if *choice != Self::choice() {
+        if *choice != Self::choice() || self.0.is_unreachable.load(Ordering::Relaxed) {
             return Err("no engine is running".into());
         }
         Ok(EngineInUse {
@@ -252,12 +358,16 @@ impl Engines for FakeEngine {
 
 impl ImageStore for FakeEngine {
     async fn id(&self, reference: &str) -> Result<Option<String>, ImageError> {
+        let aliases = self.0.aliases.lock().unwrap();
+        let name = aliases.get(reference).map_or(reference, String::as_str);
         let images = self.0.images.lock().unwrap();
-        Ok(images.get(reference).cloned())
+        Ok(images.get(name).cloned())
     }
 
-    async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
-        Ok(self.0.images.lock().unwrap().clone())
+    async fn sizes(&self) -> Result<BTreeMap<String, u64>, ImageError> {
+        let size = self.0.image_size.load(Ordering::Relaxed);
+        let images = self.images().into_iter();
+        Ok(images.map(|name| (name, size)).collect())
     }
 
     async fn pull(
@@ -292,6 +402,9 @@ impl ImageStore for FakeEngine {
         self.0.removals.fetch_add(1, Ordering::Relaxed);
         if self.0.next_removal_hangs.swap(false, Ordering::Relaxed) {
             self.0.removal_ends.notified().await;
+        }
+        if self.0.images_that_fail.lock().unwrap().contains(reference) {
+            return Err(ImageError::new(format!("{reference} has to stay")));
         }
         Ok(match self.0.images.lock().unwrap().remove(reference) {
             true => Removal::Removed { space_reclaimed: 1 },
@@ -328,6 +441,8 @@ impl ImageRegistry for FakeEngine {
 impl Containers for FakeEngine {
     async fn create(&self, spec: &ContainerSpec) -> Result<String, ContainerError> {
         self.0.containers.lock().unwrap().push(spec.clone());
+        // Every container of a job mounts it, and the engine makes it for the first one.
+        self.has_volume(RUNNER_CACHE_VOLUME, CacheContent::Runners);
         Ok(spec.name.clone())
     }
 
@@ -356,15 +471,27 @@ impl Containers for FakeEngine {
 
 impl CacheStore for FakeEngine {
     async fn create(&self, volume: &CacheVolume) -> Result<(), CacheError> {
-        self.0.volumes.lock().unwrap().push(volume.name.clone());
+        self.0.volume_creations.fetch_add(1, Ordering::Relaxed);
+        self.has_cache(volume);
         Ok(())
     }
 
     async fn list(&self) -> Result<Vec<CacheUsage>, CacheError> {
-        Ok(Vec::new())
+        Ok(self.0.volumes.lock().unwrap().clone())
     }
 
-    async fn remove(&self, _: &str) -> Result<VolumeRemoval, CacheError> {
+    /// Like an engine without containers: nothing here says that a job needs the volume.
+    async fn remove(&self, name: &str) -> Result<VolumeRemoval, CacheError> {
+        self.0.volume_removals.lock().unwrap().push(name.into());
+        let hangs = &self.0.next_volume_removal_hangs;
+        if hangs.swap(false, Ordering::Relaxed) {
+            self.0.volume_removal_ends.notified().await;
+        }
+        if self.0.used_volumes.lock().unwrap().contains(name) {
+            return Ok(VolumeRemoval::InUse);
+        }
+        let mut volumes = self.0.volumes.lock().unwrap();
+        volumes.retain(|volume| volume.name != name);
         Ok(VolumeRemoval::Removed)
     }
 }

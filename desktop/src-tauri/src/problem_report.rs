@@ -30,12 +30,15 @@ pub async fn prepare_problem_report(
     }))
 }
 
-/// The linked ones, and those whose jobs ran here before they were unlinked.
+/// The linked ones, and those whose jobs ran here before they were unlinked. A cache can be older than
+/// the history.
 fn known_repositories(state: &AppState) -> Vec<String> {
     // Without readable links, the report still finds the repositories that the log names.
     let links = state.linker.links().unwrap_or_default();
     let linked = links.into_iter().flat_map(|link| link.repositories);
-    linked.chain(state.history.repositories()).collect()
+    let with_caches = state.caches.dates.repositories().unwrap_or_default();
+    let known = linked.chain(state.history.repositories());
+    known.chain(with_caches).collect()
 }
 
 /// Saves what the user saw and chose. Returns the name of the file, or nothing if the user

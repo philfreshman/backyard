@@ -5,11 +5,13 @@ import type {
     ImagePull,
     ImagePulls,
     ImageUpdate,
+    TightDownload,
 } from "../../api";
 import { element, setText } from "../../shared/dom";
 import { aboutSize, downloaded, showProgress } from "../../shared/image-progress";
 import { oneAtATime } from "../../shared/one-at-a-time";
 import { type ImageList, UPDATE_AVAILABLE } from "./image-updates";
+import { DownloadWarnings, type TightDownloadApi, TightDownloadQuestion } from "./tight-download";
 
 type CatalogueApi = Pick<
     EngineApi,
@@ -19,7 +21,8 @@ type CatalogueApi = Pick<
     | "cancelImageDownload"
     | "onImageProgress"
     | "removeAddedImage"
->;
+> &
+    TightDownloadApi;
 
 /** What a row shows of its image. */
 interface RowState {
@@ -44,6 +47,7 @@ export function mountCatalogue(root: HTMLElement, api: CatalogueApi): ImageList 
     root.replaceChildren(problem, list);
 
     const rows = new Map<string, Row>();
+    const warnings = new DownloadWarnings(api);
     const starting = new Set<string>();
     /** Why a download couldn't even begin, and on which engine that was. */
     const refused = new Map<string, { engine: string | null; error: string }>();
@@ -57,12 +61,12 @@ export function mountCatalogue(root: HTMLElement, api: CatalogueApi): ImageList 
         problem.hidden = text === null;
         setText(problem, text ?? "");
     };
+    /** While the engine doesn't answer, nobody knows which one a download is on. */
+    const isHere = (on: { engine: string | null }) =>
+        catalogue?.problem !== null || on.engine === catalogue.engine;
     const show = () => {
         if (!catalogue) return;
-        const { engine, images } = catalogue;
-        // While the engine doesn't answer, nobody knows which one a download is on.
-        const isHere = (on: { engine: string | null }) =>
-            catalogue?.problem !== null || on.engine === engine;
+        const { images } = catalogue;
         showProblem(catalogue.problem && `No container engine answers: ${catalogue.problem}`);
         dropRowsExcept(new Set(images.map(({ reference }) => reference)));
         for (const image of images) {
@@ -113,7 +117,10 @@ export function mountCatalogue(root: HTMLElement, api: CatalogueApi): ImageList 
                 const answer = await api.imageCatalogue();
                 // Asked for again meanwhile, for example for another engine.
                 if (isCatalogueOld) return;
+                const engineBefore = catalogue?.engine;
                 catalogue = answer;
+                // Another engine has its own space.
+                if (answer.engine !== engineBefore) closeQuestions();
             }
             pulls = next;
             // From now on the download itself tells how it goes, and on which engine.
@@ -126,14 +133,30 @@ export function mountCatalogue(root: HTMLElement, api: CatalogueApi): ImageList 
             showProblem(`Could not read the images: ${String(error)}`);
         }
     });
+    const closeQuestions = () => {
+        for (const row of rows.values()) row.closeQuestion();
+    };
     const refreshAll = () => {
         isCatalogueOld = true;
         refresh();
     };
 
-    const download = (reference: string) => {
+    const download = async (reference: string) => {
         starting.add(reference);
         refused.delete(reference);
+        show();
+        const clickedOn = { engine: catalogue?.engine ?? null };
+        const warning = await warnings.before([reference]);
+        starting.delete(reference);
+        show();
+        // Meanwhile a job can have asked for the image, or the user chosen another engine.
+        const row = rows.get(reference);
+        if (!row?.offersDownload || !isHere(clickedOn)) return;
+        if (warning === null) startDownload(reference);
+        else row.ask(warning, () => startDownload(reference));
+    };
+    const startDownload = (reference: string) => {
+        starting.add(reference);
         show();
         api.downloadImage(reference)
             .catch((error: unknown) => {
@@ -164,6 +187,10 @@ export function mountCatalogue(root: HTMLElement, api: CatalogueApi): ImageList 
             outdated = new Set(available.map(({ reference }) => reference));
             show();
         },
+        maximumChanged: () => {
+            warnings.maximumChanged();
+            closeQuestions();
+        },
     };
 }
 
@@ -177,7 +204,10 @@ class Row {
     private readonly removeButton = element("button", "secondary", "Remove from list");
     private readonly bar = element("progress", "");
     private readonly error = element("p", "catalogue-error");
+    private readonly question = new TightDownloadQuestion(this.node, "Download", this.button);
     private press = () => {};
+    /** Whether the image is missing, and nobody downloads it. */
+    offersDownload = false;
 
     constructor(
         private readonly download: (reference: string) => void,
@@ -195,7 +225,16 @@ class Row {
         text.append(this.title, this.reference, this.state);
         const buttons = element("div", "catalogue-buttons");
         buttons.append(this.button, this.removeButton);
-        this.node.append(text, buttons, this.bar, this.error);
+        this.node.append(text, buttons, this.question.node, this.bar, this.error);
+    }
+
+    /** Before a download that may not fit. */
+    ask(warning: TightDownload, goOn: () => void): void {
+        this.question.ask(warning, goOn);
+    }
+
+    closeQuestion(): void {
+        this.question.close();
     }
 
     show(state: RowState): void {
@@ -209,11 +248,14 @@ class Row {
         this.bar.setAttribute("aria-label", `Download of ${nameOf(image)}`);
         this.bar.hidden = !pull;
         if (pull) showProgress(this.bar, pull.progress, image.downloadSize !== null);
+        this.offersDownload = pull === undefined && !isStarting && isMissing(image);
         // An old failure says nothing about an image that is there by now.
-        const isOld = pull !== undefined || isStarting || !isMissing(image);
-        setText(this.error, isOld || !error ? "" : `The download failed: ${error}`);
+        const isFailed = this.offersDownload && error;
+        setText(this.error, isFailed ? `The download failed: ${error}` : "");
         this.showButton(state);
         this.showRemoveButton(state);
+        // Somebody else began the download, or the image is there by now.
+        if (!this.offersDownload) this.question.close();
     }
 
     private showButton({ image, pull, isStarting }: RowState): void {

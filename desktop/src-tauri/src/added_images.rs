@@ -21,8 +21,10 @@ pub async fn add_image(
     let images = engine.images(&state.image_pulls, PulledFor::Check);
     let addition = check
         .add(&name, &state.settings, images, &engine.containers)
-        .await
-        .map_err(|e| e.to_string())?;
+        .await;
+    // Only now may the image go again.
+    state.space_limit.wake();
+    let addition = addition.map_err(|e| e.to_string())?;
     if let Addition::Added { .. } = addition {
         announce(&app, &state)?;
     }

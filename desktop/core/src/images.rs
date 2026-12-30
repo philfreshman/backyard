@@ -182,8 +182,12 @@ pub trait ImageStore: Send + Sync {
     fn exists(&self, reference: &str) -> impl Future<Output = Result<bool, ImageError>> + Send {
         async { Ok(self.id(reference).await?.is_some()) }
     }
-    /// The ID of every image, also of those without a name.
-    fn ids(&self) -> impl Future<Output = Result<BTreeSet<String>, ImageError>> + Send;
+    /// The bytes of every image by its ID, also of those without a name. Layers that images share count
+    /// for each of them.
+    fn sizes(&self) -> impl Future<Output = Result<BTreeMap<String, u64>, ImageError>> + Send;
+    fn ids(&self) -> impl Future<Output = Result<BTreeSet<String>, ImageError>> + Send {
+        async { Ok(self.sizes().await?.into_keys().collect()) }
+    }
     /// Without a `login`, the image has to be one that everybody can get.
     fn pull(
         &self,
@@ -352,6 +356,9 @@ struct PulledImages {
     ids: BTreeMap<EngineId, BTreeMap<String, String>>,
     #[serde(default, rename = "lastUsed")]
     last_used: BTreeMap<EngineId, LastUses>,
+    /// Only of images that no job had used by then.
+    #[serde(default, rename = "firstSeen")]
+    first_seen: BTreeMap<EngineId, FirstSeen>,
     #[serde(default)]
     replaced: BTreeMap<EngineId, ReplacedIds>,
     #[serde(default, rename = "lastNightlyUpdate")]
@@ -365,6 +372,10 @@ pub type PulledIds = BTreeMap<String, Option<String>>;
 /// When a job last started in each of the app's images, in ms since 1970. One without an entry is
 /// new, or was last used before the app noted this.
 pub type LastUses = BTreeMap<String, u64>;
+
+/// When the app first saw each of its images, in ms since 1970: after its download, or once the app began
+/// to note this.
+type FirstSeen = BTreeMap<String, u64>;
 
 /// The ID of each version that an update replaced, and the reference that it had. The engine keeps
 /// such a version without a name, so only this note says that it is the app's.
@@ -496,6 +507,33 @@ impl PulledImagesFile {
         json_file::write(&self.path, &images)
     }
 
+    /// Since when each of the app's images wasn't used: the later of when the app first saw it and of the
+    /// last start of a job in it. One without either date is first seen `now`. An update changes nothing.
+    pub fn unused_since(
+        &self,
+        engine: &EngineId,
+        now: u64,
+    ) -> Result<BTreeMap<String, u64>, JsonFileError> {
+        let mut images = self.read()?;
+        let last_used = images.last_used.remove(engine).unwrap_or_default();
+        let first_seen = images.first_seen.entry(engine.clone()).or_default();
+        let (mut dates, mut is_new) = (BTreeMap::new(), false);
+        for reference in images.engines.get(engine).into_iter().flatten() {
+            let dated = last_used.get(reference).max(first_seen.get(reference));
+            let date = dated.copied().unwrap_or(now);
+            if dated.is_none() {
+                first_seen.insert(reference.clone(), now);
+                is_new = true;
+            }
+            dates.insert(reference.clone(), date);
+        }
+        if is_new {
+            images.last_used.insert(engine.clone(), last_used);
+            json_file::write(&self.path, &images)?;
+        }
+        Ok(dates)
+    }
+
     /// Forgets them under every spelling, since a note that stays could cover an image of the user.
     pub fn forget(
         &self,
@@ -531,6 +569,7 @@ impl PulledImagesFile {
         };
         let mut ids = images.ids.get_mut(engine);
         let mut last_used = images.last_used.get_mut(engine);
+        let mut first_seen = images.first_seen.get_mut(engine);
         let count = pulled.len();
         pulled.retain(|reference| {
             let id = ids.as_ref().and_then(|ids| ids.get(reference));
@@ -539,6 +578,7 @@ impl PulledImagesFile {
             }
             ids.as_mut().map(|ids| ids.remove(reference));
             last_used.as_mut().map(|uses| uses.remove(reference));
+            first_seen.as_mut().map(|dates| dates.remove(reference));
             false
         });
         if pulled.len() == count {
@@ -613,9 +653,12 @@ impl ImageStore for DockerImages {
         }
     }
 
-    async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
+    async fn sizes(&self) -> Result<BTreeMap<String, u64>, ImageError> {
         let summaries = self.docker.list_images(None::<ListImagesOptions>).await?;
-        Ok(summaries.into_iter().map(|image| image.id).collect())
+        let sizes = summaries
+            .into_iter()
+            .map(|image| (image.id, image.size.max(0) as u64));
+        Ok(sizes.collect())
     }
 
     async fn pull(
@@ -931,7 +974,7 @@ mod tests {
             Ok(cached.get(reference).map(|name| format!("sha256:{name}")))
         }
 
-        async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
+        async fn sizes(&self) -> Result<BTreeMap<String, u64>, ImageError> {
             unreachable!("only a download that is noted asks for them")
         }
 
@@ -1101,12 +1144,71 @@ mod tests {
         );
     }
 
-    #[test]
-    fn remembers_the_last_nightly_update_beside_the_images() {
+    /// The folder is gone once the first value is dropped.
+    fn file_with_ruby() -> (tempfile::TempDir, PulledImagesFile, EngineId) {
         let dir = tempfile::tempdir().unwrap();
         let file = PulledImagesFile::new(dir.path().join("images.json"));
         let engine = EngineId("orbstack".into());
         file.record(&engine, "ruby:3", "sha256:b").unwrap();
+        (dir, file, engine)
+    }
+
+    fn dates(file: &PulledImagesFile, engine: &str, now: u64) -> LastUses {
+        file.unused_since(&EngineId(engine.into()), now).unwrap()
+    }
+
+    #[test]
+    fn an_image_without_a_date_counts_from_when_the_app_first_sees_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = earlier_version_noted_node(&dir);
+        let file = PulledImagesFile::new(&path);
+        let engine = EngineId("orbstack".into());
+        file.record(&engine, "ruby:3", "sha256:b").unwrap();
+        file.note_use(&engine, "ruby:3", None, 3).unwrap();
+
+        let expected = last_used(&[("node:22", 5), ("ruby:3", 3)]);
+        assert_eq!(dates(&file, "orbstack", 5), expected);
+        let file = PulledImagesFile::new(&path);
+        assert_eq!(dates(&file, "orbstack", 9), expected);
+        assert!(dates(&file, "docker", 9).is_empty());
+
+        // The date that the window shows is only about jobs.
+        let shown = file.last_used(&engine).unwrap();
+        assert_eq!(shown, last_used(&[("ruby:3", 3)]));
+    }
+
+    #[test]
+    fn the_later_date_of_an_image_counts() {
+        let (_dir, file, engine) = file_with_ruby();
+        dates(&file, "orbstack", 5);
+
+        for (used, counts) in [(4, 5), (7, 7)] {
+            file.note_use(&engine, "ruby:3", None, used).unwrap();
+            assert_eq!(
+                dates(&file, "orbstack", 9),
+                last_used(&[("ruby:3", counts)])
+            );
+        }
+
+        // An update.
+        file.record(&engine, "ruby:3", "sha256:newer").unwrap();
+        assert_eq!(dates(&file, "orbstack", 9), last_used(&[("ruby:3", 7)]));
+    }
+
+    #[test]
+    fn an_image_that_is_downloaded_again_has_a_new_date() {
+        let (_dir, file, engine) = file_with_ruby();
+        dates(&file, "orbstack", 5);
+
+        file.forget(&engine, &references(&["ruby:3"])).unwrap();
+        file.record(&engine, "ruby:3", "sha256:b").unwrap();
+
+        assert_eq!(dates(&file, "orbstack", 9), last_used(&[("ruby:3", 9)]));
+    }
+
+    #[test]
+    fn remembers_the_last_nightly_update_beside_the_images() {
+        let (_dir, file, engine) = file_with_ruby();
         assert_eq!(file.last_nightly_update().unwrap(), None);
 
         file.note_nightly_update(5).unwrap();

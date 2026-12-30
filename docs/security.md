@@ -343,12 +343,14 @@ Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
   in the OS keychain too, until you sign out.
 - In the app's data folder: `links.json` (linked installations and their repositories),
   `settings.json` (engine, default image per repository, whether updates install by themselves, whether images are updated at night,
+  the [maximum for images and caches](desktop.md#disk-space-limit),
   which repositories send notifications, for how long logs stay, the names of the images that you added,
   the names of at most 500 repositories for which you dismissed the suggested image),
   `update.json` (the update that is being installed, or that failed), `images.json` (images the app downloaded, with their IDs,
   for you or for a job, and on which engine, so [it only ever removes those](desktop.md#which-images-backyard-may-remove),
-  when a job last started in each, and the IDs of old versions that [an update](desktop.md#update-an-image) replaced and that
-  are still to be removed, and when the last nightly update was) and `guide.json` (the [setup guide](setup-guide.md)'s repository,
+  when a job last started in each, when the app first saw each, and the IDs of old versions that [an update](desktop.md#update-an-image) replaced and that
+  are still to be removed, and when the last nightly update was), `caches.json` (the names of the [cache volumes](desktop.md#caches),
+  at most 1000 on each of at most 10 engines, with their repository and when a job last started with each or when the app first saw it) and `guide.json` (the [setup guide](setup-guide.md)'s repository,
   and whether a first job ran).
 - In the same folder, `jobs.json`: the [jobs that came to this machine](desktop.md#job-history) in the last 90
   days, at most 1000. For each job its repository, workflow, name, branch, commit, IDs, times and result, the image

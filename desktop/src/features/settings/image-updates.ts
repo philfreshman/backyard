@@ -9,6 +9,8 @@ export interface ImageList {
     /** Looks again at what is on the engine. */
     refresh(): void;
     showUpdates(updates: ImageUpdate[]): void;
+    /** What the list says about the maximum for images and caches no longer holds. */
+    maximumChanged(): void;
 }
 
 /**

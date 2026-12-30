@@ -11,12 +11,14 @@ mod nightly_updates;
 mod notifications;
 mod problem_report;
 mod save_window;
+mod space_limit;
 mod tray;
 mod updater;
 
 use backyard_core::activity::{Activity, Work};
 use backyard_core::app_log;
-use backyard_core::cache::{self, CacheGroup, CacheSizes, Cleared, DockerCaches};
+use backyard_core::cache::{self, AppCaches, CacheGroup, CacheSizes, Cleared, DockerCaches};
+use backyard_core::cache_dates::CacheDates;
 use backyard_core::claude::{AcceptedProposals, AskOutcome, Claude, PreviewOutcome};
 use backyard_core::connection::{self, ConnectionSettings, ConnectionStatus, Outgoing};
 use backyard_core::device_key::{self, DeviceKey};
@@ -44,6 +46,7 @@ use backyard_core::pull_request::{
 };
 use backyard_core::runner_version::{RunnerVersions, LATEST_RELEASE_URL};
 use backyard_core::settings::{Settings, SettingsFile};
+use backyard_core::space_limit::{SpaceLimit, SpaceWakes};
 use backyard_core::system;
 use backyard_core::updates::{self, OffReason, RecordFile, Request, UpdateView, Updates};
 use backyard_core::worker_client::{WorkerClient, DEFAULT_WORKER_URL};
@@ -87,6 +90,8 @@ struct AppState {
     settings: SettingsFile,
     /// Every download of an image, and which images are the app's own: the only ones it prunes.
     image_pulls: Arc<ImagePulls>,
+    caches: Arc<AppCaches>,
+    space_limit: Arc<SpaceLimit<DockerEngines>>,
     image_checks: ImageChecks,
     guide: Arc<Guide>,
     history: Arc<JobHistory>,
@@ -597,23 +602,28 @@ async fn update_image(state: State<'_, AppState>, id: String) -> Result<bool, St
 
 /// Removes the images the app pulled that no container uses.
 #[tauri::command]
-async fn prune_images(state: State<'_, AppState>) -> Result<Pruned, String> {
+async fn prune_images(app: AppHandle, state: State<'_, AppState>) -> Result<Pruned, String> {
     let _work = state.activity.begin(Work::Request);
     let engine = engine_in_use(&state).await?;
     let images = engine.images(&state.image_pulls, PulledFor::User);
-    images.prune().await.map_err(|e| e.to_string())
+    let pruned = images.prune().await;
+    space_limit::announce(&app);
+    pruned.map_err(|e| e.to_string())
 }
 
 /// Deletes one image that the app pulled, unless a job or another container uses it.
 #[tauri::command]
 async fn delete_image(
+    app: AppHandle,
     state: State<'_, AppState>,
     id: String,
 ) -> Result<Deletion<UsingJob>, String> {
     let _work = state.activity.begin(Work::Request);
     let engine = engine_in_use(&state).await?;
     let images = engine.images(&state.image_pulls, PulledFor::User);
-    let deletion = images.delete(&id).await.map_err(|e| e.to_string())?;
+    let deletion = images.delete(&id).await;
+    space_limit::announce(&app);
+    let deletion = deletion.map_err(|e| e.to_string())?;
     Ok(deletion.map_jobs(|job_id| UsingJob::find(job_id, &state.history)))
 }
 
@@ -621,23 +631,24 @@ async fn delete_image(
 #[tauri::command]
 async fn cache_sizes(state: State<'_, AppState>) -> Result<CacheSizes, String> {
     let socket = engine_socket(&state).await?;
-    let caches = DockerCaches::new(engine::connect(&socket).map_err(|e| e.to_string())?);
-    let caches = match engine::connect_newest(&socket).await {
-        Ok(newest) => caches.with_sizes_from(newest),
-        // Sizes stay unknown.
-        Err(_) => caches,
-    };
+    let docker = engine::connect(&socket).map_err(|e| e.to_string())?;
+    let caches = DockerCaches::new(docker).with_sizes_from(&socket);
     cache::sizes(&caches).await.map_err(|e| e.to_string())
 }
 
-/// Removes a group's cache volumes, except those a running job uses.
+/// Removes a group's cache volumes, except those a job needs.
 #[tauri::command]
-async fn clear_cache(state: State<'_, AppState>, group: CacheGroup) -> Result<Cleared, String> {
+async fn clear_cache(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    group: CacheGroup,
+) -> Result<Cleared, String> {
     let _work = state.activity.begin(Work::Request);
     let docker = engine::connect(&engine_socket(&state).await?).map_err(|e| e.to_string())?;
-    cache::clear(&DockerCaches::new(docker), group)
-        .await
-        .map_err(|e| e.to_string())
+    let caches = DockerCaches::new(docker);
+    let cleared = cache::clear(&caches, &state.caches.holds, group).await;
+    space_limit::announce(&app);
+    cleared.map_err(|e| e.to_string())
 }
 
 /// What Settings and the dashboard show about updates of the app.
@@ -705,13 +716,14 @@ async fn engine_socket(state: &AppState) -> Result<String, String> {
 }
 
 /// The downloads of images, of which the window hears.
-fn follow_image_pulls(app: &AppHandle, data_dir: &Path) -> ImagePulls {
+fn follow_image_pulls(app: &AppHandle, data_dir: &Path, space: SpaceWakes) -> ImagePulls {
     let app = app.clone();
     let own = PulledImagesFile::new(data_dir.join("images.json"));
     ImagePulls::new(own, move |change| {
         let event = match change {
             image_pulls::Change::Progress => "image-progress",
             image_pulls::Change::Ended => "images-changed",
+            image_pulls::Change::Released => return space.apply(),
         };
         let _ = app.emit(event, ());
     })
@@ -837,6 +849,10 @@ fn commands() -> impl Fn(Invoke) -> bool {
         set_automatic_updates,
         nightly_updates::automatic_image_updates,
         nightly_updates::set_automatic_image_updates,
+        space_limit::space_limit,
+        space_limit::preview_max_space,
+        space_limit::set_max_space,
+        space_limit::tight_download,
         open_releases_page,
         problem_report::prepare_problem_report,
         problem_report::save_problem_report,
@@ -881,6 +897,7 @@ fn set_up(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     log_engine(app.clone());
     job_log::tidy_regularly(app.clone());
     nightly_updates::run_regularly(app.clone());
+    space_limit::run(app);
     let tray = Arc::new(tray::Tray::build(app)?);
     report_status(app.clone(), status, tray.clone());
     report_updates(app.clone(), update_view, tray);
@@ -923,7 +940,10 @@ fn app_state(
     let activity = setup.activity.clone();
     let (updates, updater) = start_updates(app, setup);
     let updates = Arc::new(updates);
-    let image_pulls = Arc::new(follow_image_pulls(app, data_dir));
+    let space = SpaceWakes::default();
+    let image_pulls = Arc::new(follow_image_pulls(app, data_dir, space.clone()));
+    let cache_dates = CacheDates::new(data_dir.join("caches.json"));
+    let caches = Arc::new(AppCaches::new(cache_dates));
     let history = Arc::new(JobHistory::load(data_dir.join("jobs.json"), now_ms()));
     let logs = Arc::new(LogArchive::new(Arc::default(), data_dir.join("logs")));
     let settings_of = app.clone();
@@ -934,6 +954,8 @@ fn app_state(
         history: history.clone(),
         logs: logs.clone(),
         image_pulls: image_pulls.clone(),
+        caches: caches.clone(),
+        space: space.clone(),
         runner_versions: latest_runner()?,
         activity: activity.clone(),
         updates: updates.clone(),
@@ -941,6 +963,7 @@ fn app_state(
         home: Platform::current().home,
         now: now_ms,
     };
+    let space_limit = space_limit::follow(app, image_pulls.clone(), caches.clone(), space);
     let state = AppState {
         linker: Linker::new(key.clone(), worker, InstallFlow::new(app_slug), links),
         pull_requests,
@@ -951,6 +974,8 @@ fn app_state(
         status,
         settings,
         image_pulls,
+        caches,
+        space_limit: Arc::new(space_limit),
         image_checks: ImageChecks::new(latest_runner()?),
         guide,
         history,

@@ -10,11 +10,19 @@ import type {
     ImageCache,
     ImageDeletion,
     ImageUpdate,
+    TightDownload,
 } from "../src/api";
 import { cacheSizeLabel, clearedLabel } from "../src/features/settings/caches";
-import { mountEngineSettings } from "../src/features/settings/engine-settings";
+import { type EngineSettings, mountEngineSettings } from "../src/features/settings/engine-settings";
+import { SettingsPage } from "../src/features/settings/settings-page";
 import { formatBytes } from "../src/shared/format-bytes";
 import { ADDED_IMAGE, FakeImages } from "./support/images";
+import { FakeNotifications } from "./support/notifications";
+import { problemReportApi } from "./support/problem-report";
+import { pullRequestApi } from "./support/pull-requests";
+import { FakeSavedLogs } from "./support/saved-logs";
+import { FakeSpaceLimit, GB, usage } from "./support/space-limit";
+import { FakeUpdates } from "./support/updates";
 
 const engines: EngineStatus["engines"] = [
     { kind: "orbstack", label: "OrbStack", socket: "/Users/me/.orbstack/run/docker.sock" },
@@ -117,6 +125,61 @@ const radio = (value: string) =>
     root.querySelector<HTMLInputElement>(`input[name="engine"][value="${value}"]`);
 const text = (selector: string) => root.querySelector(selector)?.textContent?.trim();
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("the settings page", () => {
+    const pageWith = (space: FakeSpaceLimit) => {
+        const wholeApi = {
+            ...pullRequestApi(),
+            ...problemReportApi(),
+            ...new FakeUpdates().api,
+            ...new FakeNotifications().api,
+            ...new FakeSavedLogs().api,
+            onWindowShown: async () => {},
+        };
+        return new SettingsPage(root, Object.assign(api, wholeApi, space.api), () => []);
+    };
+
+    it("asks no more about a download once the user set another maximum", async () => {
+        const space = new FakeSpaceLimit();
+        space.limit = { ...space.limit, maximum: 20 * GB };
+        space.api.tightDownload.mockResolvedValue({
+            used: 45 * GB,
+            estimate: 2 * GB,
+            maximum: 20 * GB,
+        });
+        pageWith(space).setShown(true);
+        await flush();
+        const questions = () => root.querySelectorAll(".tight-download:not([hidden])");
+        root.querySelector<HTMLElement>('[data-catalogue-image="python:3"] button')?.click();
+        await flush();
+        expect(questions()).toHaveLength(1);
+
+        const maximum = root.querySelector<HTMLSelectElement>("[data-space-limit] select")!;
+        maximum.value = "";
+        maximum.dispatchEvent(new Event("change"));
+        await flush();
+
+        expect(questions()).toHaveLength(0);
+    });
+
+    it("measures the space once it is shown, and again after a change", async () => {
+        const space = new FakeSpaceLimit();
+        const page = pageWith(space);
+        await page.listen();
+        const used = () => text("[data-space-limit] [role=status]");
+        await flush();
+        expect(used()).toBe("");
+
+        page.setShown(true);
+        await flush();
+        expect(used()).toBe("Backyard's images and caches take up to 45.0 GB.");
+
+        space.limit = { ...space.limit, usage: usage({ used: 12 * GB }) };
+        space.tellChangeOf("caches");
+        await flush();
+        expect(used()).toBe("Backyard's images and caches take up to 12.0 GB.");
+    });
+});
 
 describe("engine settings", () => {
     it("lists automatic, every known engine and a custom socket", async () => {
@@ -225,7 +288,7 @@ describe("engine settings", () => {
             root.querySelector<HTMLButtonElement>(`[aria-label="Delete ${image}"]`);
         const DEFAULT_IMAGE = "ghcr.io/catthehacker/ubuntu:act-24.04";
         const mounted = async () => {
-            const refreshImages = await mountEngineSettings(root, api, () => true);
+            const { refreshImages } = await mountEngineSettings(root, api, () => true);
             await flush();
             return refreshImages;
         };
@@ -438,6 +501,155 @@ describe("engine settings", () => {
             expect(imageRows()).toHaveLength(1);
             expect(lines().join()).not.toContain("pdate");
             expect(document.activeElement).toBe(root.querySelector("[data-images]"));
+        });
+
+        it("asks before an update that may not fit below the maximum", async () => {
+            hasUpdate("available");
+            api.tight = { used: 19_000_000_000, estimate: 2_270_000_000, maximum: 20_000_000_000 };
+            await mounted();
+            const question = () => root.querySelector(".tight-download:not([hidden])");
+            const press = async (label: string) => {
+                const buttons = [...root.querySelectorAll("button")];
+                buttons.find(({ textContent }) => textContent === label)?.click();
+                await flush();
+            };
+
+            await press("Update");
+            expect(api.tightDownload).toHaveBeenLastCalledWith([DEFAULT_IMAGE]);
+            expect(question()?.textContent).toContain("about 2.3 GB once it is unpacked");
+            expect(question()?.textContent).toContain(
+                "This image can go too, because an update doesn't count as a use.",
+            );
+            await press("Don't update");
+            expect(question()).toBeNull();
+            expect(api.updateImage).not.toHaveBeenCalled();
+            expect(document.activeElement).toBe(updateButton());
+
+            await press("Update");
+            api.updateImage.mockImplementationOnce(() => new Promise(() => {}));
+            await press("Update anyway");
+            expect(question()).toBeNull();
+            expect(api.updateImage).toHaveBeenCalledExactlyOnceWith("sha256:a");
+            expect(updateButton()?.textContent).toBe("Updating…");
+        });
+
+        describe("the question before an update", () => {
+            const TIGHT = { used: 19 * GB, estimate: 2 * GB, maximum: 20 * GB };
+            const question = () => root.querySelector(".tight-download:not([hidden])");
+            const answerLater = () => {
+                let answer = (_: TightDownload | null) => {};
+                const late = new Promise<TightDownload | null>((resolve) => (answer = resolve));
+                api.tightDownload.mockReturnValueOnce(late);
+                return answer;
+            };
+            let settings: EngineSettings;
+
+            beforeEach(async () => {
+                hasUpdate("available");
+                api.tight = TIGHT;
+                settings = await mountEngineSettings(root, api, () => true);
+                await flush();
+            });
+
+            it("stays while other images change", async () => {
+                updateButton()?.click();
+                await flush();
+
+                settings.refreshImages();
+                await flush();
+
+                expect(question()).not.toBeNull();
+            });
+
+            it("is not there while the app looks again", async () => {
+                updateButton()?.click();
+                await flush();
+                const answer = answerLater();
+
+                updateButton()?.click();
+                await flush();
+                expect(question()).toBeNull();
+                answer(TIGHT);
+                await flush();
+
+                expect(question()).not.toBeNull();
+            });
+
+            it("goes once the maximum is another one", async () => {
+                updateButton()?.click();
+                await flush();
+
+                settings.maximumChanged();
+
+                expect(question()).toBeNull();
+            });
+
+            it("is about the maximum that the user set meanwhile", async () => {
+                const answer = answerLater();
+                updateButton()?.click();
+                api.tight = { ...TIGHT, maximum: 50 * GB };
+
+                settings.maximumChanged();
+                answer(null);
+                await flush();
+
+                expect(question()?.textContent).toContain("your maximum is 50 GB");
+                expect(api.updateImage).not.toHaveBeenCalled();
+            });
+
+            it("isn't asked if the image is gone by the time of the answer", async () => {
+                const answer = answerLater();
+                updateButton()?.click();
+                deleteButton(DEFAULT_IMAGE)?.click();
+                await flush();
+
+                answer(null);
+                await flush();
+
+                expect(question()).toBeNull();
+                expect(api.updateImage).not.toHaveBeenCalled();
+            });
+        });
+
+        describe("an update that is no longer offered", () => {
+            const TIGHT = { used: 19 * GB, estimate: 2 * GB, maximum: 20 * GB };
+            const question = () => root.querySelector(".tight-download:not([hidden])");
+            const isUpdatedMeanwhile = async () => {
+                api.updates = [];
+                api.imagesListener?.();
+                await flush();
+            };
+
+            beforeEach(async () => {
+                hasUpdate("available");
+                await mounted();
+            });
+
+            it("is no longer asked about", async () => {
+                api.tight = TIGHT;
+                updateButton()?.click();
+                await flush();
+                expect(question()).not.toBeNull();
+
+                await isUpdatedMeanwhile();
+
+                expect(question()).toBeNull();
+            });
+
+            it.each([TIGHT, null])("is not updated after a late answer: %o", async (tight) => {
+                let answer = (_: TightDownload | null) => {};
+                const late = new Promise<TightDownload | null>((resolve) => (answer = resolve));
+                api.tightDownload.mockReturnValueOnce(late);
+                updateButton()?.click();
+                await isUpdatedMeanwhile();
+
+                answer(tight);
+                await flush();
+
+                expect(question()).toBeNull();
+                expect(updateButton()?.hidden).toBe(true);
+                expect(api.updateImage).not.toHaveBeenCalled();
+            });
         });
 
         it("says why an update failed, and lets the user try again", async () => {
@@ -664,7 +876,7 @@ describe("caches", () => {
         expect(cacheSizeLabel({ volumes: 2, size: null })).toBe("Size unknown");
         expect(clearedLabel({ removed: 0, inUse: 0 })).toBe("Nothing to clear");
         expect(clearedLabel({ removed: 1, inUse: 1 })).toBe(
-            "Cleared what no job uses; 1 cache is in use by a running job and stayed",
+            "Cleared what no job uses; 1 cache is in use by a job and stayed",
         );
     });
 });

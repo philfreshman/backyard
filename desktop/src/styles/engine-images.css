@@ -76,6 +76,18 @@
     cursor: default;
 }
 
+.tight-download {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    font-size: 13px;
+}
+
+/* This sets `display`; keep `hidden` working. */
+.tight-download[hidden] {
+    display: none;
+}
+
 .catalogue {
     display: flex;
     flex-direction: column;
@@ -103,7 +115,8 @@
 }
 
 .catalogue-image > progress,
-.catalogue-image > p {
+.catalogue-image > p,
+.tight-download {
     grid-column: 1 / -1;
 }
 

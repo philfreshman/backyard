@@ -226,7 +226,7 @@ mod tests {
     use crate::images::{ImageContainer, ImageError, PulledImagesFile, Removal};
     use crate::registry_login::fakes::no_logins;
     use crate::registry_login::RegistryLogin;
-    use std::collections::BTreeSet;
+    use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
@@ -372,8 +372,8 @@ mod tests {
             Ok(self.cached.lock().unwrap().then(|| "sha256:default".into()))
         }
 
-        async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
-            Ok(BTreeSet::new())
+        async fn sizes(&self) -> Result<BTreeMap<String, u64>, ImageError> {
+            Ok(BTreeMap::new())
         }
 
         async fn pull(
@@ -540,8 +540,8 @@ mod tests {
             async fn id(&self, _: &str) -> Result<Option<String>, ImageError> {
                 Ok(None)
             }
-            async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
-                Ok(BTreeSet::new())
+            async fn sizes(&self) -> Result<BTreeMap<String, u64>, ImageError> {
+                Ok(BTreeMap::new())
             }
             async fn pull(
                 &self,

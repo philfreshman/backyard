@@ -12,7 +12,9 @@ use crate::executor::{
 use crate::image_catalogue::listed_name;
 use crate::image_pulls::AppImages;
 use crate::image_refusal::Refusal;
-use crate::images::{ensure, is_valid_reference, short_name, ImageError, ImageStore};
+use crate::images::{
+    ensure, is_valid_reference, short_name, with_default_tag, ImageError, ImageStore,
+};
 use crate::runner_version::{RunnerVersionError, RunnerVersions};
 use crate::settings::{InvalidImage, SettingsError, SettingsFile};
 use serde::Serialize;
@@ -173,6 +175,8 @@ impl ImageCheck<'_> {
         saved
             .require_room_for_image()
             .map_err(SettingsError::from)?;
+        // Nothing else says that the image is needed, until its container is there.
+        let _mark = images.pulls.marks.mark_image(name);
         // Whoever adds an image has chosen it, so its download may use their login.
         let images = images.with_login_for(&BTreeSet::from([name.to_string()]));
         // Checked by the name that jobs will use.
@@ -193,6 +197,8 @@ impl ImageCheck<'_> {
             // First, since without it the download would be for nothing.
             let version = self.checks.versions.latest().await?;
             let spec = check_spec(&reference, &version)?;
+            // Otherwise the image can be found, and be gone before its container is made.
+            images.wait_for_removal(&with_default_tag(&reference)).await;
             let ensured = ensure(images, &reference, &|_| {}).await;
             ensured.map_err(AddError::Download)?;
             Ok(spec)
@@ -338,6 +344,7 @@ mod tests {
     use crate::images::{ImageContainer, PulledImagesFile, Removal, DEFAULT_IMAGE};
     use crate::registry_login::fakes::no_logins;
     use crate::registry_login::RegistryLogin;
+    use std::collections::BTreeMap;
     use std::future::Future;
     use std::os::unix::fs::{symlink, PermissionsExt};
     use std::path::{Path, PathBuf};
@@ -677,8 +684,8 @@ mod tests {
             self.download.wait().await.map_err(ImageError::new)
         }
 
-        async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
-            Ok(BTreeSet::new())
+        async fn sizes(&self) -> Result<BTreeMap<String, u64>, ImageError> {
+            Ok(BTreeMap::new())
         }
 
         async fn remove(&self, _: &str) -> Result<Removal, ImageError> {
@@ -880,6 +887,47 @@ mod tests {
         ));
 
         assert!(app.engine.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_image_that_is_being_checked_is_marked() {
+        let checking = FakeEngine {
+            container: Ends::Never,
+            ..Default::default()
+        };
+        let app = App::on(checking).await;
+        let marked = || {
+            let settings = app.settings.load().unwrap();
+            app.pulls.marks.images(&settings).into_iter().collect()
+        };
+        let meanwhile = async {
+            app.engine.until("wait c1").await;
+            let marked: Vec<_> = marked();
+            assert_eq!(marked, [IMAGE]);
+            app.checks.cancel();
+        };
+
+        let (ended, ()) = tokio::join!(app.add(IMAGE), meanwhile);
+
+        assert_eq!(ended.unwrap(), Addition::Cancelled);
+        assert!(marked().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_check_waits_until_the_removal_of_its_image_ends() {
+        let app = App::on(FakeEngine::default()).await;
+        let images = app.images();
+        let names = BTreeSet::from([IMAGE.to_string()]);
+        let engine = EngineId("orbstack".into());
+        let removing = images.begin_removal(&engine, "sha256:a", &names).await;
+
+        let mut check = Box::pin(app.add(IMAGE));
+        let waits = tokio::time::timeout(Duration::from_millis(200), &mut check);
+        assert!(waits.await.is_err());
+        assert!(app.engine.calls().is_empty());
+
+        drop(removing);
+        assert_eq!(check.await.unwrap(), added());
     }
 
     #[tokio::test]

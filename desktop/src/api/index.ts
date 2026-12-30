@@ -10,6 +10,7 @@ import { type NotificationApi, notificationApi } from "./notifications";
 import { type ProblemReportApi, problemReportApi } from "./problem-report";
 import { type PullRequestApi, pullRequestApi } from "./pull-requests";
 import { type SavedLogsApi, savedLogsApi } from "./saved-logs";
+import { type SpaceLimitApi, spaceLimitApi } from "./space-limit";
 import { type UpdateApi, updateApi } from "./updates";
 import { type WorkflowApi, workflowApi } from "./workflows";
 
@@ -24,6 +25,7 @@ export type * from "./job-history";
 export type * from "./job-log";
 export type * from "./github-log";
 export type * from "./saved-logs";
+export type * from "./space-limit";
 export type * from "./notifications";
 export type * from "./updates";
 export type * from "./problem-report";
@@ -40,6 +42,7 @@ export type AppApi = DeviceApi &
     JobLogApi &
     GithubLogApi &
     SavedLogsApi &
+    SpaceLimitApi &
     NotificationApi &
     UpdateApi &
     ProblemReportApi;
@@ -57,6 +60,7 @@ export const tauriApi: AppApi = {
     ...jobLogApi,
     ...githubLogApi,
     ...savedLogsApi,
+    ...spaceLimitApi,
     ...notificationApi,
     ...updateApi,
     ...problemReportApi,

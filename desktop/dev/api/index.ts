@@ -11,6 +11,7 @@ import { notificationApi } from "./notifications";
 import { problemReportApi } from "./problem-report";
 import { pullRequestApi } from "./pull-requests";
 import { savedLogsApi } from "./saved-logs";
+import { spaceLimitApi } from "./space-limit";
 import { updateApi } from "./updates";
 import { workflowApi } from "./workflows";
 
@@ -30,6 +31,7 @@ export const madeUpApi = (guideView: GuideView): AppApi => ({
     ...jobLogApi,
     ...githubLogApi,
     ...savedLogsApi(),
+    ...spaceLimitApi(),
     ...notificationApi(),
     ...updateApi(),
     ...problemReportApi,

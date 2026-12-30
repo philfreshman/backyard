@@ -50,6 +50,9 @@ can't start in a browser because the Rust side is missing.
   also one that has an update and one that couldn't be checked for updates.
   Under them you can add one: `ubuntu:24.04`, `nginx:alpine` and `octo-org/private` are refused, and every other name
   passes after a few seconds.
+  Under **Disk space**, 20 GB can't be met, 50 GB makes some things go, and from 100 GB on nothing has to go. What
+  goes stays in the list, as in the first minutes after the start of the app. With one of these two set, a
+  download and an update ask first.
 - **Setup guide:** set aside at first, so the dashboard offers to go on with it. `?guide=open` at the end of the
   address starts with the guide, and `?guide=closed` hides the offer.
 

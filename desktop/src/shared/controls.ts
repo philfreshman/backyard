@@ -13,6 +13,12 @@ export function actionButton(
     return button;
 }
 
+/** Moves the focus after an answer that took a while, unless the user left `home` for something else. */
+export function focusFrom(home: HTMLElement, control: HTMLElement): void {
+    const { activeElement, body } = document;
+    if (activeElement === body || home.contains(activeElement)) control.focus();
+}
+
 /** `id` has to be the only one on the page. */
 export function checkboxWithHint(id: string, label: string, hint: string) {
     const input = element("input", "");

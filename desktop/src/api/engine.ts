@@ -46,7 +46,7 @@ export type CacheSizes = Record<CacheGroup, CacheGroupSize>;
 
 export interface ClearedCaches {
     removed: number;
-    /** Caches a running job uses; they stay. */
+    /** Caches a job needs; they stay. */
     inUse: number;
 }
 

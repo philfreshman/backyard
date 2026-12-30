@@ -1,13 +1,16 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from "vitest";
-import type { ImageUpdate } from "../src/api";
+import type { ImageUpdate, TightDownload } from "../src/api";
 import { mountCatalogue } from "../src/features/settings/image-catalogue";
+import type { ImageList } from "../src/features/settings/image-updates";
 import { ADDED_IMAGE, FakeImages } from "./support/images";
+import { GB } from "./support/space-limit";
 
 let api: FakeImages;
 let root: HTMLElement;
 let refresh: () => void;
 let showUpdates: (updates: ImageUpdate[]) => void;
+let maximumChanged: ImageList["maximumChanged"];
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -16,7 +19,7 @@ beforeEach(async () => {
     document.body.innerHTML = "";
     root = document.createElement("div");
     document.body.append(root);
-    ({ refresh, showUpdates } = mountCatalogue(root, api));
+    ({ refresh, showUpdates, maximumChanged } = mountCatalogue(root, api));
 });
 
 const start = () => {
@@ -94,6 +97,7 @@ describe("the images that Backyard offers", () => {
 
         button.click();
         button.click();
+        await flush();
         expect(api.downloadImage).toHaveBeenCalledExactlyOnceWith("python:3");
         expect(row("python:3").state).toBe("Downloading · about 410 MB");
         api.progress();
@@ -125,9 +129,193 @@ describe("the images that Backyard offers", () => {
         expect(document.activeElement, "the button is gone").toBe(node);
     });
 
+    describe("which may not fit below the maximum", () => {
+        const question = () =>
+            row("python:3").node.querySelector<HTMLElement>(".tight-download:not([hidden])");
+        const answer = (text: string) =>
+            [...(question()?.querySelectorAll("button") ?? [])].find(
+                (button) => button.textContent === text,
+            );
+
+        beforeEach(async () => {
+            api.tight = {
+                used: 45_000_000_000,
+                estimate: 1_634_400_000,
+                maximum: 20_000_000_000,
+            };
+            await start();
+            row("python:3").button.focus();
+            row("python:3").button.click();
+            await flush();
+        });
+
+        it("asks before the download, with an estimate", async () => {
+            expect(api.tightDownload).toHaveBeenCalledExactlyOnceWith(["python:3"]);
+            expect(question()?.textContent).toContain("counts 45.0 GB");
+            expect(question()?.textContent).toContain("your maximum is 20 GB");
+            expect(question()?.textContent).toContain("By an estimate");
+            expect(question()?.textContent).toContain("about 1.6 GB once it is unpacked");
+            // Whatever its size: everything else can have to stay.
+            expect(question()?.textContent).toContain(
+                "This image can go too, for example if everything else has to stay.",
+            );
+            expect(row("python:3").state).toBe("Not downloaded · about 410 MB");
+            expect(document.activeElement).toBe(answer("Don't download"));
+            expect(api.downloadImage).not.toHaveBeenCalled();
+        });
+
+        it("goes on if the user wants to", async () => {
+            answer("Download anyway")?.click();
+            await flush();
+
+            expect(api.downloadImage).toHaveBeenCalledExactlyOnceWith("python:3");
+            expect(question()).toBeNull();
+            expect(row("python:3").state).toBe("Downloading · about 410 MB");
+            expect(document.activeElement).toBe(row("python:3").button);
+        });
+
+        it("downloads nothing if the user doesn't", async () => {
+            answer("Don't download")?.click();
+            await flush();
+
+            expect(api.downloadImage).not.toHaveBeenCalled();
+            expect(question()).toBeNull();
+            expect(document.activeElement).toBe(row("python:3").button);
+        });
+
+        it("asks no more once somebody else downloads the image", async () => {
+            api.progress({ pulledFor: "job" });
+            await flush();
+
+            expect(question()).toBeNull();
+        });
+
+        it("keeps asking while other images change", async () => {
+            api.setPresence("ruby:4", "own");
+            await start();
+
+            expect(question()).not.toBeNull();
+        });
+
+        it("asks once more, with new numbers, if the user presses the button again", async () => {
+            row("python:3").button.click();
+            expect(question()).toBeNull();
+            await flush();
+            expect(api.tightDownload).toHaveBeenCalledTimes(2);
+
+            answer("Download anyway")?.click();
+            await flush();
+
+            expect(api.downloadImage).toHaveBeenCalledExactlyOnceWith("python:3");
+        });
+
+        it("asks no more once the maximum is another one", () => {
+            maximumChanged();
+
+            expect(question()).toBeNull();
+        });
+
+        it("asks no more once another engine is in use", async () => {
+            api.catalogue.engine = "docker-desktop";
+            await start();
+
+            expect(row("python:3").state).toContain("Not downloaded");
+            expect(question()).toBeNull();
+        });
+    });
+
+    describe("while the app still looks whether an image fits", () => {
+        const TIGHT = { used: 45 * GB, estimate: 2 * GB, maximum: 20 * GB };
+        let answer: (tight: TightDownload | null) => void;
+
+        beforeEach(async () => {
+            await start();
+            const late = new Promise<TightDownload | null>((resolve) => (answer = resolve));
+            api.tightDownload.mockReturnValueOnce(late);
+            row("python:3").button.click();
+        });
+
+        const isDownloadedByJob = () => api.progress({ pulledFor: "job" });
+        const isThere = () => {
+            api.setPresence("python:3", "own");
+            refresh();
+        };
+        const isOnOtherEngine = () => {
+            api.catalogue.engine = "docker-desktop";
+            refresh();
+        };
+
+        it.each([
+            ["a job downloads it", isDownloadedByJob, TIGHT],
+            ["it is there", isThere, TIGHT],
+            ["another engine is in use", isOnOtherEngine, TIGHT],
+            ["another engine is in use, although it fits", isOnOtherEngine, null],
+        ])("neither asks nor downloads once %s", async (_, happens, tight) => {
+            happens();
+            await flush();
+            answer(tight);
+            await flush();
+
+            expect(row("python:3").node.querySelector(".tight-download:not([hidden])")).toBeNull();
+            expect(api.downloadImage).not.toHaveBeenCalled();
+        });
+
+        it("looks again if the maximum changes meanwhile", async () => {
+            api.tight = { ...TIGHT, maximum: 50 * GB };
+            maximumChanged();
+            answer(TIGHT);
+            await flush();
+
+            expect(row("python:3").node.textContent).toContain("your maximum is 50 GB");
+        });
+
+        it("leaves the focus where the user went meanwhile", async () => {
+            const elsewhere = document.createElement("input");
+            document.body.append(elsewhere);
+            elsewhere.focus();
+
+            answer(TIGHT);
+            await flush();
+
+            expect(row("python:3").node.textContent).toContain("your maximum is 20 GB");
+            expect(document.activeElement).toBe(elsewhere);
+        });
+
+        it("asks only once if the user presses the button again", async () => {
+            row("python:3").button.click();
+            answer(null);
+            await flush();
+
+            expect(api.tightDownload).toHaveBeenCalledOnce();
+            expect(api.downloadImage).toHaveBeenCalledOnce();
+        });
+
+        it("says why a download can't begin if no engine answers any more", async () => {
+            api.catalogue = { ...api.catalogue, engine: null, problem: "not running" };
+            refresh();
+            await flush();
+
+            answer(null);
+            await flush();
+
+            expect(api.downloadImage).toHaveBeenCalledExactlyOnceWith("python:3");
+        });
+    });
+
+    it("downloads without a question if nobody knows whether it fits", async () => {
+        api.tightDownload.mockRejectedValueOnce("no answer");
+        await start();
+
+        row("python:3").button.click();
+        await flush();
+
+        expect(api.downloadImage).toHaveBeenCalledExactlyOnceWith("python:3");
+    });
+
     it("cancels a download, which can then be started again", async () => {
         await start();
         row("python:3").button.click();
+        await flush();
         api.progress({ id: 7 });
         await flush();
 
@@ -145,12 +333,14 @@ describe("the images that Backyard offers", () => {
         expect(row("python:3").error).toBe("");
         expect(document.activeElement).toBe(button);
         button.click();
+        await flush();
         expect(api.downloadImage).toHaveBeenCalledTimes(2);
     });
 
     it("shows why a download failed until the next try", async () => {
         await start();
         row("python:3").button.click();
+        await flush();
         api.pulls.failures = [
             { engine: "orbstack", reference: "python:3", error: "no space left on device" },
             { engine: "colima", reference: "rust:1", error: "of another engine" },
@@ -183,6 +373,7 @@ describe("the images that Backyard offers", () => {
     it("says so if a download can't even begin", async () => {
         await start();
         row("python:3").button.click();
+        await flush();
         api.endDownload("no container engine found");
         await flush();
 
@@ -222,6 +413,7 @@ describe("the images that Backyard offers", () => {
     it("leaves out a download on another engine", async () => {
         await start();
         row("python:3").button.click();
+        await flush();
 
         api.progress({ engine: "colima" });
         await flush();
@@ -313,6 +505,7 @@ describe("the images that Backyard offers", () => {
 
         added.button.click();
         expect(row("octo/ci:1").state).toBe("Downloading");
+        await flush();
         const progress = { name: "downloading", received: 5_000_000, total: 9_000_000 } as const;
         api.progress({ reference: "octo/ci:1", progress: { ...progress, isEstimate: true } });
         await flush();

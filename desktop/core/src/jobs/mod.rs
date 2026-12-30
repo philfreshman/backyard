@@ -10,10 +10,12 @@ pub use engine::{DockerEngines, EngineInUse, Engines};
 
 use crate::activity::{Activity, InProgress, Work};
 use crate::app_log;
-use crate::cache::WorkspaceLeases;
+use crate::cache::{volumes_of_job, AppCaches, WorkspaceLeases};
+use crate::cache_dates::CacheDates;
 use crate::connection::{
     DeviceMessage, JobAssignment, JobOutcome, Outgoing, RunApproval, WorkerEvent,
 };
+use crate::engine::EngineId;
 use crate::executor::{self, Engine, JobReport};
 use crate::guide::Guide;
 use crate::history::JobHistory;
@@ -23,9 +25,11 @@ use crate::images;
 use crate::job_log::Followed;
 use crate::log_archive::LogArchive;
 use crate::log_events;
+use crate::marks::Mark;
 use crate::report_detail::ReportDetail;
 use crate::runner_version::RunnerVersions;
 use crate::settings::Settings;
+use crate::space_limit::SpaceWakes;
 use crate::updates::Updates;
 use std::future::Future;
 use std::path::PathBuf;
@@ -56,6 +60,8 @@ pub struct Setup<E> {
     pub history: Arc<JobHistory>,
     pub logs: Arc<LogArchive>,
     pub image_pulls: Arc<ImagePulls>,
+    pub caches: Arc<AppCaches>,
+    pub space: SpaceWakes,
     pub runner_versions: RunnerVersions,
     pub activity: Activity,
     pub updates: Arc<Updates>,
@@ -114,16 +120,22 @@ impl<E: Engines> Jobs<E> {
         }
     }
 
-    /// Starts what `event` asks for. It counts as work from here on, not from when its task starts.
+    /// Starts what `event` asks for. It counts as work from here on, not from when its task starts, and
+    /// what it needs is marked.
     fn begin_work(self: &Arc<Self>, event: &WorkerEvent) {
+        if matches!(event, WorkerEvent::Prepare(_) | WorkerEvent::Job(_)) {
+            self.app.space.look((self.app.now)());
+        }
         match event {
             WorkerEvent::Prepare(approval) => {
                 let work = self.app.activity.begin(Work::ImageDownload);
+                self.app.image_pulls.marks.mark_run(approval);
                 tokio::spawn(self.clone().prepare(approval.clone(), work));
             }
             WorkerEvent::Job(job) => {
                 let work = self.app.activity.begin(Work::Job);
-                tokio::spawn(self.clone().run(job.clone(), work));
+                let mark = self.app.image_pulls.marks.mark_job(job);
+                tokio::spawn(self.clone().run(job.clone(), work, mark));
             }
             // The guide and the history have taken these in.
             WorkerEvent::Ready { .. }
@@ -154,9 +166,9 @@ impl<E: Engines> Jobs<E> {
     }
 
     /// Runs one job from its arrival until the worker's report is on its way.
-    async fn run(self: Arc<Self>, job: JobAssignment, work: InProgress) {
+    async fn run(self: Arc<Self>, job: JobAssignment, work: InProgress, mark: Mark) {
         let report = match self.settings_and_engine().await {
-            Ok((settings, engine)) => self.execute(&job, &settings, engine).await,
+            Ok((settings, engine)) => self.execute(&job, mark, &settings, engine).await,
             Err(error) => JobReport {
                 outcome: JobOutcome::NotStarted,
                 detail: error,
@@ -173,10 +185,11 @@ impl<E: Engines> Jobs<E> {
         Ok((settings, engine))
     }
 
-    /// Runs the job in its container on `engine`.
+    /// Runs the job in its container on `engine`. The `mark` ends once the job holds what it needs.
     async fn execute(
         &self,
         job: &JobAssignment,
+        mark: Mark,
         settings: &Settings,
         engine: EngineInUse<E>,
     ) -> JobReport {
@@ -185,12 +198,16 @@ impl<E: Engines> Jobs<E> {
         let may_use_login = settings.images_with_login(&job.repository);
         let images = engine.images(&self.app.image_pulls, PulledFor::Job);
         let images = images.with_login_for(&may_use_login);
-        // Nobody deletes the image until the container of the job is gone.
+        // Nobody deletes the image or the caches until the container of the job is gone.
         let hold = images.hold(&image, job.job_id).await;
+        let caches = volumes_of_job(&job.repository);
+        let cache_hold = self.app.caches.holds.hold(caches).await;
+        drop(mark);
+        self.app.image_pulls.marks.end_run(job.run_id);
         let removes_replaced = self.removes_replaced_images(&engine);
         let runner_version = self.app.runner_versions.latest().await;
         let live_logs = self.app.logs.live().clone();
-        let notes_start = self.notes_start(job.job_id, &image, &engine);
+        let notes_start = self.notes_start(job, &image, &engine);
         let containers = Followed::new(engine.containers, engine.logs, live_logs, job.job_id)
             .on_start(notes_start);
         let (report, _) = executor::execute(
@@ -206,9 +223,13 @@ impl<E: Engines> Jobs<E> {
         )
         .await;
         (self.changed)(Change::Caches);
-        drop(hold);
+        drop((hold, cache_hold));
         // The report doesn't wait for this.
-        tokio::spawn(removes_replaced);
+        let space = self.app.space.clone();
+        tokio::spawn(async move {
+            removes_replaced.await;
+            space.apply();
+        });
         report
     }
 
@@ -237,20 +258,25 @@ impl<E: Engines> Jobs<E> {
     /// Notes that the container of a job has started in `image` on `engine`.
     fn notes_start(
         &self,
-        job_id: u64,
+        job: &JobAssignment,
         image: &str,
         engine: &EngineInUse<E>,
     ) -> impl Fn() + Send + Sync + 'static {
         let (history, image_pulls) = (self.app.history.clone(), self.app.image_pulls.clone());
-        let (image, now) = (image.to_string(), self.app.now);
+        let (caches, repository) = (self.app.caches.clone(), job.repository.clone());
+        let (job_id, image, now) = (job.job_id, image.to_string(), self.app.now);
         let (store, engine) = (engine.store.clone(), engine.id.clone().ok());
         move || {
             let now = now();
             history.job_started(job_id, &image, now);
             let Some(engine) = engine.clone() else { return };
             let (image_pulls, store, image) = (image_pulls.clone(), store.clone(), image.clone());
+            let (caches, repository) = (caches.clone(), repository.clone());
             // It asks the engine, and the job doesn't wait for that.
-            tokio::spawn(async move { image_pulls.note_use(&store, &engine, &image, now).await });
+            tokio::spawn(async move {
+                note_use_of_caches(&caches.dates, &engine, &repository, now);
+                image_pulls.note_use(&store, &engine, &image, now).await;
+            });
         }
     }
 
@@ -300,6 +326,15 @@ impl<E: Engines> Jobs<E> {
     fn tell_worker(&self, message: Outgoing) {
         // Nobody listening only means the app is shutting down.
         let _ = self.app.to_worker.send(message);
+    }
+}
+
+/// If this fails, the last use stays older than it is.
+fn note_use_of_caches(dates: &CacheDates, engine: &EngineId, repository: &str, now: u64) {
+    if let Err(error) = dates.note_use(engine, repository, now) {
+        app_log::error(format_args!(
+            "could not note that a job uses its caches: {error}"
+        ));
     }
 }
 

@@ -14,7 +14,6 @@ pub struct ImageHolds {
     removing: tokio::sync::Mutex<()>,
 }
 
-/// Behind one lock: a removal and a job that begin at the same time must not both miss the other.
 #[derive(Default)]
 struct State {
     held: Vec<Held>,
@@ -58,24 +57,25 @@ impl ImageRemoval {
 }
 
 impl ImageHolds {
-    /// Keeps the image for the job until the first returned value is dropped. The second one is a
-    /// removal on this engine that is under way and may not have noticed the job.
-    pub fn hold(
-        &self,
-        engine: Option<EngineId>,
-        reference: String,
-        job_id: u64,
-    ) -> (ImageHold<'_>, Option<ImageRemoval>) {
+    /// Keeps the image for the job until the returned value is dropped. A removal that is under way may
+    /// not have noticed the job; see [`Self::removal_on`].
+    pub fn hold(&self, engine: Option<EngineId>, reference: String, job_id: u64) -> ImageHold<'_> {
         let held = Held {
             engine,
             reference,
             job_id,
         };
-        let mut state = self.state.lock().unwrap();
-        state.held.push(held.clone());
-        let removal = state.removal.clone();
-        let removal = removal.filter(|removal| held.may_be_on(&removal.engine));
-        (ImageHold { holds: self, held }, removal)
+        self.state.lock().unwrap().held.push(held.clone());
+        ImageHold { holds: self, held }
+    }
+
+    /// The removal that is under way on this engine. Whoever needs an image says so first and asks for
+    /// this afterwards, and a removal looks at the needs once it has begun. So one of them sees the
+    /// other.
+    pub fn removal_on(&self, engine: Option<&EngineId>) -> Option<ImageRemoval> {
+        let removal = self.state.lock().unwrap().removal.clone();
+        // An engine that didn't say who it is may be any.
+        removal.filter(|removal| engine.is_none_or(|on| *on == removal.engine))
     }
 
     /// The image with this ID and these `names` counts as being removed until the returned value is
@@ -149,10 +149,7 @@ mod tests {
         let engine = EngineId("orbstack".into());
         let names = BTreeSet::from(["python:3".to_string()]);
         let begin = |id| holds.begin_removal(&engine, id, &names).now_or_never();
-        let removal_that_a_job_meets = || {
-            let (_, removal) = holds.hold(None, "python:3".into(), 7);
-            removal.map(|removal| removal.id)
-        };
+        let removal_that_a_job_meets = || holds.removal_on(None).map(|removal| removal.id);
 
         let first = begin("sha256:a");
         assert!(first.is_some());
