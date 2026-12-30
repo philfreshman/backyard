@@ -478,6 +478,49 @@ made ready until its container is gone. A job that arrives while just its own ca
 removed waits for that, and starts with an empty one. If the engine can't tell the size of a cache,
 its group shows "Size unknown".
 
+## Disk space limit
+
+**Settings › Disk space** sets a maximum for the images that Backyard downloaded and for the caches of the
+engine in use: 20, 50, 100, 200 or 500 GB. There is no limit until you set one. Before a maximum is saved,
+the window shows what would go now, in order, and asks. From then on Backyard removes by itself. If
+something else would go by the time you answer, nothing is saved, and it asks again with the new list.
+
+**What it may remove** is what **Prune unused** may, under
+[the same rule about whose image it is](#which-images-backyard-may-remove), and also the caches of each
+repository and the volume `backyard-ci-runners` with the downloaded versions of the runner.
+
+**What counts:** each image in full, although images can share parts. So the total is the most that they
+can take up. A cache whose size the engine doesn't tell isn't counted and stays, and the window says how
+many there are. It is about the space in the container engine. Whether macOS gets it back depends on the
+engine, and Backyard promises nothing about that.
+
+**What goes first:** old versions that [an update](#update-an-image) replaced, then what was unused the longest.
+For an image, the later of its download and the last job start in it counts, and for a cache the last
+job start. If there is no such date, it counts from when the app first saw it. An update isn't a new
+download here, so the image keeps its date. The window shows what goes next. That can also be what the last
+job used, if nothing else is left and it is still too much. The next job then downloads it again.
+
+**When it happens:** after a job, after a download or the check of an image, and once you have confirmed
+a maximum. In the first 15 minutes after its start, Backyard removes nothing for the limit, because it no longer knows
+which runs it approved before.
+
+**What stays:**
+
+- Everything that a job uses, from the moment the job is made ready until its container is gone.
+- The image and the caches of a run that this machine has just approved, until its job has them, for at most
+  15 minutes. Backyard can't know of a run before it is asked about it, or of later jobs of a run. Such a job
+  downloads again what is gone.
+- An image that is being downloaded, updated or checked, that another container uses, or that
+  the engine keeps because it has another name or another image is built on it.
+
+If too much has to stay, the window names it and says why. The limit never refuses or puts off a job. One can
+only wait while just its own image or cache is being removed, and then gets it again.
+
+**Before a download** with **Download** or **Update** in Settings, the window asks if the image may not fit below the
+maximum. How much an image takes up unpacked is only known afterwards, so Backyard counts four times
+[the size of its download](#images-to-choose-from) as an estimate. You can go on anyway. It doesn't ask for an
+image whose download size it doesn't know, or if the engine doesn't say in time how much is used.
+
 ## The app's log
 
 The app writes down what it does in `backyard.log` in its data folder: `~/Library/Application

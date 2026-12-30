@@ -493,7 +493,38 @@ the name of a newer one while Backyard believes that it downloaded it:
    - [ ] The private image wasn't updated, and the system didn't ask about the keychain. The log says that the nightly update uses
          no login. After that, **Update** in Settings updates the image.
 
+## X. Disk space limit (#69)
+
+**This deletes images and caches.** Use a container engine without anything that you need, and one that the installed
+Backyard doesn't use. The automated tests use a made-up engine, so only this shows that a real one makes space.
+
+To get over the smallest maximum of 20 GB, make a cache large: let a workflow in `backyard-test` write a file of 21 GB with
+`head -c 21G /dev/zero > /opt/backyard-ci/cache/large`. The disk of the engine needs room for it. Start Backyard at least 15
+minutes before step 2.
+
+1. Download two images in **Settings › Images**, and also get an image of your own with `docker pull alpine:3`.
+   Choose 20 GB under **Disk space**.
+   - [ ] The window asks and says that nothing has to go now. After **Set this maximum**, it shows what goes first later.
+2. Run the workflow, and open **Settings** while it runs.
+   - [ ] Nothing that the job uses goes. The job passes, and GitHub shows its result right away.
+   - [ ] After the job, images and caches are below 20 GB in Settings. What was unused the longest went first, as the
+         window said. That can be nearly everything, because the job used the large cache last.
+   - [ ] `docker images` still has `alpine:3`, and `docker volume ls` all volumes that aren't Backyard's.
+3. Run a workflow without the large file.
+   - [ ] It downloads again what is gone, and passes.
+4. Choose **No limit** and run the workflow with the large file again. Then choose 20 GB.
+   - [ ] The window lists what would go, in order. **Leave it as it is** removes nothing.
+   - [ ] After **Set this maximum**, what was listed goes.
+5. Write a file of 19 GB instead and run the workflow again, so that Settings shows between 19 and 20 GB. Choose **Download**
+   for an image that isn't there and has more than 250 MB.
+   - [ ] The window warns with an estimate. **Don't download** downloads nothing, and **Download anyway** does.
+6. Do steps 1 to 4 with a Docker older than version 29, and with Podman if you use it.
+   - [ ] The caches have sizes, and the same happens.
+7. Note the free space of the Mac before and after step 4, for example with `df -h /System/Volumes/Data`.
+   - [ ] Write down whether macOS got the space back, and with which engine. Backyard promises nothing here.
+
 ## Clean up
 
 - Unlink the installation in the app, or remove `backyard-test` from the App's installation.
+- Settings › Disk space › **No limit**.
 - Settings › Cache › **Clear**, and Settings › Downloaded by Backyard › **Prune unused**.
