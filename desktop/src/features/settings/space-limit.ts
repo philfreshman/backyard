@@ -7,7 +7,7 @@ import { oneAtATime } from "../../shared/one-at-a-time";
 import { itemName, maximumText, staysText, unknownSizesText } from "./space-limit-texts";
 
 const INTRODUCTION =
-    "Backyard can keep the images and caches of the container engine in use below a maximum. It then removes what was unused the longest, but never your own images, and nothing that a job uses or is about to use.";
+    "Backyard can keep the images and caches of the container engine in use below a maximum. It then removes what was unused the longest. Your own images stay, and so does what a job on this machine uses, or a run that was just approved needs. A later job downloads again what is gone.";
 const WHAT_COUNTS =
     "Images can share parts, and each one counts in full here, so all of them together can take up less than this. It is about the space in the container engine: Backyard can't tell whether macOS gets it back.";
 const STARTING =

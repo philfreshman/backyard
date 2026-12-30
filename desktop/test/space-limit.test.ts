@@ -68,6 +68,8 @@ describe("the maximum for images and caches", () => {
         expect(select().value).toBe("");
         expect(status()).toBe("Images and caches take up to 45.0 GB.");
         expect(rowsIn(card)).toEqual([]);
+        // The app can't keep what it doesn't know of yet.
+        expect(card.textContent).toContain("A later job downloads again what is gone.");
     });
 
     it("shows what goes first as soon as there is too much", async () => {
