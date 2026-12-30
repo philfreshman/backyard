@@ -449,6 +449,41 @@ out in both at step 1, because with Podman the logins of Docker count too.
    report.
    - [ ] Neither is there.
 
+## W. Image updates (#67)
+
+The automated tests update a real image while a container runs in it, on the engine of CI and without a login. Only this shows
+that it works with Docker's older image store, with your login, and on your Mac. To get an outdated image, give an older one
+the name of a newer one while Backyard believes that it downloaded it:
+
+1. In **Settings › Images**, delete `python:3` if it is there, and choose **Download** for it. Quit Backyard. Then run:
+
+   ```sh
+   docker pull python:3.12
+   docker rmi python:3
+   docker tag python:3.12 python:3
+   docker rmi python:3.12
+   docker inspect --format '{{.Id}}' python:3
+   ```
+
+   In `images.json` in Backyard's data folder, replace the ID that is noted for `python:3` with the one that the last command
+   printed. Start Backyard and open Settings.
+   - [ ] `python:3` says **Update available** in both lists, and only **Downloaded by Backyard** has an **Update** button. No
+         image of your own is marked or listed there, and nothing was downloaded.
+
+2. Set `python:3` as the default image of a repository and push a workflow with a long job. While it runs, choose **Update**.
+   - [ ] The list above shows the download. Afterwards the mark is gone. The job goes on and passes, and `docker images --all`
+         still has the ID from step 1.
+   - [ ] Once the job is over, that ID is gone, and `docker images` has the new version of `python:3`.
+3. Do step 1 again. Choose **Update**, and **Cancel** in the list above. Then turn the network off and choose **Update** again.
+   - [ ] Each time a message says why it wasn't updated. The image keeps its ID, and **Delete** still works on it.
+4. Do steps 1 and 2 once with Docker Desktop and its setting **Use containerd for pulling and storing images** off.
+   - [ ] The same happens.
+5. Log in to a registry with a private image that you added in Settings, and download it. Publish a newer version of it, quit Backyard
+   and start it again.
+   - [ ] Opening Settings may make the system ask about the keychain. The image says **Update available**, and **Update** works.
+6. If you use Podman, download an image with it and open Settings.
+   - [ ] It says **Could not check for updates**, and has no **Update** button.
+
 ## Clean up
 
 - Unlink the installation in the app, or remove `backyard-test` from the App's installation.
