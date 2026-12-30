@@ -1731,6 +1731,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_job_that_ends_during_an_update_does_not_make_the_app_forget_the_old_version() {
+        let app = with_outdated_python().await;
+        let images = app.images(PulledFor::User);
+        let update = begin_update(&app, &images);
+
+        // What a job does when it ends.
+        assert_eq!(app.images(PulledFor::Job).remove_replaced().await, 0);
+
+        assert!(app.notes().2.contains_key(OF_REGISTRY));
+        app.engine.may_end.notify_one();
+        update.await.unwrap();
+        assert!(app.old_versions().is_empty());
+        assert!(app.notes().2.is_empty());
+    }
+
+    #[tokio::test]
     async fn a_replaced_version_that_the_user_named_is_theirs() {
         let app = with_outdated_python().await;
         app.gets_by_hand("my-own:python", OF_REGISTRY);

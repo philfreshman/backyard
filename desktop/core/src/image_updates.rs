@@ -448,6 +448,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_update_to_a_version_that_came_after_the_check_leaves_no_mark() {
+        const NEWEST: &str = "sha256:newest";
+        let app = App::with_images(&[PYTHON]).registry_says(Ok(NEW));
+        assert_eq!(app.state_at(NOW).await, UpdateState::Available);
+
+        let mut app = app.registry_says(Ok(NEWEST));
+        assert!(app.images.update(PYTHON).await.unwrap());
+        app.images.store.local_digests = vec![format!("python@{NEWEST}")];
+
+        assert_eq!(app.state_at(NOW).await, UpdateState::Current);
+    }
+
+    #[tokio::test]
     async fn updates_an_image_under_its_outdated_names() {
         const CURRENT: &str = "python:3.14";
         let app = App::with_images(&[PYTHON, CURRENT, PYTHON_BY_DIGEST]).registry_says(Ok(NEW));

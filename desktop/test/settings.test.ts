@@ -476,6 +476,26 @@ describe("engine settings", () => {
             expect(lines().join()).not.toContain("pdate");
         });
 
+        it("does not show an answer of the engine before that comes late", async () => {
+            const refreshImages = await mounted();
+            hasUpdate("available");
+            let answer = (_: ImageUpdate[]) => {};
+            api.imageUpdates.mockImplementationOnce(
+                () => new Promise((resolve) => (answer = resolve)),
+            );
+            refreshImages();
+            await flush();
+            radio("docker-desktop")?.click();
+            await flush();
+
+            api.imageUpdates.mockImplementationOnce(() => new Promise(() => {}));
+            answer(api.updates);
+            await flush();
+
+            expect(api.imageUpdates).toHaveBeenCalledTimes(3);
+            expect(lines().join()).not.toContain("pdate");
+        });
+
         it("shows no old updates when nobody can look for them", async () => {
             hasUpdate("available");
             const refreshImages = await mounted();
