@@ -39,11 +39,23 @@ impl ImageAccess {
         let Err(error) = store.pull(reference, None, on_progress).await else {
             return Ok(());
         };
+        let login = self.login_after(error, reference).await?;
+        let name = full_name(reference);
+        let pulled = store.pull(&name, Some(&login), on_progress).await;
+        pulled.map_err(|error| self.error_with_login(&error, reference))
+    }
+
+    /// The login to try a request again with, which ended with this error without one.
+    async fn login_after(
+        &self,
+        error: ImageError,
+        reference: &str,
+    ) -> Result<RegistryLogin, ImageError> {
         let is_chosen = self.chosen.contains(&short_name(reference));
         match Refusal::of(&error) {
             Some(refusal @ (Refusal::NoAccess | Refusal::RateLimit)) if is_chosen => {
                 match self.logins.find(reference).await {
-                    Ok(Some(login)) => self.pull_with(&login, store, reference, on_progress).await,
+                    Ok(Some(login)) => Ok(login),
                     // The limit goes away without a login, so its own text says more.
                     _ if refusal == Refusal::RateLimit => Err(error),
                     Ok(None) => Err(RefusedImage::no_login(reference, self.logins.tool()).into()),
@@ -58,22 +70,14 @@ impl ImageAccess {
         }
     }
 
-    async fn pull_with(
-        &self,
-        login: &RegistryLogin,
-        store: &impl ImageStore,
-        reference: &str,
-        on_progress: &OnProgress<'_>,
-    ) -> Result<(), ImageError> {
-        let name = full_name(reference);
-        let pulled = store.pull(&name, Some(login), on_progress).await;
-        pulled.map_err(|error| match Refusal::of(&error) {
+    fn error_with_login(&self, error: &ImageError, reference: &str) -> ImageError {
+        match Refusal::of(error) {
             Some(Refusal::NoAccess) => {
                 RefusedImage::login_refused(reference, self.logins.tool()).into()
             }
             // The engine can repeat what it was asked with.
             _ => ImageError::new(redact::without_secrets(&error.to_string())),
-        })
+        }
     }
 }
 
