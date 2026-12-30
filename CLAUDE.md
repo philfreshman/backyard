@@ -34,6 +34,12 @@ The app and the worker are released separately, so each meets older and newer ve
 - After a change in `action/`: `bun run build:action`, and commit `action/dist`.
 - After a change to Rust code, in `desktop/`: `cargo fmt --all --check` and
   `cargo clippy --workspace --all-targets -- -D warnings`. From the root: `bun run dead-code:rust`.
+- `bun run test` leaves out the tests that need a running container engine. Those of the core library run in
+  `desktop/` with `cargo test -p backyard-core --lib -- --ignored real_engine --skip real_engine_checks_images`.
+- The test skipped there downloads GitHub's runner each time, which takes minutes on a slow connection. Run it
+  locally only if you change the image check, the download of the runner, or the code that creates and runs
+  containers: `cargo test -p backyard-core --lib -- --ignored --nocapture real_engine_checks_images`. It prints how
+  long each image and check took. Otherwise leave it to CI, which runs it on every pull request.
 - [README.md](README.md#development) lists the other builds, and [ci.yml](.github/workflows/ci.yml) has all that CI runs.
 
 ## Commits and PRs
