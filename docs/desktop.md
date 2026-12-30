@@ -196,7 +196,8 @@ that it downloaded for a job. [Your own](#which-images-backyard-may-remove) are 
   Hub probably does.
 - **Could not check for updates** means that nobody could tell, for example because the registry can't be reached or the image
   needs [a login that Backyard may not use](#private-images). There is no **Update** button then, and Settings asks again
-  after ten minutes at the earliest. Podman can't look into a registry for Backyard, so with Podman it always says this.
+  after ten minutes at the earliest. Podman before version 6.2 can't look into a registry for Backyard, so with it Settings
+  always says this.
 - **The update** downloads the newer version under the same name. Until it is complete, everything stays as it is, also if it
   fails or you choose **Cancel** in the list above. A job that is running goes on in the old version, and the next one gets the new.
 - **The old version** has no name any more. Backyard removes it once no job and no other container uses it: after the update, after
@@ -216,8 +217,8 @@ turn it on.
 - **A missed night:** if the computer slept or the app was closed, the update runs at the next quiet moment, also by day. Backyard
   never wakes the computer for it and never keeps it awake. It also doesn't start a container engine: it waits until one runs.
 - **Turning it on** starts nothing at once. The first update comes with the next night.
-- **Private images are left out:** for updates, your login to a registry is only used while you are in Settings, never at
-  night. The nightly update installs what a registry gives out without a login, and the rest stays as it is. Settings shows an
+- **Private images are left out:** for updates, your login to a registry is only used while Settings shows the images, never by
+  the nightly update. That one installs what a registry gives out without a login, and the rest stays as it is. Settings shows an
   update for a private image that you chose, and you install it with **Update** there.
 - **If an image can't be updated,** it stays as it is until the next night, and the others still get their turn. The app's log has the
   reason. An image that takes more than two hours is given up on.

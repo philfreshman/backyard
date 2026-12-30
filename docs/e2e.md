@@ -481,8 +481,13 @@ the name of a newer one while Backyard believes that it downloaded it:
 5. Log in to a registry with a private image that you added in Settings, and download it. Publish a newer version of it, quit Backyard
    and start it again.
    - [ ] Opening Settings may make the system ask about the keychain. The image says **Update available**, and **Update** works.
-6. If you use Podman, download an image with it and open Settings.
-   - [ ] It says **Could not check for updates**, and has no **Update** button.
+6. If you use Podman, do step 1 with it. In the commands, use `podman` instead of `docker`, and the full names
+   `docker.io/library/python:3` and `docker.io/library/python:3.12`, because Podman gives a short one to an image of `localhost`.
+   Write the ID into `images.json` in the form of the one that was there, with or without `sha256:`. `podman version` says
+   which version the server has.
+   - [ ] Before 6.2: `python:3` says **Could not check for updates**, and has no **Update** button.
+   - [ ] 6.2 or newer: `python:3` says **Update available**. Choose **Update**. Afterwards the mark is gone, `podman images` has the
+         new version of `python:3`, and `podman images --all` doesn't have the ID from step 1 any more.
 7. Turn on **Update these images at night**. Do step 1 again, and publish another version of the private image
    from step 5. Let the Mac sleep over 2 o'clock at night, and wake it in the morning without opening Settings.
    - [ ] The Mac slept through the night. Within some minutes after it woke, the app's log says `updated python:3`.

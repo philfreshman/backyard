@@ -736,8 +736,8 @@ fn credentials_of(login: Option<&RegistryLogin>) -> DockerCredentials {
     login.map_or_else(Default::default, RegistryLogin::credentials)
 }
 
-/// Podman has no such lookup. How it says so must not be taken for a registry without the image,
-/// for which a login could help.
+/// Podman before version 6.2 has no such lookup. How it says so must not be taken for a registry
+/// without the image, for which a login could help.
 fn lookup_error(error: bollard::errors::Error) -> ImageError {
     const NO_SUCH_REQUEST: [&str; 2] = ["not found", "404 page not found"];
     match &error {
