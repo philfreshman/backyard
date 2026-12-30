@@ -347,7 +347,7 @@ Worker secrets set by whoever deploys it ([GitHub App](github-app.md)).
   the names of at most 500 repositories for which you dismissed the suggested image),
   `update.json` (the update that is being installed, or that failed), `images.json` (images the app downloaded, with their IDs,
   for you or for a job, and on which engine, so [it only ever removes those](desktop.md#which-images-backyard-may-remove),
-  when a job last started in each, and the IDs of old versions that [an update](desktop.md#update-an-image) replaced and that
+  when a job last started in each, when the app first saw each, and the IDs of old versions that [an update](desktop.md#update-an-image) replaced and that
   are still to be removed, and when the last nightly update was) and `guide.json` (the [setup guide](setup-guide.md)'s repository,
   and whether a first job ran).
 - In the same folder, `jobs.json`: the [jobs that came to this machine](desktop.md#job-history) in the last 90
