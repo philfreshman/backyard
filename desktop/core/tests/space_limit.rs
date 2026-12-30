@@ -417,6 +417,20 @@ async fn an_image_that_cannot_be_removed_does_not_keep_the_others() {
 }
 
 #[tokio::test]
+async fn a_long_error_of_the_engine_is_shortened() {
+    const LENGTH: usize = 100_000;
+    let app = App::start();
+    let image = "a".repeat(LENGTH) + ":1";
+    app.downloads(&image).await;
+    app.engine.cannot_remove_image(&image);
+
+    app.keeps_images(0).await;
+
+    let problem = app.limit.view().await.unwrap().problem.unwrap();
+    assert!(problem.starts_with("aaa") && problem.len() < LENGTH / 10);
+}
+
+#[tokio::test]
 async fn the_limit_leaves_a_cache_that_a_job_holds() {
     let app = App::with_caches();
     let _hold = app.caches.holds.hold([tools()]).await;

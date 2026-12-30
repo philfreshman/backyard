@@ -297,6 +297,7 @@ impl<E: Engines> SpaceLimit<E> {
             app_log::error(format_args!("could not make space: {problem}"));
             pass.problem = Some(problem);
         }
+        pass.problem = pass.problem.map(|problem| app_log::shortened(&problem));
         let is_news = {
             let mut last_pass = self.last_pass.lock().unwrap();
             let is_news = *last_pass != pass;

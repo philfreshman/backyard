@@ -404,7 +404,7 @@ impl ImageStore for FakeEngine {
             self.0.removal_ends.notified().await;
         }
         if self.0.images_that_fail.lock().unwrap().contains(reference) {
-            return Err(ImageError::new("server error"));
+            return Err(ImageError::new(format!("{reference} has to stay")));
         }
         Ok(match self.0.images.lock().unwrap().remove(reference) {
             true => Removal::Removed { space_reclaimed: 1 },
