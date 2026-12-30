@@ -363,7 +363,9 @@ impl<S: ImageStore> AppImages<'_, S> {
         };
         // Before the download, since the app can be closed as soon as the old version has no name.
         let is_new_note = self.note_replaced(&engine, &old_id, reference)?;
-        match self.replace(reference).await {
+        // Dropped last: the window asks for the images once this ends, and has to find the new note.
+        let running = self.begin(reference);
+        match self.replace(reference, &running).await {
             Ok(id) if ids_of_user.contains(&id) => self.forget(reference),
             Ok(id) => self.note_as_own(reference, &id),
             Err(error) => {
@@ -380,9 +382,8 @@ impl<S: ImageStore> AppImages<'_, S> {
     }
 
     /// Downloads `reference` although it is there, and returns the ID that it has afterwards.
-    async fn replace(&self, reference: &str) -> Result<String, ImageError> {
-        let running = self.begin(reference);
-        let download = self.fetch(reference, &running, &|_| {});
+    async fn replace(&self, reference: &str, running: &Running<'_>) -> Result<String, ImageError> {
+        let download = self.fetch(reference, running, &|_| {});
         running.unless_cancelled(download).await?;
         self.downloaded_id(reference).await
     }
@@ -1791,6 +1792,26 @@ mod tests {
 
         let last_used = app.notes().1;
         assert_eq!(last_used, LastUses::from([(PYTHON.into(), 5)]));
+    }
+
+    #[tokio::test]
+    async fn an_update_is_noted_before_the_window_hears_of_its_end() {
+        let app = with_outdated_python().await;
+        let path = app.folder.path().join("images.json");
+        let (own, seen) = (PulledImagesFile::new(&path), PulledImagesFile::new(&path));
+        let noted = Arc::<Mutex<Vec<PulledIds>>>::default();
+        let heard = noted.clone();
+        let pulls = ImagePulls::new(own, move |change| {
+            if change == Change::Ended {
+                heard.lock().unwrap().push(seen.load(&engine_id()).unwrap());
+            }
+        });
+
+        let images = images_on(&pulls, &app.engine, PulledFor::User);
+        images.update(PYTHON).await.unwrap();
+
+        let newer = PulledIds::from([(PYTHON.into(), Some(NEWER.into()))]);
+        assert_eq!(*noted.lock().unwrap(), [newer]);
     }
 
     #[tokio::test]
