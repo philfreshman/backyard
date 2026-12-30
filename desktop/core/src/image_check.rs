@@ -12,7 +12,9 @@ use crate::executor::{
 use crate::image_catalogue::listed_name;
 use crate::image_pulls::AppImages;
 use crate::image_refusal::Refusal;
-use crate::images::{ensure, is_valid_reference, short_name, ImageError, ImageStore};
+use crate::images::{
+    ensure, is_valid_reference, short_name, with_default_tag, ImageError, ImageStore,
+};
 use crate::runner_version::{RunnerVersionError, RunnerVersions};
 use crate::settings::{InvalidImage, SettingsError, SettingsFile};
 use serde::Serialize;
@@ -195,6 +197,8 @@ impl ImageCheck<'_> {
             // First, since without it the download would be for nothing.
             let version = self.checks.versions.latest().await?;
             let spec = check_spec(&reference, &version)?;
+            // Otherwise the image can be found, and be gone before its container is made.
+            images.wait_for_removal(&with_default_tag(&reference)).await;
             let ensured = ensure(images, &reference, &|_| {}).await;
             ensured.map_err(AddError::Download)?;
             Ok(spec)
@@ -905,6 +909,23 @@ mod tests {
 
         assert_eq!(ended.unwrap(), Addition::Cancelled);
         assert!(marked().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_check_waits_until_the_removal_of_its_image_ends() {
+        let app = App::on(FakeEngine::default()).await;
+        let images = app.images();
+        let names = BTreeSet::from([IMAGE.to_string()]);
+        let engine = EngineId("orbstack".into());
+        let removing = images.begin_removal(&engine, "sha256:a", &names).await;
+
+        let mut check = Box::pin(app.add(IMAGE));
+        let waits = tokio::time::timeout(Duration::from_millis(200), &mut check);
+        assert!(waits.await.is_err());
+        assert!(app.engine.calls().is_empty());
+
+        drop(removing);
+        assert_eq!(check.await.unwrap(), added());
     }
 
     #[tokio::test]

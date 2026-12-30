@@ -570,7 +570,7 @@ impl<S: ImageStore> AppImages<'_, S> {
     }
 
     /// Waits until `reference` isn't being removed. A removal that begins later sees who needs it.
-    async fn wait_for_removal(&self, reference: &str) {
+    pub(crate) async fn wait_for_removal(&self, reference: &str) {
         let engine = self.engine.as_ref().ok();
         if let Some(removal) = self.pulls.holds.removal_on(engine) {
             if self.may_remove(&removal, reference).await {
