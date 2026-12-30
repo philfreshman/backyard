@@ -94,8 +94,11 @@ export function mountDownloadedImages(
     };
     const updateImage = async (image: CachedImage) => {
         const warning = await warningBefore(api, image.tags);
+        const row = rows.get(image.id);
+        // Meanwhile it can have been updated, or the user chosen another engine.
+        if (!row?.offersUpdate) return;
         if (warning === null) return startUpdate(image);
-        rows.get(image.id)?.ask(warning, () => startUpdate(image));
+        row.ask(warning, () => startUpdate(image));
     };
     const startUpdate = (image: CachedImage) => {
         const name = imageName(image);
@@ -131,13 +134,17 @@ class Row {
     private readonly deleteButton: TaskButton;
     private readonly question: TightDownloadQuestion;
     private image: CachedImage | undefined;
+    offersUpdate = false;
 
     constructor(
         updateImage: (image: CachedImage) => Promise<void>,
         deleteImage: (image: CachedImage) => Promise<void>,
     ) {
         this.node.dataset.image = "";
-        this.updateButton = new TaskButton("Update", "Updating…", () => this.with(updateImage));
+        const update = () => this.with(updateImage);
+        this.updateButton = new TaskButton("Update", "Updating…", update, () =>
+            this.showUpdateButton(),
+        );
         this.deleteButton = new TaskButton("Delete", "Delete", () => this.with(deleteImage));
         const text = element("div", "downloaded-image-text");
         text.append(this.name, this.details);
@@ -166,13 +173,14 @@ class Row {
         this.details.replaceChildren(...lines);
         this.updateButton.nameFor(name);
         this.deleteButton.nameFor(name);
-        this.showUpdateButton(update === "available");
+        this.offersUpdate = update === "available";
+        this.showUpdateButton();
     }
 
-    private showUpdateButton(isOffered: boolean): void {
+    private showUpdateButton(): void {
         const { node, isBusy } = this.updateButton;
-        const isShown = isOffered || isBusy;
-        if (!isShown) this.question.close();
+        const isShown = this.offersUpdate || isBusy;
+        if (!this.offersUpdate) this.question.close();
         if (!isShown && document.activeElement === node) this.deleteButton.node.focus();
         node.hidden = !isShown;
     }
@@ -191,6 +199,7 @@ class TaskButton {
         private readonly text: string,
         private readonly busyText: string,
         private readonly task: () => Promise<void>,
+        private readonly ended = () => {},
     ) {
         this.node = element("button", "secondary", text);
         this.node.type = "button";
@@ -207,6 +216,7 @@ class TaskButton {
         this.showBusy(true);
         await task();
         this.showBusy(false);
+        this.ended();
     }
 
     private showBusy(isBusy: boolean): void {

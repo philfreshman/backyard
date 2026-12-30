@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from "vitest";
-import type { ImageUpdate } from "../src/api";
+import type { ImageUpdate, TightDownload } from "../src/api";
 import { mountCatalogue } from "../src/features/settings/image-catalogue";
 import { ADDED_IMAGE, FakeImages } from "./support/images";
+import { GB } from "./support/space-limit";
 
 let api: FakeImages;
 let root: HTMLElement;
@@ -179,6 +180,62 @@ describe("the images that Backyard offers", () => {
             await flush();
 
             expect(question()).toBeNull();
+        });
+
+        it("asks no more once another engine is in use", async () => {
+            api.catalogue.engine = "docker-desktop";
+            await start();
+
+            expect(row("python:3").state).toContain("Not downloaded");
+            expect(question()).toBeNull();
+        });
+    });
+
+    describe("while the app still looks whether an image fits", () => {
+        const TIGHT = { used: 45 * GB, estimate: 2 * GB, maximum: 20 * GB };
+        let answer: (tight: TightDownload | null) => void;
+
+        beforeEach(async () => {
+            await start();
+            const late = new Promise<TightDownload | null>((resolve) => (answer = resolve));
+            api.tightDownload.mockReturnValueOnce(late);
+            row("python:3").button.click();
+        });
+
+        const isDownloadedByJob = () => api.progress({ pulledFor: "job" });
+        const isThere = () => {
+            api.setPresence("python:3", "own");
+            refresh();
+        };
+        const isOnOtherEngine = () => {
+            api.catalogue.engine = "docker-desktop";
+            refresh();
+        };
+
+        it.each([
+            ["a job downloads it", isDownloadedByJob, TIGHT],
+            ["it is there", isThere, TIGHT],
+            ["another engine is in use", isOnOtherEngine, TIGHT],
+            ["another engine is in use, although it fits", isOnOtherEngine, null],
+        ])("neither asks nor downloads once %s", async (_, happens, tight) => {
+            happens();
+            await flush();
+            answer(tight);
+            await flush();
+
+            expect(row("python:3").node.querySelector(".tight-download:not([hidden])")).toBeNull();
+            expect(api.downloadImage).not.toHaveBeenCalled();
+        });
+
+        it("says why a download can't begin if no engine answers any more", async () => {
+            api.catalogue = { ...api.catalogue, engine: null, problem: "not running" };
+            refresh();
+            await flush();
+
+            answer(null);
+            await flush();
+
+            expect(api.downloadImage).toHaveBeenCalledExactlyOnceWith("python:3");
         });
     });
 
@@ -385,6 +442,7 @@ describe("the images that Backyard offers", () => {
 
         added.button.click();
         expect(row("octo/ci:1").state).toBe("Downloading");
+        await flush();
         const progress = { name: "downloading", received: 5_000_000, total: 9_000_000 } as const;
         api.progress({ reference: "octo/ci:1", progress: { ...progress, isEstimate: true } });
         await flush();

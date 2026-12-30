@@ -10,11 +10,13 @@ import type {
     ImageCache,
     ImageDeletion,
     ImageUpdate,
+    TightDownload,
 } from "../src/api";
 import { cacheSizeLabel, clearedLabel } from "../src/features/settings/caches";
 import { mountEngineSettings } from "../src/features/settings/engine-settings";
 import { formatBytes } from "../src/shared/format-bytes";
 import { ADDED_IMAGE, FakeImages } from "./support/images";
+import { GB } from "./support/space-limit";
 
 const engines: EngineStatus["engines"] = [
     { kind: "orbstack", label: "OrbStack", socket: "/Users/me/.orbstack/run/docker.sock" },
@@ -465,6 +467,47 @@ describe("engine settings", () => {
             expect(question()).toBeNull();
             expect(api.updateImage).toHaveBeenCalledExactlyOnceWith("sha256:a");
             expect(updateButton()?.textContent).toBe("Updating…");
+        });
+
+        describe("an update that is no longer offered", () => {
+            const TIGHT = { used: 19 * GB, estimate: 2 * GB, maximum: 20 * GB };
+            const question = () => root.querySelector(".tight-download:not([hidden])");
+            const isUpdatedMeanwhile = async () => {
+                api.updates = [];
+                api.imagesListener?.();
+                await flush();
+            };
+
+            beforeEach(async () => {
+                hasUpdate("available");
+                await mounted();
+            });
+
+            it("is no longer asked about", async () => {
+                api.tight = TIGHT;
+                updateButton()?.click();
+                await flush();
+                expect(question()).not.toBeNull();
+
+                await isUpdatedMeanwhile();
+
+                expect(question()).toBeNull();
+            });
+
+            it.each([TIGHT, null])("is not updated after a late answer: %o", async (tight) => {
+                let answer = (_: TightDownload | null) => {};
+                const late = new Promise<TightDownload | null>((resolve) => (answer = resolve));
+                api.tightDownload.mockReturnValueOnce(late);
+                updateButton()?.click();
+                await isUpdatedMeanwhile();
+
+                answer(tight);
+                await flush();
+
+                expect(question()).toBeNull();
+                expect(updateButton()?.hidden).toBe(true);
+                expect(api.updateImage).not.toHaveBeenCalled();
+            });
         });
 
         it("says why an update failed, and lets the user try again", async () => {
