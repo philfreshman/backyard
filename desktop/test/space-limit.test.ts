@@ -134,6 +134,7 @@ describe("the maximum for images and caches", () => {
 
         expect(question()?.textContent).toContain("Nothing has to go now.");
         expect(rowsIn(question())).toEqual([["ruby:4", "10.0 GB"]]);
+        expect(question()?.textContent).toContain("also goes if nothing else is left to remove");
     });
 
     it("saves nothing if the user changes their mind", async () => {

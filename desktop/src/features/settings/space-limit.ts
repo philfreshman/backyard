@@ -12,6 +12,8 @@ const WHAT_COUNTS =
     "Images can share parts, and each one counts in full here, so all of them together can take up less than this. It is about the space in the container engine: Backyard can't tell whether macOS gets it back.";
 const STARTING =
     "Backyard has just started, so it doesn't remove anything yet. It waits for 15 minutes.";
+const LAST_USED_GOES_TOO =
+    "What the last job used also goes if nothing else is left to remove. With a small maximum, each job can have to download its image again.";
 const LEAVES_NO_IMAGE =
     "No image that Backyard downloaded is left after that. The next job downloads its image again, unless you have it yourself.";
 const CHANGED = "Something else would go by now, so nothing is saved yet. This is the new list.";
@@ -126,6 +128,7 @@ export class SpaceLimitCard {
         this.question.replaceChildren(
             ...(note === undefined ? [] : [paragraph(note)]),
             paragraph(consequence),
+            paragraph(LAST_USED_GOES_TOO),
             ...(usage.goes.length === 0 ? [paragraph("Nothing has to go now.")] : []),
             ...usageNodes(usage),
             answers,
