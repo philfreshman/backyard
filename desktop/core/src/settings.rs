@@ -29,6 +29,9 @@ pub struct Settings {
     /// The repositories (`owner/name`, lowercase like in `notifications`) for which the user
     /// dismissed the suggested image, the latest last.
     pub dismissed_images: Vec<String>,
+    /// How many bytes the images and caches may take up on the engine in use. See
+    /// [`crate::space_limit`].
+    pub max_space: Option<u64>,
 }
 
 /// Together with the longest name of an image, this limits the size of the file.
@@ -39,6 +42,10 @@ const MAX_DISMISSED_IMAGES: usize = 500;
 const DEFAULT_LOG_DAYS: u32 = 14;
 /// What the window offers. A log can't stay longer than its job stays in the history.
 pub const LOG_DAYS_CHOICES: [u32; 6] = [1, 3, 7, DEFAULT_LOG_DAYS, 30, KEPT_DAYS as u32];
+
+const GB: u64 = 1_000_000_000;
+/// What the window offers.
+pub const MAX_SPACE_CHOICES: [u64; 5] = [20 * GB, 50 * GB, 100 * GB, 200 * GB, 500 * GB];
 
 /// Which results of a repository's jobs send a notification.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +68,7 @@ impl Default for Settings {
             keep_logs_days: DEFAULT_LOG_DAYS,
             added_images: Vec::new(),
             dismissed_images: Vec::new(),
+            max_space: None,
         }
     }
 }
@@ -158,6 +166,17 @@ impl Settings {
         Ok(())
     }
 
+    /// `None` for no maximum.
+    pub fn set_max_space(&mut self, maximum: Option<u64>) -> Result<(), InvalidMaxSpace> {
+        if let Some(bytes) = maximum {
+            if !MAX_SPACE_CHOICES.contains(&bytes) {
+                return Err(InvalidMaxSpace(bytes));
+            }
+        }
+        self.max_space = maximum;
+        Ok(())
+    }
+
     pub fn set_notifications(&mut self, repository: &str, when: NotifyWhen) {
         self.notifications.insert(repository.to_lowercase(), when);
     }
@@ -175,6 +194,10 @@ pub struct TooManyImages;
 #[error("logs can't be kept for {0} days")]
 pub struct InvalidLogDays(pub u32);
 
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{0} bytes is not one of the maximums to choose from")]
+pub struct InvalidMaxSpace(pub u64);
+
 /// Why a change wasn't saved.
 #[derive(Debug, thiserror::Error)]
 pub enum SettingsError {
@@ -186,6 +209,8 @@ pub enum SettingsError {
     TooManyImages(#[from] TooManyImages),
     #[error(transparent)]
     LogDays(#[from] InvalidLogDays),
+    #[error(transparent)]
+    MaxSpace(#[from] InvalidMaxSpace),
 }
 
 pub struct SettingsFile {
@@ -256,6 +281,7 @@ mod tests {
             keep_logs_days: 30,
             added_images: vec!["fedora:latest".into()],
             dismissed_images: vec!["octo/other".into()],
+            max_space: Some(50 * GB),
         };
 
         file.change(|saved| {
@@ -316,6 +342,18 @@ mod tests {
 
         assert_eq!(settings.set_log_days(5), Err(InvalidLogDays(5)));
         assert_eq!(settings, Settings::default());
+    }
+
+    #[test]
+    fn refuses_a_maximum_that_is_not_offered() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.set_max_space(Some(1)), Err(InvalidMaxSpace(1)));
+        assert_eq!(settings.max_space, None);
+
+        settings.set_max_space(Some(20 * GB)).unwrap();
+        assert_eq!(settings.max_space, Some(20 * GB));
+        settings.set_max_space(None).unwrap();
+        assert_eq!(settings.max_space, None);
     }
 
     /// Settings from before the app had the ones that the tests are about.
