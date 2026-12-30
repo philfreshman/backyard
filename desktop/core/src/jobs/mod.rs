@@ -25,6 +25,7 @@ use crate::images;
 use crate::job_log::Followed;
 use crate::log_archive::LogArchive;
 use crate::log_events;
+use crate::marks::Mark;
 use crate::report_detail::ReportDetail;
 use crate::runner_version::RunnerVersions;
 use crate::settings::Settings;
@@ -117,16 +118,19 @@ impl<E: Engines> Jobs<E> {
         }
     }
 
-    /// Starts what `event` asks for. It counts as work from here on, not from when its task starts.
+    /// Starts what `event` asks for. It counts as work from here on, not from when its task starts, and
+    /// what it needs is marked.
     fn begin_work(self: &Arc<Self>, event: &WorkerEvent) {
         match event {
             WorkerEvent::Prepare(approval) => {
                 let work = self.app.activity.begin(Work::ImageDownload);
+                self.app.image_pulls.marks.mark_run(approval);
                 tokio::spawn(self.clone().prepare(approval.clone(), work));
             }
             WorkerEvent::Job(job) => {
                 let work = self.app.activity.begin(Work::Job);
-                tokio::spawn(self.clone().run(job.clone(), work));
+                let mark = self.app.image_pulls.marks.mark_job(job);
+                tokio::spawn(self.clone().run(job.clone(), work, mark));
             }
             // The guide and the history have taken these in.
             WorkerEvent::Ready { .. }
@@ -157,9 +161,9 @@ impl<E: Engines> Jobs<E> {
     }
 
     /// Runs one job from its arrival until the worker's report is on its way.
-    async fn run(self: Arc<Self>, job: JobAssignment, work: InProgress) {
+    async fn run(self: Arc<Self>, job: JobAssignment, work: InProgress, mark: Mark) {
         let report = match self.settings_and_engine().await {
-            Ok((settings, engine)) => self.execute(&job, &settings, engine).await,
+            Ok((settings, engine)) => self.execute(&job, mark, &settings, engine).await,
             Err(error) => JobReport {
                 outcome: JobOutcome::NotStarted,
                 detail: error,
@@ -176,10 +180,11 @@ impl<E: Engines> Jobs<E> {
         Ok((settings, engine))
     }
 
-    /// Runs the job in its container on `engine`.
+    /// Runs the job in its container on `engine`. The `mark` ends once the job holds what it needs.
     async fn execute(
         &self,
         job: &JobAssignment,
+        mark: Mark,
         settings: &Settings,
         engine: EngineInUse<E>,
     ) -> JobReport {
@@ -192,6 +197,8 @@ impl<E: Engines> Jobs<E> {
         let hold = images.hold(&image, job.job_id).await;
         let caches = volumes_of_job(&job.repository);
         let cache_hold = self.app.caches.holds.hold(caches).await;
+        drop(mark);
+        self.app.image_pulls.marks.end_run(job.run_id);
         let removes_replaced = self.removes_replaced_images(&engine);
         let runner_version = self.app.runner_versions.latest().await;
         let live_logs = self.app.logs.live().clone();

@@ -49,6 +49,7 @@ pub mod linking;
 pub mod links;
 pub mod log_archive;
 pub mod log_events;
+pub mod marks;
 pub mod messages;
 pub mod nightly;
 pub mod notifications;

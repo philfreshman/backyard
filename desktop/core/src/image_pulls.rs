@@ -25,6 +25,7 @@ use crate::images::{
     ImageError, ImageStore, LastUses, Pruned, PulledIds, PulledImagesFile, Removal, ReplacedIds,
 };
 use crate::json_file::JsonFileError;
+use crate::marks::Marks;
 use crate::registry_login::RegistryLogin;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -111,6 +112,7 @@ pub struct ImagePulls {
     pulls: Mutex<Pulls>,
     own: Mutex<PulledImagesFile>,
     holds: ImageHolds,
+    pub marks: Marks,
     pub(crate) lookups: Lookups,
     changed: Box<OnChange>,
 }
@@ -122,6 +124,7 @@ impl ImagePulls {
             pulls: Mutex::default(),
             own: Mutex::new(own),
             holds: ImageHolds::default(),
+            marks: Marks::default(),
             lookups: Lookups::default(),
             changed: Box::new(changed),
         }
@@ -341,7 +344,8 @@ impl<S: ImageStore> AppImages<'_, S> {
         self.engine.clone().ok()
     }
 
-    /// Makes sure the image is there; `None` if that is already going on.
+    /// Makes sure the image is there; `None` if that is already going on. If it is just being removed,
+    /// that ends first.
     pub async fn prepare(
         &self,
         reference: &str,
@@ -350,6 +354,7 @@ impl<S: ImageStore> AppImages<'_, S> {
         let Some(_claim) = self.pulls.claim(&self.image(reference)) else {
             return Ok(None);
         };
+        self.wait_for_removal(&with_default_tag(reference)).await;
         ensure(self, reference, on_progress).await.map(Some)
     }
 
@@ -539,13 +544,19 @@ impl<S: ImageStore> AppImages<'_, S> {
     pub async fn hold(&self, reference: &str, job_id: u64) -> ImageHold<'_> {
         let reference = with_default_tag(reference);
         let holds = &self.pulls.holds;
-        let (hold, removal) = holds.hold(self.engine_id(), reference.clone(), job_id);
-        if let Some(removal) = removal {
-            if self.may_remove(&removal, &reference).await {
+        let hold = holds.hold(self.engine_id(), reference.clone(), job_id);
+        self.wait_for_removal(&reference).await;
+        hold
+    }
+
+    /// Waits until `reference` isn't being removed. A removal that begins later sees who needs it.
+    async fn wait_for_removal(&self, reference: &str) {
+        let engine = self.engine.as_ref().ok();
+        if let Some(removal) = self.pulls.holds.removal_on(engine) {
+            if self.may_remove(&removal, reference).await {
                 removal.ended().await;
             }
         }
-        hold
     }
 
     /// Whether `reference` stands for the image that is being removed, or can't be told.

@@ -457,6 +457,26 @@ impl App {
         self.is_idle().await;
     }
 
+    /// Does something else while the engine is busy with the removal of the image.
+    async fn delete_and(&self, image: &str, something_else: impl Future<Output = ()>) {
+        self.engine.next_removal_hangs();
+        let meanwhile = async {
+            until("the removal", || self.engine.removals() == 1).await;
+            something_else.await;
+            self.engine.removal_ends();
+        };
+
+        let (deleted, ()) = tokio::join!(self.delete(image), meanwhile);
+
+        assert_eq!(deleted, Deletion::Deleted { space_reclaimed: 1 });
+    }
+
+    /// Those that a run or a job will need, without those that a job holds.
+    fn marked_images(&self) -> Vec<String> {
+        let images = self.image_pulls.marks.images(&settings());
+        images.into_iter().collect()
+    }
+
     async fn is_idle(&self) {
         let running = self.activity.watch();
         until("an app without work", || running.borrow().is_idle()).await;
@@ -1097,25 +1117,62 @@ async fn a_job_waits_until_its_image_is_deleted_and_then_downloads_it_again() {
     app.run_is_approved(Some("python:3"));
     until("the image", || app.engine.downloads().len() == 1).await;
     app.is_idle().await;
-    app.engine.next_removal_hangs();
-    let deletes = async {
-        let deleted = Deletion::Deleted { space_reclaimed: 1 };
-        assert_eq!(app.delete("python:3").await, deleted);
-    };
     let meanwhile = async {
-        until("the removal", || app.engine.removals() == 1).await;
         app.job_arrives(Some("python:3"));
         // It would find the image and count on it.
         logged("job 511 of run 10511: starts in python:3").await;
         tokio::time::sleep(LOOK_AGAIN_AFTER).await;
         assert_eq!(app.engine.runner_downloads(), 0);
-        app.engine.removal_ends();
     };
 
-    tokio::join!(deletes, meanwhile);
+    app.delete_and("python:3", meanwhile).await;
 
     app.runs_containers(1).await;
     assert_eq!(app.engine.downloads(), ["python:3", "python:3"]);
+}
+
+#[tokio::test]
+async fn a_download_for_a_run_waits_until_the_removal_of_its_image_ends() {
+    let app = App::start(521).await;
+    app.download("python:3").await;
+    let meanwhile = async {
+        app.run_is_approved(Some("python:3"));
+        tokio::time::sleep(LOOK_AGAIN_AFTER).await;
+    };
+
+    app.delete_and("python:3", meanwhile).await;
+
+    until("the image", || app.engine.downloads().len() == 2).await;
+    app.is_idle().await;
+    assert_eq!(app.engine.images(), ["python:3"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_job_needs_is_marked_before_the_engine_answers() {
+    let app = App::start(522).await;
+    app.settings_hang.store(true, Ordering::Relaxed);
+
+    app.job_arrives(Some("python:3"));
+
+    until("the mark", || app.marked_images() == ["python:3"]).await;
+    let volumes = app.image_pulls.marks.volumes();
+    assert!(volumes.contains(RUNNER_CACHE_VOLUME));
+    assert_eq!(volumes.len(), 4);
+}
+
+#[tokio::test]
+async fn a_mark_ends_with_the_holds_of_the_job() {
+    let app = App::start(523).await;
+    app.run_is_approved(Some("python:3"));
+    until("the image", || app.engine.downloads().len() == 1).await;
+    app.is_idle().await;
+    assert_eq!(app.marked_images(), ["python:3"]);
+
+    app.job_arrives(Some("python:3"));
+    app.runs_containers(1).await;
+
+    assert!(app.marked_images().is_empty());
+    assert!(app.image_pulls.marks.volumes().is_empty());
 }
 
 #[tokio::test]
@@ -1149,17 +1206,12 @@ async fn a_job_does_not_wait_for_the_removal_of_another_image() {
     app.run_is_approved(Some("ruby:4"));
     until("the image", || app.engine.downloads().len() == 1).await;
     app.is_idle().await;
-    app.engine.next_removal_hangs();
     let meanwhile = async {
-        until("the removal", || app.engine.removals() == 1).await;
         app.job_arrives(Some("python:3"));
         app.runs_containers(1).await;
-        app.engine.removal_ends();
     };
 
-    let (deleted, ()) = tokio::join!(app.delete("ruby:4"), meanwhile);
-
-    assert_eq!(deleted, Deletion::Deleted { space_reclaimed: 1 });
+    app.delete_and("ruby:4", meanwhile).await;
 }
 
 #[tokio::test]

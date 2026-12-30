@@ -173,6 +173,8 @@ impl ImageCheck<'_> {
         saved
             .require_room_for_image()
             .map_err(SettingsError::from)?;
+        // Nothing else says that the image is needed, until its container is there.
+        let _mark = images.pulls.marks.mark_image(name);
         // Whoever adds an image has chosen it, so its download may use their login.
         let images = images.with_login_for(&BTreeSet::from([name.to_string()]));
         // Checked by the name that jobs will use.
@@ -878,6 +880,30 @@ mod tests {
         ));
 
         assert!(app.engine.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_image_that_is_being_checked_is_marked() {
+        let checking = FakeEngine {
+            container: Ends::Never,
+            ..Default::default()
+        };
+        let app = App::on(checking).await;
+        let marked = || {
+            let settings = app.settings.load().unwrap();
+            app.pulls.marks.images(&settings).into_iter().collect()
+        };
+        let meanwhile = async {
+            app.engine.until("wait c1").await;
+            let marked: Vec<_> = marked();
+            assert_eq!(marked, [IMAGE]);
+            app.checks.cancel();
+        };
+
+        let (ended, ()) = tokio::join!(app.add(IMAGE), meanwhile);
+
+        assert_eq!(ended.unwrap(), Addition::Cancelled);
+        assert!(marked().is_empty());
     }
 
     #[tokio::test]
