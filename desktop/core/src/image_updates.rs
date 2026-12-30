@@ -3,10 +3,12 @@
 //! The engine asks the registry which version a name stands for, and downloads nothing for that. A
 //! version is known by its digest, a hash of its content. The answers are kept for some hours,
 //! because a registry can count such a question as a download.
+//!
+//! [`AppImages::update`] downloads the newer version.
 
 use crate::app_log;
 use crate::image_pulls::{AppImages, ImageOnEngine};
-use crate::images::{is_one_version, short_name, ImageError, ImageStore};
+use crate::images::{is_one_version, is_same_image, short_name, ImageError, ImageStore};
 use crate::registry_login::RegistryLogin;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -76,6 +78,18 @@ impl<S: ImageStore + ImageRegistry> AppImages<'_, S> {
             }
         });
         Ok(futures_util::future::join_all(updates).await)
+    }
+
+    /// Updates the app's image with this ID, under every name for which the registry has a newer
+    /// version.
+    pub async fn update_image(&self, id: &str, now: u64) -> Result<(), ImageError> {
+        for (reference, own_id) in self.own_ids().await? {
+            let is_asked_for = is_same_image(&own_id, id) && !is_one_version(&reference);
+            if is_asked_for && self.update_state(&reference, now).await == UpdateState::Available {
+                self.update(&reference).await?;
+            }
+        }
+        Ok(())
     }
 
     async fn update_state(&self, reference: &str, now: u64) -> UpdateState {
@@ -202,6 +216,7 @@ mod tests {
         /// What the registry has. `None` if it never answers.
         on_registry: Mutex<Option<Result<&'static str, &'static str>>>,
         asked: Mutex<Vec<String>>,
+        downloaded: Mutex<Vec<String>>,
         /// Told once the registry is asked.
         on_question: Option<Box<dyn Fn() + Send + Sync>>,
     }
@@ -229,21 +244,22 @@ mod tests {
     }
 
     impl ImageStore for FakeEngine {
-        async fn id(&self, _: &str) -> Result<Option<String>, ImageError> {
-            Ok(Some("sha256:id".into()))
-        }
-
-        async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
-            unreachable!("nothing is downloaded")
-        }
-
         async fn pull(
             &self,
-            _: &str,
+            reference: &str,
             _: Option<&RegistryLogin>,
             _: &OnProgress<'_>,
         ) -> Result<(), ImageError> {
-            unreachable!("nothing is downloaded")
+            self.downloaded.lock().unwrap().push(reference.into());
+            Ok(())
+        }
+
+        async fn ids(&self) -> Result<BTreeSet<String>, ImageError> {
+            Ok(BTreeSet::new())
+        }
+
+        async fn id(&self, _: &str) -> Result<Option<String>, ImageError> {
+            Ok(Some("sha256:id".into()))
         }
 
         async fn remove(&self, _: &str) -> Result<Removal, ImageError> {
@@ -300,6 +316,10 @@ mod tests {
             updates[0].state
         }
 
+        fn downloaded(&self) -> Vec<String> {
+            self.images.store.downloaded.lock().unwrap().clone()
+        }
+
         fn questions(&self) -> usize {
             self.images.store.asked.lock().unwrap().len()
         }
@@ -317,6 +337,7 @@ mod tests {
             let app = App::with_images(&["docker.io/library/python:3"]).registry_says(on_registry);
 
             assert_eq!(app.state_at(NOW).await, expected, "{on_registry:?}");
+            assert!(app.downloaded().is_empty());
         }
     }
 
@@ -391,6 +412,21 @@ mod tests {
         app.state_at(NOW).await;
 
         assert_eq!(app.questions(), 2);
+    }
+
+    #[tokio::test]
+    async fn updates_an_image_under_its_outdated_names() {
+        const CURRENT: &str = "python:3.14";
+        let app = App::with_images(&[PYTHON, CURRENT, PYTHON_BY_DIGEST]).registry_says(Ok(NEW));
+        let lookups = &app.images.pulls.lookups;
+        lookups.keep(app.images.image(CURRENT), Some(OLD.into()), NOW, 0);
+
+        app.images.update_image("sha256:other", NOW).await.unwrap();
+        assert!(app.downloaded().is_empty());
+
+        // Podman has no kind of hash in front.
+        app.images.update_image("id", NOW).await.unwrap();
+        assert_eq!(app.downloaded(), [PYTHON]);
     }
 
     #[test]
