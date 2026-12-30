@@ -352,6 +352,8 @@ struct PulledImages {
     ids: BTreeMap<EngineId, BTreeMap<String, String>>,
     #[serde(default, rename = "lastUsed")]
     last_used: BTreeMap<EngineId, LastUses>,
+    #[serde(default)]
+    replaced: BTreeMap<EngineId, ReplacedIds>,
 }
 
 /// The references of the app's images, and the ID of each. `None` if an earlier version of the app
@@ -361,6 +363,10 @@ pub type PulledIds = BTreeMap<String, Option<String>>;
 /// When a job last started in each of the app's images, in ms since 1970. One without an entry is
 /// new, or was last used before the app noted this.
 pub type LastUses = BTreeMap<String, u64>;
+
+/// The ID of each version that an update replaced, and the reference that it had. The engine keeps
+/// such a version without a name, so only this note says that it is the app's.
+pub type ReplacedIds = BTreeMap<String, String>;
 
 impl PulledImagesFile {
     pub fn new(path: impl Into<PathBuf>) -> Self {
@@ -390,7 +396,39 @@ impl PulledImagesFile {
         let is_new = pulled.insert(reference.to_string());
         let ids = images.ids.entry(engine.clone()).or_default();
         let old_id = ids.insert(reference.to_string(), id.to_string());
-        if is_new || old_id.as_deref() != Some(id) {
+        let replaced = images.replaced.get_mut(engine);
+        let is_back = replaced.is_some_and(|replaced| replaced.remove(id).is_some());
+        if is_new || is_back || old_id.as_deref() != Some(id) {
+            json_file::write(&self.path, &images)?;
+        }
+        Ok(())
+    }
+
+    /// The versions on `engine` that an update replaced, and that may still be there.
+    pub fn replaced(&self, engine: &EngineId) -> Result<ReplacedIds, JsonFileError> {
+        let mut images = self.read()?;
+        Ok(images.replaced.remove(engine).unwrap_or_default())
+    }
+
+    /// Notes that an update of `reference` is about to replace the image with this ID. `false` if that
+    /// was noted before.
+    pub fn note_replaced(
+        &self,
+        engine: &EngineId,
+        id: &str,
+        reference: &str,
+    ) -> Result<bool, JsonFileError> {
+        let mut images = self.read()?;
+        let replaced = images.replaced.entry(engine.clone()).or_default();
+        let before = replaced.insert(id.to_string(), reference.to_string());
+        json_file::write(&self.path, &images)?;
+        Ok(before.is_none())
+    }
+
+    pub fn forget_replaced(&self, engine: &EngineId, id: &str) -> Result<(), JsonFileError> {
+        let mut images = self.read()?;
+        let replaced = images.replaced.get_mut(engine);
+        if replaced.is_some_and(|replaced| replaced.remove(id).is_some()) {
             json_file::write(&self.path, &images)?;
         }
         Ok(())
@@ -451,21 +489,47 @@ impl PulledImagesFile {
         engine: &EngineId,
         references: &BTreeSet<String>,
     ) -> Result<(), JsonFileError> {
+        let forgotten = short_names(references);
+        self.forget_where(engine, |reference, _| {
+            forgotten.contains(&short_name(reference))
+        })
+    }
+
+    /// Forgets the notes that are still as they were `read`. An update can have changed one since.
+    pub fn forget_unchanged(
+        &self,
+        engine: &EngineId,
+        read: &PulledIds,
+    ) -> Result<(), JsonFileError> {
+        self.forget_where(engine, |reference, id| {
+            read.get(reference)
+                .is_some_and(|read| read.as_deref() == id)
+        })
+    }
+
+    fn forget_where(
+        &self,
+        engine: &EngineId,
+        is_forgotten: impl Fn(&str, Option<&str>) -> bool,
+    ) -> Result<(), JsonFileError> {
         let mut images = self.read()?;
         let Some(pulled) = images.engines.get_mut(engine) else {
             return Ok(());
         };
-        let forgotten = short_names(references);
+        let mut ids = images.ids.get_mut(engine);
+        let mut last_used = images.last_used.get_mut(engine);
         let count = pulled.len();
-        pulled.retain(|reference| !forgotten.contains(&short_name(reference)));
+        pulled.retain(|reference| {
+            let id = ids.as_ref().and_then(|ids| ids.get(reference));
+            if !is_forgotten(reference, id.map(String::as_str)) {
+                return true;
+            }
+            ids.as_mut().map(|ids| ids.remove(reference));
+            last_used.as_mut().map(|uses| uses.remove(reference));
+            false
+        });
         if pulled.len() == count {
             return Ok(());
-        }
-        if let Some(ids) = images.ids.get_mut(engine) {
-            ids.retain(|reference, _| !forgotten.contains(&short_name(reference)));
-        }
-        if let Some(last_used) = images.last_used.get_mut(engine) {
-            last_used.retain(|reference, _| !forgotten.contains(&short_name(reference)));
         }
         json_file::write(&self.path, &images)
     }
@@ -1011,6 +1075,54 @@ mod tests {
         file.forget(&engine, &references(&["docker.io/library/ruby:3"]))
             .unwrap();
         file.record(&engine, "ruby:3", "sha256:b").unwrap();
+        assert_eq!(
+            file.last_used(&engine).unwrap(),
+            last_used(&[("node:22", 5)])
+        );
+    }
+
+    #[test]
+    fn remembers_a_version_that_an_update_replaced_until_it_is_the_apps_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = earlier_version_noted_node(&dir);
+        let (engine, other) = (EngineId("orbstack".into()), EngineId("docker".into()));
+        let file = PulledImagesFile::new(&path);
+        assert!(file.replaced(&engine).unwrap().is_empty());
+
+        for (id, is_new) in [("sha256:a", true), ("sha256:a", false), ("sha256:b", true)] {
+            let noted = file.note_replaced(&engine, id, "node:22").unwrap();
+            assert_eq!(noted, is_new, "{id}");
+        }
+
+        let file = PulledImagesFile::new(&path);
+        assert_eq!(file.replaced(&engine).unwrap().len(), 2);
+        assert!(file.replaced(&other).unwrap().is_empty());
+
+        file.forget_replaced(&engine, "sha256:b").unwrap();
+        let expected = ReplacedIds::from([("sha256:a".into(), "node:22".into())]);
+        assert_eq!(file.replaced(&engine).unwrap(), expected);
+
+        // The registry went back to it.
+        file.record(&engine, "node:22", "sha256:a").unwrap();
+        assert!(file.replaced(&engine).unwrap().is_empty());
+    }
+
+    #[test]
+    fn forgets_no_note_that_changed_since_it_was_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = PulledImagesFile::new(dir.path().join("images.json"));
+        let engine = EngineId("orbstack".into());
+        for reference in ["node:22", "ruby:3"] {
+            file.record(&engine, reference, "sha256:old").unwrap();
+            file.note_use(&engine, reference, None, 5).unwrap();
+        }
+        let read = file.load(&engine).unwrap();
+        file.record(&engine, "node:22", "sha256:new").unwrap();
+
+        file.forget_unchanged(&engine, &read).unwrap();
+
+        let expected = with_ids(&[("node:22", "sha256:new")]);
+        assert_eq!(file.load(&engine).unwrap(), expected);
         assert_eq!(
             file.last_used(&engine).unwrap(),
             last_used(&[("node:22", 5)])

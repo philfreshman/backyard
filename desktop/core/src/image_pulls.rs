@@ -338,7 +338,7 @@ impl<S: ImageStore> AppImages<'_, S> {
             return Ok(BTreeMap::new());
         };
         let noted = self.pulls.load_own(engine)?;
-        let (mut own, mut gone) = (BTreeMap::new(), BTreeSet::new());
+        let (mut own, mut gone) = (BTreeMap::new(), PulledIds::new());
         for (reference, noted_id) in noted {
             match self.store.id(&reference).await? {
                 Some(id) if noted_id.as_ref().is_none_or(|noted| *noted == id) => {
@@ -350,11 +350,11 @@ impl<S: ImageStore> AppImages<'_, S> {
                     own.insert(reference, id);
                 }
                 _ => {
-                    gone.insert(reference);
+                    gone.insert(reference, noted_id);
                 }
             }
         }
-        self.forget(&gone);
+        self.forget_gone(engine, &gone);
         Ok(own)
     }
 
@@ -508,14 +508,23 @@ impl<S: ImageStore> AppImages<'_, S> {
         }
     }
 
-    /// If this fails, the images are found to be gone again the next time.
-    fn forget(&self, references: &BTreeSet<String>) {
-        let Ok(engine) = &self.engine else { return };
-        if references.is_empty() {
+    /// Leaves out a note that changed since it was read. If this fails, the images are found to be
+    /// gone again the next time.
+    fn forget_gone(&self, engine: &EngineId, gone: &PulledIds) {
+        if gone.is_empty() {
             return;
         }
-        if let Err(error) = self.pulls.forget(engine, references) {
+        let own = self.pulls.own.lock().unwrap();
+        if let Err(error) = own.forget_unchanged(engine, gone) {
             app_log::error(format_args!("could not forget images: {error}"));
+        }
+    }
+
+    fn forget(&self, reference: &str) {
+        let Ok(engine) = &self.engine else { return };
+        let forgotten = BTreeSet::from([with_default_tag(reference)]);
+        if let Err(error) = self.pulls.forget(engine, &forgotten) {
+            app_log::error(format_args!("could not forget {reference}: {error}"));
         }
     }
 
@@ -574,7 +583,7 @@ impl<S: ImageStore> ImageStore for AppImages<'_, S> {
     ) -> Result<(), ImageError> {
         // It is only pulled if it isn't there. An old note must not outlive a pull that fails, or it
         // would cover the image that the user gets instead.
-        self.forget(&BTreeSet::from([with_default_tag(reference)]));
+        self.forget(reference);
         let size =
             image_catalogue::find(reference).map_or(0, |image| image.download_size(self.processor));
         let running = self
