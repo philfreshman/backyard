@@ -610,6 +610,34 @@ async fn the_window_sees_what_goes_next_and_what_stays() {
     assert_eq!(usage.stays[0].stays, Some(Stays::Failed));
 }
 
+/// A list that names it would be wrong, although it would stay in the end.
+#[tokio::test]
+async fn the_user_is_not_asked_about_what_is_needed() {
+    let app = App::with_caches();
+    // On this engine, the ID of an image is its name.
+    let notes = json!({ "replaced": { "made up": { "python:old": NEXT } } });
+    std::fs::write(app.folder.path().join("images.json"), notes.to_string()).unwrap();
+    app.engine.has_image("python:old");
+    app.downloads(OLDEST).await;
+    app.run_is_approved(Some(OLDEST));
+    let images = app.images().await;
+    let _hold = images.hold(NEXT, 7).await;
+    let _cache_hold = app.caches.holds.hold([tools()]).await;
+
+    let usage = app.limit.preview(0).await.unwrap();
+
+    assert_eq!(keys(&usage.goes), []);
+    let why = |wanted: ItemKey| {
+        let item = usage.stays.iter().find(|item| item.key == wanted);
+        item.unwrap().stays.clone().unwrap()
+    };
+    assert_eq!(why(key("python:old")), Stays::UsedByJob);
+    assert_eq!(why(key(OLDEST)), Stays::NeededSoon);
+    assert_eq!(why(ItemKey::Cache(tools())), Stays::UsedByJob);
+    let runners = ItemKey::Cache(RUNNER_CACHE_VOLUME.into());
+    assert_eq!(why(runners), Stays::NeededSoon);
+}
+
 #[tokio::test]
 async fn warns_before_a_download_that_may_not_fit() {
     let app = App::with_images().await;
