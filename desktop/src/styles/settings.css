@@ -155,3 +155,50 @@
 .report-part.left-out pre {
     opacity: 0.45;
 }
+
+.space-maximum {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    font-size: 14px;
+}
+
+.space-usage,
+.space-question {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    font-size: 14px;
+}
+
+/* These set `display`; keep `hidden` working, and leave no gap. */
+.space-usage:empty,
+.space-question[hidden] {
+    display: none;
+}
+
+.space-items {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 13px;
+}
+
+.space-items li {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    overflow-wrap: anywhere;
+}
+
+.space-items li > :first-child {
+    min-width: 0;
+}
+
+.space-items .hint {
+    flex: none;
+}
