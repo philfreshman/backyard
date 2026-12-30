@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from "vitest";
-import type { SpaceItem, SpaceItemStays, SpaceUsage } from "../src/api";
+import type { SpaceItem, SpaceItemStays, SpaceLimit, SpaceUsage } from "../src/api";
 import { SpaceLimitCard } from "../src/features/settings/space-limit";
 import { itemName, staysText, unknownSizesText } from "../src/features/settings/space-limit-texts";
 import { FakeSpaceLimit, GB, imageItem, usage } from "./support/space-limit";
@@ -45,6 +45,11 @@ async function choose(maximum: string) {
     select().value = maximum;
     select().dispatchEvent(new Event("change"));
     await settle();
+}
+
+async function leaveAndReturn() {
+    settings.setShown(false);
+    await show();
 }
 
 async function click(name: string) {
@@ -158,6 +163,17 @@ describe("the maximum for images and caches", () => {
         expect(document.activeElement).toBe(select());
     });
 
+    it("shows what is saved again after the user changed their mind", async () => {
+        await isAsked({ goes: [OLD] });
+        await click("Leave it as it is");
+
+        space.limit = { ...space.limit, maximum: 50 * GB };
+        space.tellChangeOf("images");
+        await settle();
+
+        expect(select().value).toBe(LARGE);
+    });
+
     it("closes the question when the saved maximum is chosen again", async () => {
         await isAsked({ goes: [OLD] });
 
@@ -226,7 +242,55 @@ describe("the maximum for images and caches", () => {
         expect(select().value).toBe(LARGE);
     });
 
-    describe("while an earlier maximum is being saved", () => {
+    describe("while the app looks what would go", () => {
+        let answer: (usage: SpaceUsage) => void;
+
+        beforeEach(async () => {
+            const late = new Promise<SpaceUsage>((resolve) => (answer = resolve));
+            space.api.previewMaxSpace.mockReturnValueOnce(late);
+            await choose(SMALL);
+        });
+
+        it("says that nothing is saved yet", async () => {
+            expect(question()?.textContent).toBe(
+                "Backyard is looking at what would go. The maximum isn't set yet.",
+            );
+        });
+
+        it("keeps the choice when something changes", async () => {
+            space.tellChangeOf("images");
+            await settle();
+
+            expect(select().value).toBe(SMALL);
+        });
+
+        it.each([
+            ["the user took the choice back", () => choose("")],
+            ["the user left the page", leaveAndReturn],
+        ])("doesn't ask once %s", async (_, happens) => {
+            await happens();
+
+            answer(usage({ goes: [OLD] }));
+            await settle();
+
+            expect(question()).toBeNull();
+            expect(select().value).toBe("");
+        });
+
+        it("leaves the focus where the user went meanwhile", async () => {
+            const elsewhere = document.createElement("input");
+            document.body.append(elsewhere);
+            elsewhere.focus();
+
+            answer(usage({ goes: [OLD] }));
+            await settle();
+
+            expect(question()?.textContent).toContain("below 20 GB");
+            expect(document.activeElement).toBe(elsewhere);
+        });
+    });
+
+    describe("while a maximum is being saved", () => {
         let saved: (toConfirm: SpaceUsage | null) => void;
         let isRefused: (error: string) => void;
 
@@ -237,21 +301,113 @@ describe("the maximum for images and caches", () => {
                 isRefused = reject;
             });
             space.api.setMaxSpace.mockReturnValueOnce(late);
+            button("Set this maximum")!.focus();
             await click("Set this maximum");
-            await choose(LARGE);
         });
 
-        it.each<[string, () => void]>([
-            ["it is saved", () => saved(null)],
-            ["something else would go", () => saved(usage({ goes: [OLD] }))],
-            ["it could not be saved", () => isRefused("disk full")],
-        ])("keeps asking about the later choice: %s", async (_, answers) => {
-            answers();
+        const isSaved = async () => {
+            space.limit = { ...space.limit, maximum: 20 * GB };
+            saved(null);
+            await settle();
+        };
+
+        it("says so, and offers nothing that no longer holds", async () => {
+            expect(button("Leave it as it is")).toBeUndefined();
+            expect(select().disabled).toBe(true);
+            expect(document.activeElement).toBe(button("Setting this maximum…"));
+            expect(document.activeElement?.getAttribute("aria-disabled")).toBe("true");
+        });
+
+        it("saves it only once", async () => {
+            await click("Setting this maximum…");
+
+            expect(space.api.setMaxSpace).toHaveBeenCalledOnce();
+        });
+
+        it("lets the user choose again afterwards", async () => {
+            await isSaved();
+
+            expect(select().disabled).toBe(false);
+            expect(document.activeElement).toBe(select());
+            await choose("");
+            expect(space.api.setMaxSpace).toHaveBeenLastCalledWith(null, []);
+        });
+
+        it("leaves the focus where the user went meanwhile", async () => {
+            const elsewhere = document.createElement("input");
+            document.body.append(elsewhere);
+            elsewhere.focus();
+
+            await isSaved();
+
+            expect(document.activeElement).toBe(elsewhere);
+        });
+
+        it("still says so after the user left the page and came back", async () => {
+            await leaveAndReturn();
+
+            expect(button("Setting this maximum…")).toBeDefined();
+            expect(select().value).toBe(SMALL);
+        });
+
+        it("shows the maximum that was saved after the user left the page and came back", async () => {
+            await leaveAndReturn();
+
+            await isSaved();
+            space.tellChangeOf("images");
             await settle();
 
-            expect(alert()).toBeUndefined();
-            expect(question()?.textContent).toContain("below 50 GB");
-            expect(select().value).toBe(LARGE);
+            expect(select().value).toBe(SMALL);
+            expect(question()).toBeNull();
+        });
+
+        it("shows the maximum that was saved while the user was on another page", async () => {
+            settings.setShown(false);
+
+            await isSaved();
+            await show();
+
+            expect(select().value).toBe(SMALL);
+            expect(question()).toBeNull();
+        });
+
+        it("tells a user who left the page that it could not be saved", async () => {
+            settings.setShown(false);
+            isRefused("disk full");
+            await settle();
+            // From one other page to the next.
+            settings.setShown(false);
+            await show();
+
+            expect(alert()).toBe("disk full");
+            expect(select().value).toBe("");
+        });
+
+        it("asks a user who left the page again if something else would go", async () => {
+            settings.setShown(false);
+            saved(usage({ goes: [OLD, imageItem("golang:1")] }));
+            await settle();
+            await show();
+
+            expect(question()?.textContent).toContain("Something else would go by now");
+            expect(question()?.textContent).toContain("golang:1");
+            expect(select().value).toBe(SMALL);
+        });
+
+        it("isn't misled by what the app read before", async () => {
+            let read = (_limit: SpaceLimit) => {};
+            const before = { ...space.limit };
+            space.api.spaceLimit
+                .mockReturnValueOnce(new Promise((resolve) => (read = resolve)))
+                // The next answer can take long.
+                .mockReturnValueOnce(new Promise(() => {}));
+            space.tellChangeOf("images");
+            await isSaved();
+
+            read(before);
+            await settle();
+
+            expect(select().value).toBe(SMALL);
         });
     });
 

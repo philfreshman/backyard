@@ -483,7 +483,9 @@ its group shows "Size unknown".
 **Settings › Disk space** sets a maximum for the images that Backyard downloaded and for the caches of the
 engine in use: 20, 50, 100, 200 or 500 GB. There is no limit until you set one. Before a maximum is saved,
 the window shows what would go now, in order, and asks. From then on Backyard removes by itself. If
-something else would go by the time you answer, nothing is saved, and it asks again with the new list.
+something else would go by the time you answer, nothing is saved, and it asks again with the new list. Once you
+have confirmed, you can only choose again when the maximum is set. That can take a while on a slow engine, and it goes
+on if you leave Settings.
 
 **What it may remove** is what **Prune unused** may, under
 [the same rule about whose image it is](#which-images-backyard-may-remove), and also the caches of each

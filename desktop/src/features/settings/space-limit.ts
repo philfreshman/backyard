@@ -16,6 +16,7 @@ const LAST_USED_GOES_TOO =
     "What the last job used can go too, if it is still too much without what was unused for longer. With a small maximum, each job can have to download its image again.";
 const LEAVES_NO_IMAGE =
     "After that, the next job has to download its image again, unless you have it yourself.";
+const LOOKING = "Backyard is looking at what would go. The maximum isn't set yet.";
 const CHANGED = "Something else would go by now, so nothing is saved yet. This is the new list.";
 
 /** The select has only texts. */
@@ -32,11 +33,14 @@ export class SpaceLimitCard {
     private readonly error = new ErrorLine();
     private saved: number | null = null;
     private isShown = false;
+    /** Whether the user chose a maximum that isn't saved. Otherwise the list shows the saved one. */
+    private isChoosing = false;
+    private isSaving = false;
     /** Counts the choices of the user, so that the answer to an earlier one is noticed. */
     private choices = 0;
 
     constructor(
-        card: HTMLElement,
+        private readonly card: HTMLElement,
         private readonly api: SpaceApi,
     ) {
         this.used.setAttribute("role", "status");
@@ -62,9 +66,13 @@ export class SpaceLimitCard {
     }
 
     setShown(isShown: boolean): void {
+        const isLeft = this.isShown && !isShown;
         this.isShown = isShown;
-        this.error.clear();
-        this.forgetChoice();
+        // Nobody can take back what is being saved. How that ends is there when the user comes back.
+        if (isLeft && !this.isSaving) {
+            this.error.clear();
+            this.forgetChoice();
+        }
         this.refresh();
     }
 
@@ -83,9 +91,11 @@ export class SpaceLimitCard {
         this.error.clear();
         this.closeQuestion();
         this.choices += 1;
-        if (maximum === this.saved) return;
+        this.isChoosing = maximum !== this.saved;
+        if (!this.isChoosing) return;
         if (maximum === null) return this.save(null, []);
         const choice = this.choices;
+        this.showQuestion(paragraph(LOOKING));
         try {
             const usage = await this.api.previewMaxSpace(maximum);
             if (choice === this.choices) this.ask(maximum, usage);
@@ -95,23 +105,29 @@ export class SpaceLimitCard {
     }
 
     private async save(maximum: number | null, shown: SpaceItem[]): Promise<void> {
-        const choice = this.choices;
         const keys = shown.map(({ key }) => key);
+        let toConfirm: SpaceUsage | null = null;
+        this.setSaving(true);
         try {
-            const toConfirm = await this.api.setMaxSpace(maximum, keys);
+            toConfirm = await this.api.setMaxSpace(maximum, keys);
             if (toConfirm === null) this.saved = maximum;
-            if (choice !== this.choices) return;
-            if (maximum !== null && toConfirm !== null) {
-                this.ask(maximum, toConfirm, CHANGED);
-                return;
-            }
         } catch (failure) {
-            if (choice !== this.choices) return;
             this.error.show(failure);
         }
+        this.setSaving(false);
+        if (maximum !== null && toConfirm !== null) {
+            this.ask(maximum, toConfirm, CHANGED);
+            return;
+        }
         this.forgetChoice();
-        this.maximum.focus();
+        this.focus(this.maximum);
         this.refresh();
+    }
+
+    /** One maximum at a time, so that the last one that the user chose is the one that holds. */
+    private setSaving(isSaving: boolean): void {
+        this.isSaving = isSaving;
+        this.maximum.disabled = isSaving;
     }
 
     private ask(maximum: number, usage: SpaceUsage, note?: string): void {
@@ -120,12 +136,17 @@ export class SpaceLimitCard {
             this.forgetChoice();
             this.maximum.focus();
         });
+        const set = actionButton("Set this maximum", () => {
+            if (this.isSaving) return;
+            keep.remove();
+            set.textContent = "Setting this maximum…";
+            // Not `disabled`, which would take the focus away meanwhile.
+            set.setAttribute("aria-disabled", "true");
+            void this.save(maximum, usage.goes);
+        });
         const answers = element("div", "actions");
-        answers.append(
-            actionButton("Set this maximum", () => void this.save(maximum, usage.goes)),
-            keep,
-        );
-        this.question.replaceChildren(
+        answers.append(set, keep);
+        this.showQuestion(
             ...(note === undefined ? [] : [paragraph(note)]),
             paragraph(consequence),
             paragraph(LAST_USED_GOES_TOO),
@@ -133,9 +154,15 @@ export class SpaceLimitCard {
             ...usageNodes(usage),
             answers,
         );
-        this.question.hidden = false;
         // The answer that does no harm.
-        keep.focus();
+        this.focus(keep);
+    }
+
+    /** Not if the user went on to something else: an answer can take minutes. */
+    private focus(control: HTMLElement): void {
+        const { activeElement, body } = document;
+        const isElsewhere = activeElement !== body && !this.card.contains(activeElement);
+        if (!isElsewhere) control.focus();
     }
 
     private fail(failure: unknown): void {
@@ -146,8 +173,14 @@ export class SpaceLimitCard {
     /** Shows what is saved, and lets go of answers that are still to come. */
     private forgetChoice(): void {
         this.choices += 1;
+        this.isChoosing = false;
         this.closeQuestion();
         this.maximum.value = String(this.saved ?? NO_LIMIT);
+    }
+
+    private showQuestion(...nodes: Node[]): void {
+        this.question.replaceChildren(...nodes);
+        this.question.hidden = false;
     }
 
     private closeQuestion(): void {
@@ -156,13 +189,12 @@ export class SpaceLimitCard {
     }
 
     private show({ maximum, choices, isStarting, usage, problem }: SpaceLimit): void {
-        const isChoosing = this.maximum.value !== String(this.saved ?? NO_LIMIT);
         const chosen = this.maximum.value;
         this.saved = maximum;
         const isOffered = maximum === null || choices.includes(maximum);
         const offered = [null, ...choices, ...(isOffered ? [] : [maximum])];
         this.maximum.replaceChildren(...offered.map(maximumOption));
-        this.maximum.value = isChoosing ? chosen : String(maximum ?? NO_LIMIT);
+        this.maximum.value = this.isChoosing ? chosen : String(maximum ?? NO_LIMIT);
         setText(this.used, usage ? usedText(usage) : `Could not measure the space: ${problem}`);
         this.next.replaceChildren(
             ...(maximum !== null && isStarting ? [paragraph(STARTING, "hint")] : []),
