@@ -18,17 +18,26 @@ pub struct ImageAccess {
     logins: RegistryLogins,
     /// The images that may use a login, by their [`short_name`].
     chosen: BTreeSet<String>,
+    /// At night, the chosen images get no login either, because nobody is there who asked for them.
+    is_night: bool,
 }
 
 impl ImageAccess {
     /// No image may use a login of these yet.
     pub fn new(logins: RegistryLogins) -> Self {
-        let chosen = BTreeSet::new();
-        Self { logins, chosen }
+        Self {
+            logins,
+            chosen: BTreeSet::new(),
+            is_night: false,
+        }
     }
 
     pub(crate) fn choose(&mut self, images: &BTreeSet<String>) {
         self.chosen = short_names(images);
+    }
+
+    pub(crate) fn use_no_login_at_night(&mut self) {
+        self.is_night = true;
     }
 
     /// Dropping this also ends the helper that is asked for the login.
@@ -70,7 +79,12 @@ impl ImageAccess {
     ) -> Result<RegistryLogin, ImageError> {
         let is_chosen = self.chosen.contains(&short_name(reference));
         match Refusal::of(&error) {
-            Some(refusal @ (Refusal::NoAccess | Refusal::RateLimit)) if is_chosen => {
+            Some(Refusal::NoAccess) if is_chosen && self.is_night => {
+                Err(RefusedImage::no_login_at_night(reference).into())
+            }
+            Some(refusal @ (Refusal::NoAccess | Refusal::RateLimit))
+                if is_chosen && !self.is_night =>
+            {
                 match self.logins.find(reference).await {
                     Ok(Some(login)) => Ok(login),
                     // The limit goes away without a login, so its own text says more.
@@ -306,6 +320,23 @@ echo '{"Username":"mira","Secret":"lantern-orchard/biscuit"}'
         assert!(digest.is_err());
         assert_eq!(engine.received_requests().await.unwrap().len(), 1);
         assert!(!machine.path("asked").exists());
+    }
+
+    #[tokio::test]
+    async fn a_chosen_image_gets_no_login_at_night() {
+        let needs_a_click = "ghcr.io/octo/ci:1 doesn't exist, or needs a login to ghcr.io. The nightly update uses no login: choose Update in Settings.";
+        for (refusal, expected) in [(REFUSED, needs_a_click), (RATE_LIMIT, RATE_LIMIT)] {
+            let machine = Machine::with_helper(HELPER);
+            let engine = FakeEngine::fails_with(&[refusal]);
+            let mut access = access_to_private(&machine);
+            access.use_no_login_at_night();
+
+            let error = access.pull(&engine, PRIVATE, &|_| {}).await.unwrap_err();
+
+            assert_eq!(error.to_string(), expected);
+            assert_eq!(engine.pulls(), [without_login(PRIVATE)]);
+            assert!(!machine.path("asked").exists());
+        }
     }
 
     #[tokio::test]

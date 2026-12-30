@@ -1,8 +1,8 @@
 //! Updates the app's images once a night, if the user wants that.
 //!
 //! Nobody wakes the computer for it or keeps it awake. A night that was missed is made up for as soon
-//! as nothing else is going on. No image uses a login of the user here, so one that the registry only
-//! gives out with a login stays as it is.
+//! as nothing else is going on. An update uses a login only while the user is in Settings, so an
+//! image that needs one stays as it is until they choose "Update" there.
 
 use crate::activity::{Activity, Work};
 use crate::app_log;
@@ -75,9 +75,10 @@ where
 
     /// `None` if no engine is running. None is started for this.
     async fn images(&self) -> Option<AppImages<'_, E::Images>> {
-        let choice = self.settings.load().ok()?.engine;
-        let engine = self.engines.in_use(&choice).await.ok()?;
-        Some(engine.images(self.pulls, PulledFor::Night))
+        let settings = self.settings.load().ok()?;
+        let engine = self.engines.in_use(&settings.engine).await.ok()?;
+        let images = engine.images(self.pulls, PulledFor::Night);
+        Some(images.without_login_at_night(&settings.chosen_images()))
     }
 
     /// Returns whether every image had its turn.

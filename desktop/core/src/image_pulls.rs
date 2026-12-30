@@ -330,6 +330,13 @@ impl<S: ImageStore> AppImages<'_, S> {
         self
     }
 
+    /// Uses no login, for an update that nobody started. An error says what to do for a `chosen` image.
+    pub(crate) fn without_login_at_night(mut self, chosen: &BTreeSet<String>) -> Self {
+        self.access.choose(chosen);
+        self.access.use_no_login_at_night();
+        self
+    }
+
     pub fn engine_id(&self) -> Option<EngineId> {
         self.engine.clone().ok()
     }
