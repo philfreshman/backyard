@@ -80,7 +80,7 @@ impl Engines for DockerEngines {
         Ok(EngineInUse {
             store: DockerImages::new(docker.clone()),
             containers: DockerContainers::new(docker.clone()),
-            caches: DockerCaches::new(docker.clone()),
+            caches: DockerCaches::new(docker.clone()).with_sizes_from(&socket),
             logs: DockerLogs::new(docker),
             id,
             processor,

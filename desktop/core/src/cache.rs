@@ -9,7 +9,8 @@
 
 use crate::cache_holds::CacheHolds;
 use crate::engine::get_json;
-use bollard::models::VolumeCreateRequest;
+use crate::executor::RUNNER_CACHE_VOLUME;
+use bollard::models::{Volume, VolumeCreateRequest};
 use bollard::query_parameters::{ListVolumesOptions, RemoveVolumeOptions};
 use bollard::Docker;
 use serde::{Deserialize, Serialize};
@@ -114,9 +115,12 @@ impl CacheVolume {
     }
 }
 
-/// The names of every cache volume that `repository` can have.
-pub fn cache_names(repository: &str) -> [String; 3] {
-    CacheKind::ALL.map(|kind| CacheVolume::of(repository, kind).name)
+/// The names of every volume that a job of `repository` can mount.
+pub fn volumes_of_job(repository: &str) -> Vec<String> {
+    let own = CacheKind::ALL.map(|kind| CacheVolume::of(repository, kind).name);
+    own.into_iter()
+        .chain([RUNNER_CACHE_VOLUME.into()])
+        .collect()
 }
 
 /// Refuses a volume (as the engine returned it, with `labels`) that isn't labelled as
@@ -237,9 +241,38 @@ impl From<bollard::errors::Error> for CacheError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CacheUsage {
     pub name: String,
-    pub kind: CacheKind,
+    pub content: CacheContent,
     /// `None` when the engine doesn't report volume sizes.
     pub size: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CacheContent {
+    OfRepository {
+        /// `owner/name`, lowercase.
+        repository: String,
+        kind: CacheKind,
+    },
+    /// The versions of the runner. The jobs of all repositories share them, and Settings doesn't show
+    /// them among the caches.
+    Runners,
+}
+
+impl CacheContent {
+    /// `None` for a volume that isn't one of our caches.
+    fn from_labels(labels: &HashMap<String, String>) -> Option<Self> {
+        Some(Self::OfRepository {
+            kind: CacheKind::from_label(labels.get(KIND_LABEL)?)?,
+            repository: labels.get(REPOSITORY_LABEL).cloned().unwrap_or_default(),
+        })
+    }
+
+    fn group(&self) -> Option<CacheGroup> {
+        match self {
+            Self::OfRepository { kind, .. } => Some(kind.group()),
+            Self::Runners => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -254,7 +287,7 @@ pub trait CacheStore: Send + Sync {
     /// Creates the volume with its labels; an existing volume is used only if [`check_owner`]
     /// accepts it.
     fn create(&self, volume: &CacheVolume) -> impl Future<Output = Result<(), CacheError>> + Send;
-    /// The volumes carrying [`KIND_LABEL`].
+    /// The volumes carrying [`KIND_LABEL`], and the one with the runner.
     fn list(&self) -> impl Future<Output = Result<Vec<CacheUsage>, CacheError>> + Send;
     fn remove(&self, name: &str) -> impl Future<Output = Result<VolumeRemoval, CacheError>> + Send;
 }
@@ -287,9 +320,10 @@ pub async fn sizes(store: &impl CacheStore) -> Result<CacheSizes, CacheError> {
         },
     };
     for usage in store.list().await? {
-        let group = match usage.kind.group() {
-            CacheGroup::Tools => &mut sizes.tools,
-            CacheGroup::GitAndPackages => &mut sizes.git_and_packages,
+        let group = match usage.content.group() {
+            Some(CacheGroup::Tools) => &mut sizes.tools,
+            Some(CacheGroup::GitAndPackages) => &mut sizes.git_and_packages,
+            None => continue,
         };
         group.volumes += 1;
         group.size = group.size.zip(usage.size).map(|(sum, size)| sum + size);
@@ -313,7 +347,7 @@ pub async fn clear(
 ) -> Result<Cleared, CacheError> {
     let mut cleared = Cleared::default();
     for usage in store.list().await? {
-        if usage.kind.group() != group {
+        if usage.content.group() != Some(group) {
             continue;
         }
         let removal = match holds.begin_removal(&usage.name).await {
@@ -333,6 +367,7 @@ pub struct DockerCaches {
     docker: Docker,
     /// For volume sizes; see [`DockerCaches::with_sizes_from`].
     socket: Option<String>,
+    runner_volume: String,
 }
 
 impl DockerCaches {
@@ -340,6 +375,16 @@ impl DockerCaches {
         Self {
             docker,
             socket: None,
+            runner_volume: RUNNER_CACHE_VOLUME.into(),
+        }
+    }
+
+    /// See [`crate::executor::DockerContainers::with_runner_volume`].
+    #[cfg(test)]
+    fn with_runner_volume(self, name: &str) -> Self {
+        Self {
+            runner_volume: name.into(),
+            ..self
         }
     }
 
@@ -359,6 +404,15 @@ impl DockerCaches {
         };
         let usage = get_json::<DiskUsage>(socket, "/system/df").await;
         usage.map(DiskUsage::volume_sizes).unwrap_or_default()
+    }
+
+    /// `None` for a volume that isn't Backyard's. The engine makes the one with the runner by itself for
+    /// the first container, so it has no label.
+    fn content(&self, volume: &Volume) -> Option<CacheContent> {
+        if volume.name == self.runner_volume {
+            return Some(CacheContent::Runners);
+        }
+        CacheContent::from_labels(&volume.labels)
     }
 }
 
@@ -411,26 +465,17 @@ impl CacheStore for DockerCaches {
     }
 
     async fn list(&self) -> Result<Vec<CacheUsage>, CacheError> {
-        let listed = self
-            .docker
-            .list_volumes(Some(ListVolumesOptions {
-                filters: Some(HashMap::from([(
-                    "label".to_string(),
-                    vec![KIND_LABEL.to_string()],
-                )])),
-            }))
-            .await?;
+        let listed = self.docker.list_volumes(None::<ListVolumesOptions>).await?;
         let sizes = self.volume_sizes().await;
         Ok(listed
             .volumes
             .unwrap_or_default()
             .into_iter()
             .filter_map(|volume| {
-                let kind = CacheKind::from_label(volume.labels.get(KIND_LABEL)?)?;
                 Some(CacheUsage {
+                    content: self.content(&volume)?,
                     size: sizes.get(&volume.name).copied(),
                     name: volume.name,
-                    kind,
                 })
             })
             .collect())
@@ -621,19 +666,29 @@ mod tests {
         in_use: Vec<String>,
     }
 
+    fn usage(name: &str, kind: CacheKind, size: Option<u64>) -> CacheUsage {
+        CacheUsage {
+            name: name.to_string(),
+            content: CacheContent::OfRepository {
+                repository: "octo/repo".into(),
+                kind,
+            },
+            size,
+        }
+    }
+
     impl FakeStore {
+        /// Beside the `volumes`, the engine always has the one with the runner.
         fn with(volumes: &[(&str, CacheKind, Option<u64>)]) -> Self {
+            let volumes = volumes.iter();
+            let caches = volumes.map(|(name, kind, size)| usage(name, *kind, *size));
+            let runners = CacheUsage {
+                name: "runners".into(),
+                content: CacheContent::Runners,
+                size: None,
+            };
             Self {
-                volumes: Mutex::new(
-                    volumes
-                        .iter()
-                        .map(|(name, kind, size)| CacheUsage {
-                            name: name.to_string(),
-                            kind: *kind,
-                            size: *size,
-                        })
-                        .collect(),
-                ),
+                volumes: Mutex::new(caches.chain([runners]).collect()),
                 in_use: Vec::new(),
             }
         }
@@ -720,7 +775,49 @@ mod tests {
                 in_use: 1
             }
         );
-        assert_eq!(store.names(), ["a-tools", "b-workspace"]);
+        assert_eq!(store.names(), ["a-tools", "b-workspace", "runners"]);
+    }
+
+    #[tokio::test]
+    async fn clear_leaves_the_runner_volume() {
+        let store = FakeStore::with(&[]);
+        let holds = CacheHolds::default();
+
+        for group in [CacheGroup::Tools, CacheGroup::GitAndPackages] {
+            clear(&store, &holds, group).await.unwrap();
+        }
+
+        assert_eq!(store.names(), ["runners"]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_volume_without_our_label_is_not_listed() {
+        let answer = r#"{"Volumes": [
+            {"Name": "backyard-ci-cache-octo--repo-tools", "Driver": "local", "Mountpoint": "/v",
+             "Scope": "local", "Options": {}, "Labels": {
+                "dev.backyard-ci.cache": "tools", "dev.backyard-ci.repository": "octo/repo"}},
+            {"Name": "backyard-ci-cache-octo--repo-packages", "Driver": "local", "Mountpoint": "/v",
+             "Scope": "local", "Options": {}, "Labels": null},
+            {"Name": "backyard-ci-runners", "Driver": "local", "Mountpoint": "/v",
+             "Scope": "local", "Options": {}, "Labels": null},
+            {"Name": "my-backyard-ci-runners", "Driver": "local", "Mountpoint": "/v",
+             "Scope": "local", "Options": {}, "Labels": {"mine": "tools"}}
+        ]}"#;
+        let folder = tempfile::tempdir().unwrap();
+        let socket = folder.path().join("docker.sock");
+        crate::engine::tests::health::fake_engine(&socket, answer);
+        let docker = crate::engine::connect(socket.to_str().unwrap()).unwrap();
+
+        let listed = DockerCaches::new(docker).list().await.unwrap();
+
+        let tools = usage("backyard-ci-cache-octo--repo-tools", CacheKind::Tools, None);
+        let runners = CacheUsage {
+            name: RUNNER_CACHE_VOLUME.into(),
+            content: CacheContent::Runners,
+            size: None,
+        };
+        assert_eq!(listed, [tools, runners]);
     }
 
     /// Needs a running engine that can pull from Docker Hub.
@@ -733,7 +830,10 @@ mod tests {
         let socket = crate::real_engine::socket().await;
         let docker = crate::engine::connect(&socket).unwrap();
         crate::real_engine::image(&DockerImages::new(docker.clone()), "busybox:1.36").await;
-        let caches = DockerCaches::new(docker.clone()).with_sizes_from(&socket);
+        let runners = "backyard-ci-test-real-runners";
+        let caches = DockerCaches::new(docker.clone())
+            .with_sizes_from(&socket)
+            .with_runner_volume(runners);
         let tools = CacheVolume::of("backyard-ci-test/Real", CacheKind::Tools);
         let workspace = CacheVolume::of("backyard-ci-test/Real", CacheKind::Workspace);
         for volume in [&tools, &workspace] {
@@ -757,12 +857,12 @@ mod tests {
             .unwrap();
 
         // Write 100 kB into the tool cache, keep a container on the work folder.
-        let run = |volume: &CacheVolume, command: &str| {
+        let run = |volume: &str, command: &str| {
             let body = bollard::models::ContainerCreateBody {
                 image: Some("busybox:1.36".into()),
                 cmd: Some(vec!["sh".into(), "-c".into(), command.into()]),
                 host_config: Some(bollard::models::HostConfig {
-                    binds: Some(vec![format!("{}:/v", volume.name)]),
+                    binds: Some(vec![format!("{volume}:/v")]),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -787,24 +887,38 @@ mod tests {
                 id
             }
         };
-        let writer = run(&tools, "head -c 100000 /dev/zero > /v/node").await;
+        let writer = run(&tools.name, "head -c 100000 /dev/zero > /v/node").await;
         let _ = docker
             .wait_container(&writer, None::<WaitContainerOptions>)
             .next()
             .await;
-        let busy = run(&workspace, "sleep 30").await;
+        let busy = run(&workspace.name, "sleep 30").await;
+        // The engine makes this one for the container, as it does for the first download of a runner.
+        let runner = run(runners, "sleep 30").await;
 
         let listed = caches.list().await.unwrap();
         let tools_usage = listed.iter().find(|u| u.name == tools.name).unwrap();
         println!("{listed:?}");
-        assert_eq!(tools_usage.kind, CacheKind::Tools);
+        let expected = CacheContent::OfRepository {
+            repository: tools.repository.clone(),
+            kind: CacheKind::Tools,
+        };
+        assert_eq!(tools_usage.content, expected);
+        let content_of_runners = |usage: &CacheUsage| {
+            assert_eq!(
+                usage.name == runners,
+                usage.content == CacheContent::Runners
+            );
+            usage.name == runners
+        };
+        assert!(listed.iter().any(content_of_runners));
         assert!(listed.iter().any(|u| u.name == workspace.name));
         assert_eq!(
             caches.remove(&workspace.name).await.unwrap(),
             VolumeRemoval::InUse
         );
 
-        for id in [writer, busy] {
+        for id in [writer, busy, runner] {
             docker
                 .remove_container(
                     &id,
@@ -816,11 +930,8 @@ mod tests {
                 .await
                 .unwrap();
         }
-        for volume in [&tools, &workspace] {
-            assert_eq!(
-                caches.remove(&volume.name).await.unwrap(),
-                VolumeRemoval::Removed
-            );
+        for name in [&tools.name, &workspace.name, runners] {
+            assert_eq!(caches.remove(name).await.unwrap(), VolumeRemoval::Removed);
         }
         assert!(tools_usage.size.unwrap() >= 100_000, "{tools_usage:?}");
     }

@@ -10,7 +10,7 @@ pub use engine::{DockerEngines, EngineInUse, Engines};
 
 use crate::activity::{Activity, InProgress, Work};
 use crate::app_log;
-use crate::cache::{cache_names, WorkspaceLeases};
+use crate::cache::{volumes_of_job, WorkspaceLeases};
 use crate::cache_holds::CacheHolds;
 use crate::connection::{
     DeviceMessage, JobAssignment, JobOutcome, Outgoing, RunApproval, WorkerEvent,
@@ -189,7 +189,7 @@ impl<E: Engines> Jobs<E> {
         let images = images.with_login_for(&may_use_login);
         // Nobody deletes the image or the caches until the container of the job is gone.
         let hold = images.hold(&image, job.job_id).await;
-        let caches = cache_names(&job.repository);
+        let caches = volumes_of_job(&job.repository);
         let cache_hold = self.app.cache_holds.hold(caches).await;
         let removes_replaced = self.removes_replaced_images(&engine);
         let runner_version = self.app.runner_versions.latest().await;

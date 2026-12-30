@@ -1,9 +1,13 @@
 //! An engine without containers. A job on it runs until the test lets it end.
 #![allow(dead_code)] // Each test file uses its own part.
 
-use backyard_core::cache::{CacheError, CacheStore, CacheUsage, CacheVolume, VolumeRemoval};
+use backyard_core::cache::{
+    CacheContent, CacheError, CacheStore, CacheUsage, CacheVolume, VolumeRemoval,
+};
 use backyard_core::engine::{EngineChoice, EngineId, Os, Platform};
-use backyard_core::executor::{CacheAccess, ContainerError, ContainerSpec, Containers};
+use backyard_core::executor::{
+    CacheAccess, ContainerError, ContainerSpec, Containers, RUNNER_CACHE_VOLUME,
+};
 use backyard_core::image_catalogue::Processor;
 use backyard_core::image_download::OnProgress;
 use backyard_core::image_updates::ImageRegistry;
@@ -201,6 +205,18 @@ impl FakeEngine {
         volumes.iter().map(|volume| volume.name.clone()).collect()
     }
 
+    /// Creates it unless it is there already.
+    fn has_volume(&self, name: &str, content: CacheContent) {
+        let mut volumes = self.0.volumes.lock().unwrap();
+        if volumes.iter().all(|volume| volume.name != name) {
+            volumes.push(CacheUsage {
+                name: name.into(),
+                content,
+                size: Some(VOLUME_SIZE),
+            });
+        }
+    }
+
     /// How often a job asked for a volume, whether it was there or not.
     pub fn volume_creations(&self) -> usize {
         self.0.volume_creations.load(Ordering::Relaxed)
@@ -358,6 +374,8 @@ impl ImageRegistry for FakeEngine {
 impl Containers for FakeEngine {
     async fn create(&self, spec: &ContainerSpec) -> Result<String, ContainerError> {
         self.0.containers.lock().unwrap().push(spec.clone());
+        // Every container of a job mounts it, and the engine makes it for the first one.
+        self.has_volume(RUNNER_CACHE_VOLUME, CacheContent::Runners);
         Ok(spec.name.clone())
     }
 
@@ -387,14 +405,11 @@ impl Containers for FakeEngine {
 impl CacheStore for FakeEngine {
     async fn create(&self, volume: &CacheVolume) -> Result<(), CacheError> {
         self.0.volume_creations.fetch_add(1, Ordering::Relaxed);
-        let mut volumes = self.0.volumes.lock().unwrap();
-        if volumes.iter().all(|there| there.name != volume.name) {
-            volumes.push(CacheUsage {
-                name: volume.name.clone(),
-                kind: volume.kind,
-                size: Some(VOLUME_SIZE),
-            });
-        }
+        let content = CacheContent::OfRepository {
+            repository: volume.repository.clone(),
+            kind: volume.kind,
+        };
+        self.has_volume(&volume.name, content);
         Ok(())
     }
 

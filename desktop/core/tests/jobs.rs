@@ -14,6 +14,7 @@ use backyard_core::connection::{
     ConnectionStatus, DeviceMessage, JobOutcome, Outgoing, WorkerEvent,
 };
 use backyard_core::engine::{EngineChoice, EngineHealth, EngineStatus};
+use backyard_core::executor::RUNNER_CACHE_VOLUME;
 use backyard_core::guide::Guide;
 use backyard_core::history::{JobHistory, JobState};
 use backyard_core::image_catalogue;
@@ -1175,7 +1176,7 @@ async fn two_jobs_at_once_do_not_share_the_work_folder() {
     assert_eq!((volumes(0), volumes(1)), (3, 2));
     // Two of them were there already.
     assert_eq!(app.engine.volume_creations(), 5);
-    assert_eq!(app.engine.volumes().len(), 3);
+    assert_eq!(app.engine.volumes().len(), 4);
 }
 
 const STAYS: Cleared = Cleared {
@@ -1204,13 +1205,28 @@ async fn a_cache_stays_while_a_job_downloads_its_runner() {
 }
 
 #[tokio::test]
+async fn the_runner_volume_stays_while_a_job_runs() {
+    let mut app = App::start(519).await;
+    app.job_arrives(None);
+    app.runs_containers(1).await;
+    let holds = app.cache_holds.clone();
+    let removal = async || holds.begin_removal(RUNNER_CACHE_VOLUME).await.is_some();
+
+    assert!(!removal().await);
+
+    app.engine.lets_a_job_end();
+    app.next_report().await;
+    assert!(removal().await);
+}
+
+#[tokio::test]
 async fn a_cache_can_go_after_the_job() {
     let mut app = App::start(516).await;
     app.has_run_a_job().await;
 
     assert_eq!(app.clear_tools().await, GOES);
 
-    assert_eq!(app.engine.volumes().len(), 2);
+    assert_eq!(app.engine.volumes().len(), 3);
 }
 
 #[tokio::test]
@@ -1231,7 +1247,7 @@ async fn a_job_waits_until_its_cache_is_removed_and_then_creates_it_again() {
     tokio::join!(clears, meanwhile);
 
     app.runs_containers(2).await;
-    assert_eq!(app.engine.volumes().len(), 3);
+    assert_eq!(app.engine.volumes().len(), 4);
 }
 
 #[tokio::test]
